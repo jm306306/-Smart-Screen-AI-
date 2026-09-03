@@ -1,24 +1,197 @@
-# AI Screen Platform（大屏可视化中台）
+# Smart Screen AI · 大屏可视化智能装配中台
 
-> AI Agent 驱动的大屏可视化中台 Monorepo。核心思想：**AI 组装资产，配置即产品**。
+> **对话式 AI Agent 驱动的数据可视化大屏装配中台** —— 用自然语言描述页面需求，AI 自动完成页面组合、接口绑定、主题适配与工程导出，把「每个项目从零开发」变成「配置即产品」。
+
+```text
+核心思想：AI 组装资产 · 配置即产品 · 人工在环 · 私有化部署
+```
+
+---
+
+## 背景与定位
+
+面向**油气管道等行业的大屏可视化项目**，业务形态高度同质：左右功能模块 + 中间 GIS 地图 + 底部告警模块，涉及综合安防、视频监控、设备诊断、运行监视、报警管理等通用能力。传统模式下，每承接一个客户都要**新建一套工程、重写一遍模块、重复联调接口**，成本高、交付慢、难复用。
+
+本平台把「反复开发的模块」沉淀为**可复用资产**，把「逐个项目写代码」转变为**让 AI Agent 理解需求、组装页面、绑定接口、输出可部署工程**，实现一次沉淀、多客户复用。
+
+---
+
+## 整体设计框架
+
+### 一、技术架构
+
+![技术架构](docs/diagrams/01-tech-architecture.png)
+
+### 二、Agent 设计架构
+
+![Agent 设计架构](docs/diagrams/02-agent-design.png)
+
+### 三、技术流程
+
+![技术流程](docs/diagrams/03-tech-flow.png)
+
+### 四、能力全景
+
+![能力全景](docs/diagrams/04-mindmap.png)
+
+---
+
+## 核心能力
+
+### 🤖 AI Agent 编排（NestJS · Query Engine）
+
+| 模块 | 说明 |
+|---|---|
+| **Tools 工具** | 8 个可组合工具：资产检索、配置生成、接口绑定、配置校验、安全扫描、工程配置生成、环境解析、登录解析 |
+| **Query Engine** | 需求 → 意图 → 多轮追问澄清（布局/主题/环境/接口）→ 并行编排 → 产物合并 |
+| **Skills 技能** | LayoutSpec 布局规格、环境资产库、AppSec 安全知识、统一登录契约 |
+| **MCP Server** | 能力标准化暴露，支持工具动态注册与扩展 |
+| **SubAgent 子智能体** | 页面生成 / 接口绑定 / 布局计算 / 安全加固，并行执行、结果合并 |
+| **基础支撑** | Session 会话（多轮状态）、Context 上下文（项目/环境/约束注入）、Memory 记忆（偏好/历史资产沉淀）、Permission 权限（工具 read/write 矩阵）、Hook 钩子（校验/审计/通知） |
+
+### 🧩 组件资产库
+
+预置通用大屏组件（Vue3 + TypeScript），统一契约 `props = { title, source }`：
+
+- **业务组件**：设备故障列表、报警面板、报警列表、设备状态卡片、销售计划卡片
+- **图表组件**：故障排名、故障趋势、故障分类分级（ECharts 封装）
+- **GIS 组件**：管道地图（Leaflet，支持多源瓦片 / MQTT 实时点位）
+
+组件资产通过权威注册表（`registry.ts`）统一管理，AI 检索、人工维护双通道。
+
+### 📐 配置即产品
+
+页面产物是**结构化配置 JSON**（非代码）：
+
+```jsonc
+{
+  "id": "page-device-diagnosis",
+  "title": "设备诊断",
+  "layout": "screen-main",          // 大屏通用骨架：左右模块 + 中间GIS + 底部
+  "theme": "pipeline-blue",         // 主题 Token 集
+  "regions": [
+    {
+      "zone": "left-top",           // 左/右/中/底部区域定位
+      "component": "DeviceFaultList",
+      "binding": { "type": "rest", "url": "/api/faults/list", "params": { "pageSize": 10 } },
+      "options": { "scroll": true, "poll": 5000 }   // 轮询 5s
+    },
+    {
+      "zone": "center",             // 中部 GIS
+      "component": "PipelineMap",
+      "binding": { "type": "mqtt", "topic": "demo/device/status/#", "mapper": "deviceStatusMapper" }
+    }
+  ]
+}
+```
+
+- **布局引擎**：页面配置中 `regions.zone` 定义模块落位（left-top / left-bottom / center / right-top / right-bottom / bottom-*），适配各类大屏骨架
+- **数据绑定**：REST（轮询/滚动）与 MQTT（实时订阅 + mapper 映射）双通道，接口通过 AI 绑定
+- **主题系统**：设计 Token 集（色彩/字号/间距）由配置切换，多客户多风格无需改代码
+- **工程导出**：配置 + 工程模板 → 独立可运行的 Vue3 工程（含 Vite 配置、环境代理、统一登录、Docker/Nginx 部署文件）
+
+### 🔐 统一登录
+
+所有项目复用同一套登录接口，仅服务配置不同：三级 Token 体系（云平台 Token / 业务 Token / 页面 Token），登录/信息/验证码走本地代理同源转发，网关鉴权按环境切换。**切换客户环境无需改登录代码，改配置即可。**
+
+### 🌍 环境资产库
+
+把真实项目的 Vite proxy target 清单沉淀为「环境资产」，AI 按当前项目自动注入目标环境：
+
+- 多环境管理（演示 / 现场 / 在线地址）
+- REST + WebSocket + MQTT 代理一键转译（Vite 配置 / Nginx 反代自动生成）
+- 按租户隔离，切换即生效
+
+### 🛡️ 安全扫描
+
+集成 **strix**（AI 驱动安全测试框架）到工程配置生成链路：生成工程后自动跑 AppSec 扫描，输出漏洞清单与修复路径，支持 CI 集成。
+
+### 🚀 部署交付
+
+- **一键导出**：配置即产物，导出独立工程（源码 + 构建产物 + 部署脚本）
+- **多部署形态**：Docker Compose / Nginx / Windows 手动拷贝部署（批处理脚本 + Nginx 配置自动生成）
+
+---
+
+## 技术栈
+
+| 层 | 技术 |
+|---|---|
+| 前端 | Vue 3 · TypeScript · Vite 6 · Element Plus · ECharts 5 · @antv/g6 · Leaflet · Cesium · MQTT.js · Pinia |
+| 后端 | Node.js · NestJS · OpenAI 兼容 LLM SDK（豆包 / Kimi 可切换） |
+| 工程 | pnpm Monorepo · ESLint / Stylelint / Prettier · Husky · Commitizen |
+| 安全 | strix（AppSec CLI） |
+
+---
 
 ## 目录结构
 
 ```
 ai-screen-platform/
 ├── apps/
-│   ├── web/            # Vue3 前端（大屏运行时 + 管理台 + AI 装配工作台）
-│   └── server/         # NestJS 后端（资产/配置/项目 + AI Agent 编排）
+│   ├── web/                  # Vue3 前端（大屏运行时 + AI 装配工作台）
+│   │   └── src/
+│   │       ├── components/   # 组件资产库（业务/图表/GIS）
+│   │       ├── core/         # 数据桥接（REST/MQTT）+ 认证客户端
+│   │       ├── views/        # 登录 / 大屏 / 工作台
+│   │       └── styles/       # 主题 Token
+│   └── server/               # NestJS 后端（资产 / 配置 / 导出 / Agent 编排）
+│       └── src/modules/
+│           ├── assets/       # 组件资产 + 环境资产 + 登录契约 的权威 seed
+│           ├── configs/      # 页面配置 CRUD + 导出 / 部署生成器
+│           ├── agent/        # LLM Provider + Query Engine + Tools + MCP
+│           └── projects/     # 项目（租户）管理
 ├── packages/
-│   ├── core-schema/    # 配置 Schema 与类型（前后端共享）
-│   └── mcp-server/     # MCP Server（能力标准化暴露）
-└── demo/               # 可运行原型 Demo
+│   └── core-schema/          # 配置 Schema 与类型（前后端共享，zod 校验）
+├── docs/
+│   └── diagrams/             # 架构图（技术架构 / Agent 设计 / 技术流程 / 能力全景）
+└── .github/                  # CI 工作流
 ```
+
+---
 
 ## 快速开始
 
 ```bash
+# 1. 安装依赖（Monorepo）
 pnpm install
-pnpm dev:server   # 后端 :3000
-pnpm dev:web      # 前端 :5173
+
+# 2. 启动后端 :3000
+pnpm dev:server
+
+# 3. 启动前端 :5173
+pnpm dev:web
 ```
+
+**使用流程（对话式装配）**：
+
+```
+我：给某管道企业做一套大屏，页面有设备诊断/运行监视/报警管理
+AI：多轮追问澄清 → 布局 / 主题 / 环境 / 接口
+AI：检索组件资产 → 组合页面 → 绑定 REST/MQTT → 生成工程配置 → 安全扫描
+我：预览确认 / 微调 → 导出独立工程 → 部署
+```
+
+---
+
+## Roadmap
+
+- [x] 组件资产库 + 配置 Schema
+- [x] AI 对话式页面装配（Tools / Query Engine / MCP）
+- [x] 独立工程导出（含登录 / 环境代理 / 部署文件）
+- [x] 环境资产库 + 多环境切换
+- [x] strix AppSec 安全扫描集成
+- [ ] 更多行业组件资产沉淀（电力 / 水利 / 交通…）
+- [ ] 可视化低代码编辑器（拖拽式布局微调）
+- [ ] 多 LLM Provider 扩展与效果评估
+- [ ] 项目级版本管理与回滚工作台
+
+---
+
+## License
+
+[MIT](LICENSE) © 2025 Smart Screen AI
+
+---
+
+> 本项目为**通用大屏装配能力框架**，不含任何客户业务数据。业务组件与接口绑定均以演示化配置呈现，可对接任意同构业务。

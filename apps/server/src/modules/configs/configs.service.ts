@@ -7,7 +7,7 @@ import {
   validateBuildConfig,
   type BuildConfig,
   type Environment,
-} from '@isms/core-schema';
+} from '@ssai/core-schema';
 import { ViteConfigGenerator } from './vite-config.generator';
 import { ExportGenerator } from './export.generator';
 import { AssetsService } from '../assets/assets.service';
@@ -75,7 +75,7 @@ export class ConfigsService {
 
   /**
    * 从环境资产库一键生成 BuildConfig 并保存：
-   * 选择环境（如 118现场）→ 解析该环境各代理前缀 target → 组装 proxy → 落库。
+   * 选择环境（如 演示环境）→ 解析该环境各代理前缀 target → 组装 proxy → 落库。
    * 这就是"AI 装配"的关键一步：不再手抄 vite.config 注释切换。
    */
   buildFromEnv(tenantId: string, projectId: string, envName: string) {

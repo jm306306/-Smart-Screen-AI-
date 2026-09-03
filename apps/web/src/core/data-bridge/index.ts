@@ -1,5 +1,5 @@
 import { reactive, type UnwrapNestedRefs } from 'vue';
-import type { DataBinding } from '@isms/core-schema';
+import type { DataBinding } from '@ssai/core-schema';
 import { http } from './http';
 import { mqttBridge } from './mqtt';
 

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { BuildConfig, ProxyRule } from '@isms/core-schema';
+import type { BuildConfig, ProxyRule } from '@ssai/core-schema';
 import { ViteConfigGenerator } from './vite-config.generator';
 
 export interface ExportProjectInput {

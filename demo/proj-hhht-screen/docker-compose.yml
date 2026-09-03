@@ -1,8 +1,0 @@
-services:
-  screen:
-    build: .
-    image: proj-hhht-screen
-    container_name: proj-hhht-screen
-    ports:
-      - "8080:80"
-    restart: unless-stopped

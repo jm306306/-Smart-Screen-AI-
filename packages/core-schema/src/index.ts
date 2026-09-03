@@ -1,5 +1,5 @@
 /**
- * @isms/core-schema —— 配置 Schema 与类型（前后端共享）
+ * @ssai/core-schema —— 配置 Schema 与类型（前后端共享）
  * 所有校验逻辑由 zod 承载，前后端通过同一包保证口径一致。
  */
 export * from './schemas/binding.schema';

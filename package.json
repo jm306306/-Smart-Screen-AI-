@@ -5,8 +5,8 @@
   "description": "AI Agent 驱动的大屏可视化中台（Monorepo）",
   "packageManager": "pnpm@9.0.0",
   "scripts": {
-    "dev:web": "pnpm --filter @isms/web dev",
-    "dev:server": "pnpm --filter @isms/server start:dev",
+    "dev:web": "pnpm --filter @ssai/web dev",
+    "dev:server": "pnpm --filter @ssai/server start:dev",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck"

@@ -1,4 +1,4 @@
-import type { ThemeConfig } from '@isms/core-schema';
+import type { ThemeConfig } from '@ssai/core-schema';
 
 /**
  * 主题管理器：Design Token 驱动换肤。

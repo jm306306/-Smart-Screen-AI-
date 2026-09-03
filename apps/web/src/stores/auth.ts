@@ -7,7 +7,7 @@ import { createAuthService, clearToken, getToken, readUrlTokens, resolveAuthEndp
  */
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    projectId: 'proj-bjgd',
+    projectId: 'proj-demo-a',
     envName: 'prod',
     resolved: null as ResolvedAuth | null,
     token: '' as string,

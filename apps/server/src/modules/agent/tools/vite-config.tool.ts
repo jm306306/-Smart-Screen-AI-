@@ -10,7 +10,7 @@ export function createViteConfigTool(viteConfigPort: ViteConfigPort): Tool {
     name: 'vite_config_generate',
     description:
       '按项目工程配置（devServer/代理 target/构建/环境变量）生成可落盘的 vite.config.js 与 .env，' +
-      '用于每个客户项目（如北京管道）的本地开发与部署；代理支持多环境切换',
+      '用于每个客户项目（如管道项目）的本地开发与部署；代理支持多环境切换',
     schema: {
       type: 'object',
       properties: {

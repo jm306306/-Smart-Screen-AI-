@@ -15,7 +15,7 @@ export class ProjectsService {
   private readonly logger = new Logger(ProjectsService.name);
   private readonly store = new Map<string, Project>();
 
-  create(tenantId: string, name: string, theme = 'bjgd-blue'): Project {
+  create(tenantId: string, name: string, theme = 'pipeline-blue'): Project {
     const p: Project = {
       id: `proj-${Date.now()}`,
       tenantId,

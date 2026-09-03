@@ -43,5 +43,5 @@ jobs:
         run: |
           node apps/server/scripts/strix-security-scan.mjs \
             --target "${STRIX_TARGET}" \
-            --project "${STRIX_PROJECT:-proj-bjgd}"
+            --project "${STRIX_PROJECT:-proj-demo-a}"
         # 退出码 1 即阻断（高危未清零），0 放行

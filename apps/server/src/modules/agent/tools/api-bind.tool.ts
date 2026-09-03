@@ -1,4 +1,4 @@
-import { validateBinding } from '@isms/core-schema';
+import { validateBinding } from '@ssai/core-schema';
 import type { Tool } from './tool.interface';
 
 export interface ContractRepo {

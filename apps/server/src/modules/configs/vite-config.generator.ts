@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { BuildConfig, ProxyRule } from '@isms/core-schema';
+import type { BuildConfig, ProxyRule } from '@ssai/core-schema';
 
 /**
  * Vite 配置生成器

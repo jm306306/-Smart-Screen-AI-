@@ -3,7 +3,7 @@
  * 左右功能模块 + 中间 GIS + 底部模块。
  * 未在页面配置里提供 layoutSpec 时，渲染引擎自动套用本预设。
  */
-import type { LayoutSpec } from '@isms/core-schema';
+import type { LayoutSpec } from '@ssai/core-schema';
 
 /** screen-main 预设：340px | 1fr | 340px × 1fr | 240px */
 export const SCREEN_MAIN_PRESET: LayoutSpec = {

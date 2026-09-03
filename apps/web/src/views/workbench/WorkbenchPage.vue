@@ -3,17 +3,17 @@ import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { resolveLayoutSpec, toGridTemplate, zoneToGridArea } from '@/core/layout-presets';
 
-const projectId = ref('proj-bjgd');
+const projectId = ref('proj-demo-a');
 const envs = ref<Array<{ id: string; name: string; description?: string }>>([]);
 const buildJson = ref('');
 
 const defaultBuild = {
-  devServer: { host: '0.0.0.0', port: 5173, open: true, allowedHosts: ['localhost', '127.0.0.1'] },
+  devServer: { host: 'http://internal-host:8080', port: 5173, open: true, allowedHosts: ['localhost', 'http://internal-host:8080'] },
   proxy: [
     {
       prefix: '/yapi',
-      targets: [{ name: '118现场', target: 'http://10.168.239.101:5002' }],
-      active: '118现场',
+      targets: [{ name: '演示环境', target: 'http://internal-host:8080' }],
+      active: '演示环境',
       changeOrigin: true,
       secure: false,
       rewrite: '^/yapi',
@@ -43,7 +43,7 @@ const pageJson = ref(
       },
       regions: [
         { id: 'm1', zone: 'left-top', component: 'DeviceFaultList', title: '设备故障列表', binding: { type: 'rest', url: '/api/faults/list', poll: 5000 } },
-        { id: 'm2', zone: 'center', component: 'PipelineMap', title: '管网 GIS', binding: { type: 'mqtt', topic: 'bjgd/device/status/#' } },
+        { id: 'm2', zone: 'center', component: 'PipelineMap', title: '管网 GIS', binding: { type: 'mqtt', topic: 'demo/device/status/#' } },
         { id: 'm3', zone: 'right-top', component: 'ChartBase', title: '故障排名', options: { chartType: 'bar' } },
       ],
     },

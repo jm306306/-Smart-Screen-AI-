@@ -1,7 +1,7 @@
 /**
  * 统一登录 / 鉴权契约 Schema
  *
- * 业务事实（来源：北京管道真实项目 src/api/login.js + src/utils/auth-sdk.js）：
+ * 业务事实（来源：管道项目真实项目 src/api/login.js + src/utils/auth-sdk.js）：
  *  - 所有客户项目使用「同一个登录接口契约」，只是「服务地址」不同（随环境切换）；
  *  - 登录走 proxy 前缀（loginBase，如 /yapi），与环境资产库同源 —— 选环境即换登录服务；
  *  - 三级 Token 链路：云平台持 cloudToken（URL 参数传入，校验后清除）
@@ -23,7 +23,7 @@ export const authEndpointSchema = z.object({
 
 /** 鉴权环境：同一接口契约、不同服务（我方后端网关） */
 export const authEnvSchema = z.object({
-  name: z.string().describe('环境名，如 dev / test / prod 或 118现场'),
+  name: z.string().describe('环境名，如 dev / test / prod 或 演示环境'),
   /** 我方后端鉴权网关 Origin（verifyCloudToken / refreshInnerToken / checkInnerToken） */
   gatewayOrigin: z.string().describe('如 https://gateway.xxx.com 或 http://dev-gateway.xxx.com'),
   /** 三级 iframe 链路：云平台 / 边缘 / 管控 三端 Origin（白名单校验用） */

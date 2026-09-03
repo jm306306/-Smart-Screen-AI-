@@ -12,8 +12,8 @@ import { z } from 'zod';
 
 /** 同一代理路径下的多环境目标（生成时 active 落地，其余保留为注释可切换） */
 export const proxyTargetSchema = z.object({
-  name: z.string().describe('环境标签，如 dev / test / prod / 118现场'),
-  target: z.string().describe('代理目标地址，如 http://10.168.239.101:5002'),
+  name: z.string().describe('环境标签，如 dev / test / prod / 演示环境'),
+  target: z.string().describe('代理目标地址，如 http://internal-host:8080'),
 });
 
 export const proxyRuleSchema = z.object({
@@ -38,7 +38,7 @@ export const buildConfigSchema = z.object({
   devServer: devServerSchema,
   /** 代理规则（每客户/每环境） */
   proxy: z.array(proxyRuleSchema).default([]),
-  /** 部署基础路径（如 /bjgd/ 或 ./） */
+  /** 部署基础路径（如 /demo/ 或 ./） */
   base: z.string().default('/'),
   /** 构建输出 */
   build: z

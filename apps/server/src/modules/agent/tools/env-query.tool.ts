@@ -23,8 +23,8 @@ export function createEnvResolveTool(repo: EnvRepoPort): Tool {
     schema: {
       type: 'object',
       properties: {
-        projectId: { type: 'string', description: '项目 ID，如 proj-bjgd' },
-        envName: { type: 'string', description: '环境名，如 118现场 / 昌平测试机 / 贵州管网 / 远程服务器' },
+        projectId: { type: 'string', description: '项目 ID，如 proj-demo-a' },
+        envName: { type: 'string', description: '环境名，如 演示环境 / 现场测试机 / 演示管网 / 远程服务器' },
       },
       required: ['projectId', 'envName'],
     },

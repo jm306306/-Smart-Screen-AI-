@@ -1,5 +1,5 @@
 import type { Component, CSSProperties } from 'vue';
-import type { PageConfig, Module, ZoneSpec } from '@isms/core-schema';
+import type { PageConfig, Module, ZoneSpec } from '@ssai/core-schema';
 import { registry } from './component-registry';
 import { createSource, type DataSource } from './data-bridge';
 import { resolveLayoutSpec, toGridTemplate, zoneToGridArea } from './layout-presets';

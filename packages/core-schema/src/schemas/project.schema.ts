@@ -7,10 +7,10 @@ import { pageSchema } from './page.schema';
 import { buildConfigSchema } from './vite-build.schema';
 
 export const projectSchema = z.object({
-  id: z.string().describe('项目 ID，如 proj-bjgd'),
+  id: z.string().describe('项目 ID，如 proj-demo-a'),
   tenantId: z.string().describe('客户租户 ID'),
-  name: z.string().describe('项目名，如 北京管道'),
-  theme: z.string().default('bjgd-blue').describe('默认主题'),
+  name: z.string().describe('项目名，如 管道项目'),
+  theme: z.string().default('pipeline-blue').describe('默认主题'),
   layout: z.string().default('screen-main').describe('默认布局骨架'),
   /** 工程配置（vite 服务器/代理/构建/环境变量），用于生成可运行项目 */
   build: buildConfigSchema.optional(),

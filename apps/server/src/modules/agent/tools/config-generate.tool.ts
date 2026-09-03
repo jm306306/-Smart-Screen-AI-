@@ -1,4 +1,4 @@
-import { validatePage } from '@isms/core-schema';
+import { validatePage } from '@ssai/core-schema';
 import type { Tool } from './tool.interface';
 
 export interface ConfigServicePort {

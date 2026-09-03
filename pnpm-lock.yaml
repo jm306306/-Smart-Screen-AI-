@@ -10,7 +10,7 @@ importers:
 
   apps/server:
     dependencies:
-      '@isms/core-schema':
+      '@ssai/core-schema':
         specifier: workspace:*
         version: link:../../packages/core-schema
       '@nestjs/common':
@@ -53,7 +53,7 @@ importers:
       '@element-plus/icons-vue':
         specifier: ^2.3.1
         version: 2.3.2(vue@3.5.42(typescript@5.9.3))
-      '@isms/core-schema':
+      '@ssai/core-schema':
         specifier: workspace:*
         version: link:../../packages/core-schema
       '@joyday/vue-loop-scroll':

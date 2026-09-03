@@ -23,8 +23,8 @@ export function createAuthResolveTool(repo: AuthRepoPort): Tool {
     schema: {
       type: 'object',
       properties: {
-        projectId: { type: 'string', description: '项目 ID，如 proj-bjgd' },
-        envName: { type: 'string', description: '环境名，如 dev / test / prod 或 118现场' },
+        projectId: { type: 'string', description: '项目 ID，如 proj-demo-a' },
+        envName: { type: 'string', description: '环境名，如 dev / test / prod 或 演示环境' },
       },
       required: ['projectId', 'envName'],
     },

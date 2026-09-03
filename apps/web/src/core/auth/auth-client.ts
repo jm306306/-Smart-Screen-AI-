@@ -9,7 +9,7 @@
  * 用法：resolveAuthConfig() 从后端拿到契约 → createAuthService() 生成登录方法。
  */
 import axios from 'axios';
-import type { AuthEnv, AuthEndpoint } from '@isms/core-schema';
+import type { AuthEnv, AuthEndpoint } from '@ssai/core-schema';
 
 /** 按环境解析出的登录/鉴权端点 */
 export interface ResolvedAuth {

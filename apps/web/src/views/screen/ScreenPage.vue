@@ -4,14 +4,14 @@ import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
 import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
 
-// 骨架：内置一份"北京管道-设备诊断"示例配置（含 layoutSpec），生产由后端下发
+// 骨架：内置一份"管道项目-设备诊断"示例配置（含 layoutSpec），生产由后端下发
 const store = useScreenStore();
 if (!store.project) {
   store.loadProject({
-    id: 'proj-bjgd',
-    tenantId: 'bjgd',
-    name: '北京管道',
-    theme: 'bjgd-blue',
+    id: 'proj-demo-a',
+    tenantId: 'demo-a',
+    name: '管道项目',
+    theme: 'pipeline-blue',
     layout: 'screen-main',
     pages: [
       {
@@ -31,7 +31,7 @@ if (!store.project) {
         },
         regions: [
           { id: 'm1', zone: 'left-top', component: 'DeviceFaultList', title: '设备故障列表', binding: { type: 'rest', url: '/api/faults/list', method: 'GET', poll: 5000 } },
-          { id: 'm2', zone: 'center', component: 'PipelineMap', title: '管网 GIS', binding: { type: 'mqtt', topic: 'bjgd/device/status/#', qos: 0 } },
+          { id: 'm2', zone: 'center', component: 'PipelineMap', title: '管网 GIS', binding: { type: 'mqtt', topic: 'demo/device/status/#', qos: 0 } },
           { id: 'm3', zone: 'right-top', component: 'ChartBase', title: '故障排名', options: { chartType: 'bar' } },
         ],
       },

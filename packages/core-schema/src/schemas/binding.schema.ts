@@ -18,7 +18,7 @@ export const restBindingSchema = z.object({
 /** MQTT 绑定 */
 export const mqttBindingSchema = z.object({
   type: z.literal('mqtt'),
-  topic: z.string().min(1).describe('订阅 topic，支持 +/# 通配符，如 bjgd/device/status/+'),
+  topic: z.string().min(1).describe('订阅 topic，支持 +/# 通配符，如 demo/device/status/+'),
   qos: z.number().int().min(0).max(2).default(0),
   mapper: z.string().optional().describe('数据映射器 key'),
 });

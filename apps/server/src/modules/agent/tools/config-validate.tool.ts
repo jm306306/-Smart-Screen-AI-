@@ -1,4 +1,4 @@
-import { safeValidate } from '@isms/core-schema';
+import { safeValidate } from '@ssai/core-schema';
 import type { Tool } from './tool.interface';
 
 /** 配置校验工具：质检 Agent 使用 */

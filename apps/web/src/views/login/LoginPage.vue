@@ -13,14 +13,14 @@ import { useAuthStore } from '@/stores/auth';
 const auth = useAuthStore();
 const router = useRouter();
 
-const envs = ['prod', 'test', 'dev', '118现场', '昌平测试机'];
+const envs = ['prod', 'test', 'dev', '演示环境', '现场测试机'];
 const form = reactive({ username: 'admin', password: '', captcha: '', env: 'prod' });
 const loading = ref(false);
 
 async function handleLogin() {
   loading.value = true;
   try {
-    await auth.init('proj-bjgd', form.env);
+    await auth.init('proj-demo-a', form.env);
     await auth.login(form.username, form.password, form.captcha || undefined);
     await auth.fetchUserInfo().catch(() => undefined);
     ElMessage.success('登录成功');
@@ -35,7 +35,7 @@ async function handleLogin() {
 onMounted(async () => {
   // 云平台/管控 iframe 场景：URL 带 cloudToken/innerToken 时无感登录
   try {
-    await auth.init('proj-bjgd', form.env);
+    await auth.init('proj-demo-a', form.env);
     if (auth.authed) router.push('/');
   } catch {
     /* 契约解析失败时停留在登录页 */

@@ -6,7 +6,7 @@ import {
   type EnvTarget,
   type AuthContract,
   type AuthEnv,
-} from '@isms/core-schema';
+} from '@ssai/core-schema';
 
 export type AssetCategory = 'component' | 'contract' | 'theme' | 'module' | 'case' | 'env' | 'auth';
 
@@ -40,35 +40,35 @@ export class AssetsService {
   }
 
   /**
-   * 呼和浩特管道项目环境资产（演示用，target 与北京项目一致占位；
+   * 演示项目管道项目环境资产（演示用，target 与北京项目一致占位；
    * 真实接入时由"工作台 → 环境配置"登记呼市实际服务器地址即可替换）。
    * 体现新客户项目接入流程：先登记环境资产 → 才能一键生成构建配置并导出。
    */
   private seedHhhtEnvs(): void {
-    const projectId = 'proj-hhht';
-    const source = 'demo/proj-hhht（演示环境，接入时替换 target）';
+    const projectId = 'proj-demo-b';
+    const source = 'demo/proj-demo-b（演示环境，接入时替换 target）';
     const envs = [
       {
-        id: 'env-hhht-118',
+        id: 'env-demo-b-1',
         projectId,
-        tenantId: 'hhht',
-        name: '118现场',
-        description: '118 现场服务器（演示环境）',
+        tenantId: 'demo-b',
+        name: '演示环境',
+        description: '演示环境服务器（演示环境）',
         targets: [
-          { prefix: '/yapi', target: 'http://10.168.239.101:5002', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://10.168.239.101:5002/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/websocket', ws: true, rewrite: '^/yapi/websocket' },
         ],
         source,
       },
       {
-        id: 'env-hhht-online',
+        id: 'env-demo-b-online',
         projectId,
-        tenantId: 'hhht',
+        tenantId: 'demo-b',
         name: '在线地址',
         description: '在线地址（演示环境）',
         targets: [
-          { prefix: '/yapi', target: 'http://39.101.177.49:15092', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://39.101.177.49:15092/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/websocket', ws: true, rewrite: '^/yapi/websocket' },
         ],
         source,
       },
@@ -117,7 +117,7 @@ export class AssetsService {
         name: 'fault-list',
         module: 'device-diagnosis',
         tags: ['接口', 'REST'],
-        payload: { method: 'GET', path: '/api/faults/list', params: { pageSize: 'number' }, mqttTopic: 'bjgd/device/fault/#' },
+        payload: { method: 'GET', path: '/api/faults/list', params: { pageSize: 'number' }, mqttTopic: 'demo/device/fault/#' },
       },
       {
         id: 'ast-contract-fault-rank',
@@ -183,10 +183,10 @@ export class AssetsService {
         payload: { framework: 'vue3', registry: 'FaultPie', chart: 'echarts' },
       },
       {
-        id: 'ast-theme-bjgd',
+        id: 'ast-theme-pipeline',
         tenantId: '*',
         category: 'theme',
-        name: 'bjgd-blue',
+        name: 'pipeline-blue',
         tags: ['深蓝', '科技'],
         payload: { primary: '#1B7BE6', accent: '#39D6F6', background: '#0A1A33' },
       },
@@ -196,93 +196,93 @@ export class AssetsService {
 
   /** 预置环境资产：来源 = 真实项目 vite.config.js 的多环境代理 target */
   private seedEnvs(): void {
-    const projectId = 'proj-bjgd';
-    const source = 'ISMS-Visualization-BJGD-BYC/vite.config.js';
+    const projectId = 'proj-demo-a';
+    const source = 'internal-pipeline-project/vite.config.js';
     const envs = [
       {
-        id: 'env-bjgd-118',
+        id: 'env-demo-a-1',
         projectId,
-        tenantId: 'bjgd',
-        name: '118现场',
-        description: '118 现场服务器（当前 /yapi 激活环境）',
+        tenantId: 'demo-a',
+        name: '演示环境',
+        description: '演示环境服务器（当前 /yapi 激活环境）',
         targets: [
-          { prefix: '/yapi', target: 'http://10.168.239.101:5002', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://10.168.239.101:5002/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/websocket', ws: true, rewrite: '^/yapi/websocket' },
         ],
         source,
       },
       {
-        id: 'env-bjgd-changping',
+        id: 'env-demo-a-2',
         projectId,
-        tenantId: 'bjgd',
-        name: '昌平测试机',
-        description: '昌平测试机（当前 /model 激活环境）',
+        tenantId: 'demo-a',
+        name: '现场测试机',
+        description: '现场测试机（当前 /model 激活环境）',
         targets: [
-          { prefix: '/yapi', target: 'http://192.168.10.22:8081/yapi', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://192.168.10.22:8081/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
-          { prefix: '/model', target: 'http://192.168.10.22:8081/model/', rewrite: '^/model' },
+          { prefix: '/yapi', target: 'http://internal-host:8080/yapi', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/model', target: 'http://internal-host:8080/model/', rewrite: '^/model' },
         ],
         source,
       },
       {
-        id: 'env-bjgd-guizhou',
+        id: 'env-demo-a-3',
         projectId,
-        tenantId: 'bjgd',
-        name: '贵州管网',
-        description: '贵州管网',
+        tenantId: 'demo-a',
+        name: '演示管网',
+        description: '演示管网',
         targets: [
-          { prefix: '/yapi', target: 'http://192.168.0.100:5002', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://192.168.0.100:8082/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
-          { prefix: '/model', target: 'http://192.168.0.100:8082/model/', rewrite: '^/model' },
-          { prefix: '/tianditu', target: 'http://192.168.0.100:8082/tianditu/', rewrite: '^/tianditu' },
+          { prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/model', target: 'http://internal-host:8080/model/', rewrite: '^/model' },
+          { prefix: '/tianditu', target: 'http://internal-host:8080/tianditu/', rewrite: '^/tianditu' },
         ],
         source,
       },
       {
-        id: 'env-bjgd-guizhou-video',
+        id: 'env-demo-a-4',
         projectId,
-        tenantId: 'bjgd',
-        name: '贵州管网视频网',
-        description: '贵州管网视频网',
+        tenantId: 'demo-a',
+        name: '视频专网',
+        description: '视频专网',
         targets: [
-          { prefix: '/yapi', target: 'https://11.100.242.203:8081/yapi', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'wss://11.100.242.203:8081/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
-          { prefix: '/model', target: 'https://11.100.242.203:8081/model/', rewrite: '^/model' },
-          { prefix: '/tianditu', target: 'https://11.100.242.203:8088/tianditu/', rewrite: '^/tianditu' },
+          { prefix: '/yapi', target: 'https://internal-host:8080/yapi', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'wss://internal-host:8080/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/model', target: 'https://internal-host:8080/model/', rewrite: '^/model' },
+          { prefix: '/tianditu', target: 'https://internal-host:8080/tianditu/', rewrite: '^/tianditu' },
         ],
         source,
       },
       {
-        id: 'env-bjgd-guizhou-support',
+        id: 'env-demo-a-5',
         projectId,
-        tenantId: 'bjgd',
-        name: '贵州管网支撑服务器',
-        description: '贵州管网支撑服务器（当前 /tianditu 激活环境）',
+        tenantId: 'demo-a',
+        name: '支撑服务器',
+        description: '支撑服务器（当前 /tianditu 激活环境）',
         targets: [
-          { prefix: '/yapi/websocket', target: 'wss://192.168.0.102:8081/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
-          { prefix: '/model', target: 'https://192.168.0.102:8081/model/', rewrite: '^/model' },
-          { prefix: '/tianditu', target: 'https://192.168.0.102:8088/tianditu/', rewrite: '^/tianditu' },
+          { prefix: '/yapi/websocket', target: 'wss://internal-host:8080/yapi/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/model', target: 'https://internal-host:8080/model/', rewrite: '^/model' },
+          { prefix: '/tianditu', target: 'https://internal-host:8080/tianditu/', rewrite: '^/tianditu' },
         ],
         source,
       },
       {
-        id: 'env-bjgd-remote',
+        id: 'env-demo-a-remote',
         projectId,
-        tenantId: 'bjgd',
+        tenantId: 'demo-a',
         name: '远程服务器',
         description: '远程服务器',
-        targets: [{ prefix: '/yapi', target: 'http://39.101.177.49:15082', rewrite: '^/yapi' }],
+        targets: [{ prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' }],
         source,
       },
       {
-        id: 'env-bjgd-online',
+        id: 'env-demo-a-online',
         projectId,
-        tenantId: 'bjgd',
+        tenantId: 'demo-a',
         name: '在线地址',
         description: '在线地址',
         targets: [
-          { prefix: '/yapi', target: 'http://39.101.177.49:15092', rewrite: '^/yapi' },
-          { prefix: '/yapi/websocket', target: 'ws://39.101.177.49:15092/websocket', ws: true, rewrite: '^/yapi/websocket' },
+          { prefix: '/yapi', target: 'http://internal-host:8080', rewrite: '^/yapi' },
+          { prefix: '/yapi/websocket', target: 'ws://internal-host:8080/websocket', ws: true, rewrite: '^/yapi/websocket' },
         ],
         source,
       },
@@ -301,10 +301,10 @@ export class AssetsService {
    * 三级 Token 链路：cloudToken（云平台 URL 传入）→ 我方后端统一校验下发 innerToken → 管控 iframe 透传。
    */
   private seedAuths(): void {
-    const projectId = 'proj-bjgd';
-    const source = 'ISMS-Visualization-BJGD-BYC/src/utils/auth-sdk.js + src/api/login.js';
+    const projectId = 'proj-demo-a';
+    const source = 'internal-pipeline-project/src/utils/auth-sdk.js + src/api/login.js';
     const contract: AuthContract = {
-      id: 'auth-bjgd-unified',
+      id: 'auth-demo-unified',
       projectId,
       tenantId: '*', // 统一登录契约全局共享（所有项目同一接口、服务随 proxy 环境切换）
       source,
@@ -357,7 +357,7 @@ export class AssetsService {
   resolveAuthEndpoints(projectId: string, envName: string) {
     const contract = this.findAuthByProject(projectId);
     if (!contract) return undefined;
-    // 网关环境（dev/test/prod）与 proxy 环境（118现场等）是两套维度：
+    // 网关环境（dev/test/prod）与 proxy 环境（演示环境等）是两套维度：
     // proxy 环境名未命中 gateway 环境时，回退 prod 网关（生产默认），保证闭环可用。
     const authEnv: AuthEnv | undefined =
       contract.envs.find((e) => e.name === envName || e.name.toLowerCase() === envName?.toLowerCase()) ??

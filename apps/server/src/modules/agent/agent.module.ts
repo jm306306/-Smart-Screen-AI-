@@ -150,7 +150,7 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
         // 发布前安全门禁（AppSec）：存在 critical/high 漏洞阻断部署
         hooks.register(createPreDeployHook(security));
         // 对外能力（MCP 标准化暴露）
-        mcp.registerTool('isms.security_scan', (args) =>
+        mcp.registerTool('ssai.security_scan', (args) =>
           security.scan({
             tenantId: String(args.tenantId ?? ''),
             projectId: String(args.projectId),
@@ -158,12 +158,12 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
             strategy: args.strategy ? String(args.strategy) : undefined,
           }),
         );
-        mcp.registerTool('isms.generate_vite_config', async (args) => viteConfigPort.render(args.build));
-        mcp.registerTool('isms.env_targets_resolve', async (args) => {
+        mcp.registerTool('ssai.generate_vite_config', async (args) => viteConfigPort.render(args.build));
+        mcp.registerTool('ssai.env_targets_resolve', async (args) => {
           const r = envRepo.resolveEnv(String(args.projectId), String(args.envName));
           return r.ok ? { ok: true, env: r.env?.name, proxy: r.proxy } : { ok: false, message: r.message };
         });
-        mcp.registerTool('isms.auth_resolve', async (args) => {
+        mcp.registerTool('ssai.auth_resolve', async (args) => {
           const r = authRepo.resolveAuthEndpoints(String(args.projectId), String(args.envName));
           return r ? { ok: true, loginBase: r.loginBase, endpoints: r.endpoints, authEnv: r.authEnv, token: r.token } : { ok: false, message: '未找到登录契约' };
         });

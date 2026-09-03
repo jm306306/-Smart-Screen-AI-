@@ -5,7 +5,7 @@
 import { z } from 'zod';
 
 export const themeSchema = z.object({
-  id: z.string().describe('主题 key，如 bjgd-blue'),
+  id: z.string().describe('主题 key，如 pipeline-blue'),
   name: z.string().describe('主题名称'),
   tokens: z.object({
     primary: z.string().describe('主色'),

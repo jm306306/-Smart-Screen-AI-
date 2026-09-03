@@ -12,7 +12,7 @@ const tabs = [
 <template>
   <div class="app-shell">
     <nav class="app-nav">
-      <span class="app-brand">ISMS · AI 装配中台</span>
+      <span class="app-brand">AI 装配中台</span>
       <button
         v-for="t in tabs"
         :key="t.path"
