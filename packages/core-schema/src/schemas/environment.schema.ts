@@ -23,7 +23,7 @@ export const envTargetSchema = z.object({
 /** 一个环境 = 项目维度的一组代理目标 */
 export const environmentSchema = z.object({
   id: z.string().describe('环境资产 ID，如 env-demo-a-1'),
-  projectId: z.string().describe('所属项目，如 proj-demo-a（管道项目）'),
+  projectId: z.string().describe('所属项目，如 proj-demo-a（演示项目）'),
   tenantId: z.string().default('*'),
   name: z.string().describe('环境名，如 演示环境 / 现场测试机 / 演示管网 / 远程服务器'),
   description: z.string().optional().describe('环境说明，如"演示环境服务器"'),

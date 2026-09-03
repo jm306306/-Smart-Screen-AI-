@@ -35,16 +35,16 @@ export class AssetsService {
   constructor() {
     this.seed();
     this.seedEnvs();
-    this.seedHhhtEnvs();
+    this.seedDemoBEnvs();
     this.seedAuths();
   }
 
   /**
-   * 演示项目管道项目环境资产（演示用，target 与北京项目一致占位；
+   * 演示项目环境资产（演示用，target 为演示占位；
    * 真实接入时由"工作台 → 环境配置"登记呼市实际服务器地址即可替换）。
    * 体现新客户项目接入流程：先登记环境资产 → 才能一键生成构建配置并导出。
    */
-  private seedHhhtEnvs(): void {
+  private seedDemoBEnvs(): void {
     const projectId = 'proj-demo-b';
     const source = 'demo/proj-demo-b（演示环境，接入时替换 target）';
     const envs = [

@@ -1,7 +1,7 @@
 /**
  * 统一登录 / 鉴权契约 Schema
  *
- * 业务事实（来源：管道项目真实项目 src/api/login.js + src/utils/auth-sdk.js）：
+ * 业务事实（来源：演示项目真实项目 src/api/login.js + src/utils/auth-sdk.js）：
  *  - 所有客户项目使用「同一个登录接口契约」，只是「服务地址」不同（随环境切换）；
  *  - 登录走 proxy 前缀（loginBase，如 /yapi），与环境资产库同源 —— 选环境即换登录服务；
  *  - 三级 Token 链路：云平台持 cloudToken（URL 参数传入，校验后清除）

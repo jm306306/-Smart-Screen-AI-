@@ -12,7 +12,7 @@
  *
  * 用法：
  *   STRIX_LLM="openai/gpt-5.4" LLM_API_KEY="..." \
- *     node scripts/strix-security-scan.mjs --target <url|repo|dir> --project proj-bjgd
+ *     node scripts/strix-security-scan.mjs --target <url|repo|dir> --project proj-demo-a
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';

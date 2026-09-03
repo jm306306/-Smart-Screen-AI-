@@ -142,12 +142,12 @@ export class ConfigsService {
     });
 
     // 落盘到导出目录，系统 zip 打包（mac/linux 均自带 zip）
-    const dir = path.resolve('/tmp/isms-exports');
+    const dir = path.resolve('/tmp/ssai-exports');
     fs.mkdirSync(dir, { recursive: true });
     const outDir = path.join(dir, `${projectId}-screen`);
     fs.rmSync(outDir, { recursive: true, force: true });
     for (const [p, content] of Object.entries(files)) {
-      const abs = path.join('/tmp/isms-exports', p);
+      const abs = path.join('/tmp/ssai-exports', p);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fs.writeFileSync(abs, content);
     }
@@ -192,8 +192,8 @@ export class ConfigsService {
       components: this.collectComponents(pageItems.map((p) => p.page)),
     });
 
-    // 落盘：部署包根目录 /tmp/isms-deploy/<project>-screen/{app, 脚本, 配置, README}
-    const dir = path.resolve('/tmp/isms-deploy');
+    // 落盘：部署包根目录 /tmp/ssai-deploy/<project>-screen/{app, 脚本, 配置, README}
+    const dir = path.resolve('/tmp/ssai-deploy');
     fs.mkdirSync(dir, { recursive: true });
     const outDir = path.join(dir, `${projectId}-screen`);
     fs.rmSync(outDir, { recursive: true, force: true });

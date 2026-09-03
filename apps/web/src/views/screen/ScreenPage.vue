@@ -4,13 +4,13 @@ import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
 import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
 
-// 骨架：内置一份"管道项目-设备诊断"示例配置（含 layoutSpec），生产由后端下发
+// 骨架：内置一份"演示项目-设备诊断"示例配置（含 layoutSpec），生产由后端下发
 const store = useScreenStore();
 if (!store.project) {
   store.loadProject({
     id: 'proj-demo-a',
     tenantId: 'demo-a',
-    name: '管道项目',
+    name: '演示项目',
     theme: 'pipeline-blue',
     layout: 'screen-main',
     pages: [
