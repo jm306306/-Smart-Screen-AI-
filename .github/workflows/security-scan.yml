@@ -1,0 +1,47 @@
+name: security-scan (strix AppSec gate)
+
+# 发布前安全门禁：对预发布环境 / 产物执行 AI 渗透扫描，critical/high 未清零则阻断。
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      target:
+        description: '扫描目标 URL（默认读 STRIX_TARGET 变量）'
+        required: false
+
+jobs:
+  strix-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # strix 需要 Docker 沙箱运行 AI 渗透代理
+      - name: Setup Docker
+        uses: docker/setup-buildx-action@v3
+
+      - name: Setup Python (pipx)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install strix
+        run: pipx install strix-agent
+
+      - name: Node (运行门禁脚本)
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run security gate
+        env:
+          STRIX_LLM: ${{ secrets.STRIX_LLM }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          STRIX_TARGET: ${{ github.event.inputs.target || vars.STRIX_TARGET }}
+          STRIX_FLAGS: '-n --json'
+        run: |
+          node apps/server/scripts/strix-security-scan.mjs \
+            --target "${STRIX_TARGET}" \
+            --project "${STRIX_PROJECT:-proj-bjgd}"
+        # 退出码 1 即阻断（高危未清零），0 放行

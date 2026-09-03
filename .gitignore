@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+target/
+apps/server/dist/
+apps/web/dist/
+
+# Env / secrets（含 API Key，严禁提交）
+.env
+.env.*
+!.env.example
+
+# Archive
+*.zip
+*.tar.gz
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Test / coverage
+coverage/

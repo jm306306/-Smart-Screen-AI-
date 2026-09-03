@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="margin:0;padding:0;">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1600px; height: 940px; background: #F4F3EE; font-family: "PingFang SC","Microsoft YaHei",sans-serif; color: #1A1B1C; overflow: hidden; }
+  .page { padding: 18px 22px 14px; height: 100%; display: flex; flex-direction: column; }
+  .title { display: flex; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 2px solid #2B4B8A; }
+  .title h1 { font-size: 22px; color: #2B4B8A; letter-spacing: 1px; }
+  .title span { font-size: 12px; color: #6B7280; }
+  .swim-head { display: flex; margin-top: 12px; font-size: 11px; color: #6B7280; gap: 8px; flex-wrap: wrap; }
+  .swim-head .lg { display:inline-flex; align-items:center; gap:5px; }
+  .swim-head .bd { width:10px; height:10px; border-radius:3px; display:inline-block; }
+  .flow { flex: 1; display: flex; align-items: stretch; margin-top: 10px; gap: 6px; }
+  .step { flex: 1; background: #fff; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; display: flex; flex-direction: column; overflow: hidden; }
+  .step .band { height: 6px; }
+  .step .num { font-size: 11px; color: #6B7280; padding: 6px 8px 2px; }
+  .step .name { font-size: 13px; font-weight: 700; color: #1A1B1C; padding: 0 8px 4px; }
+  .step .desc { font-size: 10.5px; color: #46505c; padding: 2px 8px 6px; line-height: 1.5; }
+  .step .lane { font-size: 10px; color: #fff; margin: auto 8px 8px; border-radius: 4px; padding: 2px 6px; align-self: flex-start; }
+  .arr { display: flex; align-items: center; font-size: 20px; color: #2B4B8A; }
+  .loop { margin-top: 12px; background: #fff; border: 1px dashed rgba(43,75,138,0.4); border-radius: 10px; padding: 8px 14px; font-size: 11px; color: #46505c; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .loop b { color: #2B4B8A; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="title">
+    <h1>AI 组装交付流程 · 从需求到可部署大屏项目</h1>
+    <span>一次对话 → 资产检索 → 配置生成 → 校验 → 工程输出 → 人工放行</span>
+  </div>
+
+  <div class="swim-head">
+    <span class="lg"><span class="bd" style="background:#A06B2B;"></span>客户/用户</span>
+    <span class="lg"><span class="bd" style="background:#3A5BA0;"></span>AI Agent 中台</span>
+    <span class="lg"><span class="bd" style="background:#2F8F7B;"></span>资产与配置库</span>
+    <span class="lg"><span class="bd" style="background:#52C41A;"></span>工作台/人工</span>
+    <span class="lg"><span class="bd" style="background:#8A5FA0;"></span>工程输出</span>
+  </div>
+
+  <div class="flow">
+    <!-- S1 -->
+    <div class="step"><div class="band" style="background:#A06B2B;"></div>
+      <div class="num">STEP 1</div><div class="name">需求输入</div>
+      <div class="desc">客户描述页面清单与模块：“设备诊断要有故障列表、故障排名、故障统计…”</div>
+      <div class="lane" style="background:#A06B2B;">客户</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S2 -->
+    <div class="step"><div class="band" style="background:#3A5BA0;"></div>
+      <div class="num">STEP 2</div><div class="name">意图解析</div>
+      <div class="desc">Query Engine 解析页面/模块/布局/主题/环境，多轮追问澄清</div>
+      <div class="lane" style="background:#3A5BA0;">Agent</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S3 -->
+    <div class="step"><div class="band" style="background:#2F8F7B;"></div>
+      <div class="num">STEP 3</div><div class="name">资产检索</div>
+      <div class="desc">asset_search + env_targets_resolve + auth_resolve：组件/接口/MQTT/主题/环境/登录契约</div>
+      <div class="lane" style="background:#2F8F7B;">资产库</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S4 -->
+    <div class="step"><div class="band" style="background:#3A5BA0;"></div>
+      <div class="num">STEP 4</div><div class="name">生成页面配置</div>
+      <div class="desc">config_generate + api_bind：LayoutSpec 布局（左/中 GIS/右/底）+ 组件 + REST/MQTT 绑定</div>
+      <div class="lane" style="background:#3A5BA0;">Agent</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S5 -->
+    <div class="step"><div class="band" style="background:#2F8F7B;"></div>
+      <div class="num">STEP 5</div><div class="name">配置校验</div>
+      <div class="desc">config_validate：Schema 校验、接口存在性、布局合法性、主题 Token 齐全</div>
+      <div class="lane" style="background:#2F8F7B;">资产库</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S6 -->
+    <div class="step"><div class="band" style="background:#3A5BA0;"></div>
+      <div class="num">STEP 6</div><div class="name">生成工程 + 安全扫描</div>
+      <div class="desc">vite_config_generate（proxy/主题/登录）+ strix AppSec 扫描 + CI 门禁</div>
+      <div class="lane" style="background:#3A5BA0;">Agent</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S7 -->
+    <div class="step"><div class="band" style="background:#52C41A;"></div>
+      <div class="num">STEP 7</div><div class="name">人工确认</div>
+      <div class="desc">工作台预览布局/数据绑定/登录端点，可回滚任一历史版本</div>
+      <div class="lane" style="background:#52C41A;">工作台</div>
+    </div>
+    <div class="arr">→</div>
+    <!-- S8 -->
+    <div class="step"><div class="band" style="background:#8A5FA0;"></div>
+      <div class="num">STEP 8</div><div class="name">输出可部署项目</div>
+      <div class="desc">Vue3 大屏工程 + vite 配置 + 统一登录 + 环境资产，整套交付</div>
+      <div class="lane" style="background:#8A5FA0;">工程输出</div>
+    </div>
+  </div>
+
+  <div class="loop">
+    <span><b>主链路</b>：需求 → 资产 → 配置 → 校验 → 工程 → 交付（分钟级完成一套新项目）</span>
+    <span><b>回环</b>：STEP 5 校验失败 / STEP 7 人工打回 → 回到 STEP 4 重新生成（配置可回滚）</span>
+    <span><b>复用</b>：组件/接口/主题/登录资产被多项目共享，新增客户只做“组装+微调”</span>
+  </div>
+</div>
+</body>
+</html>

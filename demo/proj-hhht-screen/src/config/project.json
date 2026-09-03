@@ -1,0 +1,99 @@
+{
+  "project": {
+    "id": "proj-hhht",
+    "tenantId": "hhht",
+    "name": "proj-hhht",
+    "env": "118现场",
+    "generatedBy": "ai-screen-platform"
+  },
+  "pages": [
+    {
+      "id": "page-diagnosis",
+      "title": "设备诊断",
+      "layout": "screen-main",
+      "theme": "bjgd-blue",
+      "regions": [
+        {
+          "id": "r-fault-list",
+          "zone": "left-top",
+          "component": "DeviceFaultList",
+          "title": "设备故障列表",
+          "options": {
+            "poll": 5000
+          },
+          "binding": {
+            "type": "rest",
+            "url": "/api/faults/list",
+            "method": "GET"
+          }
+        },
+        {
+          "id": "r-fault-rank",
+          "zone": "left-bottom",
+          "component": "FaultRank",
+          "title": "设备故障排名",
+          "binding": {
+            "type": "rest",
+            "url": "/api/faults/rank",
+            "method": "GET"
+          }
+        },
+        {
+          "id": "r-gis",
+          "zone": "center",
+          "component": "PipelineMap",
+          "title": "管网GIS",
+          "binding": {
+            "type": "mqtt",
+            "topic": "hhht/pipeline/status/#",
+            "qos": 0
+          }
+        },
+        {
+          "id": "r-fault-trend",
+          "zone": "right-top",
+          "component": "FaultTrend",
+          "title": "设备故障趋势",
+          "binding": {
+            "type": "rest",
+            "url": "/api/faults/trend",
+            "method": "GET"
+          }
+        },
+        {
+          "id": "r-fault-pie",
+          "zone": "right-mid",
+          "component": "FaultPie",
+          "title": "故障分类分级",
+          "binding": {
+            "type": "rest",
+            "url": "/api/faults/category",
+            "method": "GET"
+          }
+        },
+        {
+          "id": "r-alarm",
+          "zone": "bottom",
+          "component": "AlarmPanel",
+          "title": "综合报警面板",
+          "binding": {
+            "type": "mqtt",
+            "topic": "hhht/alarm/#",
+            "qos": 0
+          }
+        },
+        {
+          "id": "r-device",
+          "zone": "bottom",
+          "component": "DeviceStatCard",
+          "title": "关键设备状态",
+          "binding": {
+            "type": "rest",
+            "url": "/api/device/stats",
+            "method": "GET"
+          }
+        }
+      ]
+    }
+  ]
+}

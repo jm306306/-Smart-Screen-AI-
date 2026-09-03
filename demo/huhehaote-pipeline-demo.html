@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>呼和浩特管道 · 集中监视平台（AI 组装 Demo）</title>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+<style>
+  :root {
+    --bg: #071a33; --panel: rgba(12,38,68,.92); --border: #16406e;
+    --primary: #1b7be6; --accent: #39d6f6; --warn: #f5a623; --danger: #f0483e;
+    --text: #dff0ff; --text2: #7fb2dd;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; font-family: 'PingFang SC','Microsoft YaHei',sans-serif; }
+  body { background: radial-gradient(ellipse at 50% 0%, #0e2b52 0%, var(--bg) 55%); color: var(--text); }
+
+  /* 顶部导航 */
+  .topbar { height: 56px; display: flex; align-items: center; padding: 0 18px; border-bottom: 1px solid var(--border); background: linear-gradient(180deg, rgba(16,42,74,.9), rgba(7,26,51,.6)); }
+  .topbar .logo { font-size: 22px; font-weight: 700; letter-spacing: 4px; text-shadow: 0 0 16px rgba(57,214,246,.5); margin-right: 28px; }
+  .topbar .logo small { font-size: 12px; font-weight: 400; letter-spacing: 1px; color: var(--text2); margin-left: 8px; }
+  .nav { display: flex; gap: 6px; }
+  .nav .item { font-size: 13px; color: var(--text2); padding: 5px 14px; border-radius: 4px; cursor: pointer; border: 1px solid transparent; }
+  .nav .item.on { color: #fff; background: linear-gradient(90deg, rgba(27,123,230,.35), rgba(57,214,246,.2)); border-color: var(--primary); box-shadow: 0 0 10px rgba(27,123,230,.4); }
+  .topbar .right { margin-left: auto; display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--text2); }
+  .topbar .badge { font-size: 12px; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 3px 8px; cursor: pointer; background: rgba(57,214,246,.08); }
+
+  /* 主体：左 / 中 / 右 三栏 */
+  .main { display: grid; grid-template-columns: 360px 1fr 360px; gap: 12px; padding: 12px; height: calc(100vh - 56px); }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .col-center { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; flex: 1; min-height: 0; display: flex; flex-direction: column; box-shadow: 0 0 12px rgba(0,0,0,.35); }
+  .panel .hd { height: 32px; display: flex; align-items: center; padding: 0 10px; font-size: 13px; font-weight: 600; border-bottom: 1px solid var(--border); position: relative; }
+  .panel .hd::before { content: ''; width: 4px; height: 14px; background: var(--accent); border-radius: 2px; margin-right: 8px; }
+  .panel .bd { flex: 1; min-height: 0; padding: 6px 8px; overflow: hidden; }
+
+  .chartbox { width: 100%; height: 100%; }
+  .kv { display: flex; gap: 8px; height: 100%; }
+  .kv .card { flex: 1; text-align: center; background: rgba(12,38,68,.5); border: 1px solid var(--border); border-radius: 6px; padding: 6px 2px; display: flex; flex-direction: column; justify-content: center; }
+  .kv .card .lbl { font-size: 11px; color: var(--text2); }
+  .kv .card .num { font-size: 19px; font-weight: 700; color: var(--accent); margin-top: 3px; }
+  .kv .card .sub { font-size: 10px; color: var(--text2); margin-top: 2px; }
+  .kv.col4 .card .num { font-size: 15px; }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 4px 6px; text-align: left; border-bottom: 1px solid rgba(22,64,110,.5); white-space: nowrap; }
+  th { color: var(--text2); font-weight: 500; font-size: 11px; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 3px; }
+  .tag.s { background: rgba(240,72,62,.18); color: #ff8f87; }
+  .tag.m { background: rgba(245,166,35,.18); color: #ffcf87; }
+  .tag.l { background: rgba(57,214,246,.15); color: var(--accent); }
+
+  /* 滚动列表 */
+  .scroll { font-size: 12px; color: var(--text2); height: 100%; overflow: hidden; }
+  .scroll .item { display: flex; gap: 8px; padding: 5px 2px; border-bottom: 1px dashed rgba(22,64,110,.4); }
+  .scroll .item .t { color: var(--accent); }
+  .scroll .item .s { color: var(--warn); }
+
+  /* 地图 */
+  .mapwrap { width: 100%; height: 100%; position: relative; background: linear-gradient(180deg,#0a2547,#08203d); border-radius: 4px; overflow: hidden; }
+  .mapwrap svg { width: 100%; height: 100%; display: block; }
+  .maptip { position: absolute; bottom: 10px; left: 12px; font-size: 11px; color: var(--text2); }
+
+  /* 配置抽屉 */
+  .config-panel { position: fixed; top: 0; right: -540px; width: 520px; max-width: 94vw; height: 100%; background: #0b1c33; border-left: 1px solid var(--border); transition: right .3s; z-index: 99; padding: 16px; overflow: auto; }
+  .config-panel.open { right: 0; }
+  .config-panel h3 { font-size: 14px; color: var(--accent); margin-bottom: 8px; }
+  .config-panel pre { font-size: 11px; line-height: 1.5; color: #9fd6f0; white-space: pre-wrap; word-break: break-all; }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="logo">呼和浩特管道<small>集中监视平台</small></div>
+  <div class="nav">
+    <span class="item on">综合运行</span><span class="item">设备诊断</span><span class="item">视频监视</span>
+    <span class="item">计量诊断</span><span class="item">综合报警</span><span class="item">综合安防</span>
+    <span class="item">工控网络</span><span class="item">能耗统计</span>
+  </div>
+  <div class="right">
+    <span>呼和浩特公司</span>
+    <span id="clock"></span>
+    <span class="badge" onclick="toggleConfig()">查看 AI 生成配置 JSON</span>
+  </div>
+</div>
+
+<div class="main">
+  <!-- 左列 -->
+  <div class="col">
+    <div class="panel" style="flex:.9">
+      <div class="hd">日销计划（万方 / 万标）</div>
+      <div class="bd"><div class="kv col4" id="salesPlan"></div></div>
+    </div>
+    <div class="panel" style="flex:1.1">
+      <div class="hd">销量及完成情况（万方 / 万标）</div>
+      <div class="bd"><div class="chartbox" id="saleDoneChart"></div></div>
+    </div>
+    <div class="panel" style="flex:1.1">
+      <div class="hd">同比增长情况</div>
+      <div class="bd"><div class="chartbox" id="growthChart"></div></div>
+    </div>
+    <div class="panel" style="flex:.9">
+      <div class="hd">报警历史趋势</div>
+      <div class="bd"><div class="kv col4" id="alarmTrend"></div></div>
+    </div>
+  </div>
+
+  <!-- 中列 -->
+  <div class="col-center">
+    <div class="panel" style="flex:0 0 46px;">
+      <div class="bd"><div class="kv col4" id="topStats"></div></div>
+    </div>
+    <div class="panel" style="flex:1.25;">
+      <div class="hd">天然气管网 GIS 态势图</div>
+      <div class="bd"><div class="mapwrap" id="map"></div></div>
+    </div>
+    <div class="panel" style="flex:.9;">
+      <div class="hd">报警列表</div>
+      <div class="bd"><table id="alarmTable"><thead><tr><th>序号</th><th>场站</th><th>设备</th><th>报警内容</th><th>级别</th><th>二级分类</th><th>报警时间</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+
+  <!-- 右列 -->
+  <div class="col">
+    <div class="panel" style="flex:1;">
+      <div class="hd">线路启停动态</div>
+      <div class="bd"><div class="scroll" id="lineDyn"></div></div>
+    </div>
+    <div class="panel" style="flex:.8;">
+      <div class="hd">关键工艺设备</div>
+      <div class="bd"><div class="kv col2" id="deviceStat"></div></div>
+    </div>
+    <div class="panel" style="flex:1.2;">
+      <div class="hd">管输负荷率分析</div>
+      <div class="bd"><div class="chartbox" id="loadChart"></div></div>
+    </div>
+  </div>
+</div>
+
+<!-- 配置抽屉 -->
+<div class="config-panel" id="configPanel">
+  <h3>驱动本大屏的配置（AI Agent 生成 · 配置即产品）</h3>
+  <pre id="configJson"></pre>
+</div>
+
+<script>
+/* =========================================================
+ * 呼和浩特管道 · 集中监视平台 Demo
+ * 复刻"福建集中监视平台"左右/中/下布局，数据为示意（模拟）
+ * 生产环境由 AI Agent 组装：LayoutSpec 布局 + 组件资产 + REST/MQTT 绑定
+ * ========================================================= */
+
+// ① AI 组装的页面配置（示意：LayoutSpec + regions 组件绑定）
+const PROJECT_CONFIG = {
+  id: "proj-hhht", tenantId: "hhht", name: "呼和浩特管道", theme: "hhht-blue", layout: "screen-main",
+  layoutSpec: {
+    canvas: { width: 1920, height: 1080, scaleMode: "scale-fit" },
+    grid: { columns: ["360px", "1fr", "360px"], rows: ["1fr"], gap: 12, padding: 12 },
+    zones: {
+      "left": { col: 1, row: 1, width: 360 },
+      "center": { col: 2, row: 1, colSpan: 1 },
+      "right": { col: 3, row: 1, width: 360 }
+    }
+  },
+  pages: [
+    {
+      id: "page-overview", title: "综合运行",
+      regions: [
+        { zone: "left-1", component: "SalesPlanCard", title: "日销计划", binding: { type: "rest", url: "/api/sales/plan", poll: 60000 } },
+        { zone: "left-2", component: "SalesDoneChart", title: "销量及完成情况", binding: { type: "rest", url: "/api/sales/done" } },
+        { zone: "left-3", component: "GrowthBar", title: "同比增长情况", binding: { type: "rest", url: "/api/sales/growth" } },
+        { zone: "left-4", component: "AlarmTrendCard", title: "报警历史趋势", binding: { type: "rest", url: "/api/alarm/trend" } },
+        { zone: "center", component: "PipelineMap", title: "管网 GIS 态势图", binding: { type: "mqtt", topic: "hhht/device/status/#", mapper: "deviceStatusMapper" } },
+        { zone: "center-top", component: "NetworkStats", title: "管网/站场统计", binding: { type: "rest", url: "/api/network/stats" } },
+        { zone: "center-bottom", component: "AlarmTable", title: "报警列表", binding: { type: "mqtt", topic: "hhht/alarm/+", mapper: "alarmTableMapper" } },
+        { zone: "right-1", component: "LineDynList", title: "线路启停动态", binding: { type: "mqtt", topic: "hhht/line/dyn", poll: 5000 } },
+        { zone: "right-2", component: "DeviceStatCard", title: "关键工艺设备", binding: { type: "rest", url: "/api/device/pump" } },
+        { zone: "right-3", component: "LoadRateChart", title: "管输负荷率分析", binding: { type: "rest", url: "/api/load/rate" } }
+      ]
+    }
+  ]
+};
+document.getElementById('configJson').textContent = JSON.stringify(PROJECT_CONFIG, null, 2);
+
+// ② 模拟数据（示意；生产走 REST/MQTT）
+const STATIONS = ['呼和浩特分输站','托克托分输站','和林格尔分输站','土默特左旗分输站','武川分输站','清水河阀室','赛罕阀室','回民阀室'];
+const DEV_PREFIX = ['PLC','压缩机','泵组','流量计','调压器','加热炉'];
+const ALARM_MSGS = ['通讯故障','出口压力超上限','温度过高','流量偏差超限','泄漏报警（可疑）','阀位异常'];
+const LEVELS = [['一级','s'],['二级','m'],['三级','l']];
+const CATS = ['工艺运行','设备诊断','计量诊断','安防'];
+
+function rand(n){ return Math.floor(Math.random()*n); }
+
+// ③ 顶部统计条
+const topStats = [
+  { l: '天然气管网里程', n: '1360', u: 'km' }, { l: '成品油里程', n: '412', u: 'km' },
+  { l: '站场', n: '38', u: '座' }, { l: '阀室', n: '142', u: '个' }
+];
+document.getElementById('topStats').innerHTML = topStats.map(s => `<div class="card"><div class="lbl">${s.l}</div><div class="num">${s.n}<span style="font-size:11px;color:var(--text2);"> ${s.u}</span></div></div>`).join('');
+
+// ④ 左列卡片
+document.getElementById('salesPlan').innerHTML = [
+  { l: '天然气', n: '52314.11', u: '万方' }, { l: '成品油', n: '12086.53', u: '万标' },
+  { l: '液化气', n: '3124.00', u: '万方' }, { l: 'CNG', n: '965.20', u: '万标' }
+].map(s => `<div class="card"><div class="lbl">${s.l}</div><div class="num">${s.n}</div><div class="sub">${s.u}</div></div>`).join('');
+
+document.getElementById('alarmTrend').innerHTML = [
+  { l: '报警总数', n: 10 }, { l: '未处理', n: 5 }, { l: '已确认', n: 5 },
+  { l: '一级 / 二级 / 三级', n: '3 / 4 / 3' }
+].map(s => `<div class="card"><div class="lbl">${s.l}</div><div class="num">${s.n}</div></div>`).join('');
+
+// ⑤ 图表
+let saleDone, growth, loadC;
+function base(){ return { backgroundColor:'transparent', textStyle:{ color:'#dff0ff' } }; }
+function initCharts(){
+  if(!window.echarts){ return; }
+  saleDone = echarts.init(document.getElementById('saleDoneChart'));
+  growth = echarts.init(document.getElementById('growthChart'));
+  loadC = echarts.init(document.getElementById('loadChart'));
+  window.addEventListener('resize', ()=>{ saleDone.resize(); growth.resize(); loadC.resize(); });
+  renderCharts();
+}
+function renderCharts(){
+  saleDone.setOption(Object.assign(base(),{
+    grid:{ left:36, right:12, top:18, bottom:22 },
+    legend:{ top:0, textStyle:{ fontSize:10, color:'#dff0ff' } },
+    xAxis:{ type:'category', data:['1月','2月','3月','4月','5月','6月'], axisLabel:{ fontSize:10 } },
+    yAxis:{ type:'value', axisLabel:{ fontSize:10 } },
+    series:[
+      { name:'年销量', type:'bar', barWidth:10, data:[2860,2980,3150,3420,3588,3710], itemStyle:{ color:'#1b7be6', borderRadius:[3,3,0,0] } },
+      { name:'年计划量', type:'bar', barWidth:10, data:[3000,3000,3200,3600,3800,3900], itemStyle:{ color:'#39d6f6', borderRadius:[3,3,0,0] } }
+    ]
+  }));
+  growth.setOption(Object.assign(base(),{
+    grid:{ left:36, right:12, top:18, bottom:22 },
+    legend:{ top:0, textStyle:{ fontSize:10, color:'#dff0ff' } },
+    xAxis:{ type:'category', data:['1月','2月','3月','4月','5月','6月'], axisLabel:{ fontSize:10 } },
+    yAxis:{ type:'value', axisLabel:{ fontSize:10 } },
+    series:[
+      { name:'2025年', type:'bar', barWidth:9, data:[2240,2380,2510,2670,2820,2960], itemStyle:{ color:'#4a6ea8' } },
+      { name:'2026年', type:'bar', barWidth:9, data:[2860,2980,3150,3420,3588,3710], itemStyle:{ color:'#39d6f6' } },
+      { name:'同比增长', type:'line', data:[27.7,25.2,25.5,28.1,27.2,25.3], yAxisIndex:1, smooth:true, lineStyle:{ color:'#f5a623', width:2 }, itemStyle:{ color:'#f5a623' } }
+    ],
+    yAxis:[{ type:'value', axisLabel:{ fontSize:10 } },{ type:'value', splitLine:{ show:false }, axisLabel:{ fontSize:10, formatter:'{value}%' } }]
+  }));
+  loadC.setOption(Object.assign(base(),{
+    grid:{ left:40, right:14, top:22, bottom:24 },
+    xAxis:{ type:'category', data:['06-05','06-06','06-07','06-08','06-09','06-10','06-11'], axisLabel:{ fontSize:10 } },
+    yAxis:{ type:'value', name:'负荷率%', axisLabel:{ fontSize:10 }, nameTextStyle:{ fontSize:10, color:'#7fb2dd' } },
+    series:[{
+      name:'近7日负荷率', type:'line', smooth:true, symbolSize:6,
+      data:[82.4,85.1,80.6,88.3,91.2,86.7,89.5],
+      lineStyle:{ color:'#39d6f6', width:2 }, itemStyle:{ color:'#39d6f6' },
+      areaStyle:{ color:{ type:'linear', x:0,y:0,x2:0,y2:1, colorStops:[{offset:0,color:'rgba(57,214,246,.35)'},{offset:1,color:'rgba(57,214,246,0)'}] } },
+      markLine:{ data:[{ yAxis: 85, name:'参考线' }], lineStyle:{ color:'#f5a623', type:'dashed' }, label:{ formatter:'参考85%', fontSize:10, color:'#f5a623' } }
+    }]
+  }));
+}
+
+// ⑥ 关键设备
+const pumpTotal = 12;
+document.getElementById('deviceStat').innerHTML = `
+  <div class="card"><div class="lbl">泵组总数</div><div class="num">${pumpTotal}</div></div>
+  <div class="card"><div class="lbl">运行 / 停运</div><div class="num">12 / 0</div><div class="sub">全部运行</div></div>`;
+
+// ⑦ 线路启停动态（滚动）
+const lineDynData = ['呼市—托克托 管线','托克托—和林格尔 管线','和林格尔—清水河 管线','土默特左旗—武川 管线','呼市城区 环网'].map((n,i)=>({ n, s: i%2? '启动':'停运' }));
+function renderLineDyn(){
+  const wrap = document.getElementById('lineDyn');
+  wrap.innerHTML = lineDynData.map(d=>`<div class="item"><span class="t">[${String(9+rand(9)).padStart(2,'0')}:${String(rand(60)).padStart(2,'0')}:${String(rand(60)).padStart(2,'0')}]</span><span class="m">${d.n}</span><span class="s">${d.s}</span></div>`).join('');
+  let off = 0;
+  setInterval(()=>{ off=(off+1)%lineDynData.length; wrap.scrollTop = off*30; }, 2200);
+}
+
+// ⑧ 报警列表
+function renderAlarmTable(){
+  const rows = Array.from({length:7},(_,i)=>{
+    const st = STATIONS[(rand(STATIONS.length)+i)%STATIONS.length];
+    const lv = LEVELS[rand(3)];
+    return `<tr><td>${i+1}</td><td>${st}</td><td>${st}${DEV_PREFIX[rand(DEV_PREFIX.length)]}</td><td>${ALARM_MSGS[rand(ALARM_MSGS.length)]}</td><td><span class="tag ${lv[1]}">${lv[0]}</span></td><td>${CATS[rand(4)]}</td><td>2026-9-${String(rand(28)+1).padStart(2,'0')} ${String(rand(24)).padStart(2,'0')}:${String(rand(60)).padStart(2,'0')}</td></tr>`;
+  }).join('');
+  document.querySelector('#alarmTable tbody').innerHTML = rows;
+}
+
+// ⑨ 地图（示意管网 SVG，真实为 Leaflet/Cesium + MQTT 点位）
+function renderMap(){
+  // 呼市管网示意：主线 + 支线 + 站场/阀室点位（非真实地理，示意）
+  const main = 'M8,68 C 24,60 32,44 46,50 S 66,64 82,52 L 96,40';
+  const branch = 'M46,50 L 38,26 M46,50 L 58,74 M66,60 L 74,82 M28,54 L 16,30';
+  const stations = [[22,56],[38,26],[58,74],[74,82],[16,30]];   // 站场（红）
+  const valves  = [[30,52],[50,42],[62,66],[40,70],[70,54],[84,46]]; // 阀室（蓝）
+  const svg = `
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none">
+      <path d="${main}" fill="none" stroke="#39d6f6" stroke-width="1.6" stroke-dasharray="5 3" opacity=".85"/>
+      <path d="${branch}" fill="none" stroke="#1b7be6" stroke-width="1" stroke-dasharray="3 3" opacity=".7"/>
+      ${valves.map(v=>`<circle cx="${v[0]}" cy="${v[1]}" r="1.8" fill="#39d6f6"><animate attributeName="opacity" values="1;.3;1" dur="2.2s" repeatCount="indefinite"/></circle>`).join('')}
+      ${stations.map((v,i)=>`<g>
+        <circle cx="${v[0]}" cy="${v[1]}" r="2.6" fill="#f0483e" onclick="alert('${STATIONS[i]}：状态 正常 · 压力 ${8+rand(4)}.${rand(10)}MPa · 流量 ${rand(900)+600}万方/时 · 温度 ${18+rand(20)}℃')"/>
+        <text x="${v[0]+2}" y="${v[1]-2}" font-size="3.2" fill="#ff8f87">${STATIONS[i].slice(0,4)}</text>
+      </g>`).join('')}
+    </svg>`;
+  document.getElementById('map').innerHTML = svg + '<div class="maptip">示意管网与站点（生产为 Leaflet/Cesium 真实地图 + MQTT 实时点位）· 点击站点查看 状态/压力/流量/温度</div>';
+}
+
+// ⑩ 时钟 & 启动
+function tick(){ const d=new Date(); document.getElementById('clock').textContent = d.toLocaleString('zh-CN',{hour12:false}); }
+setInterval(tick,1000); tick();
+initCharts(); renderLineDyn(); renderAlarmTable(); renderMap();
+setInterval(()=>{ renderCharts(); renderAlarmTable(); }, 6000);
+function toggleConfig(){ document.getElementById('configPanel').classList.toggle('open'); }
+</script>
+</body>
+</html>

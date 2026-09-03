@@ -1,0 +1,111 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount } from 'vue';
+import { useScreenStore } from '@/stores/screen';
+import { renderEngine } from '@/core/render-engine';
+import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
+
+// 骨架：内置一份"北京管道-设备诊断"示例配置（含 layoutSpec），生产由后端下发
+const store = useScreenStore();
+if (!store.project) {
+  store.loadProject({
+    id: 'proj-bjgd',
+    tenantId: 'bjgd',
+    name: '北京管道',
+    theme: 'bjgd-blue',
+    layout: 'screen-main',
+    pages: [
+      {
+        id: 'page-device-diagnosis',
+        title: '设备诊断',
+        layout: 'screen-main',
+        // 布局规格：左右下区域的宽度/大小/样式由这里统一控制（缺省用 screen-main 预设）
+        layoutSpec: {
+          canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
+          grid: { columns: ['360px', '1fr', '360px'], rows: ['1fr', '260px'], gap: 12, padding: 10 },
+          zones: {
+            'left-top': { col: 1, row: 1, style: { titlebar: true, background: 'rgba(15,34,64,0.85)' } },
+            center: { col: 2, row: 1, rowSpan: 2, style: { titlebar: false, background: 'rgba(8,24,48,0.6)' } },
+            'right-top': { col: 3, row: 1, style: { titlebar: true, background: 'rgba(15,34,64,0.85)' } },
+            'right-bottom': { col: 3, row: 2, style: { titlebar: true, background: 'rgba(15,34,64,0.85)' } },
+          },
+        },
+        regions: [
+          { id: 'm1', zone: 'left-top', component: 'DeviceFaultList', title: '设备故障列表', binding: { type: 'rest', url: '/api/faults/list', method: 'GET', poll: 5000 } },
+          { id: 'm2', zone: 'center', component: 'PipelineMap', title: '管网 GIS', binding: { type: 'mqtt', topic: 'bjgd/device/status/#', qos: 0 } },
+          { id: 'm3', zone: 'right-top', component: 'ChartBase', title: '故障排名', options: { chartType: 'bar' } },
+        ],
+      },
+    ],
+  });
+}
+
+const layout = computed<ResolvedLayout>(() =>
+  store.currentPage ? renderEngine.resolveLayout(store.currentPage) : { containerStyle: {}, canvasStyle: {} },
+);
+const resolved = computed<ResolvedModule[]>(() =>
+  store.currentPage ? renderEngine.resolve(store.currentPage) : [],
+);
+
+const disposers: Array<() => void> = [];
+function onMountedModule(r: ResolvedModule) {
+  if (r.source) disposers.push(r.source.dispose);
+}
+onBeforeUnmount(() => disposers.forEach((fn) => fn()));
+</script>
+
+<template>
+  <div class="screen-main">
+    <header class="screen-header">{{ store.title }}</header>
+    <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
+    <div class="screen-body" :style="layout.containerStyle">
+      <section
+        v-for="r in resolved"
+        :key="r.module.id"
+        class="panel"
+        :style="r.zoneStyle"
+      >
+        <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+          {{ r.title }}
+        </div>
+        <div class="panel-body">
+          <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+        </div>
+      </section>
+    </div>
+  </div>
+</template>
+
+<style>
+/* 大屏通用骨架（由 layoutSpec / screen-main 预设驱动，此处仅公共样式） */
+.screen-main {
+  width: 100vw; height: 100vh;
+  background: var(--bg, #0a1a33);
+  color: var(--text-color, #e6f1ff);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+.screen-header {
+  height: 56px; display: flex; align-items: center; justify-content: center;
+  font-size: 22px; font-weight: 700; letter-spacing: 4px;
+  border-bottom: 1px solid var(--border-color, #1c3a5f);
+  flex: none;
+}
+.screen-body { display: grid; min-height: 0; }
+.panel {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+  background: var(--panel-bg, #0f2240);
+  border: 1px solid var(--border-color, #1c3a5f);
+  border-radius: var(--radius, 8px);
+  overflow: hidden;
+}
+.panel-title {
+  flex: none; height: 34px; padding: 0 12px;
+  display: flex; align-items: center;
+  font-size: 14px; font-weight: 600; letter-spacing: 1px;
+  border-bottom: 1px solid var(--border-color, #1c3a5f);
+  background: rgba(255,255,255,0.04);
+}
+.panel-title.align-center { justify-content: center; }
+.panel-title.align-right { justify-content: flex-end; }
+.panel-body { flex: 1; min-height: 0; }
+</style>

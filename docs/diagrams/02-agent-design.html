@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="margin:0;padding:0;">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1600px; height: 1020px; background: #F4F3EE; font-family: "PingFang SC","Microsoft YaHei",sans-serif; color: #1A1B1C; overflow: hidden; }
+  .page { padding: 18px 22px 14px; height: 100%; display: flex; flex-direction: column; }
+  .title { display: flex; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 2px solid #3A5BA0; }
+  .title h1 { font-size: 22px; color: #3A5BA0; letter-spacing: 1px; }
+  .title span { font-size: 12px; color: #6B7280; }
+  .main { flex: 1; display: flex; flex-direction: column; margin-top: 12px; }
+  .stage { display: flex; gap: 12px; flex: 1; align-items: stretch; }
+  .side { width: 250px; background: #fff; border: 1px solid rgba(0,0,0,0.08); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; }
+  .side-head { font-size: 12px; font-weight: 700; color: #2B4B8A; margin-bottom: 6px; }
+  .core { flex: 1; background: linear-gradient(180deg, rgba(155,187,244,0.20), rgba(155,187,244,0.08)); border: 1px solid rgba(43,75,138,0.22); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; }
+  .core-head { text-align: center; font-size: 14px; font-weight: 700; color: #2B4B8A; margin-bottom: 8px; }
+  .cap-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; flex: 1; }
+  .cap { background: #fff; border: 1px solid rgba(0,0,0,0.08); border-radius: 8px; padding: 8px; }
+  .cap-t { font-size: 12px; font-weight: 700; color: #23406f; margin-bottom: 5px; display:flex;align-items:center;gap:5px;}
+  .cap .dot{width:8px;height:8px;border-radius:50%;display:inline-block;}
+  .chip { font-size: 10.5px; background: rgba(139,200,234,0.16); border: 1px solid rgba(43,75,138,0.18); border-radius: 5px; padding: 3px 6px; margin: 3px 0; display: block; }
+  .xcut { margin-top: 8px; display: flex; gap: 8px; }
+  .xcut .xc { flex: 1; background: #fff; border: 1px dashed rgba(43,75,138,0.4); border-radius: 8px; padding: 6px 8px; text-align: center; font-size: 11px; color: #23406f; }
+  .xcut .xc b { color: #2B4B8A; display:block; font-size: 12px; margin-bottom: 2px;}
+  .foot { margin-top: 10px; display: flex; gap: 10px; }
+  .foot .fb { flex: 1; background: #fff; border-radius: 8px; padding: 8px 12px; font-size: 11px; color: #46505c; border: 1px solid rgba(0,0,0,0.08); display:flex;align-items:center;gap:8px;}
+  .fb .t { font-weight:700; color:#2B4B8A; font-size:12px; white-space:nowrap;}
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="title">
+    <h1>Agent 设计架构 · 核心机制</h1>
+    <span>对话是入口 · 配置是产物 · 人工在环 · 可审查可回滚</span>
+  </div>
+
+  <div class="main">
+    <div class="stage">
+      <!-- 左侧输入 -->
+      <div class="side">
+        <div class="side-head">① 输入 · 用户对话</div>
+        <div class="chip">“给北京管道做一套，页面有设备诊断/运行监视/报警管理…”</div>
+        <div class="chip">多轮追问澄清：布局 / 主题 / 环境 / 接口</div>
+        <div class="chip">或直接传历史项目 / 截图 / 接口文档</div>
+        <div style="margin-top:auto;font-size:11px;color:#6B7280;">需求 → 意图</div>
+      </div>
+
+      <!-- 核心编排 -->
+      <div class="core">
+        <div class="core-head">Agent 编排核心（NestJS）· Query Engine</div>
+        <div class="cap-grid">
+          <div class="cap"><div class="cap-t"><span class="dot" style="background:#3A5BA0;"></span>Tools ×8</div>
+            <span class="chip">asset_search 资产检索</span>
+            <span class="chip">config_generate 配置生成</span>
+            <span class="chip">api_bind 接口绑定</span>
+            <span class="chip">config_validate 校验</span>
+            <span class="chip">security_scan 安全扫描</span>
+            <span class="chip">vite_config_generate 工程</span>
+            <span class="chip">env_targets_resolve 环境</span>
+            <span class="chip">auth_resolve 登录</span>
+          </div>
+          <div class="cap"><div class="cap-t"><span class="dot" style="background:#2F8F7B;"></span>Skills 技能</div>
+            <span class="chip">LayoutSpec 布局规格</span>
+            <span class="chip">环境资产库</span>
+            <span class="chip">AppSec 安全知识</span>
+            <span class="chip">统一登录契约</span>
+          </div>
+          <div class="cap"><div class="cap-t"><span class="dot" style="background:#A06B2B;"></span>MCP Server ×4</div>
+            <span class="chip">isms.security_scan</span>
+            <span class="chip">isms.generate_vite_config</span>
+            <span class="chip">isms.env_targets_resolve</span>
+            <span class="chip">isms.auth_resolve</span>
+          </div>
+          <div class="cap"><div class="cap-t"><span class="dot" style="background:#52C41A;"></span>SubAgent 子智能体</div>
+            <span class="chip">页面生成 Agent</span>
+            <span class="chip">接口绑定 Agent</span>
+            <span class="chip">布局计算 Agent</span>
+            <span class="chip">安全加固 Agent</span>
+            <span class="chip">并行执行 · 结果合并</span>
+          </div>
+        </div>
+        <!-- 横切能力 -->
+        <div class="xcut">
+          <div class="xc"><b>Session 会话</b>多轮对话状态保持</div>
+          <div class="xc"><b>Context 上下文</b>项目/环境/约束注入</div>
+          <div class="xc"><b>Memory 记忆</b>客户偏好/历史资产沉淀</div>
+          <div class="xc"><b>Permission 权限</b>工具 read/write 矩阵</div>
+          <div class="xc"><b>Hook 钩子</b>校验/审计/通知</div>
+        </div>
+      </div>
+
+      <!-- 右侧输出 -->
+      <div class="side">
+        <div class="side-head">② 输出 · 配置即产品</div>
+        <div class="chip"><b>页面配置 JSON</b>：LayoutSpec 布局 + 组件 + 绑定</div>
+        <div class="chip"><b>接口绑定</b>：REST / MQTT topic / mapper</div>
+        <div class="chip"><b>vite 工程配置</b>：proxy / 主题 / 登录</div>
+        <div class="chip"><b>登录契约</b>：7 端点 + 三级 Token</div>
+        <div class="chip"><b>安全报告</b>：strix 扫描结果</div>
+        <div style="margin-top:auto;font-size:11px;color:#6B7280;">产物 → 审查/回滚</div>
+      </div>
+    </div>
+
+    <!-- 人工在环 -->
+    <div class="foot">
+      <div class="fb"><span class="t">人工在环</span>工作台预览确认 · 可回滚到任一历史版本 · 关键配置人工放行</div>
+      <div class="fb"><span class="t">可审查</span>JSON Schema 产物 · 来源字段可追溯（source）· 生成链路留痕</div>
+      <div class="fb"><span class="t">私有化部署</span>客户环境独立部署 · 同一登录接口 · 服务随环境切换</div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

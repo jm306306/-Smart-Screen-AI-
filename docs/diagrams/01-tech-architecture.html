@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN" style="margin:0;padding:0;">
+<head>
+<meta charset="UTF-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1600px; height: 1080px; background: #F4F3EE; font-family: "PingFang SC","Microsoft YaHei",sans-serif; color: #1A1B1C; overflow: hidden; }
+  .page { padding: 18px 22px 14px; height: 100%; display: flex; flex-direction: column; }
+  .title { display: flex; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 2px solid #2B4B8A; }
+  .title h1 { font-size: 22px; color: #2B4B8A; letter-spacing: 1px; }
+  .title span { font-size: 12px; color: #6B7280; }
+  .layer { border-radius: 10px; padding: 8px 12px; margin-top: 10px; flex: 1; display: flex; flex-direction: column; }
+  .layer-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .layer-tag { font-size: 11px; font-weight: 600; color: #fff; border-radius: 4px; padding: 2px 8px; }
+  .layer-name { font-size: 14px; font-weight: 700; color: #1A1B1C; }
+  .layer-desc { font-size: 11px; color: #6B7280; }
+  .row { display: flex; gap: 10px; flex: 1; }
+  .col { flex: 1; background: #fff; border: 1px solid rgba(0,0,0,0.08); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+  .col-title { font-size: 12px; font-weight: 700; color: #2B4B8A; margin-bottom: 6px; display: flex; align-items: center; gap: 6px; }
+  .col-title .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .chip { font-size: 11px; background: rgba(139,200,234,0.16); border: 1px solid rgba(43,75,138,0.18); color: #23406f; border-radius: 6px; padding: 4px 8px; margin: 3px 0; }
+  .chip b { color: #2B4B8A; }
+  .flow-arrow { font-size: 20px; color: #2B4B8A; align-self: center; }
+  .small { font-size: 10px; color: #6B7280; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+</style>
+</head>
+<body>
+<div class="page">
+  <div class="title">
+    <h1>AI-Agent 大屏可视化中台 · 技术架构图</h1>
+    <span>Vue3 前端运行时 + NestJS Agent 中台 + 资产配置库 · AI 组装资产而非从零写码 · 人工在环 · 私有化部署</span>
+  </div>
+
+  <!-- L1 客户端层 -->
+  <div class="layer" style="background:linear-gradient(180deg, rgba(139,200,234,0.18), rgba(139,200,234,0.08));">
+    <div class="layer-head">
+      <span class="layer-tag" style="background:#2B4B8A;">L1</span>
+      <span class="layer-name">客户端层（浏览器）</span>
+      <span class="layer-desc">Vue3 + TS + ECharts + @antv/g6 + ElementPlus</span>
+    </div>
+    <div class="row">
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#2B4B8A;"></span>大屏运行时（客户可见成品）</div>
+        <div class="chip"><b>ScreenPage</b> 大屏骨架：左模块 | 中间 GIS | 右模块 | 底部</div>
+        <div class="chip"><b>可视化组件</b> ECharts · @antv/g6 · Meta2d · Leaflet/Cesium</div>
+        <div class="chip"><b>数据桥接 http.ts</b> REST 轮询 · MQTT 实时订阅（mqtt 5.x）</div>
+        <div class="chip"><b>统一登录</b> LoginPage + auth-client（三级 Token）</div>
+      </div>
+      <div class="flow-arrow">⇄</div>
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#52C41A;"></span>AI 工作台（内部生产力）</div>
+        <div class="chip"><b>对话式生成</b> 自然语言 → 页面配置 JSON</div>
+        <div class="chip"><b>布局设计 Tab</b> LayoutSpec 网格实时预览</div>
+        <div class="chip"><b>工程配置 Tab</b> vite 配置 · 登录端点 · 环境资产</div>
+        <div class="chip"><b>安全扫描 Tab</b> strix 报告 · CI 门禁状态</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- L2 Agent 中台层 -->
+  <div class="layer" style="background:linear-gradient(180deg, rgba(155,187,244,0.20), rgba(155,187,244,0.08));">
+    <div class="layer-head">
+      <span class="layer-tag" style="background:#3A5BA0;">L2</span>
+      <span class="layer-name">Agent 中台层（NestJS · Node.js）</span>
+      <span class="layer-desc">AI 编排核心：对话是入口 · JSON Schema 配置是产物</span>
+    </div>
+    <div class="grid4">
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#3A5BA0;"></span>Query Engine</div>
+        <div class="chip">意图解析 · 任务规划 · 多轮追问</div>
+        <div class="chip">路由到 Tools / SubAgent / Skills</div>
+      </div>
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#3A5BA0;"></span>Tools ×8</div>
+        <div class="chip">asset_search · config_generate</div>
+        <div class="chip">api_bind · config_validate</div>
+        <div class="chip">security_scan · vite_config_generate</div>
+        <div class="chip">env_targets_resolve · auth_resolve</div>
+      </div>
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#3A5BA0;"></span>Skills / MCP</div>
+        <div class="chip">领域技能：LayoutSpec · 环境资产 · AppSec</div>
+        <div class="chip">MCP Server ×4：isms.security_scan / generate_vite_config / env_targets_resolve / auth_resolve</div>
+      </div>
+      <div class="col">
+        <div class="col-title"><span class="dot" style="background:#3A5BA0;"></span>SubAgent</div>
+        <div class="chip">并行子任务：页面生成 / 接口绑定 / 布局计算</div>
+        <div class="chip">结果合并回主 Agent</div>
+      </div>
+    </div>
+    <div style="margin-top:8px;">
+      <div class="col" style="flex-direction:row;gap:6px;flex-wrap:wrap;">
+        <span style="font-size:12px;font-weight:700;color:#2B4B8A;align-self:center;">横切能力：</span>
+        <span class="chip">Session 会话</span><span class="chip">Context 上下文</span><span class="chip">Memory 记忆</span><span class="chip">Permission 权限（read/write 矩阵）</span><span class="chip">Hook 钩子（校验/审计/通知）</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- L3 资产与配置库 -->
+  <div class="layer" style="background:linear-gradient(180deg, rgba(148,216,195,0.18), rgba(148,216,195,0.08));">
+    <div class="layer-head">
+      <span class="layer-tag" style="background:#2F8F7B;">L3</span>
+      <span class="layer-name">资产与配置库（核心资产 · 可审查可回滚）</span>
+      <span class="layer-desc">把"每接一个客户重写一遍"变成"资产检索 + AI 组装"</span>
+    </div>
+    <div class="grid4">
+      <div class="col"><div class="col-title"><span class="dot" style="background:#2F8F7B;"></span>页面组件资产</div>
+        <div class="chip">DeviceFaultList · PipelineMap · FaultRank · AlarmBoard…</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#2F8F7B;"></span>接口资产（REST/MQTT）</div>
+        <div class="chip">/api/faults/list · bjgd/device/status/# · mapper 函数</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#2F8F7B;"></span>主题资产</div>
+        <div class="chip">bjgd-blue 等 Token 集（同一套 UI，仅换色调）</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#2F8F7B;"></span>环境 / 登录契约资产</div>
+        <div class="chip">dev/test/prod · 118现场 proxy 清单</div>
+        <div class="chip">AuthContract：7 端点 + 三级 Token</div></div>
+    </div>
+  </div>
+
+  <!-- L4 基础设施层 -->
+  <div class="layer" style="background:linear-gradient(180deg, rgba(226,185,143,0.18), rgba(226,185,143,0.08));">
+    <div class="layer-head">
+      <span class="layer-tag" style="background:#A06B2B;">L4</span>
+      <span class="layer-name">基础设施 / 客户环境（服务随环境切换）</span>
+      <span class="layer-desc">同一接口契约 · 不同服务地址 · 私有化部署</span>
+    </div>
+    <div class="grid4">
+      <div class="col"><div class="col-title"><span class="dot" style="background:#A06B2B;"></span>客户 REST 网关</div>
+        <div class="chip">vite proxy /yapi → 后端服务（118现场/昌平…）</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#A06B2B;"></span>MQTT Broker</div>
+        <div class="chip">bjgd/device/status/# 设备状态实时推送</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#A06B2B;"></span>鉴权网关</div>
+        <div class="chip">gateway.xxx.com：verifyCloudToken / refreshInnerToken / checkInnerToken</div></div>
+      <div class="col"><div class="col-title"><span class="dot" style="background:#A06B2B;"></span>三级登录载体</div>
+        <div class="chip">云平台 → 边缘 → 管控 iframe（URL 透传 Token）</div></div>
+    </div>
+  </div>
+
+  <div style="display:flex;gap:14px;margin-top:8px;font-size:11px;color:#6B7280;flex-wrap:wrap;">
+    <span>◆ L1⇄L2：对话请求 / 配置下发与回读</span>
+    <span>◆ L2→L3：资产读写（检索 / 绑定 / 校验）</span>
+    <span>◆ L1→L4：REST / MQTT / 鉴权（按环境解析）</span>
+    <span style="color:#2B4B8A;font-weight:600;">产物：页面配置 JSON + vite 工程 + 登录契约 → 直接生成可部署大屏项目</span>
+  </div>
+</div>
+</body>
+</html>
