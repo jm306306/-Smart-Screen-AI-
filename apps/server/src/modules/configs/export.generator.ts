@@ -471,7 +471,7 @@ export async function login(username: string, password: string, captcha?: string
   private renderScreenPage(): string {
     return `<script setup lang="ts">
 // 配置驱动大屏骨架：读取 AI 组装的 project.json，按 regions 真正渲染组件资产
-// 布局：左列 / 中列(GIS) / 右列 + 底部横条（油气管道大屏通用骨架）
+// 布局：左列 / 中列(GIS) / 右列 + 底部横条（工业大屏通用骨架）
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import project from '../config/project.json';
 import { createDataSource, type DataSource } from '../core/data-bridge';
