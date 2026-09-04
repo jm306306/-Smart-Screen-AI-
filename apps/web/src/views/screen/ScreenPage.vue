@@ -45,6 +45,8 @@ const layout = computed<ResolvedLayout>(() =>
 const resolved = computed<ResolvedModule[]>(() =>
   store.currentPage ? renderEngine.resolve(store.currentPage) : [],
 );
+/** 地图铺底浮层模式 */
+const isOverlay = computed(() => resolved.value.some((r) => r.zoneSpec?.position === 'overlay'));
 
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
@@ -62,6 +64,7 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
         v-for="r in resolved"
         :key="r.module.id"
         class="panel"
+        :class="{ 'overlay-panel': isOverlay && r.group !== 'center' }"
         :style="r.zoneStyle"
       >
         <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
@@ -97,6 +100,13 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border: 1px solid var(--border-color, #1c3a5f);
   border-radius: var(--radius, 8px);
   overflow: hidden;
+}
+/* 浮层模式：地图铺底，左右/底部面板半透明深蓝卡片 + 阴影叠加 */
+.panel.overlay-panel {
+  background: rgba(8, 26, 56, 0.78);
+  border: 1px solid rgba(56, 120, 190, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(57, 214, 246, 0.05);
+  backdrop-filter: blur(2px);
 }
 .panel-title {
   flex: none; height: 34px; padding: 0 12px;

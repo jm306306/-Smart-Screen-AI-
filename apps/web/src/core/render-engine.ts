@@ -48,6 +48,9 @@ export class RenderEngine {
     const spec = resolveLayoutSpec(page.layout, page.layoutSpec);
     const gap = spec.grid.gap;
     const padding = spec.grid.padding;
+    const zones = spec.zones ?? {};
+    // 任一 zone 为 overlay 浮层（地图铺底模式）时，容器需 relative 定位承载浮层
+    const hasOverlay = Object.values(zones).some((z) => z.position === 'overlay');
     return {
       containerStyle: {
         display: 'grid',
@@ -58,6 +61,8 @@ export class RenderEngine {
         flex: 1,
         minHeight: 0,
         boxSizing: 'border-box',
+        // overlay 模式：容器作为浮层定位参照
+        ...(hasOverlay ? { position: 'relative' } : {}),
       },
       canvasStyle: {
         width: '100%',
@@ -77,15 +82,50 @@ export class RenderEngine {
       const zone = spec.zones?.[group] ?? LAYOUT_PRESETS[page.layout]?.zones?.[group];
       const zoneStyle: CSSProperties = {};
       if (zone) {
-        zoneStyle.gridArea = zoneToGridArea(zone);
-        if (zone.minWidth) zoneStyle.minWidth = `${zone.minWidth}px`;
-        if (zone.maxWidth) zoneStyle.maxWidth = `${zone.maxWidth}px`;
-        if (zone.minHeight) zoneStyle.minHeight = `${zone.minHeight}px`;
-        if (zone.width) zoneStyle.width = `${zone.width}px`;
-        if (zone.height) zoneStyle.height = `${zone.height}px`;
+        // overlay 浮层模式：绝对定位浮在地图之上（地图铺底），不参与 grid 占位
+        if (zone.position === 'overlay') {
+          zoneStyle.position = 'absolute';
+          const o = zone.overlay;
+          if (o) {
+            if (o.anchor === 'full') {
+              zoneStyle.inset = '0';
+              zoneStyle.zIndex = '0';
+            } else if (o.anchor === 'left') {
+              zoneStyle.left = '0';
+              zoneStyle.top = '0';
+              zoneStyle.bottom = '0';
+              if (o.width) zoneStyle.width = o.width;
+              zoneStyle.zIndex = '1';
+            } else if (o.anchor === 'right') {
+              zoneStyle.right = '0';
+              zoneStyle.top = '0';
+              zoneStyle.bottom = '0';
+              if (o.width) zoneStyle.width = o.width;
+              zoneStyle.zIndex = '1';
+            } else if (o.anchor === 'bottom') {
+              zoneStyle.bottom = '0';
+              if (o.left) zoneStyle.left = o.left;
+              if (o.width) zoneStyle.width = o.width;
+              zoneStyle.zIndex = '1';
+            }
+            if (o.top) zoneStyle.top = o.top;
+            if (o.right) zoneStyle.right = o.right;
+            if (o.bottom) zoneStyle.bottom = o.bottom;
+            if (o.height) zoneStyle.height = o.height;
+          }
+        } else {
+          zoneStyle.gridArea = zoneToGridArea(zone);
+          if (zone.minWidth) zoneStyle.minWidth = `${zone.minWidth}px`;
+          if (zone.maxWidth) zoneStyle.maxWidth = `${zone.maxWidth}px`;
+          if (zone.minHeight) zoneStyle.minHeight = `${zone.minHeight}px`;
+          if (zone.width) zoneStyle.width = `${zone.width}px`;
+          if (zone.height) zoneStyle.height = `${zone.height}px`;
+        }
         if (zone.style?.background) zoneStyle.background = zone.style.background;
         if (zone.style?.border) zoneStyle.border = zone.style.border;
         if (zone.style?.borderRadius != null) zoneStyle.borderRadius = `${zone.style.borderRadius}px`;
+        if (zone.style?.boxShadow) zoneStyle.boxShadow = zone.style.boxShadow;
+        if (zone.style?.backdropFilter) zoneStyle.backdropFilter = zone.style.backdropFilter;
         if (zone.style?.padding != null) zoneStyle.padding = `${zone.style.padding}px`;
       }
       return {

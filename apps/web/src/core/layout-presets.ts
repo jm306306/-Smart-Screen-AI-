@@ -81,12 +81,80 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
   },
 };
 
+/** 布局5 地图铺底浮层：中间 GIS 地图铺满整屏，左右/底部模块浮在地图之上（带阴影半透明）
+ * 对应真实大屏参考：地图是背景，左右/底部功能面板叠加其上。
+ * 定位比例沿用 53:86:53（1920 基准下左右 27.6%、中间 44.8%）：
+ *   center 铺满（anchor=full，z-index 0）；left/right 全高浮层（27.6%）；bottom 与中间对齐宽（44.8%）。
+ * 浮层面板统一半透明深蓝 + 边框 + 阴影（科技蓝主题），地图透过缝隙可见。
+ */
+export const SCREEN_MAP_OVERLAY_PRESET: LayoutSpec = {
+  canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
+  grid: {
+    columns: ['1fr'],
+    rows: ['1fr'],
+    gap: 0,
+    padding: 0,
+  },
+  zones: {
+    center: {
+      col: 1,
+      row: 1,
+      position: 'overlay',
+      overlay: { anchor: 'full' },
+      style: { titlebar: false },
+    },
+    left: {
+      col: 1,
+      row: 1,
+      position: 'overlay',
+      overlay: { anchor: 'left', width: '27.6%' },
+      stack: 'column',
+      style: {
+        titlebar: false,
+        background: 'rgba(8,26,56,0.72)',
+        border: '1px solid rgba(56,120,190,0.32)',
+        borderRadius: 10,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      },
+    },
+    right: {
+      col: 1,
+      row: 1,
+      position: 'overlay',
+      overlay: { anchor: 'right', width: '27.6%' },
+      stack: 'column',
+      style: {
+        titlebar: false,
+        background: 'rgba(8,26,56,0.72)',
+        border: '1px solid rgba(56,120,190,0.32)',
+        borderRadius: 10,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      },
+    },
+    bottom: {
+      col: 1,
+      row: 1,
+      position: 'overlay',
+      overlay: { anchor: 'bottom', width: '44.8%', left: '27.6%' },
+      stack: 'row',
+      style: {
+        titlebar: false,
+        background: 'rgba(8,26,56,0.72)',
+        border: '1px solid rgba(56,120,190,0.32)',
+        borderRadius: 10,
+        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+      },
+    },
+  },
+};
+
 /** 布局模板注册表（page.layout 字段 → 预设） */
 export const LAYOUT_PRESETS: Record<string, LayoutSpec> = {
   'screen-main': SCREEN_MAIN_PRESET,
   'screen-bottom': SCREEN_BOTTOM_PRESET,
   'screen-drawer': SCREEN_DRAWER_PRESET,
   'screen-drawer-main': SCREEN_DRAWER_MAIN_PRESET,
+  'screen-map-overlay': SCREEN_MAP_OVERLAY_PRESET,
 };
 
 /** 布局模板元信息（对话窗选择器用） */
@@ -95,6 +163,7 @@ export const LAYOUT_OPTIONS: Array<{ key: string; label: string; desc: string }>
   { key: 'screen-bottom', label: '整页内容', desc: '顶部头部 + 下方整块列表/大图表' },
   { key: 'screen-drawer', label: '抽屉菜单', desc: '顶部头部 + 左侧 200px 菜单 + 主内容区' },
   { key: 'screen-drawer-main', label: '抽屉+大屏', desc: '左侧 200px 抽屉菜单 + 右侧经典大屏（左右/中间 GIS/底部）' },
+  { key: 'screen-map-overlay', label: '地图铺底', desc: 'GIS 地图铺满整屏，左右/底部模块浮在地图上（带阴影）' },
 ];
 
 /** 由页面 layout（模板 key）与 layoutSpec（覆盖）得到最终生效的布局 */

@@ -18,9 +18,31 @@ export const zoneStyleSchema = z.object({
   background: z.string().optional().describe('区域背景，如 rgba(15,34,64,0.85)'),
   border: z.string().optional().describe('区域边框，如 1px solid #1c3a5f'),
   borderRadius: z.number().optional().describe('圆角，px'),
+  boxShadow: z.string().optional().describe('区域阴影，如 0 8px 24px rgba(0,0,0,0.45)'),
+  backdropFilter: z.string().optional().describe('背景模糊，如 blur(2px)'),
   padding: z.number().optional().describe('内边距，px'),
   titlebar: z.boolean().optional().describe('是否显示标题栏（缺省 true）'),
   titleAlign: z.enum(['left', 'center', 'right']).optional().describe('标题栏对齐（缺省 left）'),
+});
+
+/** overlay 浮层锚定（position=overlay 时生效）：地图铺底时模块浮在地图之上 */
+export const zoneOverlaySchema = z.object({
+  anchor: z
+    .enum(['full', 'left', 'right', 'bottom'])
+    .optional()
+    .describe('浮层锚定：full=铺满容器（地图底图）；left=左侧全高；right=右侧全高；bottom=底部'),
+  /** 浮层宽度：如 "27.6%"（占容器宽比例）或 "530px" */
+  width: z.string().optional().describe('浮层宽度，如 "27.6%" 或 "530px"'),
+  /** 浮层高度：如 "240px" 或 "22%" */
+  height: z.string().optional().describe('浮层高度，如 "240px" 或 "22%"'),
+  /** 水平偏移（bottom 浮层相对左缘，如 "27.6%"） */
+  left: z.string().optional().describe('水平偏移（相对容器左缘）'),
+  /** 垂直偏移（相对容器顶缘） */
+  top: z.string().optional().describe('垂直偏移（相对容器顶缘）'),
+  /** 右偏移 */
+  right: z.string().optional().describe('右偏移'),
+  /** 下偏移 */
+  bottom: z.string().optional().describe('下偏移'),
 });
 
 /** 单个区域（zone）的网格占位与尺寸约束 */
@@ -37,6 +59,10 @@ export const zoneSpecSchema = z.object({
   minHeight: z.number().optional().describe('最小高度（px）'),
   resizable: z.boolean().optional().describe('运行期是否可拖拽改宽高（缺省 false）'),
   draggable: z.boolean().optional().describe('运行期是否可拖动换位（缺省 false）'),
+  /** 定位模式：grid=CSS Grid 网格占位（默认）；overlay=绝对定位浮层（地图铺底时叠在地图之上） */
+  position: z.enum(['grid', 'overlay']).default('grid').optional().describe('定位模式：grid=网格占位（默认）；overlay=绝对定位浮层'),
+  /** overlay 浮层定位（position=overlay 时生效） */
+  overlay: zoneOverlaySchema.optional().describe('overlay 浮层定位'),
   /** 容器型 zone：同一 zone 多个模块在此堆叠（左右侧 column 纵向堆叠；底部 row 横向最多2个） */
   stack: z.enum(['column', 'row']).optional().describe('容器堆叠方向：column=纵向堆叠（左右侧面板，数量 2~4 不定）；row=横向并排（底部，最多 2 个）'),
   style: zoneStyleSchema.default({}).describe('区域外壳样式'),

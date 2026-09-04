@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount } from 'vue';
+import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
 
@@ -9,6 +10,9 @@ import { renderEngine, type ResolvedModule } from '@/core/render-engine';
  *
  * 容器型布局：region.zone 归组（left/right/bottom/center），同一组模块在一个
  * 容器内堆叠（左右 column 纵向、底部 row 横向最多2个），面板数量 2~4 不定。
+ *
+ * 浮层模式（screen-map-overlay）：中间 GIS 地图铺满整屏（anchor=full，z-index 0），
+ * 左右/底部模块绝对定位浮在地图之上（z-index 1），面板独立半透明卡片 + 阴影。
  *
  * 标题头：各业务组件（PanelHeader / BasePanel 系列）自带标题栏，
  * 外层不再重复渲染标题条，避免双标题。
@@ -21,6 +25,15 @@ const layout = computed(() =>
 );
 const resolved = computed<ResolvedModule[]>(() => (props.page ? renderEngine.resolve(props.page) : []));
 
+/** 是否地图铺底浮层模式 */
+const isOverlay = computed(() => resolved.value.some((r) => r.zoneSpec?.position === 'overlay'));
+
+/** overlay 模式下 group 容器只取绝对定位样式（背景/阴影由每个面板承担） */
+function overlayPosition(style: CSSProperties): CSSProperties {
+  const { background, border, borderRadius, boxShadow, backdropFilter, padding, ...rest } = style;
+  return rest;
+}
+
 /** 按容器分组：同组模块堆叠渲染 */
 const groups = computed(() => {
   const map = new Map<string, ResolvedModule[]>();
@@ -31,7 +44,9 @@ const groups = computed(() => {
   return Array.from(map.entries()).map(([group, modules]) => ({
     group,
     modules,
-    style: modules[0]?.zoneStyle ?? {},
+    style: isOverlay.value
+      ? overlayPosition(modules[0]?.zoneStyle ?? {})
+      : (modules[0]?.zoneStyle ?? {}),
     stack: modules[0]?.stack ?? (group === 'bottom' ? 'row' : 'column'),
   }));
 });
@@ -68,6 +83,7 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
           v-for="r in g.modules"
           :key="r.module.id"
           class="panel"
+          :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
           :style="panelStyle(r)"
         >
           <div class="panel-body">
@@ -136,6 +152,14 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border: 1px solid #1c3a5f;
   border-radius: 8px;
   overflow: hidden;
+}
+/* 浮层模式：面板为半透明深蓝卡片 + 阴影，叠加在地图之上 */
+.overlay-panel {
+  background: rgba(8, 26, 56, 0.78);
+  border: 1px solid rgba(56, 120, 190, 0.35);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(57, 214, 246, 0.05);
+  backdrop-filter: blur(2px);
 }
 .panel-body { flex: 1; min-height: 0; }
 .preview-empty {
