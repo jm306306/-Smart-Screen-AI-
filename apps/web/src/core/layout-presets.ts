@@ -12,12 +12,13 @@ import type { LayoutSpec } from '@ssai/core-schema';
 /** 布局1 经典大屏：530px | 1fr | 530px × 1fr | 240px
  * 容器型 zones：左右侧是整列容器（stack=column，面板数量 2~4 不定，纵向自动堆叠），
  * 中间 GIS 只占上方一行（center），底部容器与中间同列对齐宽（stack=row，最多 2 个并排）。
- * 左右定宽 530 贴近真实大屏项目；面板高度按需分配（region.options.height 指定，未指定均分）。
+ * 左右列采用 fr 响应式比例（53:86:53 ≈ 530/860/530 于 1920 基准）：容器变化 / 抽屉占位时
+ * 左右与中间等比缩放，整体自适应；面板高度按需分配（region.options.height 指定，未指定均分）。
  */
 export const SCREEN_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
-    columns: ['530px', '1fr', '530px'],
+    columns: ['53fr', '86fr', '53fr'],
     rows: ['1fr', '240px'],
     gap: 12,
     padding: 10,
@@ -59,13 +60,14 @@ export const SCREEN_DRAWER_PRESET: LayoutSpec = {
   },
 };
 
-/** 布局4 抽屉 + 经典大屏：200px | 530px | 1fr | 530px × 1fr | 240px
- * 左侧 200px 抽屉菜单，右侧内嵌经典大屏（左右定宽 530 全高 + 中间 GIS + 底部与中间对齐宽）。
+/** 布局4 抽屉 + 经典大屏：200px | 53fr | 86fr | 53fr × 1fr | 240px
+ * 左侧 200px 抽屉菜单，右侧内嵌经典大屏（左右响应式 + 中间 GIS + 底部与中间对齐宽）。
+ * 抽屉固定 200px，右侧大屏按 53:86:53 分配剩余空间，整体自适应。
  */
 export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
-    columns: ['200px', '530px', '1fr', '530px'],
+    columns: ['200px', '53fr', '86fr', '53fr'],
     rows: ['1fr', '240px'],
     gap: 12,
     padding: 10,
