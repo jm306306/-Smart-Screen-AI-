@@ -103,7 +103,14 @@ export function resolveLayoutSpec(template?: string, spec?: Partial<LayoutSpec>)
     ...preset,
     ...spec,
     canvas: { ...preset.canvas, ...(spec.canvas ?? {}) },
-    grid: { ...preset.grid, ...(spec.grid ?? {}) },
+    // 列/行宽由预设锁定（经典大屏左右定宽 530、抽屉 200|530|1fr|530 等），
+    // 避免 AI 生成的 layoutSpec.grid.columns 覆盖标准布局；AI 只决定放什么模块、放哪个 zone。
+    grid: {
+      ...preset.grid,
+      ...(spec.grid ?? {}),
+      columns: preset.grid.columns,
+      rows: preset.grid.rows,
+    },
     zones: { ...preset.zones, ...(spec.zones ?? {}) },
   };
 }
