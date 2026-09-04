@@ -2,16 +2,23 @@
 /**
  * 管网 GIS 地图（Cesium 3D）
  * 统一使用 Cesium 渲染：支持 center/zoom 指定城市中心点与视角高度、devicePoints 点位标注。
- * 底图用 OpenStreetMap（开源无 token）；生产可换天地图/高德/ArcGIS 影像（在 options.imagery 配置）。
+ * 底图默认高德矢量瓦片（国内可访问、中文标注、免 token）；生产可换天地图/OSM（options.imagery 扩展）。
  * Cesium 静态资源：dev 走 public/cesium，build 由 vite-plugin-static-copy 从 node_modules 复制。
+ *
+ * 关键点：
+ * 1. Cesium 1.13x 的 Viewer 已移除 imageryProvider 选项，必须用 baseLayer + ImageryLayer.fromProviderAsync；
+ * 2. 容器尺寸为 0 时初始化会导致 WebGL maximumTextureSize=0 渲染报错，
+ *    因此等容器有尺寸后再创建 Viewer（懒加载面板/窄视口下也稳定）。
  */
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 
 // 必须在 import cesium 之前设置静态资源基础路径
 (window as any).CESIUM_BASE_URL = '/cesium/';
 
-import * as Cesium from 'cesium';
-import 'cesium/Build/Cesium/Widgets/widgets.css';
+// 使用 vite alias '@cesium' 直指官方 Build 单文件（自包含单实例），
+// 避免 cesium 循环依赖在预构建时产生双 ContextLimits 导致 maximumTextureSize=0
+import * as Cesium from '@cesium';
+import '@cesium-css';
 
 export interface DevicePoint {
   lat: number;
@@ -29,21 +36,26 @@ const props = defineProps<{
 const el = ref<HTMLDivElement>();
 let viewer: any = null;
 let ro: ResizeObserver | undefined;
+let initWatcher: ResizeObserver | undefined;
 let removed = false;
+let initialized = false;
 
-onMounted(async () => {
-  if (!el.value) return;
-  await nextTick();
-  if (removed) return;
+function initCesium() {
+  if (initialized || removed || !el.value) return;
+  const host = el.value;
+  if (host.clientWidth === 0 || host.clientHeight === 0) return; // 尺寸未就绪，等待 watcher
+  initialized = true;
 
   try {
-    // 影像图层：默认 OpenStreetMap；如需天地图，传 options.imagery = { type:'tianditu', token } 由上层扩展
-    const imageryProvider = new Cesium.OpenStreetMapImageryProvider({
-      url: 'https://tile.openstreetmap.org/',
+    // 影像图层：默认高德矢量瓦片（国内可访问、中文标注、免 token）
+    const imageryProvider = new Cesium.UrlTemplateImageryProvider({
+      url: 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
+      subdomains: ['1', '2', '3', '4'],
+      maximumLevel: 18,
     });
 
-    viewer = new Cesium.Viewer(el.value, {
-      imageryProvider,
+    viewer = new Cesium.Viewer(host, {
+      baseLayer: new Cesium.ImageryLayer(imageryProvider),
       baseLayerPicker: false,
       geocoder: false,
       homeButton: false,
@@ -54,13 +66,11 @@ onMounted(async () => {
       fullscreenButton: false,
       infoBox: false,
       selectionIndicator: false,
-      // 深色科技感地表
-      baseLayer: false,
-      creditContainer: el.value as HTMLElement,
+      creditContainer: host as HTMLElement,
     } as any);
 
     // 隐藏默认 credit
-    const credit = el.value?.querySelector('.cesium-viewer-bottom');
+    const credit = host.querySelector('.cesium-viewer-bottom');
     if (credit) (credit as HTMLElement).style.display = 'none';
 
     // 背景色与抗锯齿
@@ -118,16 +128,54 @@ onMounted(async () => {
           /* 忽略 */
         }
       });
-      ro.observe(el.value);
+      ro.observe(host);
     }
   } catch (e) {
     console.error('[PipelineMap] Cesium 初始化失败', e);
+  }
+}
+
+onMounted(async () => {
+  if (!el.value) return;
+  await nextTick();
+  if (removed) return;
+
+  const tryInit = () => {
+    if (!el.value) return false;
+    if (el.value.clientWidth > 0 && el.value.clientHeight > 0) {
+      initCesium();
+      return true;
+    }
+    return false;
+  };
+
+  if (tryInit()) return;
+
+  // 容器尺寸未就绪（懒加载/窄视口下 center 列可能为 0）：
+  // RO 检测 + 轮询兜底，确保尺寸就绪后必然初始化 Cesium。
+  let poll: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    if (poll) clearInterval(poll);
+    initWatcher?.disconnect();
+    initWatcher = undefined;
+  };
+  poll = setInterval(() => {
+    if (tryInit()) stop();
+  }, 250);
+  // 最多等待 30s，超时后停止轮询（由外部 resize 再触发）
+  setTimeout(() => { if (poll) { clearInterval(poll); poll = undefined; } }, 30000);
+  if (typeof ResizeObserver !== 'undefined') {
+    initWatcher = new ResizeObserver(() => {
+      if (tryInit()) stop();
+    });
+    initWatcher.observe(el.value);
   }
 });
 
 onBeforeUnmount(() => {
   removed = true;
   ro?.disconnect();
+  initWatcher?.disconnect();
   try {
     viewer?.destroy();
   } catch {

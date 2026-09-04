@@ -4,6 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI 大屏可视化中台</title>
+    <script>
+      // Cesium 静态资源基础路径：必须在任何 ES module 加载之前设置，
+      // 否则 Cesium 无法定位 Workers/Assets，WebGL 初始化异常导致 maximumTextureSize=0
+      window.CESIUM_BASE_URL = '/cesium/';
+    </script>
   </head>
   <body>
     <div id="app"></div>
