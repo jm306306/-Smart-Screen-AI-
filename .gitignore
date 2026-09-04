@@ -34,6 +34,10 @@ coverage/
 # 内部业务 Demo（客户项目，禁止开源上传）
 demo/
 
+# 真实业务组件本地测试资产（ISMS-Visualization-BJGD-BYC 等客户项目，禁止开源上传）
+apps/web/src/assets/bjgd/
+apps/server/src/modules/assets/bjgd-assets.seed.ts
+
 # 架构图 HTML 源（可编辑，含内部细节，仅公开渲染图 png）
 docs/diagrams/*.html
 

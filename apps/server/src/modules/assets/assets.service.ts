@@ -37,6 +37,24 @@ export class AssetsService {
     this.seedEnvs();
     this.seedDemoBEnvs();
     this.seedAuths();
+    // 本地业务资产（客户项目真实组件，已 gitignore）：存在则动态注册，开源构建环境缺失时优雅跳过
+    void this.loadLocalAssets();
+  }
+
+  /**
+   * 加载本地业务资产（客户项目真实组件）。
+   * bjgd-assets.seed.ts 已 .gitignore 排除（内部业务，不参与开源导出）；
+   * 开源仓库/CI 环境缺少该文件时动态 import 失败被捕获，不影响主流程。
+   */
+  private async loadLocalAssets(): Promise<void> {
+    try {
+      const { registerBjgdAssets } = await import('./bjgd-assets.seed');
+      const before = this.store.size;
+      registerBjgdAssets((id, asset) => this.store.set(id, asset));
+      this.logger.log(`local business assets loaded: +${this.store.size - before} (bjgd)`);
+    } catch (err) {
+      this.logger.warn(`local business assets skipped: ${(err as Error).message}`);
+    }
   }
 
   /**

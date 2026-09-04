@@ -6,9 +6,11 @@ import AgentChatPanel from '@/components/chat/AgentChatPanel.vue';
 
 /**
  * 对话装配工作台：右侧对话生成大屏，左侧实时预览
+ * 支持 URL query 指定项目：?tenantId=xxx&projectId=yyy（缺省 t-demo / proj-demo-a）
  */
-const tenantId = 't-demo';
-const projectId = 'proj-demo-a';
+const route = new URLSearchParams(window.location.search);
+const tenantId = route.get('tenantId') || 't-demo';
+const projectId = route.get('projectId') || 'proj-demo-a';
 const sessionId = ref(`wb-${Date.now()}`);
 
 const pages = ref<Array<{ id: string; title?: string; layout?: string; page: PageConfig }>>([]);

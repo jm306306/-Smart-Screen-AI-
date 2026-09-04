@@ -13,6 +13,7 @@ export const pageAssemblerSkill: Skill = {
    - 再按组件查 category=component（keyword=组件名或功能词），确认可用组件 registry；
    - 再按接口查 category=contract（module=模块名），拿到 REST 路径与 MQTT topic；
    - 中间 GIS 主视图：查 category=component keyword=管网/GIS/地图（组件 PipelineMap，zone=center）。
+   - **可复用真实业务组件**：若用户提及"综合报警/站场报警/线路报警"等，查 category=module keyword=综合报警 或 module=bjgd-alarm（tenantId=local-bjgd），可直接复用真实业务组件（StationAlarmStats/AlarmCategoryStats/AlarmRankingStats/AlarmHistoryTableStats/LineAlarmStats/LineAlarmCategoryStats/LineAlarmRankingStats/LineAlarmHistoryTableStats），这些组件已注册且自带 mock 数据，region 的 component 直接用组件名（registry 同名），无需开发。
 4. **确定布局模板（page.layout 字段）**——用户需求与界面结构决定，常用四种：
    - layout="screen-main"（经典大屏，默认）：顶部头部 + 左右两侧定宽且全高（各占上/下两行）+ 中间 GIS 只占上方一行 + 底部模块占下方一行且与中间对齐宽度；zone 用 left-top/left-bottom/center/right-top/right-bottom/bottom，其中 center 为 { col:2, row:1 }（不要 rowSpan 贯穿，否则会盖住底部），bottom 为 { col:2, row:2 }。
    - layout="screen-bottom"（整页内容）：顶部头部 + 下方一整块主体（全宽大列表或大图表，如报警管理表格）；zone 只用 main。

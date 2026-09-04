@@ -34,10 +34,29 @@ export function validatePage(input: unknown) {
 }
 /** Page 安全校验：失败不抛错，返回结构化 issues，便于 Agent 下一轮修正 */
 export function safeValidatePage(input: unknown) {
-  const r = pageSchema.safeParse(input);
+  // 预处理：移除无效 binding（type 非 rest/mqtt），支持"自带数据的真实组件/静态组件"不配数据源
+  const prepped = normalizePageInput(input);
+  const r = pageSchema.safeParse(prepped);
   return r.success
     ? { ok: true as const, data: r.data }
     : { ok: false as const, error: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) };
+}
+
+/** 页面输入归一化：去掉无效 binding、归一数值 */
+function normalizePageInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object') return input;
+  const page: Record<string, unknown> = { ...(input as Record<string, unknown>) };
+  const regions = Array.isArray(page.regions) ? [...(page.regions as unknown[])] : [];
+  page.regions = regions.map((raw) => {
+    if (!raw || typeof raw !== 'object') return raw;
+    const r = { ...(raw as Record<string, unknown>) };
+    const b = r.binding as { type?: unknown } | undefined;
+    if (b && typeof b === 'object' && typeof b.type === 'string' && b.type !== 'rest' && b.type !== 'mqtt') {
+      delete r.binding; // 移除无效 binding，组件自带数据/静态数据
+    }
+    return r;
+  });
+  return page;
 }
 export function validateModule(input: unknown) {
   return moduleSchema.parse(input);
