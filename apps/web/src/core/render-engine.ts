@@ -88,7 +88,10 @@ export class RenderEngine {
           const o = zone.overlay;
           if (o) {
             if (o.anchor === 'full') {
-              zoneStyle.inset = '0';
+              zoneStyle.top = '0';
+              zoneStyle.right = '0';
+              zoneStyle.bottom = '0';
+              zoneStyle.left = '0';
               zoneStyle.zIndex = '0';
             } else if (o.anchor === 'left') {
               zoneStyle.left = '0';
@@ -109,6 +112,7 @@ export class RenderEngine {
               zoneStyle.zIndex = '1';
             }
             if (o.top) zoneStyle.top = o.top;
+            if (o.left) zoneStyle.left = o.left;
             if (o.right) zoneStyle.right = o.right;
             if (o.bottom) zoneStyle.bottom = o.bottom;
             if (o.height) zoneStyle.height = o.height;
