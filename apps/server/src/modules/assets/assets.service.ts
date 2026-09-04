@@ -190,6 +190,67 @@ export class AssetsService {
         tags: ['深蓝', '科技'],
         payload: { primary: '#1B7BE6', accent: '#39D6F6', background: '#0A1A33' },
       },
+      // ===== 业务模块资产（module）：指导 AI 理解模块的组成与落位 =====
+      {
+        id: 'ast-module-device-diagnosis',
+        tenantId: '*',
+        category: 'module',
+        name: 'device-diagnosis',
+        module: 'device-diagnosis',
+        tags: ['设备诊断', '故障', '诊断'],
+        payload: {
+          title: '设备诊断',
+          description: '设备健康与故障分析，含设备故障列表、故障排名、故障统计、故障分类分级等',
+          components: [
+            { registry: 'DeviceFaultList', zone: 'left-top', desc: '设备故障列表（滚动列表）' },
+            { registry: 'FaultRank', zone: 'left-bottom', desc: '设备故障排名（柱状图）' },
+            { registry: 'FaultTrend', zone: 'right-top', desc: '故障趋势（折线图）' },
+            { registry: 'FaultPie', zone: 'right-bottom', desc: '故障分类分级（饼图）' },
+          ],
+        },
+      },
+      {
+        id: 'ast-module-gis',
+        tenantId: '*',
+        category: 'module',
+        name: 'gis',
+        module: 'gis',
+        tags: ['GIS', '管网', '地图', '中间'],
+        payload: {
+          title: '管网GIS地图',
+          description: '中间主视图：管网管线、设备点位、动态状态标注',
+          components: [{ registry: 'PipelineMap', zone: 'center', desc: '管网GIS地图（leaflet/cesium）' }],
+        },
+      },
+      {
+        id: 'ast-module-alarm',
+        tenantId: '*',
+        category: 'module',
+        name: 'alarm',
+        module: 'alarm',
+        tags: ['报警', '报警管理', '实时'],
+        payload: {
+          title: '报警管理',
+          description: '实时报警与报警统计',
+          components: [
+            { registry: 'AlarmPanel', zone: 'right-top', desc: '报警统计面板' },
+            { registry: 'AlarmTable', zone: 'bottom', desc: '实时报警列表（底部）' },
+          ],
+        },
+      },
+      {
+        id: 'ast-module-device',
+        tenantId: '*',
+        category: 'module',
+        name: 'device',
+        module: 'device',
+        tags: ['设备', '运行', '监视'],
+        payload: {
+          title: '设备状态',
+          description: '设备运行状态统计',
+          components: [{ registry: 'DeviceStatCard', zone: 'left-top', desc: '设备状态卡片' }],
+        },
+      },
     ];
     demo.forEach((a) => this.store.set(a.id, a));
   }
@@ -385,11 +446,13 @@ export class AssetsService {
       if (category && a.category !== category) return false;
       if (module && a.module !== module) return false;
       if (keyword) {
-        const k = keyword.toLowerCase();
-        const hit =
-          a.name.toLowerCase().includes(k) ||
-          a.tags.some((t) => t.toLowerCase().includes(k)) ||
-          a.module?.includes(k);
+        // 分词匹配：keyword 可按空格/逗号/顿号/斜杠拆成多个 token，任一命中 name/tags/module 即算命中
+        const tokens = keyword
+          .toLowerCase()
+          .split(/[\s,，、/|]+/)
+          .filter(Boolean);
+        const hay = `${a.name} ${a.tags.join(' ')} ${a.module ?? ''}`.toLowerCase();
+        const hit = tokens.some((t) => hay.includes(t));
         if (!hit) return false;
       }
       return true;

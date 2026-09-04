@@ -11,12 +11,14 @@ import { SubAgentService } from './subagent/subagent.service';
 import { CommandService } from './command/command.service';
 import { McpServer } from './mcp/mcp-server';
 import { AgentService } from './agent.service';
+import { AgentController } from './agent.controller';
 import { AssetsService } from '../assets/assets.service';
 import { ConfigsService } from '../configs/configs.service';
 import { ViteConfigGenerator } from '../configs/vite-config.generator';
-import { ExportGenerator } from '../configs/export.generator';
 import { SecurityModule } from '../security/security.module';
 import { SecurityService } from '../security/security-scan.service';
+import { AssetsModule } from '../assets/assets.module';
+import { ConfigsModule } from '../configs/configs.module';
 import { createToolsBundle } from './tools/index.tools';
 import type { ViteConfigPort } from './tools/vite-config.tool';
 import { DoubaoProvider, KimiProvider } from './query-engine/providers';
@@ -27,7 +29,9 @@ import type { EnvRepoPort } from './tools/env-query.tool';
 import type { AuthRepoPort } from './tools/auth-query.tool';
 
 @Module({
-  imports: [SecurityModule],
+  // 复用 AssetsModule/ConfigsModule 导出的单例，避免 Agent 侧另起实例导致数据不同步
+  imports: [SecurityModule, AssetsModule, ConfigsModule],
+  controllers: [AgentController],
   providers: [
     ToolRegistry,
     SkillLoader,
@@ -40,10 +44,6 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
     CommandService,
     McpServer,
     AgentService,
-    AssetsService,
-    ConfigsService,
-    ViteConfigGenerator,
-    ExportGenerator,
     {
       provide: 'ASSET_REPO',
       useFactory: (a: AssetsService) => ({

@@ -1,0 +1,154 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue';
+import type { PageConfig } from '@ssai/core-schema';
+import PreviewScreen from './PreviewScreen.vue';
+import AgentChatPanel from '@/components/chat/AgentChatPanel.vue';
+
+/**
+ * 对话装配工作台：右侧对话生成大屏，左侧实时预览
+ */
+const tenantId = 't-demo';
+const projectId = 'proj-demo-a';
+const sessionId = ref(`wb-${Date.now()}`);
+
+const pages = ref<Array<{ id: string; title?: string; layout?: string; page: PageConfig }>>([]);
+const selectedId = ref('');
+const page = ref<PageConfig | null>(null);
+const savedKeys = ref<string[]>([]);
+
+async function refreshPage() {
+  try {
+    const res = await fetch(`/api/configs/pages?tenantId=${tenantId}&projectId=${projectId}`);
+    if (!res.ok) return;
+    const items = await res.json();
+    if (Array.isArray(items) && items.length) {
+      pages.value = items.map((it) => {
+        const p = it.page as PageConfig;
+        return { id: it.page?.id ?? '', title: p.title, layout: p.layout, page: p };
+      });
+      // 保留当前选中；没有选中则取最后一个
+      if (!selectedId.value || !pages.value.some((p) => p.id === selectedId.value)) {
+        selectedId.value = pages.value[pages.value.length - 1].id;
+      }
+      applySelected();
+    }
+  } catch {
+    /* server 未启动时忽略 */
+  }
+}
+
+function applySelected() {
+  const hit = pages.value.find((p) => p.id === selectedId.value);
+  page.value = hit?.page ?? null;
+}
+
+function onPageSaved(key: string) {
+  savedKeys.value.push(key);
+  refreshPage();
+}
+
+onMounted(refreshPage);
+</script>
+
+<template>
+  <div class="assemble">
+    <!-- 左：大屏实时预览 -->
+    <div class="left">
+      <div class="left-bar">
+        <span class="badge">实时预览</span>
+        <el-select
+          v-model="selectedId"
+          size="small"
+          style="width: 260px"
+          placeholder="选择已生成页面"
+          popper-class="page-switch-popper"
+          @change="applySelected"
+        >
+          <el-option
+            v-for="p in pages"
+            :key="p.id"
+            :label="`${p.title ?? p.id}（${p.layout ?? 'screen-main'}）`"
+            :value="p.id"
+          />
+        </el-select>
+        <span class="key" v-for="k in savedKeys.slice(-2)" :key="k">✓ {{ k }}</span>
+        <el-button link size="small" @click="refreshPage">刷新</el-button>
+      </div>
+      <div class="preview-wrap">
+        <PreviewScreen :page="page" />
+      </div>
+    </div>
+
+    <!-- 右：AI 对话窗口 -->
+    <div class="right">
+      <AgentChatPanel
+        :tenant-id="tenantId"
+        :project-id="projectId"
+        :session-id="sessionId"
+        @page-saved="onPageSaved"
+      />
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.assemble {
+  height: calc(100vh - 46px);
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  box-sizing: border-box;
+  background: #eef2f7;
+}
+.left {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.left-bar {
+  flex: none;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.badge {
+  font-size: 12px;
+  font-weight: 700;
+  color: #1b7be6;
+  background: #e8f0fd;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.key {
+  font-size: 11px;
+  color: #5b8a3c;
+  background: #eef7e6;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.preview-wrap {
+  flex: 1;
+  min-height: 0;
+  background: #0a1a33;
+  border-radius: 10px;
+  border: 1px solid #1c3a5f;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.preview-wrap > * { height: 100%; }
+.right {
+  flex: 0 0 420px;
+  min-width: 360px;
+}
+</style>
+
+<style>
+/* 页面切换下拉浮层：限制最大高度，避免选项多时覆盖顶部导航/其他区域 */
+.page-switch-popper {
+  max-height: 320px;
+  z-index: 2100 !important;
+}
+</style>

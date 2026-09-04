@@ -14,6 +14,24 @@ function reg(key: string, loader: () => Promise<unknown>): void {
 reg('PipelineMap', () => import('@/components/gis/PipelineMap.vue'));
 reg('DeviceFaultList', () => import('@/components/business/DeviceFaultList.vue'));
 reg('ChartBase', () => import('@/components/charts/ChartBase.vue'));
+reg('DrawerMenu', () => import('@/components/business/DrawerMenu.vue'));
+reg('ScreenMainInner', () => import('@/components/business/ScreenMainInner.vue'));
+
+/**
+ * AI 组件名别名：LLM 常生成通用图表/表格名，映射到真实组件，避免渲染占位。
+ * 别名组件与真实组件共用实现，options 透传（chartType 等由配置决定）。
+ */
+reg('BarChart', () => import('@/components/charts/ChartBase.vue'));
+reg('LineChart', () => import('@/components/charts/ChartBase.vue'));
+reg('PieChart', () => import('@/components/charts/ChartBase.vue'));
+reg('RingProgressChart', () => import('@/components/charts/ChartBase.vue'));
+reg('StatusCardList', () => import('@/components/charts/ChartBase.vue'));
+reg('DeviceStatusPanel', () => import('@/components/charts/ChartBase.vue'));
+reg('AlarmTable', () => import('@/components/business/DeviceFaultList.vue'));
+reg('NumberStat', () => import('@/components/charts/ChartBase.vue'));
+reg('StatCard', () => import('@/components/charts/ChartBase.vue'));
+reg('DeviceStatCard', () => import('@/components/charts/ChartBase.vue'));
+reg('LineStatus', () => import('@/components/charts/ChartBase.vue'));
 
 /** 从资产库动态扩展注册（可由管理台/后端下发） */
 export function registerComponent(key: string, loader: () => Promise<unknown>): void {

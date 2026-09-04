@@ -5,6 +5,7 @@ const route = useRoute();
 const router = useRouter();
 const tabs = [
   { path: '/', label: '大屏预览' },
+  { path: '/assemble', label: '对话装配' },
   { path: '/workbench', label: '工作台' },
 ];
 </script>
@@ -36,6 +37,8 @@ html, body, #app { margin: 0; height: 100%; }
   padding: 0 16px;
   background: #0f2240; color: #e6f1ff;
   font-size: 14px;
+  position: relative;
+  z-index: 3000; /* 高于 Element Plus popper/dialog 默认 2000，避免被下拉/弹窗浮层遮挡导致点不到导航 */
 }
 .app-brand { font-weight: 700; letter-spacing: 1px; margin-right: 12px; }
 .nav-item {

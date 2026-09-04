@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import type { BuildConfig, ProxyRule } from '@ssai/core-schema';
+import type { BuildConfig, ProxyRule, DesignSystem } from '@ssai/core-schema';
+import { getDesignSystem } from '@ssai/core-schema';
 import { ViteConfigGenerator } from './vite-config.generator';
 
 export interface ExportProjectInput {
@@ -19,6 +20,8 @@ export interface ExportProjectInput {
   };
   /** 组件资产源码（按需带出到独立工程 src/components/，来自平台组件资产库） */
   components?: { name: string; file: string; content: string }[];
+  /** 设计系统（UI 智能层）：缺省科技蓝 tech-blue；导出主题文件按 tokens 渲染 */
+  designSystem?: DesignSystem;
 }
 
 /**
@@ -106,25 +109,47 @@ export class ExportGenerator {
     // ---------- 配置注入（AI 组装产物） ----------
     files[`${dir}/src/config/project.json`] = JSON.stringify(pages, null, 2);
 
-    // ---------- 主题 ----------
-    files[`${dir}/src/theme/index.css`] = `/* 主题 Token（由平台主题资产生成，换客户=换 Token） */\n:root {\n  --bg: #071a33;\n  --panel: rgba(12,38,68,.92);\n  --border: #16406e;\n  --primary: #1b7be6;\n  --accent: #39d6f6;\n  --warn: #f5a623;\n  --danger: #f0483e;\n  --text: #dff0ff;\n  --text2: #7fb2dd;\n}\nhtml, body { margin:0; padding:0; height:100%; background: var(--bg); color: var(--text); font-family: 'PingFang SC','Microsoft YaHei',sans-serif; }\n`;
+    // ---------- 主题（UI 智能层：按设计系统 tokens 渲染，缺省科技蓝） ----------
+    const ds = input.designSystem ?? getDesignSystem();
+    const t = ds.tokens;
+    files[`${dir}/src/theme/index.css`] = `/* 主题 Token（UI 智能层 · 设计系统「${ds.name}」生成，换客户=换 Token） */
+:root {
+  --bg: ${t.background};
+  --panel: ${t.panelBg};
+  --header: ${t.headerBg};
+  --border: ${t.borderColor};
+  --primary: ${t.primary};
+  --accent: ${t.accent};
+  --glow: ${t.glow};
+  --grid-line: ${t.gridLine};
+  --stat-value: ${t.statValue};
+  --warn: ${t.warn};
+  --danger: ${t.danger};
+  --success: ${t.success};
+  --text: ${t.textColor};
+  --text2: ${t.textSecondary};
+  --radius: ${t.borderRadius}px;
+  --chart-palette: ${t.chartPalette.join(',')};
+}
+html, body { margin:0; padding:0; height:100%; background: var(--bg); color: var(--text); font-family: ${t.fontFamily}; }
+`;
     // SCSS 变量：配合 vite additionalData 注入，element-plus 深蓝主题覆盖（缺失会导致 sass 编译失败）
-    files[`${dir}/src/styles/variables.scss`] = `// 主题 SCSS 变量 —— 由平台主题资产生成（换客户 = 换变量，配合 vite additionalData 注入）
-$primary-color: #1b7be6;
-$accent-color: #39d6f6;
-$bg-color: #0a1a33;
-$panel-color: rgba(12, 38, 68, 0.92);
-$border-color: #16406e;
-$text-color: #dff0ff;
-$text-color-secondary: #7fb2dd;
-$warn-color: #f5a623;
-$danger-color: #f0483e;
+    files[`${dir}/src/styles/variables.scss`] = `// 主题 SCSS 变量（UI 智能层 · 设计系统「${ds.name}」生成，换客户 = 换变量，配合 vite additionalData 注入）
+$primary-color: ${t.primary};
+$accent-color: ${t.accent};
+$bg-color: ${t.background};
+$panel-color: ${t.panelBg};
+$border-color: ${t.borderColor};
+$text-color: ${t.textColor};
+$text-color-secondary: ${t.textSecondary};
+$warn-color: ${t.warn};
+$danger-color: ${t.danger};
 
 // element-plus 主题覆盖（深蓝科技风）
-$--el-color-primary: #1b7be6;
-$--el-border-radius-base: 4px;
-$--el-bg-color: #0a1a33;
-$--el-text-color-primary: #dff0ff;
+$--el-color-primary: ${t.primary};
+$--el-border-radius-base: ${t.borderRadius}px;
+$--el-bg-color: ${t.background};
+$--el-text-color-primary: ${t.textColor};
 `;
 
     // ---------- 入口 ----------

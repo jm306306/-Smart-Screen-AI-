@@ -1,11 +1,15 @@
 /**
- * 布局预设：大屏通用骨架（screen-main）的默认区域占位与模板
- * 左右功能模块 + 中间 GIS + 底部模块。
- * 未在页面配置里提供 layoutSpec 时，渲染引擎自动套用本预设。
+ * 布局预设：大屏通用骨架模板
+ * 未在页面配置里提供 layoutSpec 时，渲染引擎按 page.layout 自动套用对应预设。
+ *
+ * 支持模板：
+ *  - screen-main（经典大屏）：顶部头部 + 左右定宽全高 + 中间 GIS + 底部与中间对齐宽
+ *  - screen-bottom（整页内容）：顶部头部 + 下方整块主体（全宽列表/大图表）
+ *  - screen-drawer（抽屉菜单）：顶部头部 + 左侧 200px 抽屉菜单 + 主内容区
  */
 import type { LayoutSpec } from '@ssai/core-schema';
 
-/** screen-main 预设：340px | 1fr | 340px × 1fr | 240px */
+/** 布局1 经典大屏：340px | 1fr | 340px × 1fr | 240px（左右全高，中间 GIS 跨两行，底部对齐中间宽） */
 export const SCREEN_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
@@ -17,22 +21,83 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
   zones: {
     'left-top': { col: 1, row: 1, style: { titlebar: true } },
     'left-bottom': { col: 1, row: 2, style: { titlebar: true } },
-    center: { col: 2, row: 1, rowSpan: 2, style: { titlebar: false } },
+    center: { col: 2, row: 1, style: { titlebar: false } },
     'right-top': { col: 3, row: 1, style: { titlebar: true } },
     'right-bottom': { col: 3, row: 2, style: { titlebar: true } },
     bottom: { col: 2, row: 2, style: { titlebar: true } },
   },
 };
 
-/** 由页面 layoutSpec 合并预设得到最终生效的布局 */
-export function resolveLayoutSpec(spec?: Partial<LayoutSpec>): LayoutSpec {
-  if (!spec) return SCREEN_MAIN_PRESET;
+/** 布局2 整页内容：单列全宽主体（顶部头部 + 下方整块列表/大图表） */
+export const SCREEN_BOTTOM_PRESET: LayoutSpec = {
+  canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
+  grid: {
+    columns: ['1fr'],
+    rows: ['1fr'],
+    gap: 12,
+    padding: 10,
+  },
+  zones: {
+    main: { col: 1, row: 1, style: { titlebar: true } },
+  },
+};
+
+/** 布局3 抽屉菜单：200px | 1fr（左侧抽屉菜单 + 主内容区） */
+export const SCREEN_DRAWER_PRESET: LayoutSpec = {
+  canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
+  grid: {
+    columns: ['200px', '1fr'],
+    rows: ['1fr'],
+    gap: 12,
+    padding: 10,
+  },
+  zones: {
+    drawer: { col: 1, row: 1, style: { titlebar: true } },
+    main: { col: 2, row: 1, style: { titlebar: true } },
+  },
+};
+
+/** 布局4 抽屉 + 经典大屏：200px | 1fr（左侧抽屉菜单，右侧内嵌经典大屏：左右定宽全高 + 中间 GIS + 底部） */
+export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
+  canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
+  grid: {
+    columns: ['200px', '1fr'],
+    rows: ['1fr'],
+    gap: 12,
+    padding: 10,
+  },
+  zones: {
+    drawer: { col: 1, row: 1, style: { titlebar: true } },
+    main: { col: 2, row: 1, style: { titlebar: true } },
+  },
+};
+
+/** 布局模板注册表（page.layout 字段 → 预设） */
+export const LAYOUT_PRESETS: Record<string, LayoutSpec> = {
+  'screen-main': SCREEN_MAIN_PRESET,
+  'screen-bottom': SCREEN_BOTTOM_PRESET,
+  'screen-drawer': SCREEN_DRAWER_PRESET,
+  'screen-drawer-main': SCREEN_DRAWER_MAIN_PRESET,
+};
+
+/** 布局模板元信息（对话窗选择器用） */
+export const LAYOUT_OPTIONS: Array<{ key: string; label: string; desc: string }> = [
+  { key: 'screen-main', label: '经典大屏', desc: '左右定宽全高 + 中间 GIS + 底部对齐中间' },
+  { key: 'screen-bottom', label: '整页内容', desc: '顶部头部 + 下方整块列表/大图表' },
+  { key: 'screen-drawer', label: '抽屉菜单', desc: '顶部头部 + 左侧 200px 菜单 + 主内容区' },
+  { key: 'screen-drawer-main', label: '抽屉+大屏', desc: '左侧 200px 抽屉菜单 + 右侧经典大屏（左右/中间 GIS/底部）' },
+];
+
+/** 由页面 layout（模板 key）与 layoutSpec（覆盖）得到最终生效的布局 */
+export function resolveLayoutSpec(template?: string, spec?: Partial<LayoutSpec>): LayoutSpec {
+  const preset = LAYOUT_PRESETS[template ?? 'screen-main'] ?? SCREEN_MAIN_PRESET;
+  if (!spec) return preset;
   return {
-    ...SCREEN_MAIN_PRESET,
+    ...preset,
     ...spec,
-    canvas: { ...SCREEN_MAIN_PRESET.canvas, ...(spec.canvas ?? {}) },
-    grid: { ...SCREEN_MAIN_PRESET.grid, ...(spec.grid ?? {}) },
-    zones: { ...SCREEN_MAIN_PRESET.zones, ...(spec.zones ?? {}) },
+    canvas: { ...preset.canvas, ...(spec.canvas ?? {}) },
+    grid: { ...preset.grid, ...(spec.grid ?? {}) },
+    zones: { ...preset.zones, ...(spec.zones ?? {}) },
   };
 }
 

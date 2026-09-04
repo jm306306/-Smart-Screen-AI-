@@ -31,7 +31,7 @@ export interface ResolvedLayout {
  */
 export class RenderEngine {
   resolveLayout(page: PageConfig): ResolvedLayout {
-    const spec = resolveLayoutSpec(page.layoutSpec);
+    const spec = resolveLayoutSpec(page.layout, page.layoutSpec);
     const gap = spec.grid.gap;
     const padding = spec.grid.padding;
     return {
@@ -56,7 +56,7 @@ export class RenderEngine {
   }
 
   resolve(page: PageConfig): ResolvedModule[] {
-    const spec = resolveLayoutSpec(page.layoutSpec);
+    const spec = resolveLayoutSpec(page.layout, page.layoutSpec);
     return page.regions.map((m) => {
       const zone = spec.zones?.[m.zone];
       const zoneStyle: CSSProperties = {};
@@ -76,7 +76,11 @@ export class RenderEngine {
         module: m,
         component: registry.get(m.component)!,
         title: m.title ?? m.component,
-        options: m.options ?? {},
+        options: {
+          ...(m.options ?? {}),
+          // 透传模块交互动作（查看详情弹窗等）
+          interactions: m.interactions,
+        },
         source: m.binding ? createSource(m.binding) : null,
         zoneStyle,
         zoneSpec: zone,

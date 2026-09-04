@@ -1,0 +1,351 @@
+<script setup lang="ts">
+import { nextTick, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import { LAYOUT_OPTIONS } from '@/core/layout-presets';
+
+/**
+ * AI 对话窗口（右侧）：像聊天一样描述需求，
+ * SSE 流式接收 AI 答复 + 工具调用过程，页面生成成功后通知父级刷新左侧预览。
+ */
+const props = defineProps<{
+  tenantId: string;
+  projectId: string;
+  userId?: string;
+  sessionId?: string;
+}>();
+
+const emit = defineEmits<{ (e: 'page-saved', key: string): void }>();
+
+interface ChatMsg {
+  role: 'user' | 'assistant';
+  content: string;
+  time: string;
+}
+interface ToolTrace {
+  name: string;
+  ok: boolean;
+  summary?: string;
+  time: string;
+}
+
+const messages = ref<ChatMsg[]>([]);
+const traces = ref<ToolTrace[]>([]);
+const input = ref('');
+const sending = ref(false);
+/** 布局模板选择（对话装配时告诉 AI 用哪种布局） */
+const layoutKey = ref(LAYOUT_OPTIONS[0].key);
+
+const toolLabels: Record<string, string> = {
+  design_system: '设计系统',
+  asset_search: '资产检索',
+  config_generate: '页面配置生成',
+  api_bind: '接口绑定',
+  ui_audit: 'UI 审校',
+  config_validate: '配置校验',
+  security_scan: '安全扫描',
+  vite_config: '工程配置',
+  env_resolve: '环境解析',
+  auth_resolve: '登录解析',
+};
+
+function now() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+
+function scrollToBottom() {
+  nextTick(() => {
+    const box = document.querySelector('.chat-body');
+    if (box) box.scrollTop = box.scrollHeight;
+  });
+}
+
+function handleEvent(evt: any) {
+  if (evt.type === 'text' && evt.content) {
+    const last = messages.value[messages.value.length - 1];
+    if (last && last.role === 'assistant') last.content += evt.content;
+    else messages.value.push({ role: 'assistant', content: evt.content, time: now() });
+    scrollToBottom();
+  } else if (evt.type === 'tool_call' && evt.name) {
+    traces.value.push({ name: evt.name, ok: true, summary: '执行中…', time: now() });
+  } else if (evt.type === 'tool_result' && evt.name) {
+    const t = traces.value[traces.value.length - 1];
+    if (t && t.name === evt.name) {
+      t.ok = evt.ok !== false;
+      t.summary = evt.summary;
+      t.time = now();
+    }
+  } else if (evt.type === 'config_saved') {
+    traces.value.push({
+      name: '页面已保存',
+      ok: true,
+      summary: `已生成并保存（${evt.key ?? ''}），刷新左侧预览`,
+      time: now(),
+    });
+    emit('page-saved', evt.key ?? '');
+  } else if (evt.type === 'error') {
+    messages.value.push({ role: 'assistant', content: `⚠️ ${evt.content}`, time: now() });
+  }
+}
+
+async function send() {
+  const raw = input.value.trim();
+  if (!raw || sending.value) return;
+  const layout = LAYOUT_OPTIONS.find((l) => l.key === layoutKey.value) ?? LAYOUT_OPTIONS[0];
+  // 布局要求附带到需求文本，AI 据此选择页面布局模板
+  const text = `${raw}\n（本次采用布局「${layout.label}」${layout.key}：${layout.desc}；页面配置的 layout 字段请设为 ${layout.key}）`;
+  messages.value.push({ role: 'user', content: raw, time: now() });
+  input.value = '';
+  sending.value = true;
+  messages.value.push({ role: 'assistant', content: '', time: now() });
+  scrollToBottom();
+
+  try {
+    const res = await fetch('/api/agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tenantId: props.tenantId,
+        projectId: props.projectId,
+        userId: props.userId ?? 'workbench',
+        sessionId: props.sessionId ?? `wb-${Date.now()}`,
+        input: text,
+      }),
+    });
+    if (!res.ok || !res.body) {
+      messages.value.push({ role: 'assistant', content: `⚠️ 请求失败（${res.status}），请确认 dev:server 已启动`, time: now() });
+      return;
+    }
+    const reader = res.body.getReader();
+    const dec = new TextDecoder('utf-8');
+    let buf = '';
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buf.indexOf('\n\n')) >= 0) {
+        const raw = buf.slice(0, idx);
+        buf = buf.slice(idx + 2);
+        const line = raw.trim();
+        if (!line.startsWith('data:')) continue;
+        let evt: any;
+        try {
+          evt = JSON.parse(line.slice(5).trim());
+        } catch {
+          continue;
+        }
+        handleEvent(evt);
+      }
+    }
+    const last = messages.value[messages.value.length - 1];
+    if (last && last.role === 'assistant' && !last.content) {
+      last.content = '（AI 未返回文本，仅执行了工具）';
+    }
+  } catch (e) {
+    ElMessage.error(`连接失败：${(e as Error).message}`);
+    messages.value.push({
+      role: 'assistant',
+      content: `⚠️ 连接异常：${(e as Error).message}`,
+      time: now(),
+    });
+  } finally {
+    sending.value = false;
+    scrollToBottom();
+  }
+}
+
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    send();
+  }
+}
+</script>
+
+<template>
+  <div class="chat-panel">
+    <div class="chat-head">
+      <span class="dot" :class="{ live: sending }"></span>
+      AI 装配 Agent
+      <span class="sub">｜用自然语言组装大屏</span>
+    </div>
+
+    <div class="chat-body">
+      <!-- 工具过程 -->
+      <div v-if="traces.length" class="trace-block">
+        <div class="trace-title">🔧 工具调用过程</div>
+        <div
+          v-for="(t, i) in traces"
+          :key="i"
+          class="trace-item"
+          :class="{ fail: !t.ok }"
+        >
+          <span class="trace-name">{{ toolLabels[t.name] ?? t.name }}</span>
+          <span class="trace-summary">{{ t.summary }}</span>
+          <span class="trace-time">{{ t.time }}</span>
+        </div>
+      </div>
+
+      <!-- 消息流 -->
+      <div
+        v-for="(m, i) in messages"
+        :key="i"
+        class="msg"
+        :class="m.role"
+      >
+        <div class="bubble">{{ m.content }}</div>
+        <div class="msg-time">{{ m.time }}</div>
+      </div>
+
+      <div v-if="sending && !messages.length" class="typing">AI 正在思考…</div>
+    </div>
+
+    <div class="chat-foot">
+      <div class="layout-row">
+        <span class="layout-label">布局</span>
+        <button
+          v-for="l in LAYOUT_OPTIONS"
+          :key="l.key"
+          class="layout-btn"
+          :class="{ active: layoutKey === l.key }"
+          :title="l.desc"
+          @click="layoutKey = l.key"
+        >
+          {{ l.label }}
+        </button>
+        <span class="layout-hint">{{ LAYOUT_OPTIONS.find((l) => l.key === layoutKey)?.desc }}</span>
+      </div>
+      <div class="tips">示例：做一个呼和浩特管道平台，中间 GIS 管网地图，左侧设备故障列表（支持点击查看详情弹窗），右侧故障统计</div>
+      <div class="input-row">
+        <el-input
+          v-model="input"
+          type="textarea"
+          :rows="2"
+          resize="none"
+          placeholder="描述你的大屏页面需求…（Enter 发送，Shift+Enter 换行）"
+          :disabled="sending"
+          @keydown="onKey"
+        />
+        <el-button
+          type="primary"
+          class="send-btn"
+          :loading="sending"
+          @click="send"
+        >
+          发送
+        </el-button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.chat-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid #e4e9f0;
+}
+.chat-head {
+  flex: none;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  font-weight: 700;
+  font-size: 14px;
+  color: #1f2d3d;
+  border-bottom: 1px solid #e4e9f0;
+  background: #f7f9fc;
+}
+.chat-head .sub { font-weight: 400; font-size: 12px; color: #8a94a0; }
+.dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #c0c8d4;
+}
+.dot.live { background: #3ad6f6; box-shadow: 0 0 6px #3ad6f6; animation: pulse 1.2s infinite; }
+@keyframes pulse { 50% { opacity: 0.4; } }
+
+.chat-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #fbfcfe;
+}
+.trace-block {
+  border: 1px dashed #c7d6ea;
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #f4f8ff;
+}
+.trace-title { font-size: 12px; font-weight: 700; color: #2f6db5; margin-bottom: 6px; }
+.trace-item {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: #46505c; padding: 2px 0;
+}
+.trace-item.fail .trace-name { color: #d9534f; }
+.trace-name {
+  flex: none; font-weight: 600; color: #2f6db5;
+  background: #e8f0fd; border-radius: 4px; padding: 1px 6px;
+}
+.trace-summary {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.trace-time { flex: none; color: #a0a8b4; font-size: 11px; }
+
+.msg { display: flex; flex-direction: column; }
+.msg.user { align-items: flex-end; }
+.msg.assistant { align-items: flex-start; }
+.bubble {
+  max-width: 92%;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.msg.user .bubble {
+  background: #1b7be6; color: #fff;
+  border-bottom-right-radius: 2px;
+}
+.msg.assistant .bubble {
+  background: #fff; color: #1f2d3d;
+  border: 1px solid #e4e9f0;
+  border-bottom-left-radius: 2px;
+}
+.msg-time { font-size: 11px; color: #a0a8b4; margin-top: 3px; }
+.typing { font-size: 12px; color: #8a94a0; }
+
+.chat-foot {
+  flex: none;
+  border-top: 1px solid #e4e9f0;
+  padding: 8px 12px 10px;
+  background: #fff;
+}
+.tips { font-size: 11px; color: #8a94a0; margin-bottom: 6px; line-height: 1.5; }
+.layout-row {
+  display: flex; align-items: center; gap: 6px;
+  margin-bottom: 6px; flex-wrap: wrap;
+}
+.layout-label { font-size: 12px; color: #46505c; font-weight: 600; }
+.layout-btn {
+  border: 1px solid #c7d6ea; background: #f7f9fc; color: #2f6db5;
+  font-size: 12px; padding: 2px 10px; border-radius: 12px; cursor: pointer;
+  transition: all 0.15s;
+}
+.layout-btn.active { background: #1b7be6; border-color: #1b7be6; color: #fff; }
+.layout-hint { font-size: 11px; color: #a0a8b4; }
+.input-row { display: flex; gap: 8px; align-items: flex-end; }
+.input-row .el-input { flex: 1; }
+.send-btn { width: 72px; }
+</style>

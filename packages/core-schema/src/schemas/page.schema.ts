@@ -10,7 +10,10 @@ export const pageSchema = z.object({
   id: z.string().describe('页面 ID，如 page-device-diagnosis'),
   title: z.string().describe('页面标题'),
   path: z.string().optional().describe('路由路径，如 /screen/device-diagnosis'),
-  layout: z.string().default('screen-main').describe('布局骨架 key（左右+中部GIS+底部）'),
+  layout: z
+    .enum(['screen-main', 'screen-bottom', 'screen-drawer', 'screen-drawer-main'])
+    .default('screen-main')
+    .describe('布局模板：screen-main 经典大屏（左右定宽全高+中间GIS+底部）；screen-bottom 整页内容（下方整块列表/图表）；screen-drawer 抽屉菜单（左侧200px菜单+主内容）；screen-drawer-main 抽屉+经典大屏（左侧抽屉菜单，右侧内嵌经典大屏）'),
   theme: z.string().optional().describe('主题资产 key，缺省继承项目主题'),
   layoutSpec: layoutSpecSchema
     .optional()

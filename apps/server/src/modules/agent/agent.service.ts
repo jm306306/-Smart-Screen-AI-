@@ -94,54 +94,108 @@ export class AgentService {
     let finalText = '';
     let usage = { inputTokens: 0, outputTokens: 0 };
 
-    for await (const chunk of this.queryEngine.chat(
-      { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId },
-    )) {
-      if (chunk.type === 'text') {
-        finalText += chunk.content ?? '';
-        yield chunk;
-        continue;
+    // 多轮 ReAct：每轮发起一次 LLM 调用；若本轮出现工具调用，执行后带结果进入下一轮，直到模型不再调用工具
+    let round = 0;
+    const maxRounds = 20;
+    for (;;) {
+      round += 1;
+      if (round > maxRounds) {
+        yield { type: 'text', content: '[达到推理轮数上限，已停止]' };
+        break;
       }
-      if (chunk.type === 'tool_call' && chunk.toolCall) {
-        const tc = chunk.toolCall;
-        const tool = this.tools.get(tc.name);
-        if (!tool) continue;
 
-        // Permission 校验
-        const perm = this.permission.evaluate({ level: tool.permission });
-        if (perm.action === 'deny') {
-          yield { type: 'text', content: `工具 ${tc.name} 被拒绝：${perm.reason}` };
+      let sawToolCall = false;
+      for await (const chunk of this.queryEngine.chat(
+        { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId },
+      )) {
+        if (chunk.type === 'text') {
+          finalText += chunk.content ?? '';
+          yield chunk;
           continue;
         }
-        // 人工在环（ask）：骨架阶段直接拒绝并要求确认
-        if (perm.action === 'ask') {
-          yield { type: 'text', content: `需人工确认后执行：${tc.name}（${perm.reason}）` };
-          continue;
-        }
-        // pre-tool 钩子
-        const pre = await this.hooks.fire('pre-tool', {
-          tenantId, userId, projectId, toolName: tc.name, args: JSON.parse(tc.args || '{}'),
-        });
-        if (!pre.allowed) {
-          yield { type: 'text', content: `工具 ${tc.name} 被钩子阻断：${pre.reason}` };
-          continue;
-        }
+        if (chunk.type === 'tool_call' && chunk.toolCall) {
+          const tc = chunk.toolCall;
+          const tool = this.tools.get(tc.name);
+          if (!tool) continue;
 
-        const result = await tool.execute(ctx, JSON.parse(tc.args || '{}'));
-        await this.hooks.fire('post-tool', {
-          tenantId, userId, projectId, toolName: tc.name, result,
-        });
-        // 工具结果回填，继续下一轮推理
-        msgs.push({ role: 'tool', content: JSON.stringify(result), toolCallId: tc.id });
-        msgs.push({ role: 'user', content: `工具 ${tc.name} 已执行，请根据结果继续。` });
-        guard += 1;
-        if (guard > 6) {
-          yield { type: 'text', content: '[达到工具调用上限，已停止]' };
-          break;
+          // 安全解析工具参数（模型可能产出非法 JSON）
+          let toolArgs: Record<string, unknown> = {};
+          try {
+            toolArgs = JSON.parse(tc.args || '{}');
+          } catch {
+            toolArgs = {};
+          }
+          this.logger.log(
+            `[tool] ${tc.name} args=${JSON.stringify(toolArgs).slice(0, 200)} id=${tc.id}`,
+          );
+
+          // Permission 校验
+          const perm = this.permission.evaluate({ level: tool.permission });
+          if (perm.action === 'deny') {
+            yield { type: 'text', content: `工具 ${tc.name} 被拒绝：${perm.reason}` };
+            continue;
+          }
+          // 人工在环（ask）：骨架阶段直接拒绝并要求确认
+          if (perm.action === 'ask') {
+            yield { type: 'text', content: `需人工确认后执行：${tc.name}（${perm.reason}）` };
+            continue;
+          }
+
+          // pre-tool 钩子
+          const pre = await this.hooks.fire('pre-tool', {
+            tenantId, userId, projectId, toolName: tc.name, args: toolArgs,
+          });
+          if (!pre.allowed) {
+            yield { type: 'text', content: `工具 ${tc.name} 被钩子阻断：${pre.reason}` };
+            continue;
+          }
+
+          yield { type: 'tool_call', name: tc.name, args: toolArgs };
+
+          const result = await tool.execute(ctx, toolArgs);
+          this.logger.log(
+            `[tool-result] ${tc.name} => ${JSON.stringify(result).slice(0, 200)}`,
+          );
+          await this.hooks.fire('post-tool', {
+            tenantId, userId, projectId, toolName: tc.name, result,
+          });
+          // 工具执行轨迹（前端对话窗展示 AI 工作过程）
+          const resAny = result as Record<string, unknown>;
+          const toolOk =
+            resAny.ok !== undefined ? !!resAny.ok : resAny.pass !== undefined ? resAny.pass === true : true;
+          yield {
+            type: 'tool_result',
+            name: tc.name,
+            ok: toolOk,
+            summary:
+              (result as { message?: string } | undefined)?.message ??
+              (resAny.total != null ? `命中 ${resAny.total} 条` : undefined) ??
+              (resAny.pass === true ? '通过' : undefined),
+          };
+          // 页面配置生成成功 → 通知前端刷新预览（对话装配工作台左侧实时渲染）
+          if (tc.name === 'config_generate' && (result as { ok?: boolean })?.ok) {
+            yield {
+              type: 'config_saved',
+              key: (result as { id?: string })?.id,
+              projectId,
+            };
+          }
+          // 工具结果回填，标记本轮有工具调用（进入下一轮继续推理）
+          msgs.push({ role: 'tool', content: JSON.stringify(result), toolCallId: tc.id });
+          msgs.push({ role: 'user', content: `工具 ${tc.name} 已执行，请根据结果继续。` });
+          sawToolCall = true;
+          guard += 1;
+          if (guard > 20) {
+            yield { type: 'text', content: '[达到工具调用上限，已停止]' };
+            break;
+          }
+          continue;
         }
-        continue;
+        if (chunk.type === 'done' && chunk.usage) usage = chunk.usage;
       }
-      if (chunk.type === 'done' && chunk.usage) usage = chunk.usage;
+
+      // 本轮无工具调用 → 模型已给出最终答复，结束
+      if (!sawToolCall || guard > 20) break;
     }
 
     // 6. 记录会话与长期记忆

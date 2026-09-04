@@ -15,10 +15,17 @@ export interface ToolSchema {
 
 /** 流式返回的分块 */
 export interface ChatChunk {
-  type: 'text' | 'tool_call' | 'done';
+  type: 'text' | 'tool_call' | 'done' | 'tool_result' | 'config_saved';
   content?: string;
   toolCall?: { name: string; args: string; id: string };
   usage?: { inputTokens: number; outputTokens: number };
+  /** 工具执行轨迹（由 AgentService 包装后追加到流） */
+  name?: string;
+  args?: Record<string, unknown>;
+  ok?: boolean;
+  summary?: string;
+  key?: string;
+  projectId?: string;
 }
 
 export interface ChatParams {

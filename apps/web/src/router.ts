@@ -6,6 +6,12 @@ const router = createRouter({
   routes: [
     { path: '/', name: 'screen', component: ScreenPage, meta: { title: '大屏预览' } },
     {
+      path: '/assemble',
+      name: 'assemble',
+      component: () => import('./views/assemble/AssemblePage.vue'),
+      meta: { title: '对话装配' },
+    },
+    {
       path: '/workbench',
       name: 'workbench',
       component: () => import('./views/workbench/WorkbenchPage.vue'),

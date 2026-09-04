@@ -5,6 +5,30 @@
 import { z } from 'zod';
 import { bindingSchema } from './binding.schema';
 
+/** 模块交互动作：如"点击查看详情 → 弹窗" */
+export const interactionSchema = z.object({
+  id: z.string().describe('交互唯一 ID，如 int-detail'),
+  event: z.enum(['click', 'dblclick', 'row-click']).default('click').describe('触发事件（row-click=点击数据行）'),
+  action: z.enum(['open-dialog']).default('open-dialog').describe('动作类型：打开详情弹窗'),
+  dialog: z
+    .object({
+      title: z.string().optional().describe('弹窗标题，如 设备故障详情'),
+      component: z.string().optional().describe('详情组件 registry（如 FaultDetail），缺省自动用详情表格'),
+      width: z.string().optional().describe('弹窗宽度，如 60% / 720px'),
+      height: z.string().optional().describe('弹窗高度，如 60%'),
+      dataSource: z
+        .object({
+          type: z.enum(['rest', 'mqtt', 'inherit']).default('inherit').describe('inherit=用当前行数据；rest/mqtt=按主键拉详情'),
+          url: z.string().optional().describe('详情 REST 路径，如 /api/faults/{id}'),
+          topic: z.string().optional().describe('详情 MQTT topic'),
+        })
+        .optional(),
+      fields: z.array(z.string()).optional().describe('详情展示字段清单（inherit 模式展示这些列）'),
+    })
+    .optional()
+    .describe('弹窗配置'),
+});
+
 export const moduleSchema: z.ZodType<Module, z.ZodTypeDef, unknown> = z.lazy(() =>
   z.object({
     id: z.string().describe('模块唯一 ID，如 m-fault-list'),
@@ -14,6 +38,10 @@ export const moduleSchema: z.ZodType<Module, z.ZodTypeDef, unknown> = z.lazy(() 
     options: z.record(z.unknown()).optional().describe('组件专属配置（滚动、列数、图表类型等）'),
     binding: bindingSchema.optional().describe('数据绑定'),
     children: z.array(moduleSchema).optional().describe('嵌套子模块（如 Tabs 内多图表）'),
+    interactions: z
+      .array(interactionSchema)
+      .optional()
+      .describe('模块交互动作（如点击查看详情弹窗；组件检测到 open-dialog 会渲染按钮/行点击并弹出详情）'),
   })
 );
 
@@ -25,4 +53,5 @@ export type Module = {
   options?: Record<string, unknown>;
   binding?: z.infer<typeof bindingSchema>;
   children?: Module[];
+  interactions?: z.infer<typeof interactionSchema>[];
 };

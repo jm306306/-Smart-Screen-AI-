@@ -39,3 +39,6 @@ docs/diagrams/*.html
 
 # Node 独立 lock（pnpm 项目统一 pnpm-lock.yaml）
 package-lock.json
+
+# 本地持久化数据（页面/工程配置）
+.data/

@@ -1,14 +1,168 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts';
+import type { DataSource } from '@/core/data-bridge';
 
-const props = defineProps<{ option: Record<string, unknown> }>();
+/**
+ * 通用图表：支持两种配置形态
+ *  1) option（完整 ECharts option）——直接渲染
+ *  2) chartType + data/source + 字段映射（AI 生成风格）——内部自动构造 option
+ *     支持 chartType: bar | line | pie | ring | gauge
+ *     字段映射: xField / yField(逗号多系列) / valueField / targetField
+ */
+interface ChartOpts {
+  option?: Record<string, unknown>;
+  chartType?: string;
+  data?: unknown;
+  source?: DataSource | null;
+  title?: string;
+  xField?: string;
+  yField?: string;
+  valueField?: string;
+  targetField?: string;
+  unit?: string;
+  colors?: string[];
+  showLegend?: boolean;
+  centerText?: string;
+  color?: string;
+}
+const props = withDefaults(defineProps<ChartOpts>(), {
+  chartType: 'bar',
+  showLegend: true,
+});
+
 const el = ref<HTMLDivElement>();
 let chart: echarts.ECharts | undefined;
 
+/** 归一化数据：兼容 data 数组 / {categories,series} / source.value 各种形态 */
+function normalizeData(raw: unknown): { categories: string[]; series: Array<{ name: string; data: number[] }> } {
+  const v = (raw as { list?: unknown })?.list ?? raw;
+  if (Array.isArray(v)) {
+    const isPie = props.chartType === 'pie' || props.chartType === 'ring';
+    if (isPie) {
+      return { categories: [], series: [{ name: '', data: [] }] };
+    }
+    // 数组元素可能是 {xField,yField...} 或 {name,value}
+    const cats = v.map((it: Record<string, unknown>) => String(it[props.xField ?? 'name'] ?? it.name ?? ''));
+    const yFields = (props.yField ?? 'value').split(',').map((s) => s.trim());
+    const series = yFields.map((f) => ({
+      name: f,
+      data: v.map((it: Record<string, unknown>) => Number(it[f] ?? 0)),
+    }));
+    return { categories: cats, series };
+  }
+  if (v && typeof v === 'object') {
+    const o = v as { categories?: unknown[]; series?: Array<{ name: string; data: number[] }>; value?: unknown };
+    if (Array.isArray(o.series) && o.series.length) {
+      return { categories: (o.categories as string[]) ?? [], series: o.series };
+    }
+    // gauge：直接 value
+    const val = Number(o.value ?? 0);
+    return { categories: [], series: [{ name: '', data: [val] }] };
+  }
+  return { categories: [], series: [] };
+}
+
+const activeData = computed(() => {
+  if (props.option) return { useOption: true as const };
+  const raw = props.source?.data.value ?? props.data;
+  return { useOption: false as const, raw };
+});
+
+function buildOption(): Record<string, unknown> {
+  if (props.option) return props.option as Record<string, unknown>;
+  const raw = props.source?.data.value ?? props.data;
+  const { categories, series } = normalizeData(raw);
+  const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
+  const textColor = '#cfe3ff';
+  const axis = {
+    axisLabel: { color: textColor, fontSize: 11 },
+    axisLine: { lineStyle: { color: 'rgba(140,180,230,0.35)' } },
+  };
+
+  if (props.chartType === 'pie' || props.chartType === 'ring') {
+    const pieData = Array.isArray(raw)
+      ? raw.map((it: Record<string, unknown>) => ({ name: String(it.name ?? it[props.xField ?? 'name'] ?? ''), value: Number(it.value ?? it[props.valueField ?? 'value'] ?? 0) }))
+      : [];
+    return {
+      color: colors,
+      tooltip: { trigger: 'item' },
+      legend: { show: props.showLegend, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+      series: [{
+        type: 'pie',
+        radius: props.chartType === 'ring' ? ['48%', '70%'] : '62%',
+        center: ['50%', '46%'],
+        label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
+        data: pieData,
+      }],
+    };
+  }
+
+  if (props.chartType === 'gauge') {
+    const value = Number((raw as { value?: unknown } | undefined)?.value ?? 0);
+    const max = Number((raw as { max?: unknown } | undefined)?.max ?? 100);
+    return {
+      series: [{
+        type: 'gauge',
+        min: 0,
+        max,
+        progress: { show: true, width: 14 },
+        axisLine: { lineStyle: { width: 14, color: [[1, 'rgba(59,130,246,0.25)']] } },
+        pointer: { itemStyle: { color: props.color ?? '#2BD9B0' } },
+        axisTick: { show: false },
+        splitLine: { length: 10, lineStyle: { color: 'rgba(140,180,230,0.4)' } },
+        detail: {
+          valueAnimation: true,
+          formatter: `{value}${props.unit ?? ''}`,
+          color: props.color ?? '#2BD9B0',
+          fontSize: 18,
+        },
+        data: [{ value }],
+        title: { show: Boolean(props.centerText), offsetCenter: [0, '70%'], color: textColor, fontSize: 12 },
+      }],
+    };
+  }
+
+  // bar / line
+  const yFields = (props.yField ?? 'value').split(',').map((s) => s.trim());
+  return {
+    color: colors,
+    tooltip: { trigger: 'axis', confine: true },
+    legend: { show: props.showLegend && yFields.length > 1, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+    grid: { left: 44, right: 18, top: 28, bottom: 30, containLabel: true },
+    xAxis: { type: 'category', data: categories, ...axis },
+    yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+    series: series.map((s, i) => ({
+      name: s.name,
+      type: props.chartType === 'line' ? 'line' : 'bar',
+      smooth: props.chartType === 'line',
+      barMaxWidth: 18,
+      itemStyle: { borderRadius: props.chartType === 'line' ? 0 : [4, 4, 0, 0] },
+      areaStyle: props.chartType === 'line' ? { opacity: 0.12 } : undefined,
+      data: s.data,
+    })),
+  };
+}
+
+function render() {
+  if (!chart) return;
+  try {
+    const opt = buildOption();
+    if (!opt || (opt.series as unknown[] | undefined)?.length === 0) {
+      chart.clear();
+      return;
+    }
+    chart.setOption(opt, true);
+  } catch (e) {
+    console.warn('[ChartBase] render error', e);
+    chart.clear();
+  }
+}
+
 onMounted(() => {
-  chart = echarts.init(el.value!);
-  chart.setOption(props.option);
+  if (!el.value) return;
+  chart = echarts.init(el.value);
+  render();
   window.addEventListener('resize', resize);
 });
 
@@ -16,7 +170,7 @@ function resize() {
   chart?.resize();
 }
 
-watch(() => props.option, (o) => chart?.setOption(o), { deep: true });
+watch(() => [props.option, props.chartType, props.source?.data.value, props.data, props.xField, props.yField], render, { deep: true });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);

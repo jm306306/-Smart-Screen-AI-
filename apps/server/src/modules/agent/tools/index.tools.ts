@@ -7,6 +7,8 @@ import { createSecurityScanTool, SecurityPort } from './security-scan.tool';
 import { createViteConfigTool, ViteConfigPort } from './vite-config.tool';
 import { createEnvResolveTool, EnvRepoPort } from './env-query.tool';
 import { createAuthResolveTool, AuthRepoPort } from './auth-query.tool';
+import { createDesignSystemTool } from './design-system.tool';
+import { createUiAuditTool } from './ui-audit.tool';
 
 /** 组装全部业务工具 */
 export function createToolsBundle(
@@ -19,9 +21,11 @@ export function createToolsBundle(
   authRepo: AuthRepoPort,
 ): Tool[] {
   return [
+    createDesignSystemTool(),
     createAssetSearchTool(assetRepo),
     createConfigGenerateTool(configPort),
     createApiBindTool(contractRepo),
+    createUiAuditTool(),
     createConfigValidateTool(),
     createSecurityScanTool(securityPort),
     createViteConfigTool(viteConfigPort),

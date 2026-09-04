@@ -19,7 +19,12 @@ export class DoubaoProvider implements LlmProvider {
 
     const body = {
       model: params.model ?? this.model,
-      messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
+      messages: params.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        // tool 消息必须携带 tool_call_id，否则 API 报 MissingParameter
+        ...(m.toolCallId ? { tool_call_id: m.toolCallId } : {}),
+      })),
       stream: true,
       tools: params.tools?.length
         ? params.tools.map((t) => ({
@@ -46,6 +51,20 @@ export class DoubaoProvider implements LlmProvider {
     const reader = res.body!.getReader();
     const decoder = new TextDecoder();
     let buffer = '';
+    // 流式 tool_calls 是增量拼接的：按 index 累积 name + arguments，流结束时统一 flush
+    const toolCalls = new Map<number, { name?: string; args: string; id?: string }>();
+    const toolOrder: number[] = [];
+
+    const flushToolCalls = function* (): Generator<ChatChunk, void, void> {
+      for (const idx of toolOrder) {
+        const tc = toolCalls.get(idx);
+        if (!tc?.name) continue;
+        yield {
+          type: 'tool_call',
+          toolCall: { name: tc.name, args: tc.args || '{}', id: tc.id ?? `call-${idx}` },
+        };
+      }
+    };
 
     while (true) {
       const { done, value } = await reader.read();
@@ -58,7 +77,10 @@ export class DoubaoProvider implements LlmProvider {
         const trimmed = line.trim();
         if (!trimmed.startsWith('data: ')) continue;
         const data = trimmed.slice(6);
-        if (data === '[DONE]') return;
+        if (data === '[DONE]') {
+          yield* flushToolCalls();
+          return;
+        }
 
         try {
           const parsed = JSON.parse(data);
@@ -70,34 +92,22 @@ export class DoubaoProvider implements LlmProvider {
             yield { type: 'text', content: delta.content };
           }
 
-          // 工具调用增量（doubao 返回 function_call）
-          if (delta.tool_calls || delta.function_call) {
-            // 标准 OpenAI 格式
-            if (delta.tool_calls) {
-              for (const tc of delta.tool_calls) {
-                if (tc.id) {
-                  // 新工具调用开始，先把之前的 yield 出去
-                  if (tc.function?.name) {
-                    yield {
-                      type: 'tool_call',
-                      toolCall: { name: tc.function.name, args: tc.function.arguments ?? '{}', id: tc.id },
-                    };
-                  }
-                } else if (tc.function?.arguments) {
-                  // 参数片段（若 delta.tool_call 有 new key 需 yield，但此处简化直接 yield 带 args 的完整 call）
-                }
+          // 工具调用增量（OpenAI 流式：首 chunk 含 id/name，后续 chunk 只带 arguments，按 index 累积）
+          if (delta.tool_calls) {
+            for (const tc of delta.tool_calls) {
+              const idx = tc.index ?? 0;
+              if (!toolCalls.has(idx)) {
+                toolCalls.set(idx, { args: '' });
+                toolOrder.push(idx);
               }
-            }
-            // doubao 风格：function_call 字段（兼容）
-            if (delta.function_call) {
-              yield {
-                type: 'tool_call',
-                toolCall: { name: delta.function_call.name, args: delta.function_call.arguments ?? '{}', id: 'doubao-fc' },
-              };
+              const cur = toolCalls.get(idx)!;
+              if (tc.id) cur.id = tc.id;
+              if (tc.function?.name) cur.name = tc.function.name;
+              if (tc.function?.arguments) cur.args += tc.function.arguments;
             }
           }
 
-          // usage 信息
+          // usage 信息（部分模型流式返回 null，缺省由上层兜底）
           if (parsed.usage) {
             yield {
               type: 'done',
@@ -112,5 +122,7 @@ export class DoubaoProvider implements LlmProvider {
         }
       }
     }
+    // 流结束（未遇 [DONE]）也 flush 未完成的工具调用
+    yield* flushToolCalls();
   }
 }

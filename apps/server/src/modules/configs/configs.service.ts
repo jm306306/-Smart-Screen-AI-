@@ -5,25 +5,60 @@ import * as path from 'node:path';
 import {
   validatePage,
   validateBuildConfig,
+  getDesignSystem,
   type BuildConfig,
   type Environment,
+  type DesignSystem,
 } from '@ssai/core-schema';
 import { ViteConfigGenerator } from './vite-config.generator';
 import { ExportGenerator } from './export.generator';
 import { AssetsService } from '../assets/assets.service';
 
-/** 配置中心（骨架：内存实现；生产换 PostgreSQL + 版本管理） */
+/** 配置中心（内存 + 文件持久化：server 重启后自动恢复；生产换 PostgreSQL + 版本管理） */
 @Injectable()
 export class ConfigsService {
   private readonly logger = new Logger(ConfigsService.name);
   private readonly pages = new Map<string, { tenantId: string; projectId: string; page: unknown; version: number }>();
   private readonly builds = new Map<string, { tenantId: string; projectId: string; build: BuildConfig; version: number }>();
+  /** 持久化文件：<server 工作目录>/.data/configs.json（.gitignore 已忽略，不随仓库上传） */
+  private readonly dataFile = path.resolve(process.cwd(), '.data/configs.json');
+  private loaded = false;
 
   constructor(
     private readonly viteGenerator: ViteConfigGenerator,
     private readonly exportGenerator: ExportGenerator,
     private readonly assets: AssetsService,
-  ) {}
+  ) {
+    this.load();
+  }
+
+  private load() {
+    if (this.loaded) return;
+    this.loaded = true;
+    try {
+      if (!fs.existsSync(this.dataFile)) return;
+      const raw = JSON.parse(fs.readFileSync(this.dataFile, 'utf8')) as {
+        pages?: Array<[string, unknown]>;
+        builds?: Array<[string, unknown]>;
+      };
+      for (const [k, v] of raw.pages ?? []) this.pages.set(k, v as never);
+      for (const [k, v] of raw.builds ?? []) this.builds.set(k, v as never);
+      this.logger.log(`configs loaded from disk: pages=${this.pages.size} builds=${this.builds.size}`);
+    } catch (e) {
+      this.logger.warn(`configs persist load failed: ${(e as Error).message}`);
+    }
+  }
+
+  private persist() {
+    try {
+      fs.mkdirSync(path.dirname(this.dataFile), { recursive: true });
+      const tmp = `${this.dataFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ pages: [...this.pages.entries()], builds: [...this.builds.entries()] }));
+      fs.renameSync(tmp, this.dataFile);
+    } catch (e) {
+      this.logger.warn(`configs persist failed: ${(e as Error).message}`);
+    }
+  }
 
   savePage(tenantId: string, projectId: string, page: unknown): { id: string } {
     const valid = validatePage(page); // Schema 强校验
@@ -31,6 +66,7 @@ export class ConfigsService {
     const prev = this.pages.get(id);
     this.pages.set(id, { tenantId, projectId, page: valid, version: (prev?.version ?? 0) + 1 });
     this.logger.log(`page saved: ${id} v${this.pages.get(id)!.version}`);
+    this.persist();
     return { id };
   }
 
@@ -50,6 +86,7 @@ export class ConfigsService {
     const prev = this.builds.get(projectId);
     this.builds.set(projectId, { tenantId, projectId, build: valid, version: (prev?.version ?? 0) + 1 });
     this.logger.log(`build config saved: ${projectId} v${this.builds.get(projectId)!.version}`);
+    this.persist();
     return { id: projectId, version: this.builds.get(projectId)!.version };
   }
 
@@ -100,6 +137,7 @@ export class ConfigsService {
     };
     this.builds.set(projectId, item);
     this.logger.log(`build config generated from env: ${projectId} env=${envName} v${item.version} (proxy=${proxy.length})`);
+    this.persist();
     // 登录接口同一契约、服务随环境切换：随 BuildConfig 一并返回登录/鉴权端点
     const auth = this.assets.resolveAuthEndpoints(projectId, envName);
     return { projectId, env: envName, version: item.version, build: valid, auth };
@@ -139,6 +177,7 @@ export class ConfigsService {
       pages,
       auth: built.auth,
       components: this.collectComponents(pageItems.map((p) => p.page)),
+      designSystem: this.resolveDesignSystem(pageItems.map((p) => p.page)),
     });
 
     // 落盘到导出目录，系统 zip 打包（mac/linux 均自带 zip）
@@ -190,6 +229,7 @@ export class ConfigsService {
       pages,
       auth: built.auth,
       components: this.collectComponents(pageItems.map((p) => p.page)),
+      designSystem: this.resolveDesignSystem(pageItems.map((p) => p.page)),
     });
 
     // 落盘：部署包根目录 /tmp/ssai-deploy/<project>-screen/{app, 脚本, 配置, README}
@@ -257,11 +297,22 @@ export class ConfigsService {
   }
 
   /**
+   * 从页面配置解析设计系统（UI 智能层）：页面 theme 字段 → 设计系统资产；缺省回退科技蓝。
+   * 换客户 = 换 theme id = 换整套 Token 与导出主题。
+   */
+  private resolveDesignSystem(pages: unknown[]): DesignSystem {
+    for (const p of pages) {
+      const themeId = (p as { theme?: string } | undefined)?.theme;
+      if (themeId) return getDesignSystem(themeId);
+    }
+    return getDesignSystem();
+  }
+
+  /**
    * 收集页面用到的组件资产源码（来自组件资产库 apps/web/src/components/{business,charts,gis}）。
    * 开发环境 monorepo 下按 __dirname 定位；生产分离部署时目录不存在则优雅降级（仅带 README 清单）。
    */
-  private collectComponents(pages: unknown[]): { name: string; file: string; content: string }[] {
-    const base = path.resolve(__dirname, '../../../../web/src/components');
+  private collectComponents(pages: unknown[]): { name: string; file: string; content: string }[] {    const base = path.resolve(__dirname, '../../../../web/src/components');
     const dirs = ['business', 'charts', 'gis'];
     const names = new Set<string>();
     for (const p of pages) {

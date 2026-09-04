@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 
@@ -8,9 +8,16 @@ const props = defineProps<{ center?: [number, number]; zoom?: number; devicePoin
 const el = ref<HTMLDivElement>();
 // 类型放宽：骨架阶段 leaflet 用宽松 shim，生产换 @types/leaflet
 let map: any;
+let ro: ResizeObserver | undefined;
 
-onMounted(() => {
-  map = L.map(el.value!).setView(props.center ?? [39.9, 116.4], props.zoom ?? 10);
+onMounted(async () => {
+  if (!el.value) return;
+  await nextTick(); // 等 grid/面板布局完成，避免容器高度为 0 时初始化
+
+  map = L.map(el.value, { zoomControl: true }).setView(
+    props.center ?? [39.9, 116.4],
+    props.zoom ?? 10,
+  );
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '&copy; OpenStreetMap',
   }).addTo(map);
@@ -19,9 +26,32 @@ onMounted(() => {
       .addTo(map!)
       .bindPopup(`<b>${p.name}</b><br/>状态：${p.status}`);
   });
+
+  // 布局完成后校正尺寸（懒加载/面板尺寸变化时地图可能塌陷或溢出）
+  setTimeout(() => map?.invalidateSize(), 60);
+
+  // 容器尺寸变化时同步地图尺寸
+  if (typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => {
+      try {
+        map?.invalidateSize();
+      } catch {
+        /* 忽略 */
+      }
+    });
+    ro.observe(el.value);
+  }
+});
+
+onBeforeUnmount(() => {
+  ro?.disconnect();
+  map?.remove();
 });
 </script>
 
 <template>
-  <div ref="el" style="width: 100%; height: 100%; background: #06162e;"></div>
+  <div
+    ref="el"
+    style="position: relative; width: 100%; height: 100%; overflow: hidden; background: #06162e;"
+  ></div>
 </template>

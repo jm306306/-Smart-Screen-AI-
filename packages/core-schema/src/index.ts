@@ -6,11 +6,14 @@ export * from './schemas/binding.schema';
 export * from './schemas/module.schema';
 export * from './schemas/page.schema';
 export * from './schemas/theme.schema';
+export * from './schemas/design-system.schema';
 export * from './schemas/project.schema';
 export * from './schemas/vite-build.schema';
 export * from './schemas/layout.schema';
 export * from './schemas/environment.schema';
 export * from './schemas/auth.schema';
+export * from './assets/design-assets';
+export * from './audit/ui-audit';
 export * from './types';
 
 import { projectSchema } from './schemas/project.schema';
@@ -28,6 +31,13 @@ export function validateProject(input: unknown) {
 }
 export function validatePage(input: unknown) {
   return pageSchema.parse(input);
+}
+/** Page 安全校验：失败不抛错，返回结构化 issues，便于 Agent 下一轮修正 */
+export function safeValidatePage(input: unknown) {
+  const r = pageSchema.safeParse(input);
+  return r.success
+    ? { ok: true as const, data: r.data }
+    : { ok: false as const, error: r.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) };
 }
 export function validateModule(input: unknown) {
   return moduleSchema.parse(input);
