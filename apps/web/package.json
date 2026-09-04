@@ -35,6 +35,7 @@
     "sass": "^1.104.0",
     "typescript": "^5.5.4",
     "vite": "^6.2.1",
+    "vite-plugin-static-copy": "^4.1.1",
     "vue-tsc": "^2.0.29"
   }
 }

@@ -17,6 +17,12 @@ const pages = ref<Array<{ id: string; title?: string; layout?: string; page: Pag
 const selectedId = ref('');
 const page = ref<PageConfig | null>(null);
 const savedKeys = ref<string[]>([]);
+const fullscreen = ref(false);
+
+/** 全屏切换：全屏时只显示大屏预览（占满整个视口），退出恢复左右布局 */
+function toggleFullscreen() {
+  fullscreen.value = !fullscreen.value;
+}
 
 async function refreshPage() {
   try {
@@ -53,12 +59,13 @@ onMounted(refreshPage);
 </script>
 
 <template>
-  <div class="assemble">
+  <div class="assemble" :class="{ 'is-fullscreen': fullscreen }">
     <!-- 左：大屏实时预览 -->
     <div class="left">
       <div class="left-bar">
         <span class="badge">实时预览</span>
         <el-select
+          v-show="!fullscreen"
           v-model="selectedId"
           size="small"
           style="width: 260px"
@@ -74,15 +81,23 @@ onMounted(refreshPage);
           />
         </el-select>
         <span class="key" v-for="k in savedKeys.slice(-2)" :key="k">✓ {{ k }}</span>
-        <el-button link size="small" @click="refreshPage">刷新</el-button>
+        <el-button link size="small" @click="refreshPage" v-show="!fullscreen">刷新</el-button>
+        <el-button
+          size="small"
+          :type="fullscreen ? 'primary' : 'default'"
+          class="fs-btn"
+          @click="toggleFullscreen"
+        >
+          {{ fullscreen ? '退出全屏' : '全屏' }}
+        </el-button>
       </div>
       <div class="preview-wrap">
         <PreviewScreen :page="page" />
       </div>
     </div>
 
-    <!-- 右：AI 对话窗口 -->
-    <div class="right">
+    <!-- 右：AI 对话窗口（全屏时隐藏） -->
+    <div class="right" v-show="!fullscreen">
       <AgentChatPanel
         :tenant-id="tenantId"
         :project-id="projectId"
@@ -144,6 +159,27 @@ onMounted(refreshPage);
 .right {
   flex: 0 0 420px;
   min-width: 360px;
+}
+/* 全屏模式：只显示大屏预览，占满整个视口 */
+.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  height: 100vh;
+  padding: 8px;
+  gap: 0;
+  background: #0a1a33;
+}
+.is-fullscreen .left {
+  width: 100%;
+  height: 100%;
+}
+.is-fullscreen .preview-wrap {
+  border: none;
+  padding: 0;
+}
+.fs-btn {
+  margin-left: auto;
 }
 </style>
 
