@@ -9,27 +9,10 @@ import { renderEngine, type ResolvedModule } from '@/core/render-engine';
  *
  * 容器型布局：region.zone 归组（left/right/bottom/center），同一组模块在一个
  * 容器内堆叠（左右 column 纵向、底部 row 横向最多2个），面板数量 2~4 不定。
+ *
+ * 标题头：各业务组件（PanelHeader / BasePanel 系列）自带标题栏，
+ * 外层不再重复渲染标题条，避免双标题。
  */
-
-/** 自带标题栏的组件（真实业务组件等）：外层不重复渲染标题，避免双标题 */
-const TITLE_EMBEDDED = new Set([
-  'StationAlarmStats',
-  'AlarmCategoryStats',
-  'AlarmRankingStats',
-  'AlarmHistoryTableStats',
-  'LineAlarmStats',
-  'LineAlarmCategoryStats',
-  'LineAlarmRankingStats',
-  'LineAlarmHistoryTableStats',
-  'BJGD_StationAlarmStats',
-  'BJGD_AlarmCategoryStats',
-  'BJGD_AlarmRankingStats',
-  'BJGD_AlarmHistoryTableStats',
-  'BJGD_LineAlarmStats',
-  'BJGD_LineAlarmCategoryStats',
-  'BJGD_LineAlarmRankingStats',
-  'BJGD_LineAlarmHistoryTableStats',
-]);
 
 const props = defineProps<{ page?: PageConfig | null }>();
 
@@ -85,12 +68,8 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
           v-for="r in g.modules"
           :key="r.module.id"
           class="panel"
-          :class="{ 'is-embedded-title': TITLE_EMBEDDED.has(r.module.component) }"
           :style="panelStyle(r)"
         >
-          <div v-if="!TITLE_EMBEDDED.has(r.module.component)" class="panel-title">
-            {{ r.title }}
-          </div>
           <div class="panel-body">
             <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
           </div>
@@ -157,19 +136,6 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border: 1px solid #1c3a5f;
   border-radius: 8px;
   overflow: hidden;
-}
-.panel-title {
-  flex: none;
-  height: 30px;
-  padding: 0 10px;
-  display: flex;
-  align-items: center;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 1px;
-  color: #cfe3ff;
-  border-bottom: 1px solid #1c3a5f;
-  background: rgba(255, 255, 255, 0.04);
 }
 .panel-body { flex: 1; min-height: 0; }
 .preview-empty {

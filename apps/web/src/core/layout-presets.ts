@@ -59,18 +59,23 @@ export const SCREEN_DRAWER_PRESET: LayoutSpec = {
   },
 };
 
-/** 布局4 抽屉 + 经典大屏：200px | 1fr（左侧抽屉菜单，右侧内嵌经典大屏：左右定宽全高 + 中间 GIS + 底部） */
+/** 布局4 抽屉 + 经典大屏：200px | 530px | 1fr | 530px × 1fr | 240px
+ * 左侧 200px 抽屉菜单，右侧内嵌经典大屏（左右定宽 530 全高 + 中间 GIS + 底部与中间对齐宽）。
+ */
 export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
-    columns: ['200px', '1fr'],
-    rows: ['1fr'],
+    columns: ['200px', '530px', '1fr', '530px'],
+    rows: ['1fr', '240px'],
     gap: 12,
     padding: 10,
   },
   zones: {
-    drawer: { col: 1, row: 1, style: { titlebar: true } },
-    main: { col: 2, row: 1, style: { titlebar: true } },
+    drawer: { col: 1, row: 1, rowSpan: 2, style: { titlebar: true } },
+    left: { col: 2, row: 1, rowSpan: 2, stack: 'column', style: { titlebar: false } },
+    center: { col: 3, row: 1, style: { titlebar: false } },
+    right: { col: 4, row: 1, rowSpan: 2, stack: 'column', style: { titlebar: false } },
+    bottom: { col: 3, row: 2, stack: 'row', style: { titlebar: false } },
   },
 };
 
