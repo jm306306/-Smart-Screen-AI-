@@ -37,6 +37,8 @@ export const zoneSpecSchema = z.object({
   minHeight: z.number().optional().describe('最小高度（px）'),
   resizable: z.boolean().optional().describe('运行期是否可拖拽改宽高（缺省 false）'),
   draggable: z.boolean().optional().describe('运行期是否可拖动换位（缺省 false）'),
+  /** 容器型 zone：同一 zone 多个模块在此堆叠（左右侧 column 纵向堆叠；底部 row 横向最多2个） */
+  stack: z.enum(['column', 'row']).optional().describe('容器堆叠方向：column=纵向堆叠（左右侧面板，数量 2~4 不定）；row=横向并排（底部，最多 2 个）'),
   style: zoneStyleSchema.default({}).describe('区域外壳样式'),
 });
 

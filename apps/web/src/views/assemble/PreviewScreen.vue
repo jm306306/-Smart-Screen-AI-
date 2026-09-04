@@ -6,13 +6,52 @@ import { renderEngine, type ResolvedModule } from '@/core/render-engine';
 /**
  * 左侧大屏实时预览：由对话生成的页面配置（PageConfig）驱动渲染
  * 与 ScreenPage 同一渲染引擎，配置即布局。
+ *
+ * 容器型布局：region.zone 归组（left/right/bottom/center），同一组模块在一个
+ * 容器内堆叠（左右 column 纵向、底部 row 横向最多2个），面板数量 2~4 不定。
  */
+
+/** 自带标题栏的组件（真实业务组件等）：外层不重复渲染标题，避免双标题 */
+const TITLE_EMBEDDED = new Set([
+  'StationAlarmStats',
+  'AlarmCategoryStats',
+  'AlarmRankingStats',
+  'AlarmHistoryTableStats',
+  'LineAlarmStats',
+  'LineAlarmCategoryStats',
+  'LineAlarmRankingStats',
+  'LineAlarmHistoryTableStats',
+  'BJGD_StationAlarmStats',
+  'BJGD_AlarmCategoryStats',
+  'BJGD_AlarmRankingStats',
+  'BJGD_AlarmHistoryTableStats',
+  'BJGD_LineAlarmStats',
+  'BJGD_LineAlarmCategoryStats',
+  'BJGD_LineAlarmRankingStats',
+  'BJGD_LineAlarmHistoryTableStats',
+]);
+
 const props = defineProps<{ page?: PageConfig | null }>();
 
 const layout = computed(() =>
   props.page ? renderEngine.resolveLayout(props.page) : { containerStyle: {}, canvasStyle: {} },
 );
 const resolved = computed<ResolvedModule[]>(() => (props.page ? renderEngine.resolve(props.page) : []));
+
+/** 按容器分组：同组模块堆叠渲染 */
+const groups = computed(() => {
+  const map = new Map<string, ResolvedModule[]>();
+  for (const r of resolved.value) {
+    if (!map.has(r.group)) map.set(r.group, []);
+    map.get(r.group)!.push(r);
+  }
+  return Array.from(map.entries()).map(([group, modules]) => ({
+    group,
+    modules,
+    style: modules[0]?.zoneStyle ?? {},
+    stack: modules[0]?.stack ?? (group === 'bottom' ? 'row' : 'column'),
+  }));
+});
 
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
@@ -25,21 +64,26 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   <div class="preview-screen">
     <header class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
     <div class="preview-body" :style="layout.containerStyle">
+      <!-- 容器型分组：同一组模块在一个容器内堆叠 -->
       <section
-        v-for="r in resolved"
-        :key="r.module.id"
-        class="panel"
-        :style="r.zoneStyle"
+        v-for="g in groups"
+        :key="g.group"
+        class="panel-group"
+        :class="`stack-${g.stack}`"
+        :style="g.style"
       >
         <div
-          v-if="r.zoneSpec?.style?.titlebar !== false"
-          class="panel-title"
-          :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`"
+          v-for="r in g.modules"
+          :key="r.module.id"
+          class="panel"
+          :class="{ 'is-embedded-title': TITLE_EMBEDDED.has(r.module.component) }"
         >
-          {{ r.title }}
-        </div>
-        <div class="panel-body">
-          <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+          <div v-if="!TITLE_EMBEDDED.has(r.module.component)" class="panel-title">
+            {{ r.title }}
+          </div>
+          <div class="panel-body">
+            <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+          </div>
         </div>
       </section>
     </div>
@@ -81,6 +125,19 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   min-height: 0;
   flex: 1;
 }
+/* 容器型分组：占一个 grid cell，内部堆叠 */
+.panel-group {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel-group.stack-column { flex-direction: column; }
+.panel-group.stack-row { flex-direction: row; }
+/* 容器内单个面板：column 纵向均分高度 / row 横向均分宽度 */
+.panel-group.stack-column .panel { flex: 1 1 0; }
+.panel-group.stack-row .panel { flex: 1 1 0; }
 .panel {
   display: flex;
   flex-direction: column;
@@ -104,8 +161,6 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border-bottom: 1px solid #1c3a5f;
   background: rgba(255, 255, 255, 0.04);
 }
-.panel-title.align-center { justify-content: center; }
-.panel-title.align-right { justify-content: flex-end; }
 .panel-body { flex: 1; min-height: 0; }
 .preview-empty {
   position: absolute;

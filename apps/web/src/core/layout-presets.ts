@@ -9,7 +9,10 @@
  */
 import type { LayoutSpec } from '@ssai/core-schema';
 
-/** 布局1 经典大屏：340px | 1fr | 340px × 1fr | 240px（左右全高，中间 GIS 跨两行，底部对齐中间宽） */
+/** 布局1 经典大屏：340px | 1fr | 340px × 1fr | 240px
+ * 容器型 zones：左右侧是整列容器（stack=column，面板数量 2~4 不定，纵向自动堆叠），
+ * 中间 GIS 只占上方一行（center），底部容器与中间同列对齐宽（stack=row，最多 2 个并排）。
+ */
 export const SCREEN_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
@@ -19,12 +22,10 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
     padding: 10,
   },
   zones: {
-    'left-top': { col: 1, row: 1, style: { titlebar: true } },
-    'left-bottom': { col: 1, row: 2, style: { titlebar: true } },
+    left: { col: 1, row: 1, rowSpan: 2, stack: 'column', style: { titlebar: false } },
     center: { col: 2, row: 1, style: { titlebar: false } },
-    'right-top': { col: 3, row: 1, style: { titlebar: true } },
-    'right-bottom': { col: 3, row: 2, style: { titlebar: true } },
-    bottom: { col: 2, row: 2, style: { titlebar: true } },
+    right: { col: 3, row: 1, rowSpan: 2, stack: 'column', style: { titlebar: false } },
+    bottom: { col: 2, row: 2, stack: 'row', style: { titlebar: false } },
   },
 };
 

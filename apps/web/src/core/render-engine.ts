@@ -2,7 +2,7 @@ import type { Component, CSSProperties } from 'vue';
 import type { PageConfig, Module, ZoneSpec } from '@ssai/core-schema';
 import { registry } from './component-registry';
 import { createSource, type DataSource } from './data-bridge';
-import { resolveLayoutSpec, toGridTemplate, zoneToGridArea } from './layout-presets';
+import { resolveLayoutSpec, toGridTemplate, zoneToGridArea, LAYOUT_PRESETS } from './layout-presets';
 
 export interface ResolvedModule {
   module: Module;
@@ -13,6 +13,10 @@ export interface ResolvedModule {
   /** 该模块所在区域的计算样式（grid 占位 + 外壳样式） */
   zoneStyle: CSSProperties;
   zoneSpec: ZoneSpec | undefined;
+  /** 容器分组（left/right/bottom/center/main/drawer）：同一组模块在同一容器内堆叠 */
+  group: string;
+  /** 容器堆叠方向：column 纵向 / row 横向 */
+  stack?: 'column' | 'row';
 }
 
 export interface ResolvedLayout {
@@ -20,6 +24,16 @@ export interface ResolvedLayout {
   containerStyle: CSSProperties;
   /** 画布缩放样式 */
   canvasStyle: CSSProperties;
+}
+
+/** region.zone → 容器分组：兼容旧 zone 名（left-top/left-bottom 等归入 left/right/bottom） */
+export function zoneGroup(zone?: string): string {
+  const z = zone ?? 'main';
+  if (z === 'center' || z === 'main' || z === 'drawer') return z;
+  if (z.startsWith('left')) return 'left';
+  if (z.startsWith('right')) return 'right';
+  if (z.startsWith('bottom')) return 'bottom';
+  return z;
 }
 
 /**
@@ -58,7 +72,9 @@ export class RenderEngine {
   resolve(page: PageConfig): ResolvedModule[] {
     const spec = resolveLayoutSpec(page.layout, page.layoutSpec);
     return page.regions.map((m) => {
-      const zone = spec.zones?.[m.zone];
+      const group = zoneGroup(m.zone);
+      // 用容器 zone（left/right/bottom/center）确定网格占位；旧页面 zones 无容器 zone 时回退布局预设
+      const zone = spec.zones?.[group] ?? LAYOUT_PRESETS[page.layout]?.zones?.[group];
       const zoneStyle: CSSProperties = {};
       if (zone) {
         zoneStyle.gridArea = zoneToGridArea(zone);
@@ -84,6 +100,8 @@ export class RenderEngine {
         source: m.binding ? createSource(m.binding) : null,
         zoneStyle,
         zoneSpec: zone,
+        group,
+        stack: zone?.stack,
       };
     });
   }

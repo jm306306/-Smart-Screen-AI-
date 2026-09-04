@@ -16,13 +16,17 @@ app.use(router);
 app.use(ElementPlus);
 app.mount('#app');
 
-// 动态加载本地业务组件资产（客户项目真实组件，已 gitignore；开源构建环境缺失时跳过）
-// 用 @vite-ignore + 变量路径，避免 vite 静态分析在开源环境缺文件时构建失败
-const localRegistry = './assets/bjgd/registry';
-void import(/* @vite-ignore */ localRegistry)
-  .then(({ registerBjgdComponents }) =>
-    registerBjgdComponents((key: string, loader: () => Promise<unknown>) => registerComponent(key, loader)),
-  )
-  .catch(() => {
-    /* 本地业务资产未安装（开源构建环境），跳过 */
-  });
+// 动态加载本地业务组件资产（客户项目真实组件，已 gitignore）
+// 用 import.meta.glob：本地有文件则加载注册；开源构建环境缺文件时 glob 匹配为空自动跳过，不报错。
+const bjgdLoaders = import.meta.glob('./assets/bjgd/registry.ts');
+const bjgdLoader = bjgdLoaders['./assets/bjgd/registry.ts'];
+if (bjgdLoader) {
+  void bjgdLoader()
+    .then((m) => {
+      const mod = m as { registerBjgdComponents?: (reg: (key: string, loader: () => Promise<unknown>) => void) => void };
+      mod.registerBjgdComponents?.((key, loader) => registerComponent(key, loader));
+    })
+    .catch(() => {
+      /* 本地业务资产加载失败，跳过 */
+    });
+}
