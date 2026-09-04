@@ -101,12 +101,12 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border-radius: var(--radius, 8px);
   overflow: hidden;
 }
-/* 浮层模式：地图铺底，左右/底部面板半透明深蓝卡片 + 阴影叠加 */
+/* 浮层模式：地图铺底，左右/底部面板半透明毛玻璃卡片 + 阴影叠加（背景/阴影优先由 zone.style 内联控制） */
 .panel.overlay-panel {
-  background: rgba(8, 26, 56, 0.78);
+  background: rgba(6, 18, 40, 0.5);
   border: 1px solid rgba(56, 120, 190, 0.35);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(57, 214, 246, 0.05);
-  backdrop-filter: blur(2px);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
+  backdrop-filter: blur(3px);
 }
 .panel-title {
   flex: none; height: 34px; padding: 0 12px;

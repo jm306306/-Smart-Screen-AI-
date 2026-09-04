@@ -51,13 +51,27 @@ const groups = computed(() => {
   }));
 });
 
-/** 面板样式：region.options.height 指定固定高度（按需分配，贴近真实项目 242/412px），未指定则均分容器 */
+/** 面板样式：region.options.height 指定固定高度（按需分配，贴近真实项目 242/412px），未指定则均分容器。
+ * overlay 浮层模式下合并 zone.style 的半透明背景/边框/阴影，让地图透出（配置即样式，AI 可调）。 */
 function panelStyle(r: ResolvedModule): Record<string, string> {
-  const h = (r.options as { height?: number | string } | undefined)?.height;
-  if (!h) return {};
-  const v = typeof h === 'number' ? `${h}px` : h;
-  // stack-column 下固定高度：flex 不拉伸，按指定高度排布；stack-row 下不适用固定高度（横向均分宽）
-  return { flex: '0 0 auto', height: v };
+  const opts = (r.options as { height?: number | string } | undefined) ?? {};
+  const st: Record<string, string> = {};
+  const h = opts.height;
+  if (h) {
+    const v = typeof h === 'number' ? `${h}px` : h;
+    // stack-column 下固定高度：flex 不拉伸，按指定高度排布；stack-row 下不适用固定高度（横向均分宽）
+    st.flex = '0 0 auto';
+    st.height = v;
+  }
+  if (isOverlay.value && r.zoneSpec?.style) {
+    const s = r.zoneSpec.style;
+    if (s.background) st.background = s.background;
+    if (s.border) st.border = s.border;
+    if (s.borderRadius != null) st.borderRadius = `${s.borderRadius}px`;
+    if (s.boxShadow) st.boxShadow = s.boxShadow;
+    if (s.backdropFilter) st.backdropFilter = s.backdropFilter;
+  }
+  return st;
 }
 
 const disposers: Array<() => void> = [];
@@ -153,13 +167,13 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border-radius: 8px;
   overflow: hidden;
 }
-/* 浮层模式：面板为半透明深蓝卡片 + 阴影，叠加在地图之上 */
+/* 浮层模式：面板为半透明深蓝毛玻璃卡片 + 阴影，叠加在地图之上（背景/阴影优先由 zone.style 内联控制） */
 .overlay-panel {
-  background: rgba(8, 26, 56, 0.78);
+  background: rgba(6, 18, 40, 0.5);
   border: 1px solid rgba(56, 120, 190, 0.35);
   border-radius: 10px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), inset 0 0 24px rgba(57, 214, 246, 0.05);
-  backdrop-filter: blur(2px);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
+  backdrop-filter: blur(3px);
 }
 .panel-body { flex: 1; min-height: 0; }
 .preview-empty {

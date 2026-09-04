@@ -111,10 +111,10 @@ export const SCREEN_MAP_OVERLAY_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: false,
-        background: 'rgba(8,26,56,0.72)',
+        background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.32)',
         borderRadius: 10,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        boxShadow: '0 10px 32px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     right: {
@@ -125,10 +125,10 @@ export const SCREEN_MAP_OVERLAY_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: false,
-        background: 'rgba(8,26,56,0.72)',
+        background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.32)',
         borderRadius: 10,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        boxShadow: '0 10px 32px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     bottom: {
@@ -139,10 +139,10 @@ export const SCREEN_MAP_OVERLAY_PRESET: LayoutSpec = {
       stack: 'row',
       style: {
         titlebar: false,
-        background: 'rgba(8,26,56,0.72)',
+        background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.32)',
         borderRadius: 10,
-        boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+        boxShadow: '0 10px 32px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
   },
