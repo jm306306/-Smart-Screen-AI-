@@ -53,6 +53,15 @@ const groups = computed(() => {
   }));
 });
 
+/** 面板样式：region.options.height 指定固定高度（按需分配，贴近真实项目 242/412px），未指定则均分容器 */
+function panelStyle(r: ResolvedModule): Record<string, string> {
+  const h = (r.options as { height?: number | string } | undefined)?.height;
+  if (!h) return {};
+  const v = typeof h === 'number' ? `${h}px` : h;
+  // stack-column 下固定高度：flex 不拉伸，按指定高度排布；stack-row 下不适用固定高度（横向均分宽）
+  return { flex: '0 0 auto', height: v };
+}
+
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
@@ -77,6 +86,7 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
           :key="r.module.id"
           class="panel"
           :class="{ 'is-embedded-title': TITLE_EMBEDDED.has(r.module.component) }"
+          :style="panelStyle(r)"
         >
           <div v-if="!TITLE_EMBEDDED.has(r.module.component)" class="panel-title">
             {{ r.title }}

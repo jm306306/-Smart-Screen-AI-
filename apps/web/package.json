@@ -12,6 +12,9 @@
   "dependencies": {
     "@antv/g6": "^5.0.51",
     "@element-plus/icons-vue": "^2.3.1",
+    "@iconify-json/ep": "^1.2.4",
+    "@iconify-json/mdi": "^1.2.3",
+    "@iconify/vue": "^5.0.1",
     "@joyday/vue-loop-scroll": "^1.1.4",
     "@ssai/core-schema": "workspace:*",
     "@vueuse/core": "^13.0.0",

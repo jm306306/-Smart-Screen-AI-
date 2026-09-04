@@ -6,6 +6,7 @@ import 'element-plus/dist/index.css';
 import App from './App.vue';
 import router from './router';
 import { registerComponent } from './core/component-registry';
+import SvgIcon from './components/SvgIcon.vue';
 
 const app = createApp(App);
 const pinia = createPinia();
@@ -14,6 +15,7 @@ pinia.use(piniaPluginPersistedstate);
 app.use(pinia);
 app.use(router);
 app.use(ElementPlus);
+app.component('SvgIcon', SvgIcon);
 app.mount('#app');
 
 // 动态加载本地业务组件资产（客户项目真实组件，已 gitignore）

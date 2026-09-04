@@ -9,14 +9,15 @@
  */
 import type { LayoutSpec } from '@ssai/core-schema';
 
-/** 布局1 经典大屏：340px | 1fr | 340px × 1fr | 240px
+/** 布局1 经典大屏：530px | 1fr | 530px × 1fr | 240px
  * 容器型 zones：左右侧是整列容器（stack=column，面板数量 2~4 不定，纵向自动堆叠），
  * 中间 GIS 只占上方一行（center），底部容器与中间同列对齐宽（stack=row，最多 2 个并排）。
+ * 左右定宽 530 贴近真实大屏项目；面板高度按需分配（region.options.height 指定，未指定均分）。
  */
 export const SCREEN_MAIN_PRESET: LayoutSpec = {
   canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
   grid: {
-    columns: ['340px', '1fr', '340px'],
+    columns: ['530px', '1fr', '530px'],
     rows: ['1fr', '240px'],
     gap: 12,
     padding: 10,

@@ -26,7 +26,7 @@ export function createConfigGenerateTool(service: ConfigServicePort): Tool {
         page: {
           type: 'object',
           description:
-            '页面配置对象，必含 id、title、layout（布局模板：screen-main 经典大屏/左右定宽全高+中间GIS+底部、screen-bottom 整页内容、screen-drawer 抽屉菜单）、theme、canvas{width,height,scaleMode}、layoutSpec{grid, zones}、regions 数组；每个 region 必含 id、title、zone、component、binding{type,url|topic,mapper}；zone 用容器 zone：screen-main 用 left/right/bottom/center（同一 zone 可放多个 region 自动堆叠：左右面板数量 2~4 不定，底部最多 2 个），screen-bottom 用 main，screen-drawer 用 drawer/main；数值一律用 number（不要带 px 后缀）；GIS 地图组件 PipelineMap 在 region.options 里加 center:[纬度,经度] 与 zoom 指定城市中心点；region 可选 interactions（交互动作，如 [{id,event:"row-click",action:"open-dialog",dialog:{title,width,fields}}] 实现"点击查看详情弹窗"）',
+            '页面配置对象，必含 id、title、layout（布局模板：screen-main 经典大屏/左右定宽全高+中间GIS+底部、screen-bottom 整页内容、screen-drawer 抽屉菜单）、theme、canvas{width,height,scaleMode}、layoutSpec{grid, zones}、regions 数组；每个 region 必含 id、title、zone、component、binding{type,url|topic,mapper}；zone 用容器 zone：screen-main 用 left/right/bottom/center（同一 zone 可放多个 region 自动堆叠：左右面板数量 2~4 不定，底部最多 2 个），screen-bottom 用 main，screen-drawer 用 drawer/main；数值一律用 number（不要带 px 后缀）；screen-main 左右定宽 530 由布局预设决定，无需在 layoutSpec 重复指定；面板高度按需分配：可在 region.options 加 height（如 242/412，贴近真实业务大屏）指定固定高度，未指定则同组均分；GIS 地图组件 PipelineMap 在 region.options 里加 center:[纬度,经度] 与 zoom 指定城市中心点；region 可选 interactions（交互动作，如 [{id,event:"row-click",action:"open-dialog",dialog:{title,width,fields}}] 实现"点击查看详情弹窗"）',
         },
       },
       required: ['projectId', 'page'],
