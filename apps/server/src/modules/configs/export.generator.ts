@@ -496,7 +496,9 @@ export async function login(username: string, password: string, captcha?: string
   private renderScreenPage(): string {
     return `<script setup lang="ts">
 // 配置驱动大屏骨架：读取 AI 组装的 project.json，按 regions 真正渲染组件资产
-// 布局：左列 / 中列(GIS) / 右列 + 底部横条（工业大屏通用骨架）
+// 布局：screen-main / screen-drawer-main / screen-map-overlay = 地图铺底浮层
+//       （center 地图铺满整屏 + left/right/bottom 半透明浮层带方向性阴影，抽屉大屏左侧 200px 菜单）
+//       其他布局 = 左列 / 中列(GIS) / 右列 + 底部横条（工业大屏通用骨架）
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 import project from '../config/project.json';
 import { createDataSource, type DataSource } from '../core/data-bridge';
@@ -511,12 +513,18 @@ interface Region {
 
 const pages = (project as any).pages ?? [];
 const regions: Region[] = pages[0]?.regions ?? [];
-const zones = new Set(regions.map((r) => r.zone));
+const layout: string = (project as any)?.pages?.[0]?.layout ?? 'screen-main';
+// 地图铺底浮层布局（center 铺满整屏为底图，左右/底部浮层叠加）
+const isOverlay = ['screen-main', 'screen-map-overlay', 'screen-drawer-main'].includes(layout);
+// 抽屉大屏：左侧 200px 菜单，地图与左/底部浮层右移 200px
+const isDrawer = layout === 'screen-drawer-main';
 
-const leftRegions = regions.filter((r) => r.zone.startsWith('left'));
-const rightRegions = regions.filter((r) => r.zone.startsWith('right'));
-const centerRegions = regions.filter((r) => r.zone.startsWith('center'));
-const bottomRegions = regions.filter((r) => r.zone.startsWith('bottom'));
+const leftRegions = regions.filter((r) => r.zone === 'left');
+const rightRegions = regions.filter((r) => r.zone === 'right');
+const centerRegions = regions.filter((r) => r.zone === 'center');
+const bottomRegions = regions.filter((r) => r.zone === 'bottom');
+const drawerRegions = regions.filter((r) => r.zone === 'drawer');
+const mainRegions = regions.filter((r) => r.zone === 'main');
 
 // 动态加载组件资产（导出时已按需带入 src/components/）
 const comps = import.meta.glob('../components/**/*.vue', { eager: true });
@@ -543,24 +551,52 @@ const envName = (project as any)?.project?.env || '';
       <span class="t">{{ title }}</span>
       <span class="e">{{ envName }}</span>
     </header>
-    <main class="body">
-      <div class="col">
-        <section v-for="r in leftRegions" :key="r.id" class="panel">
-          <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
-        </section>
-      </div>
-      <div class="col center">
-        <section v-for="r in centerRegions" :key="r.id" class="panel">
-          <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
-        </section>
-      </div>
-      <div class="col">
-        <section v-for="r in rightRegions" :key="r.id" class="panel">
-          <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
-        </section>
-      </div>
+
+    <!-- 地图铺底浮层布局：center 地图铺满整屏，左右/底部浮层叠加带阴影 -->
+    <main v-if="isOverlay" class="body overlay" :class="{ 'with-drawer': isDrawer }">
+      <section v-if="isDrawer && drawerRegions.length" class="drawer">
+        <component v-for="r in drawerRegions" :key="r.id" :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+      </section>
+      <section class="map-layer">
+        <component v-for="r in centerRegions" :key="r.id" :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+      </section>
+      <section v-if="leftRegions.length" class="float left">
+        <component v-for="r in leftRegions" :key="r.id" :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+      </section>
+      <section v-if="rightRegions.length" class="float right">
+        <component v-for="r in rightRegions" :key="r.id" :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+      </section>
+      <section v-if="bottomRegions.length" class="float bottom">
+        <component v-for="r in bottomRegions" :key="r.id" :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+      </section>
     </main>
-    <footer v-if="bottomRegions.length" class="bottom">
+
+    <!-- 普通网格布局：左列 / 中列(GIS) / 右列 + 底部横条 -->
+    <main v-else class="body">
+      <div v-if="mainRegions.length" class="col center">
+        <section v-for="r in mainRegions" :key="r.id" class="panel">
+          <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+        </section>
+      </div>
+      <template v-else>
+        <div v-if="leftRegions.length" class="col">
+          <section v-for="r in leftRegions" :key="r.id" class="panel">
+            <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+          </section>
+        </div>
+        <div v-if="centerRegions.length" class="col center">
+          <section v-for="r in centerRegions" :key="r.id" class="panel">
+            <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+          </section>
+        </div>
+        <div v-if="rightRegions.length" class="col">
+          <section v-for="r in rightRegions" :key="r.id" class="panel">
+            <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
+          </section>
+        </div>
+      </template>
+    </main>
+    <footer v-if="!isOverlay && bottomRegions.length" class="bottom">
       <section v-for="r in bottomRegions" :key="r.id" class="panel">
         <component :is="resolveComp(r.component)" :title="r.title" :source="sources[r.id] || null" />
       </section>
@@ -569,10 +605,30 @@ const envName = (project as any)?.project?.env || '';
 </template>
 
 <style scoped>
-.screen { height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
-.top { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--border); position: relative; }
+.screen { height: 100vh; display: flex; flex-direction: column; overflow: hidden; background: #081c3d; }
+.top { height: 52px; flex: none; display: flex; align-items: center; justify-content: center; background: var(--panel); border-bottom: 1px solid var(--border); position: relative; z-index: 5; }
 .top .t { font-size: 22px; font-weight: 700; letter-spacing: 4px; color: var(--text); }
 .top .e { position: absolute; right: 16px; font-size: 12px; color: var(--text2); }
+
+/* ===== 地图铺底浮层 ===== */
+.body.overlay { position: relative; flex: 1; min-height: 0; padding: 0; }
+.map-layer { position: absolute; inset: 0; z-index: 0; }
+.map-layer > :deep(*) { width: 100%; height: 100%; }
+.float { position: absolute; z-index: 1; display: flex; flex-direction: column; gap: 8px; padding: 8px; box-sizing: border-box;
+  background: rgba(6, 18, 40, 0.5); border: 1px solid rgba(56, 120, 190, 0.35); border-radius: 10px; backdrop-filter: blur(3px); overflow: hidden; }
+.float > :deep(*) { flex: 1; min-height: 0; }
+.float.left { left: 0; top: 0; bottom: 0; width: 27.6%; box-shadow: 14px 0 28px rgba(0, 0, 0, 0.6), 0 10px 24px rgba(0, 0, 0, 0.5), inset 0 0 28px rgba(57, 214, 246, 0.06); }
+.float.right { right: 0; top: 0; bottom: 0; width: 27.6%; box-shadow: -14px 0 28px rgba(0, 0, 0, 0.6), 0 10px 24px rgba(0, 0, 0, 0.5), inset 0 0 28px rgba(57, 214, 246, 0.06); }
+.float.bottom { bottom: 0; left: 27.6%; width: 44.8%; flex-direction: row; box-shadow: 0 -14px 28px rgba(0, 0, 0, 0.6), 0 8px 20px rgba(0, 0, 0, 0.4), inset 0 0 28px rgba(57, 214, 246, 0.06); }
+.float.bottom > :deep(*) { flex: 1; }
+.drawer { position: absolute; left: 0; top: 0; bottom: 0; width: 200px; z-index: 2; box-sizing: border-box; overflow: hidden;
+  background: rgba(8, 26, 56, 0.92); border-right: 1px solid rgba(56, 120, 190, 0.32); }
+/* 抽屉大屏：地图与左/底部浮层右移 200px */
+.with-drawer .map-layer { left: 200px; }
+.with-drawer .float.left { left: 200px; }
+.with-drawer .float.bottom { left: calc(27.6% + 200px); width: calc(44.8% - 200px); }
+
+/* ===== 普通网格 ===== */
 .body { flex: 1; display: flex; gap: 12px; padding: 12px 12px 6px; min-height: 0; }
 .col { flex: none; width: 340px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .col.center { flex: 1; width: auto; }

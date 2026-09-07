@@ -43,7 +43,9 @@ export class AgentService {
 
   /** 处理一条用户输入（SSE 流式） */
   async *chat(params: AgentChatParams): AsyncIterable<ChatChunk> {
-    const { tenantId, sessionId, input, projectId, userId, workspaceDir } = params;
+    // 缺省租户：前端未显式传时落到本地演示租户，保证 AI 生成的页面可被预览查询到
+    const { sessionId, input, projectId, userId, workspaceDir } = params;
+    const tenantId = params.tenantId ?? 'local-bjgd';
 
     // 1. Command 指令优先
     const cmdResult = this.command.parse(input, tenantId);
