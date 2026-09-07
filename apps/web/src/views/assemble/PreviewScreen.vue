@@ -205,8 +205,8 @@ onBeforeUnmount(() => ro?.disconnect());
 .panel-group.stack-column { flex-direction: column; }
 .panel-group.stack-row { flex-direction: row; }
 /* 容器内单个面板：column 纵向均分高度 / row 横向均分宽度 */
-.panel-group.stack-column .panel { flex: 1 1 0; }
-.panel-group.stack-row .panel { flex: 1 1 0; }
+.panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
+.panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
 .panel {
   display: flex;
   flex-direction: column;
@@ -225,7 +225,7 @@ onBeforeUnmount(() => ro?.disconnect());
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
   backdrop-filter: blur(3px);
 }
-.panel-body { flex: 1; min-height: 0; }
+.panel-body { flex: 1; min-height: 0; overflow: hidden; }
 .preview-empty {
   position: absolute;
   inset: 0;

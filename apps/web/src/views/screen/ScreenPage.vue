@@ -166,5 +166,5 @@ onBeforeUnmount(() => ro?.disconnect());
 }
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-right { justify-content: flex-end; }
-.panel-body { flex: 1; min-height: 0; }
+.panel-body { flex: 1; min-height: 0; overflow: hidden; }
 </style>
