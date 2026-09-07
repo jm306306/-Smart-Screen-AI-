@@ -24,7 +24,7 @@ export function createAssetSearchTool(repo: AssetRepo): Tool {
     },
     permission: 'read',
     async execute(ctx, args) {
-      const list = await repo.search(String(args.category), args.keyword as string, args.module as string);
+      const list = await repo.search(String(args.category), args.keyword as string, args.module as string, ctx.tenantId);
       // 结果裁剪：只返回关键字段，避免撑爆 Context（Context 第 1 层压缩）
       return { total: list.length, items: list.slice(0, 20) };
     },

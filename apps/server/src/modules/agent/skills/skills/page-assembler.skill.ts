@@ -9,11 +9,15 @@ export const pageAssemblerSkill: Skill = {
 1. **先调用 design_system 取设计系统**（默认 tech-blue 科技蓝，可按客户指定风格），得到主题 Token / chartPalette / GIS 配色 / 组件基线 / 反模式 / 交付清单。页面配置的 theme 字段必须使用该设计系统 id。
 2. 解析用户提及的页面与模块清单（如：设备诊断页 = 故障列表 + 故障排名 + 故障统计 + 故障分类分级）。
 3. 调用 asset_search 检索资产：
-   - 先按模块查 category=module（如 module=device-diagnosis），拿到该模块推荐的组件与落位（zone）；
+   - 先按模块查 category=module（keyword=设备诊断/综合报警/生产运行/综合安防 或 module=device-diagnosis 等），拿到该模块推荐的组件与落位（zone）；**本地真实业务组件资产会优先返回**（tenantId=local-bjgd，可复用真实组件、自带 mock，无需开发）：
+     - 设备诊断（module=bjgd-diagnosis）：CompressorUnitDiagnosis（压缩机组诊断）、CompressorUnitDiagnosisBen（自控系统诊断）、MeteringSystemDiagnosis（计量系统诊断）、CommunicationSystemDiagnosis（通信系统诊断）；
+     - 综合报警（module=bjgd-alarm）：StationAlarmStats（站场报警统计）、AlarmCategoryStats（站场报警分类）、AlarmRankingStats（报警排名）、AlarmHistoryTableStats（实时历史报警）、LineAlarmStats（线路报警）、LineAlarmCategoryStats（线路报警分类）、LineAlarmRankingStats（线路报警排名）、LineAlarmHistoryTableStats（线路报警考核）；
+     - 生产运行（module=bjgd-production）：StationEquipmentTable（运行参数）、EquipmentStatsCard（设备运行情况）、CompressorDetailTable（场站统计）、EquipmentStatsCardKey（关键设备运行情况）、PhysicalPropertyAnalysis（物性分析）、LeakageMonitoringTable（泄漏监测）；
+     - 综合安防（module=bjgd-security）：EquipmentOnlineStatus（设备在线情况）、SecurityIntelligentRecognition（综合安防智能识别）。
+   - 真实组件 region 的 binding 用 mqtt，topic 填资产 payload.mockTopic（如 BYC/diagnosis/CompressorUnitDiagnosis），组件自带 mock 数据驱动，不要编造 REST 路径；
    - 再按组件查 category=component（keyword=组件名或功能词），确认可用组件 registry；
    - 再按接口查 category=contract（module=模块名），拿到 REST 路径与 MQTT topic；
    - 中间 GIS 主视图：查 category=component keyword=管网/GIS/地图（组件 PipelineMap，zone=center）。
-   - **可复用真实业务组件**：若用户提及"综合报警/站场报警/线路报警"等，查 category=module keyword=综合报警 或 module=bjgd-alarm（tenantId=local-bjgd），可直接复用真实业务组件（StationAlarmStats/AlarmCategoryStats/AlarmRankingStats/AlarmHistoryTableStats/LineAlarmStats/LineAlarmCategoryStats/LineAlarmRankingStats/LineAlarmHistoryTableStats），这些组件已注册且自带 mock 数据，region 的 component 直接用组件名（registry 同名），无需开发。
 4. **确定布局模板（page.layout 字段）**——共五种，用户需求与界面结构决定：
    - layout="screen-main"（经典大屏，默认，**地图铺底浮层**）：中间 GIS 地图**铺满整屏**（zone=center，作为底图），左右/底部模块以**半透明浮层**叠加在地图之上。左右浮层全高各占 27.6%（left/right，z-index 1），底部浮层与中间对齐宽 44.8%（bottom，z-index 1）。浮层自带科技蓝半透明毛玻璃 + 朝中间方向投影阴影（左面板向右投、右面板向左投、底部向上投，中间地图区干净）。
      **面板数量约束（重要）**：左右两侧面板数量不固定（2~4 个均可），底部最多 2 个。实现方式：region 的 zone 用容器 zone——左侧一律用 zone="left"、右侧一律用 zone="right"、底部用 zone="bottom"、中间地图用 zone="center"；同一 zone 可放多个 region（如左侧 3 个模块都写 zone="left"），渲染引擎会自动在同一容器内纵向堆叠（底部横向并排最多 2 个）。

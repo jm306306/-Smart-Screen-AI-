@@ -459,10 +459,28 @@ export class AssetsService {
     };
   }
 
-  search(category?: string, keyword?: string, module?: string): Asset[] {
-    return [...this.store.values()].filter((a) => {
+  /**
+   * 模块别名映射：演示模块名 → 本地真实业务模块名。
+   * 让 AI 按通用模块名（device-diagnosis / alarm / production / security）检索时，
+   * 也能命中本地真实组件资产（bjgd-diagnosis / bjgd-alarm / bjgd-production / bjgd-security）。
+   */
+  private static readonly MODULE_ALIASES: Record<string, string[]> = {
+    'device-diagnosis': ['bjgd-diagnosis'],
+    diagnosis: ['bjgd-diagnosis'],
+    alarm: ['bjgd-alarm'],
+    'alarm-manage': ['bjgd-alarm'],
+    production: ['bjgd-production'],
+    'run-monitor': ['bjgd-production'],
+    security: ['bjgd-security'],
+    'video-monitor': ['bjgd-security'],
+  };
+
+  search(category?: string, keyword?: string, module?: string, tenantId?: string): Asset[] {
+    // 模块别名展开：device-diagnosis → [device-diagnosis, bjgd-diagnosis]，两边都能命中
+    const modulePool = module ? [...new Set([module, ...(AssetsService.MODULE_ALIASES[module] ?? [])])] : undefined;
+    const list = [...this.store.values()].filter((a) => {
       if (category && a.category !== category) return false;
-      if (module && a.module !== module) return false;
+      if (modulePool && !modulePool.includes(a.module ?? '')) return false;
       if (keyword) {
         // 分词匹配：keyword 可按空格/逗号/顿号/斜杠拆成多个 token，任一命中 name/tags/module 即算命中
         const tokens = keyword
@@ -475,12 +493,20 @@ export class AssetsService {
       }
       return true;
     });
+    // 排序：租户匹配的本地真实资产优先于全局演示资产（tenantId='*'）
+    return list.sort((x, y) => {
+      const xLocal = x.tenantId !== '*';
+      const yLocal = y.tenantId !== '*';
+      if (xLocal !== yLocal) return xLocal ? -1 : 1;
+      if (tenantId && x.tenantId === tenantId && y.tenantId !== tenantId) return -1;
+      if (tenantId && y.tenantId === tenantId && x.tenantId !== tenantId) return 1;
+      return 0;
+    });
   }
 
   findContractsByModule(module: string): Asset[] {
     return this.search('contract', undefined, module);
   }
-
   register(asset: Omit<Asset, 'id'>): Asset {
     const id = `ast-${Date.now()}`;
     const full = { ...asset, id };
