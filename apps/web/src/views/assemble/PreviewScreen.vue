@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
@@ -79,12 +79,45 @@ function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
 }
 onBeforeUnmount(() => disposers.forEach((fn) => fn()));
+
+/** 画布等比缩放：按设计画布（1920×1080）scale-fit 到预览容器，
+ * 让组件（PanelHeader 固定 493px 等）与真实项目视觉比例一致，矮容器下不裁剪表格。 */
+const scaleBoxRef = ref<HTMLElement | null>(null);
+const scale = ref(1);
+let ro: ResizeObserver | null = null;
+function updateScale() {
+  const box = scaleBoxRef.value;
+  const cw = (layout.value.canvas?.width as number) || 1920;
+  const ch = (layout.value.canvas?.height as number) || 1080;
+  if (!box) return;
+  const r = box.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  scale.value = Math.min(r.width / cw, r.height / ch);
+}
+onMounted(() => {
+  updateScale();
+  if (scaleBoxRef.value && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(updateScale);
+    ro.observe(scaleBoxRef.value);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
 </script>
 
 <template>
   <div class="preview-screen">
     <header class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
-    <div class="preview-body" :style="layout.containerStyle">
+    <!-- 画布缩放层：1920×1080 设计画布等比缩放到可用区域（scale-fit），保证组件比例与真实项目一致 -->
+    <div ref="scaleBoxRef" class="scale-box">
+      <div
+        class="scale-canvas"
+        :style="{
+          width: `${(layout.canvas?.width as number) || 1920}px`,
+          height: `${(layout.canvas?.height as number) || 1080}px`,
+          transform: `scale(${scale})`,
+        }"
+      >
+        <div class="preview-body" :style="layout.containerStyle">
       <!-- 容器型分组：同一组模块在一个容器内堆叠 -->
       <section
         v-for="g in groups"
@@ -105,6 +138,8 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
           </div>
         </div>
       </section>
+        </div>
+      </div>
     </div>
     <div v-if="!page" class="preview-empty">
       <div class="empty-ico">◈</div>
@@ -139,10 +174,25 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border-bottom: 1px solid #1c3a5f;
   background: rgba(15, 34, 64, 0.6);
 }
+/* 画布缩放层：1920×1080 设计画布等比缩放居中（scale-fit） */
+.scale-box {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  position: relative;
+}
+.scale-canvas {
+  flex: none;
+  transform-origin: center center;
+  position: relative;
+}
 .preview-body {
   display: grid;
+  height: 100%;
   min-height: 0;
-  flex: 1;
 }
 /* 容器型分组：占一个 grid cell，内部堆叠 */
 .panel-group {
