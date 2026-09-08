@@ -111,6 +111,17 @@ function initMap() {
         dashArray: p.dashed ? '8 8' : undefined,
       });
       if (p.name) line.bindTooltip(p.name, { sticky: true, className: 'free-map-tip' });
+      // 光晕打底：更宽的半透明同色线，让管线在底图上更醒目、颜色更"深"更立体
+      const glow = L.polyline(p.points as Array<[number, number]>, {
+        color: p.color ?? '#3AD6F6',
+        weight: (p.width ?? 3) + 6,
+        opacity: 0.28,
+        dashArray: p.dashed ? '8 8' : undefined,
+        interactive: false,
+        className: 'free-map-pipeline-glow',
+      });
+      glow.addTo(map);
+      layers.push(glow);
       line.addTo(map);
       layers.push(line);
     }

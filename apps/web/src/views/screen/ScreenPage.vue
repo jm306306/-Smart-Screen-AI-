@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import type { CSSProperties } from 'vue';
 import { useRoute } from 'vue-router';
 import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
@@ -104,6 +105,51 @@ const resolved = computed<ResolvedModule[]>(() =>
 /** 地图铺底浮层模式 */
 const isOverlay = computed(() => resolved.value.some((r) => r.zoneSpec?.position === 'overlay'));
 
+/** overlay 模式下 group 容器只取绝对定位样式（背景/阴影由每个面板承担） */
+function overlayPosition(style: CSSProperties): CSSProperties {
+  const { background, border, borderRadius, boxShadow, backdropFilter, padding, ...rest } = style;
+  return rest;
+}
+
+/** 按容器分组：同一组（left/right/bottom/center）模块在一个容器内堆叠，避免互相覆盖 */
+const groups = computed(() => {
+  const map = new Map<string, ResolvedModule[]>();
+  for (const r of resolved.value) {
+    if (!map.has(r.group)) map.set(r.group, []);
+    map.get(r.group)!.push(r);
+  }
+  return Array.from(map.entries()).map(([group, modules]) => ({
+    group,
+    modules,
+    style: isOverlay.value
+      ? overlayPosition(modules[0]?.zoneStyle ?? {})
+      : (modules[0]?.zoneStyle ?? {}),
+    stack: modules[0]?.stack ?? (group === 'bottom' ? 'row' : 'column'),
+  }));
+});
+
+/** 面板样式：options.height 指定固定高度（flex 不拉伸），未指定则均分容器；
+ * 浮层模式合并 zone.style 的半透明背景/边框/阴影，让地图透出。 */
+function panelStyle(r: ResolvedModule): Record<string, string> {
+  const opts = (r.options as { height?: number | string } | undefined) ?? {};
+  const st: Record<string, string> = {};
+  const h = opts.height;
+  if (h) {
+    const v = typeof h === 'number' ? `${h}px` : h;
+    st.flex = '0 0 auto';
+    st.height = v;
+  }
+  if (isOverlay.value && r.zoneSpec?.style) {
+    const s = r.zoneSpec.style;
+    if (s.background) st.background = s.background;
+    if (s.border) st.border = s.border;
+    if (s.borderRadius != null) st.borderRadius = `${s.borderRadius}px`;
+    if (s.boxShadow) st.boxShadow = s.boxShadow;
+    if (s.backdropFilter) st.backdropFilter = s.backdropFilter;
+  }
+  return st;
+}
+
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
@@ -143,19 +189,28 @@ function updateScale() {
       >
       <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
       <div class="screen-body" :style="layout.containerStyle">
+      <!-- 容器型分组：同一组模块在一个容器内堆叠（stack-column 纵向 / stack-row 横向） -->
       <section
-        v-for="r in resolved"
-        :key="r.module.id"
-        class="panel"
-        :class="{ 'overlay-panel': isOverlay && r.group !== 'center' }"
-        :style="r.zoneStyle"
+        v-for="g in groups"
+        :key="g.group"
+        class="panel-group"
+        :class="`stack-${g.stack}`"
+        :style="g.style"
       >
-        <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
-          {{ r.title }}
-        </div>
-        <div class="panel-body">
-          <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
-        </div>
+        <section
+          v-for="r in g.modules"
+          :key="r.module.id"
+          class="panel"
+          :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
+          :style="panelStyle(r)"
+        >
+          <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+            {{ r.title }}
+          </div>
+          <div class="panel-body">
+            <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+          </div>
+        </section>
       </section>
       </div>
       </div>
@@ -195,6 +250,18 @@ function updateScale() {
   position: relative;
 }
 .screen-body { display: grid; height: 100%; min-height: 0; }
+/* 容器型分组：占一个 grid cell，内部堆叠，同 zone 多模块不再互相覆盖 */
+.panel-group {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.panel-group.stack-column { flex-direction: column; }
+.panel-group.stack-row { flex-direction: row; }
+.panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
+.panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
   background: var(--panel-bg, #0f2240);
