@@ -6,11 +6,34 @@ import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
+import ScreenHeader from '@/components/layout/ScreenHeader.vue';
 import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
 import type { PageConfig, ProjectConfig } from '@ssai/core-schema';
 
 const store = useScreenStore();
 const route = useRoute();
+
+/** 头部菜单当前高亮项：默认首页，点击后若项目内有对应页面则切换 */
+const activeMenu = ref('home');
+function onMenu(key: string) {
+  activeMenu.value = key;
+  // 尝试匹配项目内页面：page.menuKey 或 title 含菜单名
+  const pages = store.project?.pages ?? [];
+  const match =
+    pages.find((p) => (p as PageConfig & { menuKey?: string }).menuKey === key) ??
+    pages.find((p) => {
+      const t = p.title ?? '';
+      const map: Record<string, string[]> = {
+        run: ['运行监视', '运行'],
+        video: ['视频监视', '视频'],
+        diagnosis: ['设备诊断', '诊断'],
+        security: ['综合安防', '安防'],
+        home: ['首页', '总览', '综合管控'],
+      };
+      return (map[key] ?? []).some((k) => t.includes(k));
+    });
+  if (match) store.switchPage(match.id);
+}
 
 /** 演示项目兜底：无 URL 参数（projectId）时用内置示例 */
 function loadDemo(): void {
@@ -176,7 +199,7 @@ function updateScale() {
 
 <template>
   <div class="screen-main">
-    <header class="screen-header">{{ store.title }}</header>
+    <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
     <!-- 画布缩放层：1920×1080 设计画布等比缩放到屏幕（scale-fit） -->
     <div ref="scaleBoxRef" class="scale-box">
       <div
@@ -227,12 +250,6 @@ function updateScale() {
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;
   overflow: hidden;
-}
-.screen-header {
-  height: 56px; display: flex; align-items: center; justify-content: center;
-  font-size: 22px; font-weight: 700; letter-spacing: 4px;
-  border-bottom: 1px solid var(--border-color, #1c3a5f);
-  flex: none;
 }
 /* 画布缩放层：1920×1080 设计画布等比缩放居中（scale-fit） */
 .scale-box {

@@ -207,17 +207,29 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .free-map {
+  position: relative;
   width: 100%;
   height: 100%;
   min-height: 0;
-  background: #071a33;
+  overflow: hidden;
 }
 </style>
 
 <style>
-/* 暗色科技风瓦片（全局，leaflet 图层 className 生效） */
+/* 暗色科技风瓦片（全局，leaflet 图层 className 生效）：更深底色、更高饱和 */
 .free-map-dark-tiles {
-  filter: brightness(0.55) invert(1) hue-rotate(180deg) saturate(1.4) contrast(1.1);
+  filter: brightness(0.42) invert(1) hue-rotate(180deg) saturate(1.7) contrast(1.2);
+}
+/* 地图容器底部再压一层深蓝渐变，让瓦片融入大屏底色 */
+.free-map {
+  background: linear-gradient(180deg, #04101f 0%, #061a33 60%, #04101f 100%);
+}
+.free-map::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(6, 26, 51, 0) 30%, rgba(4, 12, 26, 0.45) 100%);
 }
 .free-map-tip {
   background: rgba(10, 26, 51, 0.92) !important;
