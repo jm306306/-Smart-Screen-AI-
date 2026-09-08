@@ -20,6 +20,15 @@ export class ThemeManager {
     root.style.setProperty('--border-color', t.borderColor);
     if (t.fontFamily) root.style.setProperty('--font-family', t.fontFamily);
     root.style.setProperty('--radius', `${t.borderRadius}px`);
+    /* 自由设计扩展 Token（可选） */
+    root.style.setProperty('--bg-image', t.backgroundImage ?? 'none');
+    if (t.titleColor) root.style.setProperty('--title-color', t.titleColor);
+    if (t.headerGradient) root.style.setProperty('--header-gradient', t.headerGradient);
+    if (t.panelOpacity != null) root.style.setProperty('--panel-opacity', String(t.panelOpacity));
+    if (t.panelShadow) root.style.setProperty('--panel-shadow', t.panelShadow);
+    if (t.panelRadius != null) root.style.setProperty('--panel-radius', `${t.panelRadius}px`);
+    if (t.glowColor) root.style.setProperty('--glow-color', t.glowColor);
+    if (t.chartPalette?.length) root.style.setProperty('--chart-palette', t.chartPalette.join(','));
   }
 
   getTheme(): ThemeConfig | null {

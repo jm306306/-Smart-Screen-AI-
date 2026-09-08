@@ -91,12 +91,26 @@ interface RegionLike {
  * @param style 设计系统 id（缺省从 page.theme 推断，再缺省科技蓝）
  */
 export function auditPage(page: unknown, style?: string): AuditReport {
-  const p = page as { theme?: string; layout?: string; layoutSpec?: unknown; regions?: RegionLike[]; title?: string } | null;
-  const ds = getDesignSystem(style ?? (p?.theme as string | undefined));
+  const p = page as { theme?: string | Record<string, unknown>; layout?: string; layoutSpec?: unknown; regions?: RegionLike[]; title?: string } | null;
+  const ds = getDesignSystem(style ?? (typeof p?.theme === 'string' ? p.theme : undefined));
   const issues: AuditIssue[] = [];
 
-  // 1. 主题合法性
-  if (p?.theme && p.theme !== ds.id) {
+  // 1. 主题合法性（内嵌主题对象 = 自由设计自定义设计系统，视为自洽，不做一致性检查）
+  const themeIsObject = p?.theme != null && typeof p.theme === 'object';
+  if (themeIsObject) {
+    // 自由设计主题：校验关键 token 是否齐备（color 类必填）
+    const tk = (p.theme as { tokens?: Record<string, unknown> }).tokens;
+    const need = ['primary', 'accent', 'background', 'textColor'];
+    const missing = need.filter((k) => !tk?.[k]);
+    if (missing.length) {
+      issues.push({
+        severity: 'error',
+        rule: 'theme-tokens-missing',
+        message: `内嵌主题缺少关键 token：${missing.join('/')}（自由设计主题必须包含 primary/accent/background/textColor）`,
+        path: 'theme.tokens',
+      });
+    }
+  } else if (p?.theme && p.theme !== ds.id) {
     issues.push({
       severity: 'warn',
       rule: 'theme-consistency',
@@ -128,7 +142,7 @@ export function auditPage(page: unknown, style?: string): AuditReport {
       issues.push({ severity: 'warn', rule: 'layout-center', message: '大屏骨架缺少中部 GIS（center）区域；若无 GIS 请确认业务需求', path: 'regions' });
     }
     if (new Set(zones).size !== zones.length) {
-      issues.push({ severity: 'warn', rule: 'layout-duplicate', message: '存在重复布局区（一个 zone 只放一个模块）', path: 'regions' });
+      issues.push({ severity: 'info', rule: 'layout-duplicate', message: '同一 zone 放置多个模块（平台特性：同 zone 自动纵向/横向堆叠，左右 2~4 个、底部最多 2 个）', path: 'regions' });
     }
   }
 

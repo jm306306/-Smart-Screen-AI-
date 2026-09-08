@@ -5,6 +5,12 @@
 import { z } from 'zod';
 import { moduleSchema } from './module.schema';
 import { layoutSpecSchema } from './layout.schema';
+import { themeSchema } from './theme.schema';
+
+/**
+ * 主题引用：主题资产 key（如 pipeline-blue）或内嵌完整主题（AI 自由设计模式直接给出 Design Tokens）
+ */
+export const themeRefSchema = z.union([z.string().describe('主题资产 key，缺省继承项目主题'), themeSchema.describe('内嵌主题对象（自由设计）')]);
 
 export const pageSchema = z.object({
   id: z.string().describe('页面 ID，如 page-device-diagnosis'),
@@ -14,7 +20,7 @@ export const pageSchema = z.object({
     .enum(['screen-main', 'screen-bottom', 'screen-drawer', 'screen-drawer-main', 'screen-map-overlay'])
     .default('screen-main')
     .describe('布局模板：screen-main 经典大屏（左右定宽全高+中间GIS+底部）；screen-bottom 整页内容（下方整块列表/图表）；screen-drawer 抽屉菜单（左侧200px菜单+主内容）；screen-drawer-main 抽屉+经典大屏（左侧抽屉菜单，右侧内嵌经典大屏）；screen-map-overlay 地图铺底（GIS 铺满整屏，左右/底部模块浮在地图之上）'),
-  theme: z.string().optional().describe('主题资产 key，缺省继承项目主题'),
+  theme: themeRefSchema.optional().describe('主题：主题资产 key 或内嵌完整主题对象（自由设计）'),
   layoutSpec: layoutSpecSchema
     .optional()
     .describe('布局规格：画布/网格模板/各区域宽度高度样式（缺省用 screen-main 预设）'),

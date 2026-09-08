@@ -16,16 +16,23 @@ export function createConfigValidateTool(): Tool {
       type: 'object',
       properties: {
         config: {
-          type: 'object',
+          type: 'string',
           description:
-            '待校验配置：可传项目级（{id,tenantId,name,pages:[]}）、或 {projectId, page} 包裹单页、或单页对象（含 regions）',
+            '待校验配置的 JSON 字符串：可传项目级（{id,tenantId,name,pages:[]}）、或 {projectId, page} 包裹单页、或单页对象（含 regions）；兼容直接传对象',
         },
       },
       required: ['config'],
     },
     permission: 'read',
     async execute(_ctx, args) {
-      const config = args.config as Record<string, unknown>;
+      let config = args.config as Record<string, unknown>;
+      if (typeof args.config === 'string') {
+        try {
+          config = JSON.parse(args.config);
+        } catch {
+          return { pass: false, issues: [{ path: 'config', message: 'config 不是合法 JSON 字符串' }] };
+        }
+      }
       let target: unknown = config;
 
       // 含 pages 数组 → 项目级

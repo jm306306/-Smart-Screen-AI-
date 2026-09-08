@@ -408,6 +408,9 @@ export class AssetsService {
         { name: 'dev', gatewayOrigin: 'http://dev-gateway.xxx.com', cloudOrigin: 'http://dev-cloud.xxx.com', edgeOrigin: 'http://dev-edge.xxx.com', controlOrigin: 'http://dev-control.xxx.com' },
         { name: 'test', gatewayOrigin: 'http://test-gateway.xxx.com', cloudOrigin: 'http://test-cloud.xxx.com', edgeOrigin: 'http://test-edge.xxx.com', controlOrigin: 'http://test-control.xxx.com' },
         { name: 'prod', gatewayOrigin: 'https://gateway.xxx.com', cloudOrigin: 'https://cloud.xxx.com', edgeOrigin: 'https://edge.xxx.com', controlOrigin: 'https://control.xxx.com' },
+        // 演示环境：本地闭环（mock 登录/网关鉴权），不走真实服务
+        { name: '演示环境', gatewayOrigin: 'http://localhost:3000', cloudOrigin: '', edgeOrigin: '', controlOrigin: '' },
+        { name: '现场测试机', gatewayOrigin: 'http://localhost:3000', cloudOrigin: '', edgeOrigin: '', controlOrigin: '' },
       ],
     };
     const parsed = validateAuthContract(contract);
@@ -441,17 +444,21 @@ export class AssetsService {
     const authEnv: AuthEnv | undefined =
       contract.envs.find((e) => e.name === envName || e.name.toLowerCase() === envName?.toLowerCase()) ??
       contract.envs.find((e) => e.name === 'prod');
+    // 演示环境：登录接口指向本地 mock（同一契约，服务随环境切换）
+    const isMock = envName === '演示环境' || envName === '现场测试机';
+    const loginBase = isMock ? '/api/mock' : contract.loginBase;
+    const mockPath = (p: string) => (isMock ? p.replace(/^\/user\//, '/').replace('GetCaptchaImage', 'captcha') : p);
     return {
       contract,
-      loginBase: contract.loginBase,
+      loginBase,
       // 登录/信息/验证码走 proxy（loginBase 同源），网关鉴权三接口走 gatewayOrigin
       endpoints: contract.endpoints.map((e) => ({
         name: e.name,
         method: e.method,
-        path: e.path,
+        path: mockPath(e.path),
         noToken: e.noToken,
         // 网关类接口按环境拼 gatewayOrigin；登录类走 loginBase（由 vite proxy 转发）
-        url: /^\/(api\/auth|auth\/)/.test(e.path) && authEnv ? `${authEnv.gatewayOrigin}${e.path}` : `${contract.loginBase}${e.path}`,
+        url: /^\/(api\/auth|auth\/)/.test(e.path) && authEnv ? `${authEnv.gatewayOrigin}${e.path}` : `${loginBase}${mockPath(e.path)}`,
         description: e.description,
       })),
       authEnv: authEnv ? { name: authEnv.name, gatewayOrigin: authEnv.gatewayOrigin, cloudOrigin: authEnv.cloudOrigin, edgeOrigin: authEnv.edgeOrigin, controlOrigin: authEnv.controlOrigin } : undefined,

@@ -6,15 +6,16 @@
  *  - 云平台嵌套/管控 iframe 场景：init() 自动读取 URL 上 cloudToken/innerToken 完成无感登录。
  */
 import { onMounted, reactive, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { useAuthStore } from '@/stores/auth';
 
 const auth = useAuthStore();
 const router = useRouter();
+const route = useRoute();
 
-const envs = ['prod', 'test', 'dev', '演示环境', '现场测试机'];
-const form = reactive({ username: 'admin', password: '', captcha: '', env: 'prod' });
+const envs = ['演示环境', 'prod', 'test', 'dev', '现场测试机'];
+const form = reactive({ username: 'admin', password: 'admin123', captcha: '', env: '演示环境' });
 const loading = ref(false);
 
 async function handleLogin() {
@@ -24,7 +25,9 @@ async function handleLogin() {
     await auth.login(form.username, form.password, form.captcha || undefined);
     await auth.fetchUserInfo().catch(() => undefined);
     ElMessage.success('登录成功');
-    router.push('/');
+    // 登录后直达大屏：优先 redirect（登录前想访问的地址），否则回大屏首页
+    const redirect = (route.query.redirect as string) || '/';
+    router.push(redirect);
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message ?? e?.message ?? '登录失败');
   } finally {
@@ -36,7 +39,7 @@ onMounted(async () => {
   // 云平台/管控 iframe 场景：URL 带 cloudToken/innerToken 时无感登录
   try {
     await auth.init('proj-demo-a', form.env);
-    if (auth.authed) router.push('/');
+    if (auth.authed) router.push((route.query.redirect as string) || '/');
   } catch {
     /* 契约解析失败时停留在登录页 */
   }

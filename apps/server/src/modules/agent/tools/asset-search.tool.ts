@@ -1,7 +1,7 @@
 import type { Tool } from './tool.interface';
 
 export interface AssetRepo {
-  search(category: string, keyword?: string, module?: string): Promise<unknown[]>;
+  search(category: string, keyword?: string, module?: string, tenantId?: string): Promise<unknown[]>;
 }
 
 /** 资产检索工具：让 AI 查组件/接口/主题/模块资产 */

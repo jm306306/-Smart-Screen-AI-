@@ -14,27 +14,44 @@ function normalizeNumber(value: unknown): unknown {
   return value;
 }
 
-/** 生成页面配置工具：AI 按模块清单产出结构化页面配置 */
+/** 生成页面配置工具：AI 按模块清单产出结构化页面配置
+ * 参数约定：page 传【完整页面配置的 JSON 字符串】（模型对长 JSON 文本比深层嵌套对象更稳定），
+ * 兼容直接传对象。 */
 export function createConfigGenerateTool(service: ConfigServicePort): Tool {
   return {
     name: 'config_generate',
-    description: '根据模块清单生成大屏页面配置（JSON），并做 Schema 校验',
+    description:
+      '生成大屏页面配置（JSON）并做 Schema 校验。传 projectId 与 page（page 传完整页面配置的 JSON 字符串）。' +
+      '若函数参数传递困难，可直接在回复中用 ```json 代码块输出完整页面配置，系统会自动提取补参。' +
+      '页面结构：{id,title,layout,theme,regions}。layout：screen-main(经典大屏=地图铺底浮层，left/right 27.6% 全高、bottom 44.8% 最多2个)/screen-bottom(整页内容)/screen-drawer(抽屉菜单)/screen-drawer-main(抽屉+经典大屏)/screen-map-overlay(地图铺底)。' +
+      'theme：自由设计传完整对象{tokens:{primary,accent,background,backgroundImage?,panelBg,panelOpacity,panelShadow,glowColor,chartPalette,titleColor,headerGradient?,textColor,textSecondary,borderColor,borderRadius}}；预设传字符串如"tech-blue"。' +
+      'regions：每个{id,title,zone(容器区 left/right/bottom/center，同 zone 可多模块堆叠，左右2~4个、底部最多2个),component,options,interactions?}。' +
+      'component 自由设计用 FreeChart(options.option 完整 echarts option)/FreeStatCard(options.cards+columns)/FreeTable(options.columns+data)/FreeText/FreeImage；GIS 用 PipelineMap(options.center+zoom)。' +
+      '数据一律内联 mock（不配 binding），数值用 number。',
     schema: {
       type: 'object',
       properties: {
-        projectId: { type: 'string' },
+        projectId: { type: 'string', description: '目标项目 ID（如 proj-ai-control）' },
         page: {
-          type: 'object',
-          description:
-            '页面配置对象，必含 id、title、layout（布局模板：screen-main 经典大屏/左右响应式全高+中间GIS+底部、screen-bottom 整页内容、screen-drawer 抽屉菜单）、theme、canvas{width,height,scaleMode}、layoutSpec{grid, zones}、regions 数组；每个 region 必含 id、title、zone、component、binding{type,url|topic,mapper}；zone 用容器 zone：screen-main 用 left/right/bottom/center（同一 zone 可放多个 region 自动堆叠：左右面板数量 2~4 不定，底部最多 2 个），screen-bottom 用 main，screen-drawer 用 drawer/main；数值一律用 number（不要带 px 后缀）；screen-main 左右列宽（1920 下约 530）由布局预设按 53:86:53 响应式分配，无需在 layoutSpec 重复指定，容器变化自动等比缩放；【重要】screen-main 布局的 center zone 必须放置 GIS 地图组件 PipelineMap（Cesium 三维地图），在 region.options 里加 center:[纬度,经度] 与 zoom 指定城市中心点，中间不能留空；【强制】所有列表类模块（实时历史报警、作业区报警考核、运行数据明细、台账列表、历史报警、报警考核等）一律使用通用列表组件保证样式统一：小模块列表用 BaseTable（options.columns+data 配置），整页/大列表用 DataListPage（options.rows+columns+showPager 配置）；禁止把列表类需求映射到 AlarmHistoryTableStats、LineAlarmHistoryTableStats 等业务表格组件，这类组件仅用于承载"统计/排名/图表"之外确实无法拆分的场景，遇到列表一律优先 BaseTable/DataListPage；面板高度按需分配：可在 region.options 加 height（如 242/412，贴近真实业务大屏）指定固定高度，未指定则同组均分；region 可选 interactions（交互动作，如 [{id,event:"row-click",action:"open-dialog",dialog:{title,width,fields}}] 实现"点击查看详情弹窗"）',
+          type: 'string',
+          description: '完整页面配置的 JSON 字符串（必填；也可在回复中用 ```json 代码块输出，系统自动提取）',
         },
       },
       required: ['projectId', 'page'],
     },
     permission: 'write',
     async execute(ctx, args) {
+      // 兼容 JSON 字符串与对象两种传参
+      let raw: unknown = args.page;
+      if (typeof raw === 'string') {
+        try {
+          raw = JSON.parse(raw);
+        } catch {
+          return { ok: false, errors: [{ path: 'page', message: 'page 不是合法 JSON 字符串，请修正后重试' }], message: 'page 参数 JSON 解析失败' };
+        }
+      }
       // 温和容错：模型常把 col/row 写成 0（数组习惯，按 1 基归一）；把 "12px"/"12" 字符串数值转 number
-      const page = args.page as Record<string, unknown>;
+      const page = raw as Record<string, unknown>;
       const layoutSpec = page?.layoutSpec as Record<string, unknown> | undefined;
       if (layoutSpec) {
         const grid = layoutSpec.grid as Record<string, unknown> | undefined;

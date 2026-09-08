@@ -43,12 +43,18 @@ export const useAuthStore = defineStore('auth', {
         const data: Record<string, unknown> = { username, password };
         if (captcha) data.captcha = captcha;
         const res: any = await this.service.login(data);
-        const token = res?.data?.token ?? res?.token ?? res?.data?.innerToken;
+        // 兼容两种返回体：{data:{token}}（一层）与 {code,data:{token}}（axios 包装 + 业务包装）
+        const body = res?.data ?? res;
+        const token = body?.token ?? body?.data?.token ?? body?.innerToken ?? body?.data?.innerToken;
+        console.log('[auth-debug] login res=', JSON.stringify(res)?.slice(0, 200), '=> token=', token);
         if (token) {
           this.token = token;
           if (this.resolved) setToken(this.resolved, token);
+          console.log('[auth-debug] setToken ok, storage=', sessionStorage.getItem(this.resolved.token.storageKey));
+        } else {
+          console.warn('[auth-debug] no token in login response');
         }
-        return res?.data ?? res;
+        return body?.data ?? body;
       } finally {
         this.loading = false;
       }

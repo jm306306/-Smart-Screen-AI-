@@ -1,0 +1,101 @@
+<script setup lang="ts">
+/**
+ * 自由设计 - 指标卡组（AI 自由设计模式）
+ * 不依赖业务组件，由 options 全量驱动：
+ *   cards: [{ label, value, unit?, icon?, trend?, color? }]
+ *   columns: 每行列数（默认 3），gap 间距
+ */
+import { computed } from 'vue';
+
+interface StatCardItem {
+  label: string;
+  value: string | number;
+  unit?: string;
+  icon?: string;
+  trend?: string;
+  color?: string;
+}
+interface Opts {
+  cards?: StatCardItem[];
+  columns?: number;
+  gap?: number;
+  accent?: string;
+}
+const props = withDefaults(defineProps<Opts>(), { cards: () => [], columns: 3, gap: 10 });
+
+const gridStyle = computed(() => ({
+  display: 'grid',
+  gridTemplateColumns: `repeat(${Math.max(1, props.columns)}, minmax(0, 1fr))`,
+  gap: `${props.gap}px`,
+}));
+
+const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
+</script>
+
+<template>
+  <div class="free-stat-card" :style="gridStyle">
+    <div
+      v-for="(c, i) in cards"
+      :key="i"
+      class="fsc-item"
+      :style="{ '--card-accent': c.color ?? accent }"
+    >
+      <div class="fsc-label">
+        <span v-if="c.icon" class="fsc-icon">{{ c.icon }}</span>
+        {{ c.label }}
+      </div>
+      <div class="fsc-value">
+        {{ c.value }}<span v-if="c.unit" class="fsc-unit">{{ c.unit }}</span>
+      </div>
+      <div v-if="c.trend" class="fsc-trend">{{ c.trend }}</div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.free-stat-card {
+  height: 100%;
+  align-content: stretch;
+}
+.fsc-item {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 8px 12px;
+  min-height: 0;
+  border-radius: 6px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.fsc-label {
+  font-size: 12px;
+  color: var(--text-secondary, #8fb0d8);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fsc-label .fsc-icon {
+  margin-right: 4px;
+}
+.fsc-value {
+  margin-top: 4px;
+  font-size: 22px;
+  font-weight: 700;
+  font-family: 'DIN Alternate', 'Bahnschrift', sans-serif;
+  color: var(--card-accent, #39d6f6);
+  text-shadow: 0 0 12px color-mix(in srgb, var(--card-accent, #39d6f6) 55%, transparent);
+  white-space: nowrap;
+}
+.fsc-unit {
+  margin-left: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-secondary, #8fb0d8);
+}
+.fsc-trend {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-secondary, #8fb0d8);
+}
+</style>

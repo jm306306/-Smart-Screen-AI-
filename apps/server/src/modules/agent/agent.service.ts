@@ -95,9 +95,68 @@ export class AgentService {
     let guard = 0;
     let finalText = '';
     let usage = { inputTokens: 0, outputTokens: 0 };
+    /** 是否已通过 config_generate 成功落库（避免最终文本兜底重复保存） */
+    let configSaved = false;
 
     // 多轮 ReAct：每轮发起一次 LLM 调用；若本轮出现工具调用，执行后带结果进入下一轮，直到模型不再调用工具
     let round = 0;
+    /** 文本兜底：部分模型对大 JSON 函数参数生成不稳定，把完整配置写在回复 ```json 代码块中；
+     * 编排层检测到 config_* 工具参数缺失时，从本轮文本提取 JSON 自动补参（框架级自我修复）。
+     * 支持截断修复：模型输出被 max_tokens 截断时，取"最长可解析完整对象"。 */
+    const tryParseJson = (s: string): Record<string, unknown> | null => {
+      if (!s || s.length < 20) return null;
+      try {
+        const obj = JSON.parse(s);
+        return obj && typeof obj === 'object' ? (obj as Record<string, unknown>) : null;
+      } catch {
+        return null;
+      }
+    };
+    /** 截断 JSON 修复：模型输出被 max_tokens 截断时，按括号栈补全缺失的闭合符 */
+    const closeBrackets = (s: string): string => {
+      const stack: string[] = [];
+      let inStr = false;
+      let esc = false;
+      for (const ch of s) {
+        if (inStr) {
+          if (esc) esc = false;
+          else if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') inStr = true;
+        else if (ch === '{') stack.push('}');
+        else if (ch === '[') stack.push(']');
+        else if (ch === '}' || ch === ']') stack.pop();
+      }
+      return s + stack.reverse().join('');
+    };
+    const extractJsonFromText = (text: string): Record<string, unknown> | null => {
+      if (!text) return null;
+      const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+      const candidate = fence ? fence[1] : text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+      const direct = tryParseJson(candidate);
+      if (direct) return direct;
+      // 截断修复 1：补全缺失闭合符（对象/数组中间被截断时，尾部补 } ]）
+      const closed = tryParseJson(closeBrackets(candidate));
+      if (closed) return closed;
+      // 截断修复 2：从后往前按完整对象闭合点截断（最多 300 次），找最长可解析前缀
+      let idx = candidate.lastIndexOf('}');
+      let tries = 0;
+      while (idx > 0 && tries < 300) {
+        const o = tryParseJson(candidate.slice(0, idx + 1));
+        if (o) return o;
+        idx = candidate.lastIndexOf('}', idx - 1);
+        tries += 1;
+      }
+      // 截断修复 3：按行回退（处理对象内部截断），再尝试
+      const lines = candidate.split('\n');
+      for (let cut = 1; cut <= Math.min(60, lines.length - 1); cut += 1) {
+        const o = tryParseJson(lines.slice(0, lines.length - cut).join('\n'));
+        if (o) return o;
+      }
+      return null;
+    };
     const maxRounds = 20;
     for (;;) {
       round += 1;
@@ -107,11 +166,13 @@ export class AgentService {
       }
 
       let sawToolCall = false;
+      let roundText = '';
       for await (const chunk of this.queryEngine.chat(
-        { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId },
+        { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId, maxTokens: 16_000 },
       )) {
         if (chunk.type === 'text') {
           finalText += chunk.content ?? '';
+          roundText += chunk.content ?? '';
           yield chunk;
           continue;
         }
@@ -127,6 +188,27 @@ export class AgentService {
           } catch {
             toolArgs = {};
           }
+
+          // 文本兜底补参：config_* 工具参数缺失/空对象时，从本轮回复文本提取 JSON 代码块
+          const needPayload = tc.name === 'config_generate' || tc.name === 'ui_audit' || tc.name === 'config_validate';
+          const missingPayload =
+            (tc.name === 'config_generate' && !toolArgs.page) ||
+            ((tc.name === 'ui_audit' || tc.name === 'config_validate') && !toolArgs.config);
+          if (needPayload && missingPayload) {
+            const payload = extractJsonFromText(roundText);
+            if (payload) {
+              if (tc.name === 'config_generate') {
+                toolArgs.page = payload;
+                if (!toolArgs.projectId) toolArgs.projectId = projectId;
+              } else {
+                toolArgs.config = payload;
+              }
+              this.logger.log(
+                `[tool-fallback] ${tc.name} 参数缺失，已从回复文本提取 JSON 补参（${JSON.stringify(payload).slice(0, 80)}…）`,
+              );
+            }
+          }
+
           this.logger.log(
             `[tool] ${tc.name} args=${JSON.stringify(toolArgs).slice(0, 200)} id=${tc.id}`,
           );
@@ -176,6 +258,7 @@ export class AgentService {
           };
           // 页面配置生成成功 → 通知前端刷新预览（对话装配工作台左侧实时渲染）
           if (tc.name === 'config_generate' && (result as { ok?: boolean })?.ok) {
+            configSaved = true;
             yield {
               type: 'config_saved',
               key: (result as { id?: string })?.id,
@@ -198,6 +281,32 @@ export class AgentService {
 
       // 本轮无工具调用 → 模型已给出最终答复，结束
       if (!sawToolCall || guard > 20) break;
+    }
+
+    // 6a. 最终文本兜底：模型直接把完整页面配置写在回复里（未走工具）时，自动落库
+    //     部分模型对大 JSON 函数参数生成不稳定，采用"文本代码块输出配置"的稳定路径。
+    if (!configSaved) {
+      const payload = extractJsonFromText(finalText);
+      const looksLikePage =
+        payload && Array.isArray(payload.regions) && payload.regions.length > 0 && typeof payload.id === 'string' && typeof payload.title === 'string';
+      if (looksLikePage) {
+        try {
+          const tool = this.tools.get('config_generate');
+          if (tool) {
+            const result = await tool.execute(ctx, { projectId, page: payload as never });
+            this.logger.log(
+              `[final-fallback] 从最终回复提取页面配置并落库 => ${JSON.stringify(result).slice(0, 160)}`,
+            );
+            if ((result as { ok?: boolean })?.ok) {
+              configSaved = true;
+              yield { type: 'config_saved', key: (result as { id?: string })?.id, projectId };
+              yield { type: 'text', content: '\n\n✅ 已自动提取你输出的页面配置并保存，左侧预览已刷新。' };
+            }
+          }
+        } catch (err) {
+          this.logger.warn(`[final-fallback] 自动落库失败: ${(err as Error).message}`);
+        }
+      }
     }
 
     // 6. 记录会话与长期记忆

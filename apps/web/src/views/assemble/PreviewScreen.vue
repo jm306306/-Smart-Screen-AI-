@@ -1,8 +1,20 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
+import { themeManager } from '@/core/theme-manager';
+import { resolvePageTheme } from '@/core/theme-presets';
+
+/** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量（预览与大屏一致） */
+watch(
+  () => props.page,
+  (page) => {
+    const theme = resolvePageTheme(page);
+    if (theme) themeManager.apply(theme);
+  },
+  { immediate: true },
+);
 
 /**
  * 左侧大屏实时预览：由对话生成的页面配置（PageConfig）驱动渲染
@@ -154,7 +166,8 @@ onBeforeUnmount(() => ro?.disconnect());
 .preview-screen {
   width: 100%;
   height: 100%;
-  background: #0a1a33;
+  background: var(--bg, #0a1a33);
+  background-image: var(--bg-image, none);
   display: flex;
   flex-direction: column;
   overflow: hidden;

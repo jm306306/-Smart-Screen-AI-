@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
+import { themeManager } from '@/core/theme-manager';
+import { resolvePageTheme } from '@/core/theme-presets';
 import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
+import type { PageConfig, ProjectConfig } from '@ssai/core-schema';
 
-// 骨架：内置一份"演示项目-设备诊断"示例配置（含 layoutSpec），生产由后端下发
 const store = useScreenStore();
-if (!store.project) {
+const route = useRoute();
+
+/** 演示项目兜底：无 URL 参数（projectId）时用内置示例 */
+function loadDemo(): void {
   store.loadProject({
     id: 'proj-demo-a',
     tenantId: 'demo-a',
@@ -18,7 +24,6 @@ if (!store.project) {
         id: 'page-device-diagnosis',
         title: '设备诊断',
         layout: 'screen-main',
-        // 布局规格：左右下区域的宽度/大小/样式由这里统一控制（缺省用 screen-main 预设）
         layoutSpec: {
           canvas: { width: 1920, height: 1080, scaleMode: 'scale-fit' },
           grid: { columns: ['360px', '1fr', '360px'], rows: ['1fr', '260px'], gap: 12, padding: 10 },
@@ -39,6 +44,57 @@ if (!store.project) {
   });
 }
 
+/** 从后端拉取项目配置（登录后直达大屏 / 分享链接直达） */
+async function loadFromServer(): Promise<boolean> {
+  // hash 模式下 ?query 在 # 之外，路由拿不到；从 location.search 兜底解析
+  const q = new URLSearchParams(window.location.search);
+  const projectId = (route.query.projectId as string) || q.get('projectId') || undefined;
+  if (!projectId) return false;
+  const tenantId = ((route.query.tenantId as string) || q.get('tenantId') || 'local-bjgd') as string;
+  try {
+    const res = await fetch(`/api/configs/pages?tenantId=${encodeURIComponent(tenantId)}&projectId=${encodeURIComponent(projectId)}`);
+    if (!res.ok) return false;
+    const items: Array<{ tenantId: string; projectId: string; page: PageConfig }> = await res.json();
+    if (!items.length) return false;
+    const pages = items.map((it) => it.page);
+    const project: ProjectConfig = {
+      id: projectId,
+      tenantId,
+      name: pages[0]?.title ?? projectId,
+      theme: (pages[0]?.theme as string) || 'pipeline-blue',
+      layout: pages[0]?.layout ?? 'screen-main',
+      pages,
+    };
+    store.loadProject(project);
+    // 指定 pageId 时切换到对应页
+    const pageId = route.query.pageId as string | undefined;
+    if (pageId) store.switchPage(pageId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+onMounted(async () => {
+  const ok = await loadFromServer();
+  if (!ok && !store.project) loadDemo();
+  updateScale();
+  if (scaleBoxRef.value && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(updateScale);
+    ro.observe(scaleBoxRef.value);
+  }
+});
+
+/** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量 */
+watch(
+  () => store.currentPage,
+  (page) => {
+    const theme = resolvePageTheme(page);
+    if (theme) themeManager.apply(theme);
+  },
+  { immediate: true },
+);
+
 const layout = computed<ResolvedLayout>(() =>
   store.currentPage ? renderEngine.resolveLayout(store.currentPage) : { containerStyle: {}, canvasStyle: {} },
 );
@@ -52,7 +108,10 @@ const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
 }
-onBeforeUnmount(() => disposers.forEach((fn) => fn()));
+onBeforeUnmount(() => {
+  disposers.forEach((fn) => fn());
+  ro?.disconnect();
+});
 
 /** 画布等比缩放：按设计画布（1920×1080）scale-fit 到屏幕，组件比例与真实项目一致 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
@@ -67,14 +126,6 @@ function updateScale() {
   if (!r.width || !r.height) return;
   scale.value = Math.min(r.width / cw, r.height / ch);
 }
-onMounted(() => {
-  updateScale();
-  if (scaleBoxRef.value && typeof ResizeObserver !== 'undefined') {
-    ro = new ResizeObserver(updateScale);
-    ro.observe(scaleBoxRef.value);
-  }
-});
-onBeforeUnmount(() => ro?.disconnect());
 </script>
 
 <template>
@@ -117,6 +168,7 @@ onBeforeUnmount(() => ro?.disconnect());
 .screen-main {
   width: 100vw; height: 100vh;
   background: var(--bg, #0a1a33);
+  background-image: var(--bg-image, none);
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;
   overflow: hidden;

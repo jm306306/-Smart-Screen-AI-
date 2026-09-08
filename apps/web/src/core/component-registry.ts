@@ -17,6 +17,14 @@ reg('ChartBase', () => import('@/components/charts/ChartBase.vue'));
 reg('DrawerMenu', () => import('@/components/business/DrawerMenu.vue'));
 reg('ScreenMainInner', () => import('@/components/business/ScreenMainInner.vue'));
 
+/* ---------- 自由设计通用渲染器（AI 自由设计模式，不依赖业务组件） ---------- */
+reg('FreeChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeStatCard', () => import('@/components/charts/FreeStatCard.vue'));
+reg('FreeTable', () => import('@/components/charts/FreeTable.vue'));
+reg('FreeText', () => import('@/components/charts/FreeText.vue'));
+reg('FreeImage', () => import('@/components/charts/FreeImage.vue'));
+reg('FreeMap', () => import('@/components/charts/FreeMap.vue'));
+
 /**
  * AI 组件名别名：LLM 常生成通用图表/表格名，映射到真实组件，避免渲染占位。
  * 别名组件与真实组件共用实现，options 透传（chartType 等由配置决定）。

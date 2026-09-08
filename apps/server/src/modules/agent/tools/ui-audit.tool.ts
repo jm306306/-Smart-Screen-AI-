@@ -10,7 +10,7 @@ export function createUiAuditTool(): Tool {
     schema: {
       type: 'object',
       properties: {
-        config: { type: 'object', description: '待审校的页面配置' },
+        config: { type: 'string', description: '待审校页面配置的 JSON 字符串（必填）' },
         style: {
           type: 'string',
           enum: ['tech-blue', 'dark-space', 'industrial-orange'],
@@ -21,7 +21,15 @@ export function createUiAuditTool(): Tool {
     },
     permission: 'read',
     async execute(_ctx, args) {
-      const report = auditPage(args.config, args.style ? String(args.style) : undefined);
+      let cfg: unknown = args.config;
+      if (typeof args.config === 'string') {
+        try {
+          cfg = JSON.parse(args.config);
+        } catch {
+          return { ok: true, designSystem: getDesignSystem(args.style ? String(args.style) : undefined).id, pass: false, score: 0, issues: [{ severity: 'error', rule: 'json-parse', message: 'config 不是合法 JSON 字符串', path: 'config' }] };
+        }
+      }
+      const report = auditPage(cfg, args.style ? String(args.style) : undefined);
       return {
         ok: true,
         designSystem: getDesignSystem(args.style ? String(args.style) : undefined).id,
