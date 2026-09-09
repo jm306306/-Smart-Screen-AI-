@@ -182,9 +182,14 @@ onBeforeUnmount(() => {
   ro?.disconnect();
 });
 
-/** 画布等比缩放：按设计画布（1920×1080）scale-fit 到屏幕，组件比例与真实项目一致 */
+/** 画布缩放：按设计画布（1920×1080）适配到容器。
+ *  - scale-fit      等比缩放完整可见（默认，可能留白）
+ *  - scale-cover    等比缩放撑满（可能裁切）
+ *  - scale-stretch  宽高分别拉伸撑满（无空白无裁切，大屏铺满对齐头部）
+ */
 const scaleBoxRef = ref<HTMLElement | null>(null);
-const scale = ref(1);
+const scaleX = ref(1);
+const scaleY = ref(1);
 let ro: ResizeObserver | null = null;
 function updateScale() {
   const box = scaleBoxRef.value;
@@ -193,21 +198,33 @@ function updateScale() {
   if (!box) return;
   const r = box.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  scale.value = Math.min(r.width / cw, r.height / ch);
+  const mode = (layout.value.canvas?.scaleMode as string) ?? 'scale-fit';
+  if (mode === 'scale-stretch') {
+    scaleX.value = r.width / cw;
+    scaleY.value = r.height / ch;
+  } else if (mode === 'scale-cover') {
+    const s = Math.max(r.width / cw, r.height / ch);
+    scaleX.value = s;
+    scaleY.value = s;
+  } else {
+    const s = Math.min(r.width / cw, r.height / ch);
+    scaleX.value = s;
+    scaleY.value = s;
+  }
 }
 </script>
 
 <template>
   <div class="screen-main">
     <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
-    <!-- 画布缩放层：1920×1080 设计画布等比缩放到屏幕（scale-fit） -->
+    <!-- 画布缩放层：1920×1080 设计画布按 scaleMode 适配到屏幕（fit/cover/stretch） -->
     <div ref="scaleBoxRef" class="scale-box">
       <div
         class="scale-canvas"
         :style="{
           width: `${(layout.canvas?.width as number) || 1920}px`,
           height: `${(layout.canvas?.height as number) || 1080}px`,
-          transform: `scale(${scale})`,
+          transform: `scale(${scaleX}, ${scaleY})`,
         }"
       >
       <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
@@ -244,7 +261,7 @@ function updateScale() {
 <style>
 /* 大屏通用骨架（由 layoutSpec / screen-main 预设驱动，此处仅公共样式） */
 .screen-main {
-  width: 100vw; height: 100vh;
+  width: 100%; flex: 1; min-height: 0;
   background: var(--bg, #0a1a33);
   background-image: var(--bg-image, none);
   color: var(--text-color, #e6f1ff);

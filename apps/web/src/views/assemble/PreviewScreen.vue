@@ -92,10 +92,11 @@ function onMountedModule(r: ResolvedModule) {
 }
 onBeforeUnmount(() => disposers.forEach((fn) => fn()));
 
-/** 画布等比缩放：按设计画布（1920×1080）scale-fit 到预览容器，
- * 让组件（PanelHeader 固定 493px 等）与真实项目视觉比例一致，矮容器下不裁剪表格。 */
+/** 画布缩放：按设计画布（1920×1080）适配到预览容器（scaleMode 与 ScreenPage 一致：
+ * scale-fit 等比完整可见（默认）；scale-stretch 宽高分别拉伸撑满（装配页全屏预览无空白）；scale-cover 等比撑满。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
-const scale = ref(1);
+const scaleX = ref(1);
+const scaleY = ref(1);
 let ro: ResizeObserver | null = null;
 function updateScale() {
   const box = scaleBoxRef.value;
@@ -104,7 +105,19 @@ function updateScale() {
   if (!box) return;
   const r = box.getBoundingClientRect();
   if (!r.width || !r.height) return;
-  scale.value = Math.min(r.width / cw, r.height / ch);
+  const mode = (layout.value.canvas?.scaleMode as string) ?? 'scale-fit';
+  if (mode === 'scale-stretch') {
+    scaleX.value = r.width / cw;
+    scaleY.value = r.height / ch;
+  } else if (mode === 'scale-cover') {
+    const s = Math.max(r.width / cw, r.height / ch);
+    scaleX.value = s;
+    scaleY.value = s;
+  } else {
+    const s = Math.min(r.width / cw, r.height / ch);
+    scaleX.value = s;
+    scaleY.value = s;
+  }
 }
 onMounted(() => {
   updateScale();
@@ -126,7 +139,7 @@ onBeforeUnmount(() => ro?.disconnect());
         :style="{
           width: `${(layout.canvas?.width as number) || 1920}px`,
           height: `${(layout.canvas?.height as number) || 1080}px`,
-          transform: `scale(${scale})`,
+          transform: `scale(${scaleX}, ${scaleY})`,
         }"
       >
         <div class="preview-body" :style="layout.containerStyle">

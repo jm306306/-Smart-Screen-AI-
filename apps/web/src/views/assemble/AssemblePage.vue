@@ -157,8 +157,8 @@ onMounted(refreshPage);
 }
 .preview-wrap > * { height: 100%; }
 .right {
-  flex: 0 0 420px;
-  min-width: 360px;
+  flex: 0 1 420px;
+  min-width: 300px;
 }
 /* 全屏模式：只显示大屏预览，占满整个视口 */
 .is-fullscreen {

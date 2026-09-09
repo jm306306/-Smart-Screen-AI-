@@ -24,6 +24,8 @@ export interface ResolvedLayout {
   containerStyle: CSSProperties;
   /** 画布缩放样式 */
   canvasStyle: CSSProperties;
+  /** 画布规格（宽高与缩放模式 scale-fit/cover/stretch），由 layoutSpec.canvas 透传 */
+  canvas?: { width?: number; height?: number; scaleMode?: string };
 }
 
 /** region.zone → 容器分组：兼容旧 zone 名（left-top/left-bottom 等归入 left/right/bottom） */
@@ -71,6 +73,7 @@ export class RenderEngine {
         flexDirection: 'column',
         minHeight: 0,
       },
+      canvas: spec.canvas,
     };
   }
 
