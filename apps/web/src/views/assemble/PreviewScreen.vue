@@ -6,7 +6,7 @@ import { renderEngine, type ResolvedModule } from '@/core/render-engine';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 
-const props = defineProps<{ page?: PageConfig | null }>();
+const props = defineProps<{ page?: PageConfig | null; native?: boolean }>();
 
 /** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量（预览与大屏一致） */
 watch(
@@ -92,8 +92,8 @@ function onMountedModule(r: ResolvedModule) {
 }
 onBeforeUnmount(() => disposers.forEach((fn) => fn()));
 
-/** 画布缩放：按设计画布（1920×1080）适配到预览容器（scaleMode 与 ScreenPage 一致：
- * scale-fit 等比完整可见（默认）；scale-stretch 宽高分别拉伸撑满（装配页全屏预览无空白）；scale-cover 等比撑满。 */
+/** 画布缩放：预览缩略时按设计画布（1920×1080）scale-fit 等比完整可见；
+ *  全屏（native=true）时原生 100%×100% 布局（无 transform，文字清晰）。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
 const scaleX = ref(1);
 const scaleY = ref(1);
@@ -102,6 +102,11 @@ function updateScale() {
   const box = scaleBoxRef.value;
   const cw = (layout.value.canvas?.width as number) || 1920;
   const ch = (layout.value.canvas?.height as number) || 1080;
+  if (props.native) {
+    scaleX.value = 1;
+    scaleY.value = 1;
+    return;
+  }
   if (!box) return;
   const r = box.getBoundingClientRect();
   if (!r.width || !r.height) return;
@@ -131,16 +136,21 @@ onBeforeUnmount(() => ro?.disconnect());
 
 <template>
   <div class="preview-screen">
-    <header class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
-    <!-- 画布缩放层：1920×1080 设计画布等比缩放到可用区域（scale-fit），保证组件比例与真实项目一致 -->
-    <div ref="scaleBoxRef" class="scale-box">
+    <header v-if="!native" class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
+    <!-- 画布层：预览缩略 scale-fit 等比；全屏（native）100%×100% 原生布局 -->
+    <div ref="scaleBoxRef" class="scale-box" :class="{ 'is-native': native }">
       <div
         class="scale-canvas"
-        :style="{
-          width: `${(layout.canvas?.width as number) || 1920}px`,
-          height: `${(layout.canvas?.height as number) || 1080}px`,
-          transform: `scale(${scaleX}, ${scaleY})`,
-        }"
+        :class="{ 'is-native': native }"
+        :style="
+          native
+            ? {}
+            : {
+                width: `${(layout.canvas?.width as number) || 1920}px`,
+                height: `${(layout.canvas?.height as number) || 1080}px`,
+                transform: `scale(${scaleX}, ${scaleY})`,
+              }
+        "
       >
         <div class="preview-body" :style="layout.containerStyle">
       <!-- 容器型分组：同一组模块在一个容器内堆叠 -->
@@ -215,6 +225,16 @@ onBeforeUnmount(() => ro?.disconnect());
   transform-origin: center center;
   position: relative;
 }
+/* 全屏（native）：容器 100%×100% 原生布局，无 transform，文字清晰 */
+.scale-box.is-native {
+  align-items: stretch;
+  justify-content: stretch;
+}
+.scale-canvas.is-native {
+  width: 100% !important;
+  height: 100% !important;
+  transform: none !important;
+}
 .preview-body {
   display: grid;
   height: 100%;
@@ -238,9 +258,13 @@ onBeforeUnmount(() => ro?.disconnect());
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: #0f2240;
-  border: 1px solid #1c3a5f;
+  background: linear-gradient(180deg, rgba(20, 48, 92, 0.82) 0%, rgba(10, 28, 58, 0.9) 100%);
+  border: 1px solid rgba(72, 140, 210, 0.5);
   border-radius: 8px;
+  box-shadow:
+    0 0 14px rgba(30, 120, 210, 0.22),
+    inset 0 0 22px rgba(57, 214, 246, 0.07),
+    inset 0 1px 0 rgba(160, 220, 255, 0.14);
   overflow: hidden;
 }
 /* 浮层模式：面板为半透明深蓝毛玻璃卡片 + 阴影，叠加在地图之上（背景/阴影优先由 zone.style 内联控制） */

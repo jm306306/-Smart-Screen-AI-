@@ -92,7 +92,7 @@ onMounted(refreshPage);
         </el-button>
       </div>
       <div class="preview-wrap">
-        <PreviewScreen :page="page" />
+        <PreviewScreen :page="page" :native="fullscreen" />
       </div>
     </div>
 

@@ -102,11 +102,6 @@ async function loadFromServer(): Promise<boolean> {
 onMounted(async () => {
   const ok = await loadFromServer();
   if (!ok && !store.project) loadDemo();
-  updateScale();
-  if (scaleBoxRef.value && typeof ResizeObserver !== 'undefined') {
-    ro = new ResizeObserver(updateScale);
-    ro.observe(scaleBoxRef.value);
-  }
 });
 
 /** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量 */
@@ -182,51 +177,20 @@ onBeforeUnmount(() => {
   ro?.disconnect();
 });
 
-/** 画布缩放：按设计画布（1920×1080）适配到容器。
- *  - scale-fit      等比缩放完整可见（默认，可能留白）
- *  - scale-cover    等比缩放撑满（可能裁切）
- *  - scale-stretch  宽高分别拉伸撑满（无空白无裁切，大屏铺满对齐头部）
- */
+/** 大屏页采用原生自适应布局（容器 100%×100%，grid 百分比模板驱动）：
+ *  文字/图表永远 1:1 原生渲染（清晰锐利），并随窗口自适应撑满、与头部对齐。
+ *  不再对画布做 transform 缩放（缩放会导致文字发糊）。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
-const scaleX = ref(1);
-const scaleY = ref(1);
 let ro: ResizeObserver | null = null;
-function updateScale() {
-  const box = scaleBoxRef.value;
-  const cw = (layout.value.canvas?.width as number) || 1920;
-  const ch = (layout.value.canvas?.height as number) || 1080;
-  if (!box) return;
-  const r = box.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  const mode = (layout.value.canvas?.scaleMode as string) ?? 'scale-fit';
-  if (mode === 'scale-stretch') {
-    scaleX.value = r.width / cw;
-    scaleY.value = r.height / ch;
-  } else if (mode === 'scale-cover') {
-    const s = Math.max(r.width / cw, r.height / ch);
-    scaleX.value = s;
-    scaleY.value = s;
-  } else {
-    const s = Math.min(r.width / cw, r.height / ch);
-    scaleX.value = s;
-    scaleY.value = s;
-  }
-}
+
 </script>
 
 <template>
   <div class="screen-main">
     <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
-    <!-- 画布缩放层：1920×1080 设计画布按 scaleMode 适配到屏幕（fit/cover/stretch） -->
+    <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
     <div ref="scaleBoxRef" class="scale-box">
-      <div
-        class="scale-canvas"
-        :style="{
-          width: `${(layout.canvas?.width as number) || 1920}px`,
-          height: `${(layout.canvas?.height as number) || 1080}px`,
-          transform: `scale(${scaleX}, ${scaleY})`,
-        }"
-      >
+      <div class="scale-canvas">
       <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
       <div class="screen-body" :style="layout.containerStyle">
       <!-- 容器型分组：同一组模块在一个容器内堆叠（stack-column 纵向 / stack-row 横向） -->
@@ -245,7 +209,7 @@ function updateScale() {
           :style="panelStyle(r)"
         >
           <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
-            {{ r.title }}
+            <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
             <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
@@ -259,28 +223,31 @@ function updateScale() {
 </template>
 
 <style>
-/* 大屏通用骨架（由 layoutSpec / screen-main 预设驱动，此处仅公共样式） */
+/* 大屏通用骨架（由 layoutSpec / screen-main 预设驱动，此处仅公共样式）
+   原生自适应布局：容器 100%×100%，grid 百分比模板驱动，文字/图表 1:1 原生渲染（清晰锐利）。 */
 .screen-main {
   width: 100%; flex: 1; min-height: 0;
   background: var(--bg, #0a1a33);
-  background-image: var(--bg-image, none);
+  background-image:
+    linear-gradient(rgba(57, 214, 246, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(57, 214, 246, 0.04) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 0%, rgba(38, 120, 220, 0.28), transparent 60%),
+    linear-gradient(180deg, #0a1a33 0%, #06122a 55%, #040c1e 100%);
+  background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%;
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;
   overflow: hidden;
 }
-/* 画布缩放层：1920×1080 设计画布等比缩放居中（scale-fit） */
+/* 画布层：100%×100% 原生自适应（无 transform 缩放，避免文字发糊） */
 .scale-box {
   flex: 1;
   min-height: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   overflow: hidden;
   position: relative;
 }
 .scale-canvas {
-  flex: none;
-  transform-origin: center center;
+  width: 100%;
+  height: 100%;
   position: relative;
 }
 .screen-body { display: grid; height: 100%; min-height: 0; }
@@ -296,11 +263,16 @@ function updateScale() {
 .panel-group.stack-row { flex-direction: row; }
 .panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
 .panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
+/* 面板：发光边框 + 深蓝渐变底（le5le 质感） */
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  background: var(--panel-bg, #0f2240);
-  border: 1px solid var(--border-color, #1c3a5f);
+  background: linear-gradient(180deg, rgba(20, 48, 92, 0.82) 0%, rgba(10, 28, 58, 0.9) 100%);
+  border: 1px solid rgba(72, 140, 210, 0.5);
   border-radius: var(--radius, 8px);
+  box-shadow:
+    0 0 14px rgba(30, 120, 210, 0.22),
+    inset 0 0 22px rgba(57, 214, 246, 0.07),
+    inset 0 1px 0 rgba(160, 220, 255, 0.14);
   overflow: hidden;
 }
 /* 浮层模式：地图铺底，左右/底部面板半透明毛玻璃卡片 + 阴影叠加（背景/阴影优先由 zone.style 内联控制） */
@@ -310,14 +282,32 @@ function updateScale() {
   box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
   backdrop-filter: blur(3px);
 }
+/* 标题栏：渐变胶囊 + 发光 + 左装饰条（le5le 风格） */
 .panel-title {
-  flex: none; height: 34px; padding: 0 12px;
+  flex: none; height: 36px; padding: 0 12px 0 16px;
   display: flex; align-items: center;
-  font-size: 14px; font-weight: 600; letter-spacing: 1px;
-  border-bottom: 1px solid var(--border-color, #1c3a5f);
-  background: rgba(255,255,255,0.04);
+  font-size: 15px; font-weight: 700; letter-spacing: 1.5px;
+  color: #e8f6ff;
+  text-shadow: 0 0 10px rgba(90, 200, 255, 0.55);
+  background: linear-gradient(90deg, rgba(36, 96, 172, 0.9) 0%, rgba(20, 56, 110, 0.55) 45%, rgba(14, 40, 84, 0.15) 100%);
+  border-bottom: 1px solid rgba(72, 140, 210, 0.35);
+  position: relative;
+}
+.panel-title::before {
+  content: '';
+  width: 4px; height: 18px; margin-right: 10px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #46d8ff 0%, #1b7be6 100%);
+  box-shadow: 0 0 8px rgba(70, 216, 255, 0.8);
+}
+.panel-title::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, rgba(70, 216, 255, 0.8), transparent 60%);
 }
 .panel-title.align-center { justify-content: center; }
+.panel-title.align-center::before { display: none; }
 .panel-title.align-right { justify-content: flex-end; }
+.panel-title.align-right::before { display: none; }
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }
 </style>
