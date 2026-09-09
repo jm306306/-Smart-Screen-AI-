@@ -44,7 +44,9 @@ function onMenu(key: string) {
 
 function onLogout() {
   auth.logout();
-  const redirect = encodeURIComponent(window.location.hash + window.location.search);
+  // 原样传 redirect（vue-router 会自动编码），避免双重编码导致登录后无法回跳
+  // hash 模式：redirect 取路由路径（去掉 hash 的 # 前缀）+ hash 外的 ?query
+  const redirect = window.location.hash.replace(/^#/, '') + window.location.search;
   router.push({ path: '/login', query: { redirect } });
 }
 </script>

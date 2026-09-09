@@ -6,6 +6,8 @@ import { renderEngine, type ResolvedModule } from '@/core/render-engine';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 
+const props = defineProps<{ page?: PageConfig | null }>();
+
 /** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量（预览与大屏一致） */
 watch(
   () => props.page,
@@ -29,8 +31,6 @@ watch(
  * 标题头：各业务组件（PanelHeader / BasePanel 系列）自带标题栏，
  * 外层不再重复渲染标题条，避免双标题。
  */
-
-const props = defineProps<{ page?: PageConfig | null }>();
 
 const layout = computed(() =>
   props.page ? renderEngine.resolveLayout(props.page) : { containerStyle: {}, canvasStyle: {} },

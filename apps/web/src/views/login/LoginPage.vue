@@ -26,7 +26,8 @@ async function handleLogin() {
     await auth.fetchUserInfo().catch(() => undefined);
     ElMessage.success('登录成功');
     // 登录后直达大屏：优先 redirect（登录前想访问的地址），否则回大屏首页
-    const redirect = (route.query.redirect as string) || '/';
+    // 防御：历史 redirect 可能带 # 前缀（hash 模式），去掉避免 vue-router 解析错误
+    const redirect = ((route.query.redirect as string) || '/').replace(/^#/, '');
     router.push(redirect);
   } catch (e: any) {
     ElMessage.error(e?.response?.data?.message ?? e?.message ?? '登录失败');
@@ -39,7 +40,7 @@ onMounted(async () => {
   // 云平台/管控 iframe 场景：URL 带 cloudToken/innerToken 时无感登录
   try {
     await auth.init('proj-demo-a', form.env);
-    if (auth.authed) router.push((route.query.redirect as string) || '/');
+    if (auth.authed) router.push(((route.query.redirect as string) || '/').replace(/^#/, ''));
   } catch {
     /* 契约解析失败时停留在登录页 */
   }
