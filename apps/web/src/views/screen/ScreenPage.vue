@@ -39,6 +39,9 @@ function initEditingBounds() {
 }
 onMounted(() => {
   initEditingBounds();
+  window.addEventListener('ssai:toggle-edit', onToggleEdit as EventListener);
+  // 直链 ?edit=1 进入时同步导航栏按钮文案
+  if (editMode.value) window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: true }));
 });
 
 /** 自由布局下当前生效 bounds：编辑态用实时拖拽值，否则用配置值 */
@@ -114,6 +117,8 @@ async function saveFreeLayout() {
       ElMessage?.success?.(`布局已保存：${r.id}`);
       editMode.value = false;
       editingBounds.value = {};
+      syncEditUrl();
+      window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: false }));
     } else {
       ElMessage?.error?.(r.message ?? '保存失败');
     }
@@ -249,10 +254,38 @@ watch(editMode, (v) => {
   if (v) initEditingBounds();
 });
 
-/** 进入编辑模式（大屏页右上角「编辑布局」按钮；?edit=1 直链同样生效） */
+/** 进入编辑模式（导航栏「编辑布局」按钮 / ?edit=1 直链） */
 function enterEditMode() {
   editMode.value = true;
   initEditingBounds();
+}
+
+/** 退出编辑（丢弃未保存的拖拽调整） */
+function exitEditMode() {
+  editMode.value = false;
+  editingBounds.value = {};
+  syncEditUrl();
+  window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: false }));
+}
+
+/** 把编辑状态同步到 URL query（?edit=1），刷新/分享后状态保持 */
+function syncEditUrl() {
+  const q = new URLSearchParams(window.location.search);
+  if (editMode.value) q.set('edit', '1');
+  else q.delete('edit');
+  const qs = q.toString();
+  history.replaceState(null, '', (qs ? `?${qs}` : '') + window.location.hash);
+}
+
+/** 导航栏「编辑布局」按钮切换事件 */
+function onToggleEdit() {
+  if (editMode.value) {
+    exitEditMode();
+  } else {
+    enterEditMode();
+    syncEditUrl();
+    window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: true }));
+  }
 }
 
 /** 自由布局面板样式：bounds（百分比）绝对定位 */
@@ -335,6 +368,7 @@ onBeforeUnmount(() => {
     try { fn(); } catch { /* ignore */ }
   }
   ro?.disconnect();
+  window.removeEventListener('ssai:toggle-edit', onToggleEdit as EventListener);
   window.removeEventListener('mousemove', onDragMove as EventListener);
   window.removeEventListener('mouseup', onDragEnd);
 });
@@ -355,14 +389,11 @@ let ro: ResizeObserver | null = null;
     <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
     <div ref="scaleBoxRef" class="scale-box">
       <div class="scale-canvas">
-      <!-- 编辑入口/工具栏（右上角）：非编辑态显示「编辑布局」按钮，编辑态显示保存/退出；全屏交付模式隐藏 -->
-      <div v-if="!editMode && !isFullscreen" class="edit-toolbar">
-        <el-button size="small" type="primary" plain @click="enterEditMode">编辑布局</el-button>
-      </div>
-      <div v-else class="edit-toolbar">
+      <!-- 编辑工具栏（右上角，仅编辑态；入口按钮在导航栏与登录同区） -->
+      <div v-if="editMode" class="edit-toolbar">
         <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小</span>
         <el-button size="small" type="primary" @click="saveFreeLayout">保存布局</el-button>
-        <el-button size="small" @click="editMode = false; editingBounds = {}">退出编辑</el-button>
+        <el-button size="small" @click="exitEditMode()">退出编辑</el-button>
       </div>
       <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
       <div class="screen-body" :style="layout.containerStyle" :class="{ 'free-body': isFree }">
