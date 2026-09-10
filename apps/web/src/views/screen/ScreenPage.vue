@@ -69,6 +69,16 @@ function boundsOf(r: ResolvedModule): FreeBounds | undefined {
 
 /** 对齐参考线（编辑模式拖动时显示，吸附其他模块边缘/中心） */
 const guideLines = ref<Array<{ axis: 'v' | 'h'; pos: number }>>([]);
+/** 拖动/缩放时的实时尺寸（px），用于保证左右两侧宽度一致 */
+const dragSize = ref<{ w: number; h: number } | null>(null);
+
+/** 按当前 bounds 换算 px 尺寸并更新标签 */
+function updateDragSize(b: FreeBounds) {
+  const box = document.querySelector('.screen-body')?.getBoundingClientRect();
+  if (box && box.width > 0 && box.height > 0) {
+    dragSize.value = { w: Math.round((b.w / 100) * box.width), h: Math.round((b.h / 100) * box.height) };
+  }
+}
 
 /** 拖拽开始：move=整个面板 / resize=右下角手柄 */
 function onDragStart(r: ResolvedModule, mode: 'move' | 'resize', e: MouseEvent) {
@@ -98,32 +108,37 @@ function onDragMove(e: MouseEvent) {
   if (d.mode === 'move') {
     b.x = Math.min(95, Math.max(0, b.x + dx));
     b.y = Math.min(92, Math.max(0, b.y + dy));
-    // 对齐吸附：与其他模块 左/右/水平中心、顶/底/垂直中心 接近（<0.6%）则吸附并出参考线
-    const snap = 0.6;
+    // 对齐吸附：取所有候选中最接近的一对（单点最佳吸附，避免多线同时吸附导致鼠标不听使唤）
+    const snap = 0.35;
     const lines: Array<{ axis: 'v' | 'h'; pos: number }> = [];
     const selfV = [b.x, b.x + b.w, b.x + b.w / 2];
     const selfH = [b.y, b.y + b.h, b.y + b.h / 2];
+    let bestV: { self: number; other: number } | null = null;
+    let bestH: { self: number; other: number } | null = null;
     for (const [id, ob] of Object.entries(editingBounds.value)) {
       if (id === d.id) continue;
       const oV = [ob.x, ob.x + ob.w, ob.x + ob.w / 2];
       const oH = [ob.y, ob.y + ob.h, ob.y + ob.h / 2];
-      selfV.forEach((sv, i) => {
+      for (const sv of selfV) {
         for (const ov of oV) {
-          if (Math.abs(sv - ov) < snap) {
-            const delta = ov - sv;
-            b.x += delta;
-            lines.push({ axis: 'v', pos: +ov.toFixed(2) });
-          }
+          const dl = Math.abs(sv - ov);
+          if (dl < snap && (!bestV || dl < Math.abs(bestV.self - bestV.other))) bestV = { self: sv, other: ov };
         }
-      });
-      selfH.forEach((sv) => {
+      }
+      for (const sv of selfH) {
         for (const oh of oH) {
-          if (Math.abs(sv - oh) < snap) {
-            b.y += oh - sv;
-            lines.push({ axis: 'h', pos: +oh.toFixed(2) });
-          }
+          const dl = Math.abs(sv - oh);
+          if (dl < snap && (!bestH || dl < Math.abs(bestH.self - bestH.other))) bestH = { self: sv, other: oh };
         }
-      });
+      }
+    }
+    if (bestV) {
+      b.x += bestV.other - bestV.self;
+      lines.push({ axis: 'v', pos: +bestV.other.toFixed(2) });
+    }
+    if (bestH) {
+      b.y += bestH.other - bestH.self;
+      lines.push({ axis: 'h', pos: +bestH.other.toFixed(2) });
     }
     guideLines.value = lines;
   } else {
@@ -131,11 +146,13 @@ function onDragMove(e: MouseEvent) {
     b.h = Math.min(100 - b.y, Math.max(8, b.h + dy));
   }
   editingBounds.value[d.id] = b;
+  updateDragSize(b);
 }
 
 function onDragEnd() {
   dragging.value = null;
   guideLines.value = [];
+  dragSize.value = null;
 }
 
 /** 保存拖拽结果：把 bounds 写回页面配置并落库 */
@@ -501,6 +518,9 @@ let ro: ResizeObserver | null = null;
             </ErrorBoundary>
           </div>
           <div v-if="editMode && r.group !== 'center'" class="resize-handle" title="拖拽调整大小" @mousedown.stop="onDragStart(r, 'resize', $event)"></div>
+          <div v-if="editMode && r.group !== 'center' && dragging?.id === r.module.id && dragSize" class="drag-size-tag">
+            {{ dragSize.w }} × {{ dragSize.h }} px
+          </div>
         </section>
       </template>
       <!-- 容器型分组：同一组模块在一个容器内堆叠（stack-column 纵向 / stack-row 横向） -->
@@ -596,6 +616,13 @@ let ro: ResizeObserver | null = null;
 .guide-line { position: absolute; pointer-events: none; z-index: 50; background: rgba(70, 216, 255, 0.85); }
 .guide-v { top: 0; bottom: 0; width: 1px; }
 .guide-h { left: 0; right: 0; height: 1px; }
+/* 编辑模式实时尺寸标签（拖动/缩放时显示 px 宽高） */
+.drag-size-tag {
+  position: absolute; right: 24px; bottom: 6px; z-index: 20;
+  padding: 2px 10px; border-radius: 4px;
+  background: rgba(10, 30, 60, 0.92); border: 1px solid #2f6db5; color: #46d8ff;
+  font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none;
+}
 /* 容器型分组：占一个 grid cell，内部堆叠，同 zone 多模块不再互相覆盖 */
 .panel-group {
   display: flex;

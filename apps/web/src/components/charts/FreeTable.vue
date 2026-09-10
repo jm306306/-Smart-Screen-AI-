@@ -128,10 +128,14 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
 
 <style scoped>
 .free-table {
-  overflow: hidden;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(70, 216, 255, 0.45) transparent;
 }
+.free-table::-webkit-scrollbar { width: 5px; }
+.free-table::-webkit-scrollbar-thumb { background: rgba(70, 216, 255, 0.45); border-radius: 3px; }
 .free-table table {
   width: 100%;
   border-collapse: collapse;
@@ -139,6 +143,9 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
   color: var(--text-color, #e6f1ff);
 }
 .free-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   height: 32px;
   padding: 0 8px;
   font-weight: 600;
