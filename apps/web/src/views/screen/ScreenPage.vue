@@ -18,6 +18,8 @@ const route = useRoute();
 
 /** 低代码拖拽微调（?edit=1 进入编辑模式）：模块可拖动换位置、右下角手柄调大小，保存写回页面配置 */
 const editMode = ref(new URLSearchParams(window.location.search).get('edit') === '1');
+/** 全屏展示模式（?fullscreen=1，客户交付/导出环境）隐藏编辑入口，保证成品纯净 */
+const isFullscreen = ref(new URLSearchParams(window.location.search).get('fullscreen') === '1');
 const editingBounds = ref<Record<string, FreeBounds>>({});
 /** 拖动/缩放状态 */
 const dragging = ref<{ id: string; mode: 'move' | 'resize'; startX: number; startY: number; orig: FreeBounds } | null>(null);
@@ -242,6 +244,16 @@ const isFree = computed(
 watch(resolved, () => {
   if (editMode.value && resolved.value.length && !Object.keys(editingBounds.value).length) initEditingBounds();
 });
+// 点「编辑布局」按钮进入编辑：立即分配默认 bounds 转自由布局
+watch(editMode, (v) => {
+  if (v) initEditingBounds();
+});
+
+/** 进入编辑模式（大屏页右上角「编辑布局」按钮；?edit=1 直链同样生效） */
+function enterEditMode() {
+  editMode.value = true;
+  initEditingBounds();
+}
 
 /** 自由布局面板样式：bounds（百分比）绝对定位 */
 function freeStyle(r: ResolvedModule): Record<string, string> {
@@ -343,8 +355,11 @@ let ro: ResizeObserver | null = null;
     <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
     <div ref="scaleBoxRef" class="scale-box">
       <div class="scale-canvas">
-      <!-- 编辑模式工具栏（低代码拖拽微调） -->
-      <div v-if="editMode" class="edit-toolbar">
+      <!-- 编辑入口/工具栏（右上角）：非编辑态显示「编辑布局」按钮，编辑态显示保存/退出；全屏交付模式隐藏 -->
+      <div v-if="!editMode && !isFullscreen" class="edit-toolbar">
+        <el-button size="small" type="primary" plain @click="enterEditMode">编辑布局</el-button>
+      </div>
+      <div v-else class="edit-toolbar">
         <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小</span>
         <el-button size="small" type="primary" @click="saveFreeLayout">保存布局</el-button>
         <el-button size="small" @click="editMode = false; editingBounds = {}">退出编辑</el-button>
