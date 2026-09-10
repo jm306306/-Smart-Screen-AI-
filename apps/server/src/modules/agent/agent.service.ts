@@ -11,6 +11,8 @@ import { HookService } from './hook/hook.service';
 import { SubAgentService } from './subagent/subagent.service';
 import { CommandService } from './command/command.service';
 import { ConfigsService } from '../configs/configs.service';
+import { AssetsService } from '../assets/assets.service';
+import { PAGE_TEMPLATES, matchTemplate } from './templates/page-templates';
 
 export interface AgentChatParams {
   tenantId: string;
@@ -41,6 +43,7 @@ export class AgentService {
     private readonly subAgent: SubAgentService,
     private readonly command: CommandService,
     private readonly configs: ConfigsService,
+    private readonly assets: AssetsService,
   ) {}
 
   /** 处理一条用户输入（SSE 流式） */
@@ -69,16 +72,48 @@ export class AgentService {
     const session = this.sessions.get(sessionId);
     const memories = await this.memory.retrieve(tenantId, input);
     // 意图分流：
+    //   templateIntent —— 行业模板一键生成（"按模板/标准版/直接生成/来个XX页"），注入高频页面模板骨架，最快出标准版再微调
     //   editIntent —— 修改已有页面（改/换/调整/删…），注入现有配置增量修改、同 id 覆盖
     //   newPageIntent —— 新增页面（加一个X页/再生成/新增…），注入项目已有页面清单，要求生成新页面（新 id + 对应 menuKey），不得覆盖已有页面
+    const templateIntent =
+      /(按模板|标准版|一键生成|直接生成|来个|来一个|按标准|模板生成|模板做).{0,6}(首页|总览|运行监视|视频监视|设备诊断|综合安防|大屏|页面|页)|(首页|总览|运行监视|视频监视|设备诊断|综合安防|大屏).{0,4}(模板|标准版|标准)/.test(
+        input,
+      );
     const editIntent = /(改|修改|换成|替换|调整|删|去掉|重做|变成|改成|变为)/.test(input);
     const newPageIntent =
       /(加一个|新增|再生成|再做一个|再建|多一个|添加|再给我|帮我生成|生成一个|建一个).{0,8}(页面|页|大屏|系统)|(再|继续|接着)(生成|做一个)/.test(input);
+    // 模板优先：命中"模板"则不再走改稿/新增逻辑
+    const template = templateIntent
+      ? PAGE_TEMPLATES.find(
+          (t) =>
+            input.includes(t.title) ||
+            input.includes(t.menuKey) ||
+            (t.menuKey === 'home' && /(首页|总览)/.test(input)) ||
+            (t.menuKey === 'run' && /(运行|生产运行)/.test(input)) ||
+            (t.menuKey === 'video' && /(视频|监控)/.test(input)) ||
+            (t.menuKey === 'diagnosis' && /(设备诊断|诊断)/.test(input)) ||
+            (t.menuKey === 'security' && /(综合安防|安防)/.test(input)),
+        )
+      : undefined;
     let editContext = '';
     if (projectId) {
       try {
         const pages = this.configs.listPages(tenantId, projectId);
-        if (newPageIntent && !editIntent && pages.length) {
+        if (template) {
+          // 模板模式：注入模板骨架 + 项目已有页面清单（避免 menuKey 冲突），要求 AI 按项目微调后 config_generate 保存
+          const menu = pages
+            .map((p) => {
+              const pg = p.page as { id?: string; title?: string; menuKey?: string };
+              return `${pg.id}（${pg.title ?? ''}${pg.menuKey ? `, 菜单=${pg.menuKey}` : ''}）`;
+            })
+            .join('；');
+          const tplJson = JSON.stringify(template.page);
+          editContext =
+            `\n\n[行业模板模式] 用户希望按行业标准模板快速生成「${template.title}」页面。模板骨架如下（可安全引用的通用组件与绑定）：\n` +
+            tplJson +
+            `\n当前项目 ${projectId} 已有页面：${menu || '(无)'}\n` +
+            `要求：基于模板骨架输出【完整的页面配置】——page.id 必须唯一（建议 ${template.key}-${Date.now().toString(36).slice(-4)}），不得与已有页面重复；page.title 按项目语境可加前缀（如"XX智慧管网${template.title}"），page.menuKey 保持 ${template.menuKey}（同一菜单只允许一个页面，若已有同菜单页面请改用其他菜单或提示用户）；保持模板的 regions 结构（可微调模块标题/图表类型/统计数据，使其贴合项目行业）；直接调用 config_generate 保存。`;
+        } else if (newPageIntent && !editIntent && pages.length) {
           // 新增页面模式：只注入页面清单（标题/id/menuKey），不注入完整配置，避免误导模型"改旧页"
           const menu = pages
             .map((p) => {
@@ -300,6 +335,18 @@ export class AgentService {
           // 页面配置生成成功 → 通知前端刷新预览（对话装配工作台左侧实时渲染）
           if (tc.name === 'config_generate' && (result as { ok?: boolean })?.ok) {
             configSaved = true;
+            // P1 · 资产自动沉淀：把新生成的组件/接口/页面模式回收进资产库（幂等），越用越聪明
+            try {
+              let pageObj: unknown = toolArgs.page;
+              if (typeof pageObj === 'string') {
+                try { pageObj = JSON.parse(pageObj); } catch { pageObj = null; }
+              }
+              if (pageObj && typeof pageObj === 'object') {
+                this.assets.sinkPage(pageObj as Record<string, unknown>, tenantId, String(projectId ?? ''));
+              }
+            } catch (e) {
+              this.logger.warn(`[asset-sink] 沉淀失败: ${(e as Error).message}`);
+            }
             yield {
               type: 'config_saved',
               key: (result as { id?: string })?.id,
@@ -341,6 +388,12 @@ export class AgentService {
             );
             if ((result as { ok?: boolean })?.ok) {
               configSaved = true;
+              // P1 · 资产自动沉淀
+              try {
+                this.assets.sinkPage(payload as Record<string, unknown>, tenantId, String(projectId ?? ''));
+              } catch (e) {
+                this.logger.warn(`[asset-sink] 沉淀失败: ${(e as Error).message}`);
+              }
               yield { type: 'config_saved', key: (result as { id?: string })?.id, projectId };
               yield { type: 'text', content: '\n\n✅ 已自动提取你输出的页面配置并保存，左侧预览已刷新。' };
             }

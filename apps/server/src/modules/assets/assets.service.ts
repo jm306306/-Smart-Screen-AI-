@@ -522,6 +522,97 @@ export class AssetsService {
     return full;
   }
 
+  /**
+   * P1 · 资产自动沉淀（幂等）：AI 生成新页面后自动回收组件/接口/页面模式。
+   * 按 tenantId + category + name 去重：已存在则合并 tags/payload（越用越聪明），否则新增。
+   */
+  registerAuto(asset: Omit<Asset, 'id'>): { asset: Asset; created: boolean } {
+    const key = `${asset.tenantId}|${asset.category}|${asset.name}`;
+    for (const existing of this.store.values()) {
+      if (existing.tenantId === asset.tenantId && existing.category === asset.category && existing.name === asset.name) {
+        const merged = {
+          ...existing,
+          tags: Array.from(new Set([...(existing.tags ?? []), ...(asset.tags ?? [])])),
+          payload: { ...existing.payload, ...asset.payload },
+        };
+        this.store.set(existing.id, merged);
+        return { asset: merged, created: false };
+      }
+    }
+    const id = `ast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const full = { ...asset, id };
+    this.store.set(id, full);
+    this.logger.log(`asset auto-sinked: ${full.name} (${full.category}) @ ${full.tenantId}`);
+    return { asset: full, created: true };
+  }
+
+  /** 从生成的页面配置中自动沉淀资产（组件/接口/页面模式） */
+  sinkPage(page: Record<string, unknown>, tenantId: string, projectId: string): { sinked: number; details: string[] } {
+    const details: string[] = [];
+    let n = 0;
+    const pageId = String(page.id ?? 'page');
+    const pageTitle = String(page.title ?? '');
+    const menuKey = String(page.menuKey ?? '');
+    const module = menuKey || pageTitle || 'general';
+    const regions = Array.isArray(page.regions) ? (page.regions as Array<Record<string, unknown>>) : [];
+    const zoneSet = new Set(regions.map((r) => String(r.zone ?? '')).filter(Boolean));
+    const zones = zoneSet.size ? Array.from(zoneSet).join(',') : 'screen-main';
+    for (const r of regions) {
+      const comp = String(r.component ?? '');
+      const title = String(r.title ?? '');
+      if (!comp) continue;
+      // 组件资产
+      this.registerAuto({
+        tenantId,
+        category: 'component',
+        name: comp,
+        module,
+        tags: [pageTitle || module, title].filter(Boolean),
+        payload: { framework: 'vue3', registry: comp, fromProject: projectId },
+      });
+      n++;
+      // 接口资产：rest binding → contract；mqtt binding → contract(topic)
+      const binding = r.binding as { type?: string; url?: string; topic?: string; method?: string } | undefined;
+      if (binding) {
+        if (binding.type === 'rest' && binding.url) {
+          const contractName = binding.url.replace(/^\/api\//, '').replace(/[\/{}$]/g, '-').replace(/-+/g, '-').slice(0, 60);
+          this.registerAuto({
+            tenantId,
+            category: 'contract',
+            name: contractName || `${comp}-rest`,
+            module,
+            tags: [comp, 'REST', pageTitle].filter(Boolean),
+            payload: { method: String(binding.method ?? 'GET'), path: binding.url, fromProject: projectId },
+          });
+          n++;
+        } else if (binding.type === 'mqtt' && binding.topic) {
+          const contractName = `mqtt-${binding.topic.replace(/[\/#+$]/g, '-').replace(/-+/g, '-').slice(0, 60)}`;
+          this.registerAuto({
+            tenantId,
+            category: 'contract',
+            name: contractName,
+            module,
+            tags: [comp, 'MQTT', pageTitle].filter(Boolean),
+            payload: { type: 'mqtt', topic: binding.topic, fromProject: projectId },
+          });
+          n++;
+        }
+      }
+    }
+    // 页面模式资产（module/case）：整页结构沉淀，供后续"同类页面"复用
+    this.registerAuto({
+      tenantId,
+      category: 'case',
+      name: `${pageTitle || pageId}（${projectId}）`,
+      module,
+      tags: [pageTitle || pageId, menuKey, `layout:${zones}`].filter(Boolean),
+      payload: { pageId, projectId, menuKey, zones, regionCount: regions.length, fromProject: projectId },
+    });
+    n++;
+    if (n > 0) this.logger.log(`asset sink: ${pageTitle || pageId} +${n} assets`);
+    return { sinked: n, details };
+  }
+
   /** 查询某项目下的全部环境资产 */
   findEnvsByProject(projectId: string): Environment[] {
     return [...this.envs.values()].filter((e) => e.projectId === projectId);

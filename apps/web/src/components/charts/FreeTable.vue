@@ -10,6 +10,8 @@ import { computed } from 'vue';
 
 interface Col {
   prop: string;
+  /** 兼容别名：AI 可能生成 key 而非 prop */
+  key?: string;
   label: string;
   width?: number | string;
   align?: 'left' | 'center' | 'right';
@@ -19,6 +21,8 @@ interface Col {
 interface Opts {
   columns?: Col[];
   data?: Array<Record<string, unknown>>;
+  /** 兼容别名：AI 可能生成 rows 而非 data */
+  rows?: Array<Record<string, unknown>>;
   height?: number | string;
   fontSize?: number;
   emptyText?: string;
@@ -34,11 +38,20 @@ const props = withDefaults(defineProps<Opts>(), {
   pageSize: 10,
 });
 
+/** 列兼容：key → prop */
+const cols = computed<Col[]>(() =>
+  props.columns.map((c) => ({ ...c, prop: c.prop ?? (c.key as string) })),
+);
+/** 数据兼容：rows → data */
+const dataRows = computed<Array<Record<string, unknown>>>(() =>
+  props.rows && props.rows.length ? props.rows : props.data,
+);
+
 const page = computed(() => {
   const size = Math.max(1, props.pageSize ?? 10);
-  return { size, start: 0, end: Math.min(props.data.length, size) };
+  return { size, start: 0, end: Math.min(dataRows.value.length, size) };
 });
-const rows = computed(() => props.data.slice(page.value.start, page.value.end));
+const rows = computed(() => dataRows.value.slice(page.value.start, page.value.end));
 const bodyStyle = computed(() => ({
   height: props.height ? (typeof props.height === 'number' ? `${props.height}px` : props.height) : '100%',
 }));
@@ -64,14 +77,14 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
     <table :style="{ fontSize: `${fontSize}px` }">
       <thead>
         <tr>
-          <th v-for="c in columns" :key="c.prop" :style="{ width: c.width ? (typeof c.width === 'number' ? c.width + 'px' : c.width) : undefined }" :class="cellClass(c)">
+          <th v-for="c in cols" :key="c.prop" :style="{ width: c.width ? (typeof c.width === 'number' ? c.width + 'px' : c.width) : undefined }" :class="cellClass(c)">
             {{ c.label }}
           </th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="(row, i) in rows" :key="i">
-          <td v-for="c in columns" :key="c.prop" :class="cellClass(c)">
+          <td v-for="c in cols" :key="c.prop" :class="cellClass(c)">
             <span v-if="c.type === 'tag'" class="ft-tag" :style="tagStyle(row, c)">{{ cellValue(row, c) }}</span>
             <template v-else-if="c.type === 'progress'">
               <div class="ft-progress"><i :style="{ width: Math.min(100, Number(row[c.prop]) || 0) + '%' }" /></div>

@@ -6,6 +6,7 @@ export const pageAssemblerSkill: Skill = {
   description: '根据自然语言需求组装大屏页面配置（含布局规格与设计系统）',
   triggers: ['设备诊断', '页面', '模块', '列表', '排名', '统计', '监控', '报警', '大屏'],
   instructions: `## 页面组装技能
+0. **行业模板模式**：若系统在上下文中注入了「[行业模板模式]」模板骨架（用户说"按模板/标准版/一键生成/直接生成 XX 页"），**以注入的模板骨架为底稿**：保持 regions 结构与通用组件（FreeStatCard/FreeChart/FreeTable/FreeMap/FreeImage），只微调 page.id（唯一）、page.title（贴合项目行业语境）、模块标题/图表类型/统计数据，然后 config_generate 保存。不要脱离模板另起炉灶。
 1. **先调用 design_system 取设计系统**（默认 tech-blue 科技蓝，可按客户指定风格），得到主题 Token / chartPalette / GIS 配色 / 组件基线 / 反模式 / 交付清单。页面配置的 theme 字段必须使用该设计系统 id。
 2. 解析用户提及的页面与模块清单（如：设备诊断页 = 故障列表 + 故障排名 + 故障统计 + 故障分类分级）。
 3. 调用 asset_search 检索资产：
