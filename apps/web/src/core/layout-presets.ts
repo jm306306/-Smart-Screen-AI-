@@ -42,7 +42,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '14px 0 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     right: {
@@ -56,7 +56,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '-14px 0 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     bottom: {
@@ -70,7 +70,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '0 -14px 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
   },
@@ -145,7 +145,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '14px 0 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     right: {
@@ -159,7 +159,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '-14px 0 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
     bottom: {
@@ -173,7 +173,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
         background: 'rgba(6,18,40,0.5)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
-        boxShadow: '0 -14px 28px rgba(0,0,0,0.6), inset 0 0 28px rgba(57,214,246,0.06)',
+        boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
       },
     },
   },
