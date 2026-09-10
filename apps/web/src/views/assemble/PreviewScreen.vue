@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
@@ -7,7 +7,6 @@ import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 
 const props = defineProps<{ page?: PageConfig | null; native?: boolean }>();
-
 /** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量（预览与大屏一致） */
 watch(
   () => props.page,
@@ -95,70 +94,24 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
 /** 画布缩放：预览缩略时按设计画布（1920×1080）scale-fit 等比完整可见；
  *  全屏（native=true）时原生 100%×100% 布局（无 transform，文字清晰）。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
-const scaleX = ref(1);
-const scaleY = ref(1);
-let ro: ResizeObserver | null = null;
-function updateScale() {
-  const box = scaleBoxRef.value;
-  const cw = (layout.value.canvas?.width as number) || 1920;
-  const ch = (layout.value.canvas?.height as number) || 1080;
-  if (props.native) {
-    scaleX.value = 1;
-    scaleY.value = 1;
-    return;
-  }
-  if (!box) return;
-  const r = box.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  const mode = (layout.value.canvas?.scaleMode as string) ?? 'scale-fit';
-  if (mode === 'scale-stretch') {
-    scaleX.value = r.width / cw;
-    scaleY.value = r.height / ch;
-  } else if (mode === 'scale-cover') {
-    const s = Math.max(r.width / cw, r.height / ch);
-    scaleX.value = s;
-    scaleY.value = s;
-  } else {
-    const s = Math.min(r.width / cw, r.height / ch);
-    scaleX.value = s;
-    scaleY.value = s;
-  }
-}
-onMounted(() => {
-  updateScale();
-  if (scaleBoxRef.value && typeof ResizeObserver !== 'undefined') {
-    ro = new ResizeObserver(updateScale);
-    ro.observe(scaleBoxRef.value);
-  }
-});
-onBeforeUnmount(() => ro?.disconnect());
+/** 预览统一原生布局：容器 100%×100%（grid 百分比模板），与大屏页同一渲染逻辑 → 所见即所得。
+ *  不再等比缩略（缩略导致文字小/间距挤/表格截断）。 */
+const native = computed(() => props.native !== false);
 </script>
 
 <template>
   <div class="preview-screen">
     <header v-if="!native" class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
-    <!-- 画布层：预览缩略 scale-fit 等比；全屏（native）100%×100% 原生布局 -->
-    <div ref="scaleBoxRef" class="scale-box" :class="{ 'is-native': native }">
-      <div
-        class="scale-canvas"
-        :class="{ 'is-native': native }"
-        :style="
-          native
-            ? {}
-            : {
-                width: `${(layout.canvas?.width as number) || 1920}px`,
-                height: `${(layout.canvas?.height as number) || 1080}px`,
-                transform: `scale(${scaleX}, ${scaleY})`,
-              }
-        "
-      >
+    <!-- 画布层：100%×100% 原生布局（grid 百分比模板驱动），与大屏页所见即所得 -->
+    <div ref="scaleBoxRef" class="scale-box is-native">
+      <div class="scale-canvas is-native">
         <div class="preview-body" :style="layout.containerStyle">
       <!-- 容器型分组：同一组模块在一个容器内堆叠 -->
       <section
         v-for="g in groups"
         :key="g.group"
         class="panel-group"
-        :class="`stack-${g.stack}`"
+        :class="[`stack-${g.stack}`, `group-${g.group}`]"
         :style="g.style"
       >
         <div
@@ -168,6 +121,10 @@ onBeforeUnmount(() => ro?.disconnect());
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
           :style="panelStyle(r)"
         >
+          <!-- 地图区（center）恒不显示标题栏 -->
+          <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+            <span class="panel-title-text">{{ r.title }}</span>
+          </div>
           <div class="panel-body">
             <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
           </div>
@@ -258,24 +215,62 @@ onBeforeUnmount(() => ro?.disconnect());
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: linear-gradient(180deg, rgba(20, 48, 92, 0.82) 0%, rgba(10, 28, 58, 0.9) 100%);
+  background-color: rgba(10, 28, 58, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(14, 36, 74, 0.35) 0%, rgba(8, 22, 48, 0.72) 100%),
+    url('/le5le-panel.png');
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-position: center, center;
   border: 1px solid rgba(72, 140, 210, 0.5);
   border-radius: 8px;
   box-shadow:
-    0 0 14px rgba(30, 120, 210, 0.22),
     inset 0 0 22px rgba(57, 214, 246, 0.07),
     inset 0 1px 0 rgba(160, 220, 255, 0.14);
   overflow: hidden;
 }
 /* 浮层模式：面板为半透明深蓝毛玻璃卡片 + 阴影，叠加在地图之上（背景/阴影优先由 zone.style 内联控制） */
 .overlay-panel {
-  background: rgba(6, 18, 40, 0.5);
+  background-color: rgba(6, 18, 40, 0.45);
+  background-image:
+    linear-gradient(180deg, rgba(14, 36, 74, 0.25) 0%, rgba(6, 18, 40, 0.55) 100%),
+    url('/le5le-panel.png');
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-position: center, center;
   border: 1px solid rgba(56, 120, 190, 0.35);
   border-radius: 10px;
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
+  box-shadow: inset 0 0 28px rgba(57, 214, 246, 0.06);
   backdrop-filter: blur(3px);
 }
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }
+/* 标题栏：渐变胶囊 + 发光 + 左装饰条（与大屏页 ScreenPage 一致） */
+.panel-title {
+  flex: none; height: 34px; padding: 0 12px 0 16px;
+  display: flex; align-items: center;
+  font-size: 14px; font-weight: 700; letter-spacing: 1.5px;
+  color: #e8f6ff;
+  text-shadow: 0 0 10px rgba(90, 200, 255, 0.55);
+  background: linear-gradient(90deg, rgba(36, 96, 172, 0.9) 0%, rgba(20, 56, 110, 0.55) 45%, rgba(14, 40, 84, 0.15) 100%);
+  border-bottom: 1px solid rgba(72, 140, 210, 0.35);
+  position: relative;
+}
+.panel-title::before {
+  content: '';
+  width: 4px; height: 16px; margin-right: 10px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #46d8ff 0%, #1b7be6 100%);
+  box-shadow: 0 0 8px rgba(70, 216, 255, 0.8);
+}
+.panel-title::after {
+  content: '';
+  position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, rgba(70, 216, 255, 0.8), transparent 60%);
+}
+.panel-title.align-center { justify-content: center; }
+.panel-title.align-center::before { display: none; }
+.panel-title.align-right { justify-content: flex-end; }
+.panel-title.align-right::before { display: none; }
 .preview-empty {
   position: absolute;
   inset: 0;

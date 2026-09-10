@@ -26,6 +26,8 @@ export interface ChatChunk {
   summary?: string;
   key?: string;
   projectId?: string;
+  /** 生成自检闭环：页面落库后附带的 UI 审计报告（config_saved 事件） */
+  audit?: { pass: boolean; score: number; issues: Array<{ severity: string; message: string }> } | undefined;
 }
 
 export interface ChatParams {

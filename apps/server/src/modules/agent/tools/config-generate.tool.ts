@@ -1,4 +1,4 @@
-import { safeValidatePage } from '@ssai/core-schema';
+import { safeValidatePage, auditPage } from '@ssai/core-schema';
 import type { Tool } from './tool.interface';
 
 export interface ConfigServicePort {
@@ -12,6 +12,36 @@ function normalizeNumber(value: unknown): unknown {
     if (!Number.isNaN(n)) return n;
   }
   return value;
+}
+
+/** 宽松 JSON 解析：LLM 大 JSON 文本常见 围栏包裹/尾逗号/多余空白，逐级容错修复 */
+function parseJsonLoose(text: string): unknown {
+  let s = text.trim();
+  // 去掉 markdown 代码块围栏
+  s = s.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try {
+    return JSON.parse(s);
+  } catch {
+    /* 继续容错 */
+  }
+  // 修复尾逗号（,} / ,]）
+  try {
+    return JSON.parse(s.replace(/,\s*([}\]])/g, '$1'));
+  } catch {
+    /* 继续容错 */
+  }
+  // 截取首个 { 到最后一个 }，去掉前后噪声文本
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start > -1 && end > start) {
+    const core = s.slice(start, end + 1).replace(/,\s*([}\]])/g, '$1');
+    try {
+      return JSON.parse(core);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 /** 生成页面配置工具：AI 按模块清单产出结构化页面配置
@@ -44,11 +74,16 @@ export function createConfigGenerateTool(service: ConfigServicePort): Tool {
       // 兼容 JSON 字符串与对象两种传参
       let raw: unknown = args.page;
       if (typeof raw === 'string') {
-        try {
-          raw = JSON.parse(raw);
-        } catch {
-          return { ok: false, errors: [{ path: 'page', message: 'page 不是合法 JSON 字符串，请修正后重试' }], message: 'page 参数 JSON 解析失败' };
+        const parsed = parseJsonLoose(raw);
+        if (parsed === undefined) {
+          return {
+            ok: false,
+            errors: [{ path: 'page', message: 'page 参数不是合法 JSON 字符串' }],
+            message:
+              'page 参数 JSON 解析失败。请不要再通过函数参数传 page，改为在回复中用 ```json 代码块输出完整页面配置（系统会自动提取并保存），不要调用其他工具',
+          };
         }
+        raw = parsed;
       }
       // 温和容错：模型常把 col/row 写成 0（数组习惯，按 1 基归一）；把 "12px"/"12" 字符串数值转 number
       const page = raw as Record<string, unknown>;
@@ -87,7 +122,15 @@ export function createConfigGenerateTool(service: ConfigServicePort): Tool {
         };
       }
       const saved = await service.savePage(ctx.tenantId, String(args.projectId), result.data);
-      return { ok: true, id: saved.id, message: '页面配置已生成并通过 Schema 校验' };
+      // 生成自检闭环：落库后立即跑确定性 UI 审计，报告随结果返回（前端对话窗展示评分与问题清单）
+      let audit: { pass: boolean; score: number; issues: Array<{ severity: string; message: string }> } | undefined;
+      try {
+        const rep = auditPage(result.data);
+        audit = { pass: rep.pass, score: rep.score, issues: (rep.issues ?? []).slice(0, 6) };
+      } catch {
+        audit = undefined;
+      }
+      return { ok: true, id: saved.id, message: '页面配置已生成并通过 Schema 校验', audit };
     },
   };
 }

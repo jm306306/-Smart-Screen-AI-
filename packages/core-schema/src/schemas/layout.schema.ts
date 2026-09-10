@@ -83,7 +83,10 @@ export const layoutSpecSchema = z.object({
     .object({
       width: z.number().default(1920),
       height: z.number().default(1080),
-      scaleMode: z.enum(['fixed', 'scale-fit']).default('scale-fit').describe('fixed 固定尺寸；scale-fit 等比缩放适配窗口'),
+      scaleMode: z
+        .enum(['fixed', 'scale-fit', 'scale-stretch', 'stretch', 'cover'])
+        .default('scale-fit')
+        .describe('fixed 固定尺寸；scale-fit 等比缩放适配窗口；scale-stretch/stretch 拉伸铺满；cover 裁切铺满'),
     })
     .default({}),
   /** 网格模板 */

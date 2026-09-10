@@ -27,7 +27,8 @@ export interface AuditReport {
 }
 
 /** 大屏骨架合法布局区 */
-const VALID_ZONES = ['left-top', 'left-bottom', 'center', 'right-top', 'right-bottom', 'bottom', 'main', 'drawer'] as const;
+// 合法布局区：容器 zone（left/right/bottom/center 等，渲染引擎 zoneGroup 归一）与旧细粒度 zone 均合法
+const VALID_ZONES = ['left', 'right', 'bottom', 'center', 'main', 'drawer', 'left-top', 'left-bottom', 'right-top', 'right-bottom'] as const;
 
 /** AI 味反模式色（紫粉系黑名单，命中即 error） */
 const AI_COLORS = ['#8B5CF6', '#8B5CF5', '#7C3AED', '#6D28D9', '#EC4899', '#D946EF', '#C084FC', '#A78BFA', '#A855F7', '#F472B6', '#E879F9'];
@@ -51,8 +52,8 @@ function collectColors(obj: unknown, out: Set<string>, path = ''): void {
   }
 }
 
-/** 判断颜色是否在设计系统允许集合内 */
-function isAllowedColor(color: string, ds: DesignSystem): boolean {
+/** 判断颜色是否在设计系统允许集合内（自由设计页面传页面自身 tokens，页面自洽即视为允许） */
+function isAllowedColor(color: string, ds: DesignSystem, pageTokens?: Record<string, unknown>): boolean {
   const t = ds.tokens;
   const allowed = new Set<string>(
     [
@@ -74,6 +75,11 @@ function isAllowedColor(color: string, ds: DesignSystem): boolean {
       ...Object.values(ds.gis),
     ].map((c) => c.toUpperCase().replace(/\s/g, '')),
   );
+  if (pageTokens) {
+    const self = new Set<string>();
+    collectColors(pageTokens, self);
+    for (const c of self) allowed.add(c.toUpperCase());
+  }
   return allowed.has(color.toUpperCase());
 }
 
@@ -146,8 +152,10 @@ export function auditPage(page: unknown, style?: string): AuditReport {
     }
   }
 
-  // 3. 绑定完整性
+  // 3. 绑定完整性（自由设计组件 Free* 内联数据/演示数据，豁免 binding 检查）
+  const FREE_COMPS = ['FreeChart', 'FreeStatCard', 'FreeTable', 'FreeText', 'FreeImage', 'FreeMap'];
   for (const [i, r] of (p?.regions ?? []).entries()) {
+    if (FREE_COMPS.includes(String(r.component ?? ''))) continue;
     const b = r.binding;
     if (!b) {
       issues.push({ severity: 'error', rule: 'binding-missing', message: `模块「${r.title ?? r.component ?? i}」缺少 binding（数据绑定）`, path: `regions[${i}].binding` });
@@ -169,8 +177,8 @@ export function auditPage(page: unknown, style?: string): AuditReport {
     for (const c of used) {
       if (AI_COLORS.some((ai) => ai.toUpperCase() === c)) {
         issues.push({ severity: 'error', rule: 'color-ai-pattern', message: `检测到 AI 味反模式色 ${c}（紫粉系黑名单），请替换为设计系统色板`, path: 'regions' });
-      } else if (!isAllowedColor(c, ds)) {
-        issues.push({ severity: 'warn', rule: 'color-out-of-palette', message: `颜色 ${c} 不在设计系统「${ds.name}」色板内；图表只允许 chartPalette，界面用 tokens 语义色`, path: 'regions' });
+      } else if (!isAllowedColor(c, ds, themeIsObject ? (p.theme as { tokens?: Record<string, unknown> }).tokens : undefined)) {
+        issues.push({ severity: 'info', rule: 'color-out-of-palette', message: `颜色 ${c} 不在设计系统「${ds.name}」色板内；建议优先用主题 chartPalette/语义色（自由设计可自定义，仅提示）`, path: 'regions' });
       }
     }
   }

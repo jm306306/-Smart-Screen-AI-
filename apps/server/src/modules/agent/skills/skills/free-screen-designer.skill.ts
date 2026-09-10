@@ -11,6 +11,7 @@ export const freeScreenDesignerSkill: Skill = {
     '自由设计', '自主设计', '全新设计', '整体设计', '重新设计', '从零设计',
     '不要用已有组件', '不用组件', '不用业务组件', '自定义风格', '自由发挥',
     '智能管控', '管控大屏', '全新风格', '新颖', '自己设计', '自己开发', '全新开发',
+    '改', '修改', '调整', '换成', '替换', '重做', '改一下', '调整一下', '重新生成', '变更',
   ],
   instructions: `## 自由设计技能（不依赖已有组件，全新创作）
 本技能用于 AI **完全自主设计**一套大屏：风格、配色、模块、数据全部由你创作，不检索、不使用任何已有业务组件（禁止调用 asset_search）。
@@ -44,6 +45,22 @@ export const freeScreenDesignerSkill: Skill = {
 - layout="screen-drawer-main"（抽屉+经典大屏）：左侧 200px 抽屉 + 右侧地图铺底大屏。
 - layout="screen-map-overlay"（地图铺底）：与 screen-main 等价。
 - 中间主视图：**有地图/管网/厂区/态势场景 → zone=center 放 \`FreeMap\`**（options 里画管线 pipelines 与场站 stations）；不需要地图时 center 放 FreeChart 大图表或 FreeImage。
+- layoutSpec.canvas.scaleMode 只允许 \`fixed\` / \`scale-fit\` / \`scale-stretch\`（大屏默认 scale-fit，不要写其他值）。
+
+### 2.1 排版与密度（对标 le5le 大屏的精致感，强制遵守）
+- **模块数量克制**：左右各 2~3 个模块为佳（最多 4 个），底部 1~2 个。宁可少而精，不要塞满。
+- **模块内留白**：图表用 ECharts grid 留足边距（left/right/top/bottom ≥ 40/20/30/30），文字/数字不贴边；列表行高充足（表格 rowHeight ≥ 34），不要密密麻麻。
+- **标题栏简洁**：模块标题 4~10 字，如"设备总览""供水量趋势""告警统计"；可加英文副标题（如"设备总览 EQUIPMENT OVERVIEW"）提升质感。
+- **指标卡成组**：统计数字用 FreeStatCard 成组（columns 2~4），数字大而清晰（不要混在小表格里）。
+- **地图要素少而精**：FreeMap 只画关键管线（≤6 条）与核心站点（≤10 个），不要堆砌无关地名；站点 label 短（如"1#泵站"）。
+- **同 zone 模块视觉平衡**：左右两侧模块数量/高度尽量对称，避免一侧 2 个、另一侧 4 个造成失衡；底部模块高度 < 整屏 1/4。
+
+### 2.2 输出体量（防止生成超长被截断/断流，强制遵守）
+- 一次对话只生成 **1 个页面**（不要同时输出多个页面/多套方案）。
+- 每个页面模块总数 ≤ 8 个（左右各 ≤3、底部 ≤2、中间 1 个地图或大图表）。
+- 图表 data 数组 ≤ 12 项、表格 rows ≤ 8 行；数值用整数/一位小数，不用超长字符串。
+- theme 只给必要 token（primary/accent/background/panelBg/textColor/textSecondary/borderColor/chartPalette 等 8~14 个），不要粘贴完整模板。
+- 标题/说明文字精炼（模块标题 ≤ 10 字、无长描述段落），不要输出讲解文本，直接输出页面配置 JSON。
 
 ### 3. 主题（重点：page.theme 直接给**完整主题对象**，不要只给 key）
 \`\`\`json
@@ -85,6 +102,16 @@ export const freeScreenDesignerSkill: Skill = {
 ### 4. 数据与绑定
 - 自由模块数据一律内联在 options（data/option/cards 里），**不要配 binding**（不连真实接口、不 mock topic）。
 - 登录/用户信息不需要在页面配置里体现（平台统一处理）。
+
+### 4.1 产品级硬约束（每次生成必须满足）
+- **必有登录**：生成的大屏系统运行时必然先经过登录页（平台统一 mock 登录 admin/admin123，守卫自动拦截），登录成功后才进入大屏。
+- **必有头部**：登录后大屏顶部自动渲染发光头部（ScreenHeader：左侧大屏标题、中间菜单、右侧用户名+退出），页面配置无需包含头部，但 layout 必须为顶部带头部布局（screen-main / screen-drawer / screen-bottom 等）。
+- **必有菜单**：生成一个页面时，在 page.menuKey 给出业务菜单 key；生成多个页面时，每个页面给 menuKey（如 home 首页 / monitor 运行监视 / video 视频监视 / diagnosis 设备诊断 / security 综合安防），头部菜单点击可切换项目内对应页面。
+
+### 4.2 修改模式（多轮改稿：用户对已有页面做修改时）
+- 系统会在提示词中注入【修改模式】与现有页面配置。此时**只改动用户提到的模块/字段**：换组件、调位置、改标题、改图表类型、增减模块等；未提及的模块保持原样。
+- 输出**修改后的完整新页面配置**（不是只输出差异），page.id 与要修改的页面一致（同 id 覆盖保存），直接调用 config_generate。
+- 修改后同样调用 ui_audit 自检、config_validate 校验。
 
 ### 5. 校验
 1. 调用 config_generate 生成页面配置：参数 projectId 传会话项目 ID，**page 参数传完整页面配置的 JSON 字符串**。若函数参数传递困难，直接在回复中用 \`\`\`json 代码块输出完整页面配置（系统会自动提取补参），不要空参调用。

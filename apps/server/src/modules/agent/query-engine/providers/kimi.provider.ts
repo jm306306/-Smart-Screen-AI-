@@ -35,7 +35,11 @@ export class KimiProvider implements LlmProvider {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
       body: JSON.stringify(body),
-      signal,
+      // 超时保护：LLM 流式响应 240s 无数据即中止（长 JSON 生成断流重试），避免 agent 循环无限挂死
+      signal:
+        typeof AbortSignal.any === 'function'
+          ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(240_000)])
+          : signal,
     });
 
     if (!res.ok) {

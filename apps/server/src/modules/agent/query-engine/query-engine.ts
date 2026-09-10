@@ -69,7 +69,7 @@ export class QueryEngine implements QueryEnginePort {
     this.aborts.set(threadId, controller);
     const merged = signal ? this.mergeSignals(signal, controller.signal) : controller.signal;
 
-    // retry：最多 3 次，指数退避
+    // retry：最多 3 次，退避 5s/20s/60s（长生成断流后给 LLM 喘息，避免立即重试再次超时）
     let attempt = 0;
     for (;;) {
       try {
@@ -80,7 +80,7 @@ export class QueryEngine implements QueryEnginePort {
       } catch (err) {
         attempt += 1;
         if (attempt >= 3 || merged.aborted) throw err;
-        const delay = Math.min(500 * 2 ** attempt, 4000);
+        const delay = Math.min(5_000 * 3 ** attempt, 60_000);
         this.logger.warn(`retry(${attempt}) after ${delay}ms: ${String(err)}`);
         await new Promise((r) => setTimeout(r, delay));
       }

@@ -10,6 +10,7 @@ import { PermissionService } from './permission/permission.service';
 import { HookService } from './hook/hook.service';
 import { SubAgentService } from './subagent/subagent.service';
 import { CommandService } from './command/command.service';
+import { ConfigsService } from '../configs/configs.service';
 
 export interface AgentChatParams {
   tenantId: string;
@@ -39,6 +40,7 @@ export class AgentService {
     private readonly hooks: HookService,
     private readonly subAgent: SubAgentService,
     private readonly command: CommandService,
+    private readonly configs: ConfigsService,
   ) {}
 
   /** 处理一条用户输入（SSE 流式） */
@@ -66,11 +68,35 @@ export class AgentService {
     // 3. 组装消息：system（技能 + 记忆）+ 会话历史 + 当前输入
     const session = this.sessions.get(sessionId);
     const memories = await this.memory.retrieve(tenantId, input);
+    // 改稿模式：项目已有页面 + 输入含修改意图 → 注入现有页面配置，AI 增量修改并覆盖保存（多轮改稿）
+    const editIntent = /(改|修改|换成|替换|调整|删|去掉|增加|添加|加一个|新增|重做|变成|改成|变为)/.test(input);
+    let editContext = '';
+    if (editIntent && projectId) {
+      try {
+        const pages = this.configs.listPages(tenantId, projectId);
+        if (pages.length) {
+          // 只注入与用户提及最相关的目标页面（按标题/id/menuKey 匹配），控制上下文长度、提升改稿速度与准确率
+          const targets = pages.filter((p) => {
+            const pg = p.page as { title?: string; id?: string; menuKey?: string };
+            return (pg.title && input.includes(pg.title)) || (pg.id && input.includes(pg.id)) || (pg.menuKey && input.includes(pg.menuKey));
+          });
+          const chosen = targets.length ? targets : pages;
+          const serialized = JSON.stringify(chosen.map((p) => p.page));
+          editContext =
+            `\n\n[修改模式] 用户希望对已有页面做修改（不是新设计）。当前项目 ${projectId} 的目标页面配置：\n` +
+            (serialized.length > 10_000 ? `${serialized.slice(0, 10_000)}\n…（配置过长已截断，保留未提及页面原样）` : serialized) +
+            `\n要求：基于现有配置输出【修改后的完整新页面配置】：只改动用户提到的模块/字段，未提及的保持原样；page.id 与要修改的页面保持一致（同 id 覆盖保存）；直接调用 config_generate 保存新配置。`;
+        }
+      } catch (e) {
+        this.logger.warn(`[edit-mode] 加载现有页面失败: ${(e as Error).message}`);
+      }
+    }
     const systemPrompt =
       `你是"大屏装配 Agent"，负责把自然语言需求组装成可运行的大屏项目配置。\n` +
       `当前项目：${projectId ?? '(未指定)'}，租户：${tenantId}\n` +
       `记忆：${memories.map((m) => m.content).join('；') || '(无)'}\n` +
-      this.skills.buildSystemPrompt(input);
+      this.skills.buildSystemPrompt(input) +
+      editContext;
 
     const messages: ChatMessage[] = [
       { role: 'system', content: systemPrompt },
@@ -263,6 +289,7 @@ export class AgentService {
               type: 'config_saved',
               key: (result as { id?: string })?.id,
               projectId,
+              audit: (result as { audit?: { pass: boolean; score: number; issues: Array<{ severity: string; message: string }> } })?.audit,
             };
           }
           // 工具结果回填，标记本轮有工具调用（进入下一轮继续推理）

@@ -179,5 +179,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="el" style="width: 100%; height: 100%;"></div>
+  <div class="free-chart-box">
+    <div ref="el" class="free-chart-inner"></div>
+  </div>
 </template>
+
+<style scoped>
+/* 图表与面板边框留白：上下左右保持呼吸，避免图表贴边 */
+.free-chart-box {
+  width: 100%;
+  height: 100%;
+  padding: 8px 12px 12px;
+  box-sizing: border-box;
+}
+.free-chart-inner {
+  width: 100%;
+  height: 100%;
+}
+</style>

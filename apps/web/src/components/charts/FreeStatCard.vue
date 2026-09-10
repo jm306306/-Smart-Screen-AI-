@@ -61,6 +61,8 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
   display: flex;
   flex-direction: column;
   justify-content: center;
+  align-items: center;
+  text-align: center;
   padding: 8px 12px;
   min-height: 0;
   border-radius: 6px;

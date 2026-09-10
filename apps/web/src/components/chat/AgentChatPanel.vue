@@ -60,13 +60,19 @@ function scrollToBottom() {
   });
 }
 
+const PLACEHOLDER = '⏳ 正在生成大屏配置（约 1~4 分钟），请稍候…';
+
 function handleEvent(evt: any) {
   if (evt.type === 'text' && evt.content) {
     const last = messages.value[messages.value.length - 1];
-    if (last && last.role === 'assistant') last.content += evt.content;
-    else messages.value.push({ role: 'assistant', content: evt.content, time: now() });
+    if (last && last.role === 'assistant') {
+      if (last.content === PLACEHOLDER) last.content = '';
+      last.content += evt.content;
+    } else messages.value.push({ role: 'assistant', content: evt.content, time: now() });
     scrollToBottom();
   } else if (evt.type === 'tool_call' && evt.name) {
+    const last = messages.value[messages.value.length - 1];
+    if (last && last.role === 'assistant' && last.content === PLACEHOLDER) last.content = '';
     traces.value.push({ name: evt.name, ok: true, summary: '执行中…', time: now() });
   } else if (evt.type === 'tool_result' && evt.name) {
     const t = traces.value[traces.value.length - 1];
@@ -82,6 +88,24 @@ function handleEvent(evt: any) {
       summary: `已生成并保存（${evt.key ?? ''}），刷新左侧预览`,
       time: now(),
     });
+    // 生成自检闭环：展示 UI 审计评分与问题清单
+    if (evt.audit && typeof evt.audit.score === 'number') {
+      const a = evt.audit;
+      const issues = Array.isArray(a.issues) ? a.issues : [];
+      traces.value.push({
+        name: 'UI 自检',
+        ok: a.pass !== false,
+        summary: `评分 ${a.score}${issues.length ? `，${issues.length} 个问题待关注` : '，无问题'} `,
+        time: now(),
+      });
+      if (issues.length) {
+        const msgs = issues
+          .slice(0, 3)
+          .map((i: any) => `• ${i.severity === 'error' ? '⚠️' : i.severity === 'warn' ? '🟡' : 'ℹ️'} ${i.message ?? ''}`)
+          .join('\n');
+        messages.value.push({ role: 'assistant', content: `📋 生成后 UI 自检（评分 ${a.score}）：\n${msgs}`, time: now() });
+      }
+    }
     emit('page-saved', evt.key ?? '');
   } else if (evt.type === 'error') {
     messages.value.push({ role: 'assistant', content: `⚠️ ${evt.content}`, time: now() });
@@ -97,7 +121,7 @@ async function send() {
   messages.value.push({ role: 'user', content: raw, time: now() });
   input.value = '';
   sending.value = true;
-  messages.value.push({ role: 'assistant', content: '', time: now() });
+  messages.value.push({ role: 'assistant', content: PLACEHOLDER, time: now() });
   scrollToBottom();
 
   try {
@@ -139,7 +163,7 @@ async function send() {
       }
     }
     const last = messages.value[messages.value.length - 1];
-    if (last && last.role === 'assistant' && !last.content) {
+    if (last && last.role === 'assistant' && (!last.content || last.content === PLACEHOLDER)) {
       last.content = '（AI 未返回文本，仅执行了工具）';
     }
   } catch (e) {

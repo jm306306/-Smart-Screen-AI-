@@ -90,8 +90,8 @@ async function loadFromServer(): Promise<boolean> {
       pages,
     };
     store.loadProject(project);
-    // 指定 pageId 时切换到对应页
-    const pageId = route.query.pageId as string | undefined;
+    // 指定 pageId 时切换到对应页（hash 模式下 query 在 # 之外，从 location.search 兜底）
+    const pageId = (route.query.pageId as string) || q.get('pageId') || undefined;
     if (pageId) store.switchPage(pageId);
     return true;
   } catch {
@@ -198,7 +198,7 @@ let ro: ResizeObserver | null = null;
         v-for="g in groups"
         :key="g.group"
         class="panel-group"
-        :class="`stack-${g.stack}`"
+        :class="[`stack-${g.stack}`, `group-${g.group}`]"
         :style="g.style"
       >
         <section
@@ -208,7 +208,8 @@ let ro: ResizeObserver | null = null;
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
           :style="panelStyle(r)"
         >
-          <div v-if="r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+          <!-- 地图区（center）恒不显示标题栏；其余区域按配置 -->
+          <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
@@ -263,23 +264,34 @@ let ro: ResizeObserver | null = null;
 .panel-group.stack-row { flex-direction: row; }
 .panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
 .panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
-/* 面板：发光边框 + 深蓝渐变底（le5le 质感） */
+/* 面板：le5le 材质底图（平铺切角网格）+ 深蓝渐变叠加 + 发光边框 */
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  background: linear-gradient(180deg, rgba(20, 48, 92, 0.82) 0%, rgba(10, 28, 58, 0.9) 100%);
+  background-color: rgba(10, 28, 58, 0.78);
+  background-image:
+    linear-gradient(180deg, rgba(14, 36, 74, 0.35) 0%, rgba(8, 22, 48, 0.72) 100%),
+    url('/le5le-panel.png');
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-position: center, center;
   border: 1px solid rgba(72, 140, 210, 0.5);
   border-radius: var(--radius, 8px);
   box-shadow:
-    0 0 14px rgba(30, 120, 210, 0.22),
     inset 0 0 22px rgba(57, 214, 246, 0.07),
     inset 0 1px 0 rgba(160, 220, 255, 0.14);
   overflow: hidden;
 }
 /* 浮层模式：地图铺底，左右/底部面板半透明毛玻璃卡片 + 阴影叠加（背景/阴影优先由 zone.style 内联控制） */
 .panel.overlay-panel {
-  background: rgba(6, 18, 40, 0.5);
+  background-color: rgba(6, 18, 40, 0.45);
+  background-image:
+    linear-gradient(180deg, rgba(14, 36, 74, 0.25) 0%, rgba(6, 18, 40, 0.55) 100%),
+    url('/le5le-panel.png');
+  background-repeat: no-repeat, no-repeat;
+  background-size: 100% 100%, 100% 100%;
+  background-position: center, center;
   border: 1px solid rgba(56, 120, 190, 0.35);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.55), inset 0 0 28px rgba(57, 214, 246, 0.06);
+  box-shadow: inset 0 0 28px rgba(57, 214, 246, 0.06);
   backdrop-filter: blur(3px);
 }
 /* 标题栏：渐变胶囊 + 发光 + 左装饰条（le5le 风格） */

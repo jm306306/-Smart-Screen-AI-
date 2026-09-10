@@ -216,9 +216,10 @@ onBeforeUnmount(() => {
 </style>
 
 <style>
-/* 暗色科技风瓦片（全局，leaflet 图层 className 生效）：更深底色、更高饱和 */
+/* 暗色科技风瓦片（全局，leaflet 图层 className 生效）：更深底色、压低 POI 文字噪音（降饱和/对比），
+ * 让 AI 画的管线/站点矢量要素更醒目（对标 le5le 干净暗色底图） */
 .free-map-dark-tiles {
-  filter: brightness(0.42) invert(1) hue-rotate(180deg) saturate(1.7) contrast(1.2);
+  filter: brightness(0.36) invert(1) hue-rotate(180deg) saturate(0.82) contrast(0.88);
 }
 /* 地图容器底部再压一层深蓝渐变，让瓦片融入大屏底色 */
 .free-map {
@@ -229,7 +230,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(6, 26, 51, 0) 30%, rgba(4, 12, 26, 0.45) 100%);
+  background: radial-gradient(ellipse at center, rgba(6, 26, 51, 0) 25%, rgba(4, 12, 26, 0.55) 100%);
 }
 .free-map-tip {
   background: rgba(10, 26, 51, 0.92) !important;

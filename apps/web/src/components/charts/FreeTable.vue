@@ -103,13 +103,13 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
   height: 32px;
   padding: 0 8px;
   font-weight: 600;
-  color: #fff;
+  color: #bfe6ff;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  background: linear-gradient(90deg, rgba(57, 214, 246, 0.28), rgba(30, 96, 190, 0.18));
-  border-bottom: 1px solid rgba(110, 166, 255, 0.4);
+  background: linear-gradient(180deg, rgba(24, 62, 116, 0.96), rgba(13, 40, 82, 0.96));
+  border-bottom: 1px solid rgba(90, 160, 230, 0.5);
 }
 .free-table tbody td {
   height: 34px;
