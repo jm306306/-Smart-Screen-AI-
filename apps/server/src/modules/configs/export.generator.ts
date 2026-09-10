@@ -397,7 +397,22 @@ ${targets}
 
 > 换环境：在平台工作台重新选择环境并重新导出部署包即可，无需手改配置。
 
-## 3. 常见问题
+## 4. Docker 部署（可选，Linux/云服务器通用）
+
+本包同时附带 \`Dockerfile\` / \`nginx.conf\` / \`docker-compose.yml\`（位于 app/ 目录内），Linux 服务器可一键容器化：
+
+\`\`\`bash
+cd app
+# 一键构建 + 启动（Nginx 托管静态资源 + 反代后端接口）
+docker compose up -d --build
+# 查看日志 / 停止
+docker compose logs -f
+docker compose down
+\`\`\`
+
+> nginx.conf 已按所选环境 \`${envName}\` 生成后端代理规则，与 Windows 方式规则一致；换环境重新导出即可。
+
+## 5. 常见问题
 
 - **80 端口被占用**：改 \`nginx-windows.conf\` 的 \`listen 80;\` 为其他端口（如 8080），并同步防火墙。
 - **改完配置不生效**：\`nginx.exe -s reload\` 重载，或 \`nginx.exe -s stop\` 后重新 \`start nginx.exe\`。

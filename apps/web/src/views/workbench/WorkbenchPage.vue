@@ -59,6 +59,48 @@ const authEndpoints = ref<Array<{ name: string; method: string; path: string; ur
 const authEnvName = ref('');
 const activeTab = ref('build');
 
+/* ---------- P2 · 交付导出（一键打包部署） ---------- */
+const deliveryMode = ref('docker');
+const deliveryEnv = ref('');
+const delivering = ref(false);
+const deliveryResult = ref<Record<string, unknown> | null>(null);
+
+async function createDelivery() {
+  if (!deliveryEnv.value) {
+    ElMessage.warning('请先选择部署环境');
+    return;
+  }
+  delivering.value = true;
+  deliveryResult.value = null;
+  try {
+    const r = await api(`/api/configs/delivery/${projectId.value}`, {
+      method: 'POST',
+      body: JSON.stringify({ tenantId: '*', env: deliveryEnv.value, mode: deliveryMode.value }),
+    });
+    if (!r.ok) throw new Error(r.message);
+    deliveryResult.value = r;
+    ElMessage.success(`交付包生成成功（${r.mode} · ${r.env}）`);
+  } catch (e) {
+    ElMessage.error('生成交付包失败：' + (e as Error).message);
+  } finally {
+    delivering.value = false;
+  }
+}
+
+function downloadDelivery() {
+  const url = (deliveryResult.value?.downloadUrl as string) ?? '';
+  if (!url) {
+    ElMessage.warning('请先生成交付包');
+    return;
+  }
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${projectId.value}-screen.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+
 async function api(path: string, opts: RequestInit = {}) {
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json' },
@@ -273,6 +315,39 @@ onMounted(() => {
           </div>
         </div>
       </el-tab-pane>
+
+      <!-- Tab 3：交付导出（一键打包部署） -->
+      <el-tab-pane label="③ 交付导出（一键打包部署）" name="delivery">
+        <div class="toolbar">
+          <el-input v-model="projectId" style="width: 180px" placeholder="项目 ID" />
+          <el-select v-model="deliveryEnv" placeholder="选择部署环境" style="width: 230px">
+            <el-option v-for="e in envs" :key="e.id" :label="`${e.name}${e.description ? ' · ' + e.description : ''}`" :value="e.name" />
+          </el-select>
+          <el-radio-group v-model="deliveryMode">
+            <el-radio-button value="docker">Docker 部署包</el-radio-button>
+            <el-radio-button value="windows">Windows 部署包</el-radio-button>
+            <el-radio-button value="source">源码工程</el-radio-button>
+          </el-radio-group>
+          <el-button type="primary" :loading="delivering" @click="createDelivery">一键生成交付包</el-button>
+          <el-button v-if="deliveryResult" @click="downloadDelivery">下载 zip</el-button>
+        </div>
+
+        <div v-if="deliveryResult" class="delivery-result">
+          <div class="sec-title">交付包已生成</div>
+          <ul>
+            <li><b>模式：</b>{{ deliveryResult.mode }} · <b>环境：</b>{{ deliveryResult.env }} · <b>页面数：</b>{{ deliveryResult.pageCount }} · <b>文件数：</b>{{ deliveryResult.fileCount }}</li>
+            <li><b>位置：</b><code>{{ deliveryResult.zipPath }}</code></li>
+            <li v-if="deliveryResult.summary?.contents"><b>内容：</b>{{ (deliveryResult.summary.contents as string[]).join('、') }}</li>
+          </ul>
+        </div>
+
+        <div class="tip" style="margin-top: 10px">
+          <b>部署方式：</b>
+          Docker 包（含 Dockerfile / nginx.conf / docker-compose.yml）解压后 <code>docker compose up -d --build</code> 即可，nginx 已按所选环境反代后端接口；
+          Windows 包解压后依次运行 <code>build.bat</code> → <code>deploy.bat</code>（含 nginx-windows.conf 与详细部署说明）；
+          源码工程适合二次开发。
+        </div>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -291,6 +366,11 @@ onMounted(() => {
   font-family: 'SFMono-Regular', Menlo, Consolas, monospace; font-size: 12px; white-space: pre-wrap;
 }
 .env-table { margin-top: 12px; }
+.delivery-result {
+  margin-top: 12px; padding: 12px 16px; background: #eef4ff; border: 1px solid #c9dcff; border-radius: 8px;
+  font-size: 13px; color: #1f2d3d; line-height: 1.9;
+}
+.delivery-result code { background: #dbe7ff; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
 .grid-canvas { background: #0a1a33; border-radius: 10px; min-height: 260px; border: 1px solid #1c3a5f; }
 .zone-box { border-radius: 8px; border: 1px solid #2f6db5; display: flex; align-items: center; justify-content: center; padding: 8px; min-width: 60px; }
 .zone-name { color: #e6f1ff; font-size: 13px; text-align: center; }

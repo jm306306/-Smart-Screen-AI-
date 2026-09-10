@@ -273,6 +273,8 @@ export class ConfigsService {
         });
         hasDist = true;
       } catch (e) {
+        // 现场构建失败 → 仅交付源码；清理 node_modules，避免交付包体积失控
+        fs.rmSync(path.join(outDir, 'app/node_modules'), { recursive: true, force: true });
         this.logger.warn(`deploy: in-place build failed, ship source only: ${(e as Error).message}`);
       }
     }
@@ -294,6 +296,23 @@ export class ConfigsService {
         steps: ['build.bat（若无 dist）', 'deploy.bat'],
       },
     };
+  }
+
+  /**
+   * P2 · 一键导出交付包（统一入口，按 mode 路由到已有导出链路）：
+   *   docker  → exportProject（独立工程 + Dockerfile/nginx.conf/docker-compose.yml）
+   *   source  → exportProject（同上，语义等价源码工程）
+   *   windows → deployProject（build.bat/deploy.bat/nginx-windows.conf + 构建产物）
+   */
+  deliveryProject(tenantId: string, projectId: string, envName: string, mode: string) {
+    if (mode === 'windows') {
+      const r = this.deployProject(tenantId, projectId, envName, { build: true });
+      if (!r) return undefined;
+      return { mode, ...r, kind: 'windows' };
+    }
+    const r = this.exportProject(tenantId, projectId, envName);
+    if (!r) return undefined;
+    return { mode: mode === 'source' ? 'source' : 'docker', ...r, kind: mode === 'source' ? 'source' : 'docker' };
   }
 
   /**
