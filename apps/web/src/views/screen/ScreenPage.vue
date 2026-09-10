@@ -44,11 +44,13 @@ onMounted(() => {
   if (editMode.value) window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: true }));
 });
 
-/** 自由布局下当前生效 bounds：编辑态用实时拖拽值，否则用配置值 */
+/** 自由布局下当前生效 bounds：编辑态渲染页已合并 editingBounds，直接取配置 */
 function boundsOf(r: ResolvedModule): FreeBounds | undefined {
-  if (editMode.value && editingBounds.value[r.module.id]) return editingBounds.value[r.module.id];
   return getFreeBounds(r.module);
 }
+
+/** 对齐参考线（编辑模式拖动时显示，吸附其他模块边缘/中心） */
+const guideLines = ref<Array<{ axis: 'v' | 'h'; pos: number }>>([]);
 
 /** 拖拽开始：move=整个面板 / resize=右下角手柄 */
 function onDragStart(r: ResolvedModule, mode: 'move' | 'resize', e: MouseEvent) {
@@ -63,11 +65,12 @@ function onDragStart(r: ResolvedModule, mode: 'move' | 'resize', e: MouseEvent) 
   }
   const b = editingBounds.value[r.module.id] ?? orig;
   dragging.value = { id: r.module.id, mode, startX: e.clientX, startY: e.clientY, orig: { ...b } };
+  guideLines.value = [];
   e.preventDefault();
   e.stopPropagation();
 }
 
-/** 拖动中：按屏幕比例换算百分比增量（容器坐标近似全屏，1% ≈ 窗口 1%） */
+/** 拖动中：按屏幕比例换算百分比增量（容器坐标近似全屏，1% ≈ 窗口 1%）；移动时吸附对齐 */
 function onDragMove(e: MouseEvent) {
   const d = dragging.value;
   if (!d) return;
@@ -77,6 +80,34 @@ function onDragMove(e: MouseEvent) {
   if (d.mode === 'move') {
     b.x = Math.min(95, Math.max(0, b.x + dx));
     b.y = Math.min(92, Math.max(0, b.y + dy));
+    // 对齐吸附：与其他模块 左/右/水平中心、顶/底/垂直中心 接近（<0.6%）则吸附并出参考线
+    const snap = 0.6;
+    const lines: Array<{ axis: 'v' | 'h'; pos: number }> = [];
+    const selfV = [b.x, b.x + b.w, b.x + b.w / 2];
+    const selfH = [b.y, b.y + b.h, b.y + b.h / 2];
+    for (const [id, ob] of Object.entries(editingBounds.value)) {
+      if (id === d.id) continue;
+      const oV = [ob.x, ob.x + ob.w, ob.x + ob.w / 2];
+      const oH = [ob.y, ob.y + ob.h, ob.y + ob.h / 2];
+      selfV.forEach((sv, i) => {
+        for (const ov of oV) {
+          if (Math.abs(sv - ov) < snap) {
+            const delta = ov - sv;
+            b.x += delta;
+            lines.push({ axis: 'v', pos: +ov.toFixed(2) });
+          }
+        }
+      });
+      selfH.forEach((sv) => {
+        for (const oh of oH) {
+          if (Math.abs(sv - oh) < snap) {
+            b.y += oh - sv;
+            lines.push({ axis: 'h', pos: +oh.toFixed(2) });
+          }
+        }
+      });
+    }
+    guideLines.value = lines;
   } else {
     b.w = Math.min(100 - b.x, Math.max(10, b.w + dx));
     b.h = Math.min(100 - b.y, Math.max(8, b.h + dy));
@@ -86,6 +117,7 @@ function onDragMove(e: MouseEvent) {
 
 function onDragEnd() {
   dragging.value = null;
+  guideLines.value = [];
 }
 
 /** 保存拖拽结果：把 bounds 写回页面配置并落库 */
@@ -231,11 +263,27 @@ watch(
   { immediate: true },
 );
 
+/**
+ * 渲染用页面配置：编辑模式下把拖拽中的 bounds 合并进 regions（临时副本），
+ * 使渲染引擎的自由定位 / center 铺底 / 分组判断在编辑态与成品态完全一致 ——
+ * 编辑时中间地图自动铺底，可在地图上排版其它模块。
+ */
+const renderPage = computed(() => {
+  const page = store.currentPage;
+  if (!page || !editMode.value) return page;
+  const regions = page.regions.map((m) => {
+    const b = editingBounds.value[m.id];
+    if (!b) return m;
+    return { ...m, options: { ...(m.options ?? {}), bounds: { ...b } } };
+  });
+  return { ...page, regions };
+});
+
 const layout = computed<ResolvedLayout>(() =>
-  store.currentPage ? renderEngine.resolveLayout(store.currentPage) : { containerStyle: {}, canvasStyle: {} },
+  renderPage.value ? renderEngine.resolveLayout(renderPage.value) : { containerStyle: {}, canvasStyle: {} },
 );
 const resolved = computed<ResolvedModule[]>(() =>
-  store.currentPage ? renderEngine.resolve(store.currentPage) : [],
+  renderPage.value ? renderEngine.resolve(renderPage.value) : [],
 );
 
 /** 是否自由布局（任一模块带 bounds 或编辑模式已分配默认位置 → 绝对定位浮动） */
@@ -288,8 +336,11 @@ function onToggleEdit() {
   }
 }
 
-/** 自由布局面板样式：bounds（百分比）绝对定位 */
+/** 自由布局面板样式：center 地图始终铺底（无论 layoutSpec 是否定义 center zone），其余模块按 bounds 浮动 */
 function freeStyle(r: ResolvedModule): Record<string, string> {
+  if (r.group === 'center') {
+    return { position: 'absolute', top: '0', left: '0', width: '100%', height: '100%', zIndex: '0' };
+  }
   const b = boundsOf(r);
   if (!b) return {};
   return {
@@ -399,6 +450,14 @@ let ro: ResizeObserver | null = null;
       <div class="screen-body" :style="layout.containerStyle" :class="{ 'free-body': isFree }">
       <!-- 自由布局（低代码拖拽微调）：center 铺底 + 模块按 bounds 绝对定位浮动 -->
       <template v-if="isFree">
+        <!-- 编辑模式对齐参考线 -->
+        <div
+          v-for="(l, li) in guideLines"
+          :key="'g' + li"
+          class="guide-line"
+          :class="l.axis === 'v' ? 'guide-v' : 'guide-h'"
+          :style="l.axis === 'v' ? { left: l.pos + '%' } : { top: l.pos + '%' }"
+        ></div>
         <section
           v-for="r in resolved"
           :key="r.module.id"
@@ -506,6 +565,10 @@ let ro: ResizeObserver | null = null;
   background: linear-gradient(135deg, transparent 0 50%, rgba(70, 216, 255, 0.9) 50% 62%, transparent 62%);
   border-top-left-radius: 4px;
 }
+/* 编辑模式对齐参考线（吸附其他模块边缘/中心） */
+.guide-line { position: absolute; pointer-events: none; z-index: 50; background: rgba(70, 216, 255, 0.85); }
+.guide-v { top: 0; bottom: 0; width: 1px; }
+.guide-h { left: 0; right: 0; height: 1px; }
 /* 容器型分组：占一个 grid cell，内部堆叠，同 zone 多模块不再互相覆盖 */
 .panel-group {
   display: flex;
