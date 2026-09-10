@@ -226,7 +226,109 @@ function zoneLabel(z: { col: number; row: number; rowSpan?: number; colSpan?: nu
 onMounted(() => {
   buildJson.value = JSON.stringify(defaultBuild, null, 2);
   loadEnvs();
+  loadPages();
+  loadProviders();
 });
+
+/* ---------- ④ 版本管理（项目级快照 + 一键回滚） ---------- */
+const projectPages = ref<Array<{ tenantId: string; projectId: string; page: { id: string; title?: string; menuKey?: string } }>>([]);
+const versionsMap = ref<Record<string, Array<{ v: number; at: string; note?: string }>>>({});
+const versionLoading = ref<Record<string, boolean>>({});
+const rollbacking = ref<Record<string, boolean>>({});
+
+async function loadPages() {
+  try {
+    const data = await api(`/api/configs/pages?tenantId=local-bjgd&projectId=${projectId.value}`);
+    projectPages.value = data as any;
+  } catch (e) {
+    ElMessage.error('加载页面失败：' + (e as Error).message);
+  }
+}
+
+async function loadVersions(pageId: string) {
+  versionLoading.value[pageId] = true;
+  try {
+    const r = await api(`/api/configs/pages/${projectId.value}/versions?tenantId=local-bjgd&pageId=${pageId}`);
+    versionsMap.value[pageId] = r.versions ?? [];
+  } catch (e) {
+    ElMessage.error('加载版本失败：' + (e as Error).message);
+  } finally {
+    versionLoading.value[pageId] = false;
+  }
+}
+
+async function rollback(pageId: string, version: number) {
+  rollbacking.value[`${pageId}:${version}`] = true;
+  try {
+    const r = await api(`/api/configs/pages/${projectId.value}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ tenantId: 'local-bjgd', pageId, version }),
+    });
+    if (!r.ok) throw new Error(r.message);
+    ElMessage.success(`已回滚到 v${version}（当前 v${r.version}）`);
+    await loadVersions(pageId);
+  } catch (e) {
+    ElMessage.error('回滚失败：' + (e as Error).message);
+  } finally {
+    rollbacking.value[`${pageId}:${version}`] = false;
+  }
+}
+
+/* ---------- ⑤ 多模型对比（同一需求跑豆包/Kimi，按评分采纳） ---------- */
+const providerList = ref<Array<{ name: string; available: boolean; fallbackReason?: string }>>([]);
+const compareInput = ref('');
+const compareProviders = ref<string[]>(['doubao', 'kimi']);
+const comparing = ref(false);
+const compareResults = ref<Array<Record<string, unknown>> | null>(null);
+
+async function loadProviders() {
+  try {
+    const r = await api('/api/agent/providers', { method: 'POST' });
+    providerList.value = r.providers ?? [];
+    compareProviders.value = providerList.value.filter((p) => p.available && p.name !== 'mock').map((p) => p.name);
+  } catch {
+    /* ignore */
+  }
+}
+
+async function runCompare() {
+  if (!compareInput.value.trim()) {
+    ElMessage.warning('请输入需求描述');
+    return;
+  }
+  if (!compareProviders.value.length) {
+    ElMessage.warning('请至少选择一个模型');
+    return;
+  }
+  comparing.value = true;
+  compareResults.value = null;
+  try {
+    const r = await api('/api/agent/compare', {
+      method: 'POST',
+      body: JSON.stringify({
+        tenantId: 'local-bjgd',
+        userId: 'workbench',
+        projectId: projectId.value,
+        sessionId: `cmp-${Date.now()}`,
+        input: compareInput.value,
+        workspaceDir: '/tmp',
+        providers: compareProviders.value,
+      }),
+    });
+    if (!r.ok) throw new Error('对比失败');
+    compareResults.value = r.results;
+    ElMessage.success('多模型对比完成');
+  } catch (e) {
+    ElMessage.error('对比失败：' + (e as Error).message);
+  } finally {
+    comparing.value = false;
+  }
+}
+
+/* ---------- ⑥ 拖拽微调（低代码编辑入口） ---------- */
+function openDragEditor() {
+  window.open(`/?tenantId=local-bjgd&projectId=${projectId.value}&edit=1#/`, '_blank');
+}
 </script>
 
 <template>
@@ -348,6 +450,88 @@ onMounted(() => {
           源码工程适合二次开发。
         </div>
       </el-tab-pane>
+
+      <!-- Tab 4：版本管理（项目级快照 + 一键回滚） -->
+      <el-tab-pane label="④ 版本管理（快照/回滚）" name="versions">
+        <div class="toolbar">
+          <el-input v-model="projectId" style="width: 180px" placeholder="项目 ID" />
+          <el-button type="primary" @click="loadPages">加载项目页面</el-button>
+          <span class="tip">每次 AI 保存页面自动快照上一版（最多 10 条），可一键回滚。</span>
+        </div>
+        <div v-if="projectPages.length" class="version-list">
+          <div v-for="p in projectPages" :key="p.page.id" class="version-item">
+            <div class="version-head">
+              <b>{{ p.page.title ?? p.page.id }}</b>
+              <span class="tip">菜单：{{ p.page.menuKey ?? '-' }} · {{ p.page.id }}</span>
+              <el-button size="small" :loading="versionLoading[p.page.id]" @click="loadVersions(p.page.id)">查看版本</el-button>
+            </div>
+            <div v-if="versionsMap[p.page.id]?.length" class="version-rows">
+              <div v-for="v in versionsMap[p.page.id]" :key="v.v" class="version-row">
+                <span class="tag-v">v{{ v.v }}</span>
+                <span class="tip">{{ v.note ?? '' }}{{ v.at ? ' · ' + new Date(v.at).toLocaleString() : '' }}</span>
+                <el-button size="small" type="warning" :loading="rollbacking[`${p.page.id}:${v.v}`]" @click="rollback(p.page.id, v.v)">回滚</el-button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div v-else class="tip" style="margin-top: 10px">暂无页面（先让 AI 生成页面，或在 ② 布局设计保存页面配置）。</div>
+      </el-tab-pane>
+
+      <!-- Tab 5：多模型对比（同一需求跑豆包/Kimi，按评分采纳） -->
+      <el-tab-pane label="⑤ 多模型对比（豆包 vs Kimi）" name="compare">
+        <div class="toolbar">
+          <el-input v-model="projectId" style="width: 180px" placeholder="项目 ID" />
+          <el-checkbox-group v-model="compareProviders">
+            <el-checkbox v-for="p in providerList" :key="p.name" :value="p.name" :disabled="!p.available">
+              {{ p.name }}<span v-if="p.fallbackReason" class="tip">（{{ p.fallbackReason }}）</span>
+            </el-checkbox>
+          </el-checkbox-group>
+        </div>
+        <div class="cols">
+          <div class="col-editor">
+            <div class="sec-title">需求描述（同一需求分别交给多个模型装配）</div>
+            <el-input v-model="compareInput" type="textarea" :rows="6" placeholder="例：做一个智慧交通总览大屏，左侧车流量指标与拥堵排行，中间路网地图，右侧实时事件列表与车流趋势" />
+            <div class="toolbar" style="margin-top: 8px">
+              <el-button type="primary" :loading="comparing" @click="runCompare">开始对比</el-button>
+            </div>
+          </div>
+          <div class="col-preview">
+            <div class="sec-title">对比结果（自检评分：满分 100）</div>
+            <div v-if="compareResults" class="compare-results">
+              <div v-for="r in compareResults" :key="String(r.provider)" class="compare-card" :class="{ best: r.score === Math.max(...compareResults.map((x) => Number(x.score ?? 0))) }">
+                <div class="compare-head">
+                  <b>{{ r.provider }}</b>
+                  <el-tag :type="r.ok ? 'success' : 'danger'" size="small">{{ r.ok ? `已生成 · 评分 ${r.score ?? '-'}` : '失败' }}</el-tag>
+                  <el-tag v-if="r.pass === true" size="small" type="primary">自检通过</el-tag>
+                </div>
+                <div v-if="r.error" class="compare-err">{{ r.error }}</div>
+                <div v-if="r.pageId" class="compare-page">已落库页面：<code>{{ r.pageId }}</code>（左侧预览 / 分享链接可直接查看）</div>
+                <div v-if="r.issues?.length" class="compare-issues">
+                  <div v-for="(it, i) in r.issues" :key="i" class="issue"><span class="sev">{{ it.severity }}</span>{{ it.message }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="tip">选择模型并输入需求后开始对比；每个模型独立会话装配，返回各自页面配置与自检评分，得分高者可优先采用。</div>
+          </div>
+        </div>
+      </el-tab-pane>
+
+      <!-- Tab 6：拖拽微调（低代码编辑） -->
+      <el-tab-pane label="⑥ 拖拽微调（低代码编辑）" name="drag">
+        <div class="toolbar">
+          <el-input v-model="projectId" style="width: 180px" placeholder="项目 ID" />
+          <el-button type="primary" @click="openDragEditor">打开拖拽编辑器（新窗口）</el-button>
+        </div>
+        <div class="delivery-result" style="margin-top: 10px">
+          <b>使用方式：</b>
+          <ol style="margin: 8px 0 0 18px; line-height: 1.9">
+            <li>打开后进入该项目的首屏大屏（如已登录则直接显示）；</li>
+            <li>页面右上出现「拖拽模块移动 · 右下角手柄调大小」工具栏；</li>
+            <li>按住任意模块标题栏拖动换位置，拖右下角手柄调整大小；</li>
+            <li>点击「保存布局」→ 位置/大小以百分比写回页面配置（自由定位模式，地图始终铺底），预览与导出工程同步生效。</li>
+          </ol>
+        </div>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -377,4 +561,21 @@ onMounted(() => {
 .zone-pos { display: block; font-size: 11px; color: #9fc0ec; margin-top: 2px; }
 .legend { margin-top: 10px; font-size: 12px; color: #46505c; line-height: 1.8; }
 .tip { color: #8a94a0; margin-top: 6px; }
+/* 版本管理 */
+.version-list { display: flex; flex-direction: column; gap: 10px; }
+.version-item { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; }
+.version-head { display: flex; align-items: center; gap: 10px; }
+.version-rows { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.version-row { display: flex; align-items: center; gap: 10px; background: #f7fafc; padding: 6px 10px; border-radius: 6px; }
+.tag-v { background: #1f5ea8; color: #fff; border-radius: 4px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+/* 多模型对比 */
+.compare-results { display: flex; flex-direction: column; gap: 10px; }
+.compare-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; }
+.compare-card.best { border-color: #2f9e44; box-shadow: 0 0 0 1px #2f9e44; }
+.compare-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.compare-err { color: #c0392b; font-size: 12px; }
+.compare-page { font-size: 12px; color: #1f5ea8; }
+.compare-issues { margin-top: 6px; }
+.issue { font-size: 12px; color: #46505c; line-height: 1.7; }
+.sev { display: inline-block; background: #fdecea; color: #c0392b; border-radius: 3px; padding: 0 6px; margin-right: 6px; font-size: 11px; }
 </style>

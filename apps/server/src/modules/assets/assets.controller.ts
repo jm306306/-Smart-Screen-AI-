@@ -6,8 +6,14 @@ export class AssetsController {
   constructor(private readonly assets: AssetsService) {}
 
   @Get()
-  search(@Query('category') category?: string, @Query('keyword') keyword?: string, @Query('module') module?: string) {
-    return this.assets.search(category, keyword, module);
+  search(
+    @Query('category') category?: string,
+    @Query('keyword') keyword?: string,
+    @Query('module') module?: string,
+    @Query('tenantId') tenantId?: string,
+    @Query('industry') industry?: string,
+  ) {
+    return this.assets.search(category, keyword, module, tenantId, industry);
   }
 
   @Post()

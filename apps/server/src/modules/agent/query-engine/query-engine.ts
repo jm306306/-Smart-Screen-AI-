@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { ChatChunk, ChatMessage, ChatParams, LlmProvider, QueryEnginePort, ToolSchema } from './query-engine.interface';
+import { LlmProviderRegistry } from './providers/registry';
 
 /**
  * 供应商适配器：对接具体 LLM（豆包 / DeepSeek / Kimi / 本地）
@@ -36,7 +37,18 @@ export class QueryEngine implements QueryEnginePort {
   /** 简易限流：每 key 每分钟最大请求数 */
   private readonly rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
-  constructor(@Optional() private readonly provider?: LlmProvider) {}
+  constructor(@Optional() providerOrRegistry?: LlmProvider | LlmProviderRegistry) {
+    this.registry =
+      providerOrRegistry instanceof LlmProviderRegistry
+        ? providerOrRegistry
+        : new LlmProviderRegistry();
+    // 兼容旧用法：显式传入单个 provider 时优先（mock 之外只此一个）
+    if (providerOrRegistry && !(providerOrRegistry instanceof LlmProviderRegistry)) {
+      this.explicit = providerOrRegistry;
+    }
+  }
+  private readonly registry: LlmProviderRegistry;
+  private readonly explicit?: LlmProvider;
 
   private checkRateLimit(key: string, maxPerMinute = 60): void {
     const now = Date.now();
@@ -70,10 +82,12 @@ export class QueryEngine implements QueryEnginePort {
     const merged = signal ? this.mergeSignals(signal, controller.signal) : controller.signal;
 
     // retry：最多 3 次，退避 5s/20s/60s（长生成断流后给 LLM 喘息，避免立即重试再次超时）
+    // provider 选择：params.provider 指定（mock/doubao/kimi）；未指定时回退旧单例行为
+    const selected = this.explicit ?? this.registry.get(params.provider);
     let attempt = 0;
     for (;;) {
       try {
-        for await (const chunk of (this.provider ?? new MockLlmProvider()).chatStream(params, merged)) {
+        for await (const chunk of selected.chatStream(params, merged)) {
           yield chunk;
         }
         break;

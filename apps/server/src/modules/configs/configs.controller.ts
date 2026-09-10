@@ -16,6 +16,26 @@ export class ConfigsController {
     return this.configs.savePage(body.tenantId, projectId, body.page);
   }
 
+  /** 项目级版本管理：列出页面全部版本（当前版 + 历史快照） */
+  @Get('pages/:projectId/versions')
+  listVersions(
+    @Param('projectId') projectId: string,
+    @Query('tenantId') tenantId: string,
+    @Query('pageId') pageId: string,
+  ) {
+    const r = this.configs.listPageVersions(tenantId ?? '*', projectId, pageId);
+    if (!r) return { ok: false, message: `页面不存在：${pageId}` };
+    return { ok: true, ...r };
+  }
+
+  /** 项目级版本管理：回滚页面到指定版本 */
+  @Post('pages/:projectId/rollback')
+  rollback(@Param('projectId') projectId: string, @Body() body: { tenantId?: string; pageId: string; version: number }) {
+    const r = this.configs.rollbackPage(body.tenantId ?? '*', projectId, body.pageId, Number(body.version));
+    if (!r) return { ok: false, message: `回滚失败：页面 ${body.pageId} 或版本 v${body.version} 不存在` };
+    return { ok: true, ...r };
+  }
+
   @Get('pages')
   list(@Query('tenantId') tenantId: string, @Query('projectId') projectId: string) {
     return this.configs.listPages(tenantId, projectId);

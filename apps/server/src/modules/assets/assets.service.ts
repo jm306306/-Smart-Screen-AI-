@@ -18,6 +18,8 @@ export interface Asset {
   module?: string;
   payload: Record<string, unknown>;
   tags: string[];
+  /** 行业标签：general（通用工业）/ oil-gas / energy / water / traffic / city…（跨行业可复用检索） */
+  industry?: string;
 }
 
 /**
@@ -271,6 +273,135 @@ export class AssetsService {
       },
     ];
     demo.forEach((a) => this.store.set(a.id, a));
+    this.seedIndustryAssets();
+  }
+
+  /**
+   * 行业通用资产（P1 · 行业组件沉淀）：
+   * 用开源通用渲染器（FreeTable/FreeStatCard/FreeLineChart/FreeMap…）组合的行业模块骨架，
+   * 跨客户可复用——新行业项目检索时按 industry 命中，AI 直接组装标准版再微调。
+   * 不依赖任何内部业务组件，可安全开源。
+   */
+  private seedIndustryAssets(): void {
+    const ind: Asset[] = [
+      // ===== 通用工业（general）：任意工业大屏的基础骨架 =====
+      {
+        id: 'ast-industry-overview',
+        tenantId: '*',
+        category: 'module',
+        name: 'industrial-overview',
+        module: 'overview',
+        industry: 'general',
+        tags: ['工业', '总览', '首页', '运行监视'],
+        payload: {
+          title: '工业总览',
+          description: '通用工业大屏首页：核心指标卡 + 趋势 + 实时列表 + GIS 地图，任意行业可复用',
+          components: [
+            { registry: 'FreeStatCard', zone: 'left-top', desc: '核心指标卡（统计卡）' },
+            { registry: 'FreeLineChart', zone: 'left-bottom', desc: '趋势图' },
+            { registry: 'FreeMap', zone: 'center', desc: 'GIS 地图（铺底）' },
+            { registry: 'FreeTable', zone: 'right-top', desc: '实时列表' },
+            { registry: 'FreeBarChart', zone: 'right-bottom', desc: '排行图' },
+            { registry: 'FreePieChart', zone: 'bottom', desc: '占比图' },
+          ],
+        },
+      },
+      {
+        id: 'ast-industry-stat',
+        tenantId: '*',
+        category: 'component',
+        name: 'FreeStatCard',
+        module: 'overview',
+        industry: 'general',
+        tags: ['指标卡', '统计卡', '工业'],
+        payload: { framework: 'vue3', registry: 'FreeStatCard', generic: true },
+      },
+      {
+        id: 'ast-industry-table',
+        tenantId: '*',
+        category: 'component',
+        name: 'FreeTable',
+        module: 'list',
+        industry: 'general',
+        tags: ['表格', '列表', '工业'],
+        payload: { framework: 'vue3', registry: 'FreeTable', generic: true },
+      },
+      {
+        id: 'ast-industry-map',
+        tenantId: '*',
+        category: 'component',
+        name: 'FreeMap',
+        module: 'gis',
+        industry: 'general',
+        tags: ['地图', 'GIS', '2D'],
+        payload: { framework: 'vue3', registry: 'FreeMap', engine: 'leaflet', generic: true },
+      },
+      // ===== 智慧交通（traffic）=====
+      {
+        id: 'ast-industry-traffic-monitor',
+        tenantId: '*',
+        category: 'module',
+        name: 'traffic-monitor',
+        module: 'traffic',
+        industry: 'traffic',
+        tags: ['交通', '路况', '监测', '信号灯', '车流'],
+        payload: {
+          title: '智慧交通监测',
+          description: '交通运行监测：车流量/路况/拥堵排行/信号灯状态',
+          components: [
+            { registry: 'FreeStatCard', zone: 'left-top', desc: '车流/拥堵指标卡' },
+            { registry: 'FreeBarChart', zone: 'left-bottom', desc: '路段拥堵排行' },
+            { registry: 'FreeMap', zone: 'center', desc: '路网地图（铺底）' },
+            { registry: 'FreeLineChart', zone: 'right-top', desc: '车流量趋势' },
+            { registry: 'FreeTable', zone: 'right-bottom', desc: '实时事件列表' },
+          ],
+        },
+      },
+      // ===== 电力能源（energy）=====
+      {
+        id: 'ast-industry-energy-monitor',
+        tenantId: '*',
+        category: 'module',
+        name: 'energy-monitor',
+        module: 'energy',
+        industry: 'energy',
+        tags: ['电力', '能源', '负荷', '发电', '用电'],
+        payload: {
+          title: '电力能源监测',
+          description: '发用电监测：负荷曲线/发电量/区域用能排行/异常告警',
+          components: [
+            { registry: 'FreeStatCard', zone: 'left-top', desc: '发电/负荷指标卡' },
+            { registry: 'FreeLineChart', zone: 'left-bottom', desc: '负荷趋势曲线' },
+            { registry: 'FreeMap', zone: 'center', desc: '电网地理图（铺底）' },
+            { registry: 'FreePieChart', zone: 'right-top', desc: '能源结构占比' },
+            { registry: 'FreeTable', zone: 'right-bottom', desc: '异常告警列表' },
+          ],
+        },
+      },
+      // ===== 智慧水务（water）=====
+      {
+        id: 'ast-industry-water-monitor',
+        tenantId: '*',
+        category: 'module',
+        name: 'water-monitor',
+        module: 'water',
+        industry: 'water',
+        tags: ['水务', '供水', '水压', '水质', '管网'],
+        payload: {
+          title: '智慧水务监测',
+          description: '供水管网监测：水压/水质/供水量/分区用水排行',
+          components: [
+            { registry: 'FreeStatCard', zone: 'left-top', desc: '供水量/水质指标卡' },
+            { registry: 'FreeBarChart', zone: 'left-bottom', desc: '分区用水排行' },
+            { registry: 'FreeMap', zone: 'center', desc: '供水管网地图（铺底）' },
+            { registry: 'FreeLineChart', zone: 'right-top', desc: '供水量趋势' },
+            { registry: 'FreeTable', zone: 'right-bottom', desc: '水质异常列表' },
+          ],
+        },
+      },
+    ];
+    ind.forEach((a) => this.store.set(a.id, a));
+    this.logger.log(`industry assets seeded: +${ind.length} (general/traffic/energy/water)`);
   }
 
   /** 预置环境资产：来源 = 真实项目 vite.config.js 的多环境代理 target */
@@ -482,11 +613,38 @@ export class AssetsService {
     'video-monitor': ['bjgd-security'],
   };
 
-  search(category?: string, keyword?: string, module?: string, tenantId?: string): Asset[] {
+  /** 行业关键词 → 行业标签（从项目名/页面主题/标题自动推断，沉淀时自动打标） */
+  private static readonly INDUSTRY_HINTS: Array<[string, string[]]> = [
+    ['traffic', ['traffic', '交通', '道路', '高速', '信号灯']],
+    ['energy', ['energy', '电力', '能源', '电网', '光伏', '风能', '变电站']],
+    ['water', ['water', '水务', '水利', '供水', '排水', '管网']],
+    ['oil-gas', ['oil', 'gas', 'oilgas', '油气', '管道', '天然气', '燃气', '输气', '输油', '场站']],
+    ['city', ['city', '智慧城市', '城市', '园区']],
+    ['factory', ['factory', '工厂', '制造', '生产']],
+  ];
+
+  /** 从项目上下文推断行业标签（沉淀时自动打标；无法识别回退 general 通用工业） */
+  static inferIndustry(projectId: string, page?: Record<string, unknown> | null): string {
+    const text = [
+      projectId,
+      page ? String(page.title ?? '') : '',
+      page ? String(page.theme ?? '') : '',
+      page ? String(page.menuKey ?? '') : '',
+    ]
+      .join(' ')
+      .toLowerCase();
+    for (const [tag, hints] of AssetsService.INDUSTRY_HINTS) {
+      if (hints.some((h) => text.includes(h.toLowerCase()))) return tag;
+    }
+    return 'general';
+  }
+
+  search(category?: string, keyword?: string, module?: string, tenantId?: string, industry?: string): Asset[] {
     // 模块别名展开：device-diagnosis → [device-diagnosis, bjgd-diagnosis]，两边都能命中
     const modulePool = module ? [...new Set([module, ...(AssetsService.MODULE_ALIASES[module] ?? [])])] : undefined;
     const list = [...this.store.values()].filter((a) => {
       if (category && a.category !== category) return false;
+      if (industry && a.industry && a.industry !== industry) return false;
       if (modulePool && !modulePool.includes(a.module ?? '')) return false;
       if (keyword) {
         // 分词匹配：keyword 可按空格/逗号/顿号/斜杠拆成多个 token，任一命中 name/tags/module 即算命中
@@ -546,7 +704,7 @@ export class AssetsService {
     return { asset: full, created: true };
   }
 
-  /** 从生成的页面配置中自动沉淀资产（组件/接口/页面模式） */
+  /** 从生成的页面配置中自动沉淀资产（组件/接口/页面模式），自动打行业标签 */
   sinkPage(page: Record<string, unknown>, tenantId: string, projectId: string): { sinked: number; details: string[] } {
     const details: string[] = [];
     let n = 0;
@@ -554,6 +712,7 @@ export class AssetsService {
     const pageTitle = String(page.title ?? '');
     const menuKey = String(page.menuKey ?? '');
     const module = menuKey || pageTitle || 'general';
+    const industry = AssetsService.inferIndustry(projectId, page);
     const regions = Array.isArray(page.regions) ? (page.regions as Array<Record<string, unknown>>) : [];
     const zoneSet = new Set(regions.map((r) => String(r.zone ?? '')).filter(Boolean));
     const zones = zoneSet.size ? Array.from(zoneSet).join(',') : 'screen-main';
@@ -561,13 +720,14 @@ export class AssetsService {
       const comp = String(r.component ?? '');
       const title = String(r.title ?? '');
       if (!comp) continue;
-      // 组件资产
+      // 组件资产（带行业标签）
       this.registerAuto({
         tenantId,
         category: 'component',
         name: comp,
         module,
-        tags: [pageTitle || module, title].filter(Boolean),
+        industry,
+        tags: [pageTitle || module, title, `行业:${industry}`].filter(Boolean),
         payload: { framework: 'vue3', registry: comp, fromProject: projectId },
       });
       n++;
@@ -581,7 +741,8 @@ export class AssetsService {
             category: 'contract',
             name: contractName || `${comp}-rest`,
             module,
-            tags: [comp, 'REST', pageTitle].filter(Boolean),
+            industry,
+            tags: [comp, 'REST', pageTitle, `行业:${industry}`].filter(Boolean),
             payload: { method: String(binding.method ?? 'GET'), path: binding.url, fromProject: projectId },
           });
           n++;
@@ -592,24 +753,26 @@ export class AssetsService {
             category: 'contract',
             name: contractName,
             module,
-            tags: [comp, 'MQTT', pageTitle].filter(Boolean),
+            industry,
+            tags: [comp, 'MQTT', pageTitle, `行业:${industry}`].filter(Boolean),
             payload: { type: 'mqtt', topic: binding.topic, fromProject: projectId },
           });
           n++;
         }
       }
     }
-    // 页面模式资产（module/case）：整页结构沉淀，供后续"同类页面"复用
+    // 页面模式资产（module/case）：整页结构沉淀，供后续"同类页面"复用（带行业标签）
     this.registerAuto({
       tenantId,
       category: 'case',
       name: `${pageTitle || pageId}（${projectId}）`,
       module,
-      tags: [pageTitle || pageId, menuKey, `layout:${zones}`].filter(Boolean),
+      industry,
+      tags: [pageTitle || pageId, menuKey, `layout:${zones}`, `行业:${industry}`].filter(Boolean),
       payload: { pageId, projectId, menuKey, zones, regionCount: regions.length, fromProject: projectId },
     });
     n++;
-    if (n > 0) this.logger.log(`asset sink: ${pageTitle || pageId} +${n} assets`);
+    if (n > 0) this.logger.log(`asset sink: ${pageTitle || pageId} +${n} assets (industry=${industry})`);
     return { sinked: n, details };
   }
 

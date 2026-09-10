@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
+import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
 import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
@@ -8,11 +9,119 @@ import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 import ScreenHeader from '@/components/layout/ScreenHeader.vue';
 import ErrorBoundary from '@/components/ErrorBoundary.vue';
-import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
+import type { ResolvedLayout, ResolvedModule, FreeBounds } from '@/core/render-engine';
+import { getFreeBounds } from '@/core/render-engine';
 import type { PageConfig, ProjectConfig } from '@ssai/core-schema';
 
 const store = useScreenStore();
 const route = useRoute();
+
+/** 低代码拖拽微调（?edit=1 进入编辑模式）：模块可拖动换位置、右下角手柄调大小，保存写回页面配置 */
+const editMode = ref(new URLSearchParams(window.location.search).get('edit') === '1');
+const editingBounds = ref<Record<string, FreeBounds>>({});
+/** 拖动/缩放状态 */
+const dragging = ref<{ id: string; mode: 'move' | 'resize'; startX: number; startY: number; orig: FreeBounds } | null>(null);
+const dragPanelRef = ref<HTMLElement | null>(null);
+
+/** 编辑模式初始化：为所有非 center 模块分配默认 bounds（3 列瀑布排布），进入即可拖 */
+function initEditingBounds() {
+  if (!editMode.value) return;
+  const list = resolved.value.filter((r) => r.group !== 'center');
+  list.forEach((r, idx) => {
+    if (!editingBounds.value[r.module.id]) {
+      const col = idx % 3;
+      const row = Math.floor(idx / 3);
+      editingBounds.value[r.module.id] = { x: 2 + col * 32, y: 4 + row * 34, w: 30, h: 30 };
+    }
+  });
+}
+onMounted(() => {
+  initEditingBounds();
+});
+
+/** 自由布局下当前生效 bounds：编辑态用实时拖拽值，否则用配置值 */
+function boundsOf(r: ResolvedModule): FreeBounds | undefined {
+  if (editMode.value && editingBounds.value[r.module.id]) return editingBounds.value[r.module.id];
+  return getFreeBounds(r.module);
+}
+
+/** 拖拽开始：move=整个面板 / resize=右下角手柄 */
+function onDragStart(r: ResolvedModule, mode: 'move' | 'resize', e: MouseEvent) {
+  if (!editMode.value) return;
+  const orig = boundsOf(r) ?? { x: 0, y: 0, w: 30, h: 40 };
+  // 首次进入编辑模式：无 bounds 的模块自动分配默认位置（避免全部叠在左上）
+  if (!editingBounds.value[r.module.id]) {
+    const idx = resolved.value.findIndex((x) => x.module.id === r.module.id);
+    const col = (idx % 3) * 32;
+    const row = Math.floor(idx / 3) * 40;
+    editingBounds.value[r.module.id] = { x: 2 + col, y: 3 + row, w: 30, h: 38 };
+  }
+  const b = editingBounds.value[r.module.id] ?? orig;
+  dragging.value = { id: r.module.id, mode, startX: e.clientX, startY: e.clientY, orig: { ...b } };
+  e.preventDefault();
+  e.stopPropagation();
+}
+
+/** 拖动中：按屏幕比例换算百分比增量（容器坐标近似全屏，1% ≈ 窗口 1%） */
+function onDragMove(e: MouseEvent) {
+  const d = dragging.value;
+  if (!d) return;
+  const dx = ((e.clientX - d.startX) / window.innerWidth) * 100;
+  const dy = ((e.clientY - d.startY) / window.innerHeight) * 100;
+  const b = { ...d.orig };
+  if (d.mode === 'move') {
+    b.x = Math.min(95, Math.max(0, b.x + dx));
+    b.y = Math.min(92, Math.max(0, b.y + dy));
+  } else {
+    b.w = Math.min(100 - b.x, Math.max(10, b.w + dx));
+    b.h = Math.min(100 - b.y, Math.max(8, b.h + dy));
+  }
+  editingBounds.value[d.id] = b;
+}
+
+function onDragEnd() {
+  dragging.value = null;
+}
+
+/** 保存拖拽结果：把 bounds 写回页面配置并落库 */
+async function saveFreeLayout() {
+  const page = store.currentPage;
+  if (!page) return;
+  const regions = page.regions.map((m) => {
+    const b = editingBounds.value[m.id];
+    if (!b) return { ...m };
+    return { ...m, options: { ...(m.options ?? {}), bounds: { x: +b.x.toFixed(2), y: +b.y.toFixed(2), w: +b.w.toFixed(2), h: +b.h.toFixed(2) } } };
+  });
+  const next = { ...page, regions };
+  const q = new URLSearchParams(window.location.search);
+  const projectId = q.get('projectId');
+  const tenantId = q.get('tenantId') ?? 'local-bjgd';
+  if (!projectId) return;
+  try {
+    const res = await fetch(`/api/configs/pages/${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenantId, page: next }),
+    });
+    const r = await res.json();
+    if (res.ok) {
+      store.loadProject({
+        ...store.project!,
+        pages: store.project!.pages.map((p) => (p.id === next.id ? (next as PageConfig) : p)),
+      });
+      ElMessage?.success?.(`布局已保存：${r.id}`);
+      editMode.value = false;
+      editingBounds.value = {};
+    } else {
+      ElMessage?.error?.(r.message ?? '保存失败');
+    }
+  } catch (e) {
+    ElMessage?.error?.('保存失败：' + (e as Error).message);
+  }
+}
+
+window.addEventListener('mousemove', onDragMove as EventListener);
+window.addEventListener('mouseup', onDragEnd);
 
 /** 头部菜单当前高亮项：默认首页，点击后若项目内有对应页面则切换 */
 const activeMenu = ref('home');
@@ -121,6 +230,33 @@ const layout = computed<ResolvedLayout>(() =>
 const resolved = computed<ResolvedModule[]>(() =>
   store.currentPage ? renderEngine.resolve(store.currentPage) : [],
 );
+
+/** 是否自由布局（任一模块带 bounds 或编辑模式已分配默认位置 → 绝对定位浮动） */
+const isFree = computed(
+  () =>
+    resolved.value.some((r) => getFreeBounds(r.module)) ||
+    (editMode.value && Object.keys(editingBounds.value).length > 0),
+);
+
+// 页面配置异步加载完成后（resolved 就绪）再初始化编辑 bounds
+watch(resolved, () => {
+  if (editMode.value && resolved.value.length && !Object.keys(editingBounds.value).length) initEditingBounds();
+});
+
+/** 自由布局面板样式：bounds（百分比）绝对定位 */
+function freeStyle(r: ResolvedModule): Record<string, string> {
+  const b = boundsOf(r);
+  if (!b) return {};
+  return {
+    position: 'absolute',
+    left: `${b.x}%`,
+    top: `${b.y}%`,
+    width: `${b.w}%`,
+    height: `${b.h}%`,
+    zIndex: r.group === 'center' ? '0' : '1',
+    cursor: editMode.value && r.group !== 'center' ? 'move' : 'default',
+  };
+}
 /** 地图铺底浮层模式 */
 const isOverlay = computed(() => resolved.value.some((r) => r.zoneSpec?.position === 'overlay'));
 
@@ -187,6 +323,8 @@ onBeforeUnmount(() => {
     try { fn(); } catch { /* ignore */ }
   }
   ro?.disconnect();
+  window.removeEventListener('mousemove', onDragMove as EventListener);
+  window.removeEventListener('mouseup', onDragEnd);
 });
 
 /** 大屏页采用原生自适应布局（容器 100%×100%，grid 百分比模板驱动）：
@@ -205,9 +343,37 @@ let ro: ResizeObserver | null = null;
     <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
     <div ref="scaleBoxRef" class="scale-box">
       <div class="scale-canvas">
+      <!-- 编辑模式工具栏（低代码拖拽微调） -->
+      <div v-if="editMode" class="edit-toolbar">
+        <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小</span>
+        <el-button size="small" type="primary" @click="saveFreeLayout">保存布局</el-button>
+        <el-button size="small" @click="editMode = false; editingBounds = {}">退出编辑</el-button>
+      </div>
       <!-- 布局由 layoutSpec 的 CSS Grid 驱动：左右下区域的宽度/高度/样式来自配置 -->
-      <div class="screen-body" :style="layout.containerStyle">
+      <div class="screen-body" :style="layout.containerStyle" :class="{ 'free-body': isFree }">
+      <!-- 自由布局（低代码拖拽微调）：center 铺底 + 模块按 bounds 绝对定位浮动 -->
+      <template v-if="isFree">
+        <section
+          v-for="r in resolved"
+          :key="r.module.id"
+          class="panel free-panel"
+          :class="{ 'overlay-panel': r.group !== 'center' }"
+          :style="[panelStyle(r), freeStyle(r)]"
+          @mousedown="editMode && r.group !== 'center' ? onDragStart(r, 'move', $event) : null"
+        >
+          <div v-if="r.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+            <span class="panel-title-text">{{ r.title }}</span>
+          </div>
+          <div class="panel-body">
+            <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
+              <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+            </ErrorBoundary>
+          </div>
+          <div v-if="editMode && r.group !== 'center'" class="resize-handle" title="拖拽调整大小" @mousedown.stop="onDragStart(r, 'resize', $event)"></div>
+        </section>
+      </template>
       <!-- 容器型分组：同一组模块在一个容器内堆叠（stack-column 纵向 / stack-row 横向） -->
+      <template v-else>
       <section
         v-for="g in groups"
         :key="g.group"
@@ -233,6 +399,7 @@ let ro: ResizeObserver | null = null;
           </div>
         </section>
       </section>
+      </template>
       </div>
       </div>
     </div>
@@ -276,6 +443,23 @@ let ro: ResizeObserver | null = null;
   position: relative;
 }
 .screen-body { display: grid; height: 100%; min-height: 0; }
+/* 自由布局：absolute 容器承载浮动模块（center 铺底 + 模块按 bounds 定位） */
+.free-body { position: relative; }
+.free-panel { position: absolute; }
+/* 编辑模式工具栏 */
+.edit-toolbar {
+  position: absolute; top: 8px; right: 12px; z-index: 100;
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px; background: rgba(6, 18, 40, 0.85); border: 1px solid #2f6db5; border-radius: 8px;
+}
+.edit-tip { color: #9fc0ec; font-size: 12px; }
+/* 编辑模式 resize 手柄 */
+.resize-handle {
+  position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
+  cursor: nwse-resize; z-index: 10;
+  background: linear-gradient(135deg, transparent 0 50%, rgba(70, 216, 255, 0.9) 50% 62%, transparent 62%);
+  border-top-left-radius: 4px;
+}
 /* 容器型分组：占一个 grid cell，内部堆叠，同 zone 多模块不再互相覆盖 */
 .panel-group {
   display: flex;

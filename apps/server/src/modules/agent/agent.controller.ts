@@ -1,5 +1,6 @@
 import { Controller, Post, Body, Res } from '@nestjs/common';
 import { AgentService, AgentChatParams } from './agent.service';
+import { LlmProviderRegistry } from './query-engine/providers/registry';
 
 /**
  * Agent HTTP 入口（POST + SSE 流式）
@@ -8,7 +9,26 @@ import { AgentService, AgentChatParams } from './agent.service';
  */
 @Controller('agent')
 export class AgentController {
-  constructor(private readonly agent: AgentService) {}
+  constructor(
+    private readonly agent: AgentService,
+    private readonly providers: LlmProviderRegistry,
+  ) {}
+
+  /** 多 LLM 效果评估：当前可用 provider 清单（工作台对比 UI 展示） */
+  @Post('providers')
+  listProviders() {
+    return { ok: true, providers: this.providers.list() };
+  }
+
+  /**
+   * 多 LLM 效果评估：同一需求跑多家 provider，返回各自页面配置 + 自检评分（JSON 非流式）。
+   * body: { tenantId, userId, projectId?, sessionId, input, workspaceDir, providers?: ['doubao','kimi'] }
+   */
+  @Post('compare')
+  async compare(@Body() body: AgentChatParams & { providers?: string[] }) {
+    const r = await this.agent.compare(body);
+    return { ok: r.ok, providers: this.providers.list(), results: r.results };
+  }
 
   @Post('chat')
   async chat(@Body() body: AgentChatParams, @Res() res: any): Promise<void> {

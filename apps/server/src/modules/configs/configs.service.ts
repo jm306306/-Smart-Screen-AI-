@@ -14,11 +14,27 @@ import { ViteConfigGenerator } from './vite-config.generator';
 import { ExportGenerator } from './export.generator';
 import { AssetsService } from '../assets/assets.service';
 
+/** 页面版本快照（配置级版本管理：每次保存自动快照上一版，可回滚） */
+interface PageSnapshot {
+  v: number;
+  page: unknown;
+  at: string;
+  note?: string;
+}
+export interface PageItem {
+  tenantId: string;
+  projectId: string;
+  page: unknown;
+  version: number;
+  versions?: PageSnapshot[];
+}
+const MAX_SNAPSHOTS = 10;
+
 /** 配置中心（内存 + 文件持久化：server 重启后自动恢复；生产换 PostgreSQL + 版本管理） */
 @Injectable()
 export class ConfigsService {
   private readonly logger = new Logger(ConfigsService.name);
-  private readonly pages = new Map<string, { tenantId: string; projectId: string; page: unknown; version: number }>();
+  private readonly pages = new Map<string, PageItem>();
   private readonly builds = new Map<string, { tenantId: string; projectId: string; build: BuildConfig; version: number }>();
   /** 持久化文件：<server 工作目录>/.data/configs.json（.gitignore 已忽略，不随仓库上传） */
   private readonly dataFile = path.resolve(process.cwd(), '.data/configs.json');
@@ -64,10 +80,44 @@ export class ConfigsService {
     const valid = validatePage(page); // Schema 强校验
     const id = `${projectId}:${valid.id}`;
     const prev = this.pages.get(id);
-    this.pages.set(id, { tenantId, projectId, page: valid, version: (prev?.version ?? 0) + 1 });
-    this.logger.log(`page saved: ${id} v${this.pages.get(id)!.version}`);
+    // 自动快照：保存新版本前，把上一版压入 versions（最多保留 MAX_SNAPSHOTS 条）
+    const versions = [...(prev?.versions ?? [])];
+    if (prev) {
+      versions.push({ v: prev.version, page: prev.page, at: new Date().toISOString(), note: `v${prev.version}` });
+      if (versions.length > MAX_SNAPSHOTS) versions.splice(0, versions.length - MAX_SNAPSHOTS);
+    }
+    const version = (prev?.version ?? 0) + 1;
+    this.pages.set(id, { tenantId, projectId, page: valid, version, versions });
+    this.logger.log(`page saved: ${id} v${version} (snapshots=${versions.length})`);
     this.persist();
     return { id };
+  }
+
+  /** 列出页面全部版本（当前版 + 历史快照） */
+  listPageVersions(tenantId: string, projectId: string, pageId: string) {
+    const item = this.pages.get(`${projectId}:${pageId}`);
+    if (!item || item.tenantId !== tenantId) return undefined;
+    const list = [...(item.versions ?? [])].map((s) => ({ v: s.v, at: s.at, note: s.note }));
+    list.push({ v: item.version, at: '', note: `v${item.version}（当前）` });
+    return { pageId, current: item.version, versions: list.sort((a, b) => b.v - a.v) };
+  }
+
+  /** 回滚页面到指定版本（覆盖当前配置，历史快照保留可继续回溯） */
+  rollbackPage(tenantId: string, projectId: string, pageId: string, targetVersion: number) {
+    const item = this.pages.get(`${projectId}:${pageId}`);
+    if (!item || item.tenantId !== tenantId) return undefined;
+    const snap = (item.versions ?? []).find((s) => s.v === targetVersion);
+    if (!snap) return undefined;
+    const valid = validatePage(snap.page); // 回滚内容同样过 Schema 校验
+    const versions = [...(item.versions ?? [])];
+    // 回滚前保存当前版，保证可再次回滚
+    versions.push({ v: item.version, page: item.page, at: new Date().toISOString(), note: `v${item.version}（回滚前）` });
+    if (versions.length > MAX_SNAPSHOTS) versions.splice(0, versions.length - MAX_SNAPSHOTS);
+    const version = Math.max(...versions.map((s) => s.v), item.version) + 1;
+    this.pages.set(`${projectId}:${pageId}`, { tenantId, projectId, page: valid, version, versions });
+    this.logger.log(`page rolled back: ${projectId}:${pageId} -> v${targetVersion} (now v${version})`);
+    this.persist();
+    return { pageId, version, rolledBackTo: targetVersion };
   }
 
   getPage(tenantId: string, projectId: string, pageId: string) {

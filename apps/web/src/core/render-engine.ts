@@ -41,6 +41,21 @@ export function zoneGroup(zone?: string): string {
   return z;
 }
 
+/** 自由定位 bounds（百分比 0-100，低代码拖拽微调产出） */
+export interface FreeBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 提取模块的自由定位 bounds（options.bounds 百分比） */
+export function getFreeBounds(module: Module): FreeBounds | undefined {
+  const b = (module.options as { bounds?: FreeBounds } | undefined)?.bounds;
+  if (!b || !(b.w > 0) || !(b.h > 0)) return undefined;
+  return b;
+}
+
 /**
  * 渲染引擎：解析页面配置 → 每个区域一个「组件 + 数据源 + 布局样式」描述
  * 大屏页据此渲染组件树；组件间通过 Pinia 与 mitt 联动。
@@ -87,7 +102,16 @@ export class RenderEngine {
       // 用容器 zone（left/right/bottom/center）确定网格占位；旧页面 zones 无容器 zone 时回退布局预设
       const zone = spec.zones?.[group] ?? LAYOUT_PRESETS[page.layout]?.zones?.[group];
       const zoneStyle: CSSProperties = {};
-      if (zone) {
+      // 自由定位模式：模块 options.bounds（百分比）→ 绝对定位浮动（低代码拖拽微调产出），不再参与 grid 占位
+      const bounds = getFreeBounds(m);
+      if (bounds) {
+        zoneStyle.position = 'absolute';
+        zoneStyle.left = `${bounds.x}%`;
+        zoneStyle.top = `${bounds.y}%`;
+        zoneStyle.width = `${bounds.w}%`;
+        zoneStyle.height = `${bounds.h}%`;
+        zoneStyle.zIndex = '1';
+      } else if (zone) {
         // overlay 浮层模式：绝对定位浮在地图之上（地图铺底），不参与 grid 占位
         if (zone.position === 'overlay') {
           zoneStyle.position = 'absolute';
@@ -137,6 +161,15 @@ export class RenderEngine {
         if (zone.style?.boxShadow) zoneStyle.boxShadow = zone.style.boxShadow;
         if (zone.style?.backdropFilter) zoneStyle.backdropFilter = zone.style.backdropFilter;
         if (zone.style?.padding != null) zoneStyle.padding = `${zone.style.padding}px`;
+      }
+      // 自由定位模式下 center 区域默认铺底（浮层 zIndex 0），供其它浮动模块叠于其上
+      if (!bounds && m.zone === 'center' && page.regions.some((r) => getFreeBounds(r))) {
+        zoneStyle.position = 'absolute';
+        zoneStyle.top = '0';
+        zoneStyle.left = '0';
+        zoneStyle.width = '100%';
+        zoneStyle.height = '100%';
+        zoneStyle.zIndex = '0';
       }
       return {
         module: m,

@@ -22,6 +22,7 @@ import { ConfigsModule } from '../configs/configs.module';
 import { createToolsBundle } from './tools/index.tools';
 import type { ViteConfigPort } from './tools/vite-config.tool';
 import { DoubaoProvider, KimiProvider } from './query-engine/providers';
+import { LlmProviderRegistry } from './query-engine/providers/registry';
 import { createPreDeployHook } from './hook/hooks/pre-deploy.hook';
 import type { LlmProvider } from './query-engine/query-engine.interface';
 import { MockLlmProvider } from './query-engine/query-engine';
@@ -113,26 +114,15 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
       ) => createToolsBundle(assetRepo, configPort, contractRepo, security, viteConfigPort, envRepo, authRepo),
       inject: ['ASSET_REPO', 'CONFIG_PORT', 'CONTRACT_REPO', SecurityService, 'VITE_CONFIG_PORT', 'ENV_REPO', 'AUTH_REPO'],
     },
-    // LLM Provider 工厂：根据环境变量 LLM_PROVIDER 选择
+    // LLM Provider 注册表：同时持有 mock/doubao/kimi（多 LLM 对比）；无 key 自动回退 mock
     {
-      provide: 'LLM_PROVIDER',
-      useFactory: (): LlmProvider => {
-        const providerName = (process.env.LLM_PROVIDER ?? 'mock').toLowerCase();
-        switch (providerName) {
-          case 'doubao':
-            return new DoubaoProvider();
-          case 'kimi':
-            return new KimiProvider();
-          case 'mock':
-          default:
-            return new MockLlmProvider();
-        }
-      },
+      provide: LlmProviderRegistry,
+      useFactory: () => new LlmProviderRegistry(),
     },
     {
       provide: QueryEngine,
-      useFactory: (provider: LlmProvider) => new QueryEngine(provider),
-      inject: ['LLM_PROVIDER'],
+      useFactory: (registry: LlmProviderRegistry) => new QueryEngine(registry),
+      inject: [LlmProviderRegistry],
     },
     {
       provide: 'TOOL_BOOTSTRAP',

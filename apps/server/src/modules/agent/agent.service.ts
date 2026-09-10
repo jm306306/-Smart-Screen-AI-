@@ -21,6 +21,8 @@ export interface AgentChatParams {
   sessionId: string;
   input: string;
   workspaceDir: string;
+  /** 指定 LLM Provider（mock / doubao / kimi），缺省按环境配置 */
+  provider?: string;
 }
 
 /**
@@ -244,7 +246,7 @@ export class AgentService {
       let sawToolCall = false;
       let roundText = '';
       for await (const chunk of this.queryEngine.chat(
-        { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId, maxTokens: 16_000 },
+        { messages: msgs, tools: this.tools.toLlmSchema(), cacheKey: sessionId, maxTokens: 16_000, provider: params.provider },
       )) {
         if (chunk.type === 'text') {
           finalText += chunk.content ?? '';
@@ -408,5 +410,84 @@ export class AgentService {
     this.sessions.append(sessionId, 'user', input);
     this.sessions.append(sessionId, 'assistant', finalText);
     yield { type: 'done', usage };
+  }
+
+  /**
+   * 多 LLM 效果评估（P1 · 多模型对比）：
+   * 同一需求分别交给多个 provider 完整跑一轮装配，各自独立会话（互不串上下文），
+   * 收集每个 provider 的最终页面配置 + 自检审计评分，供用户对比采纳。
+   * 返回结构化 JSON（非 SSE）。
+   */
+  async compare(params: AgentChatParams & { providers?: string[] }): Promise<{
+    ok: boolean;
+    results: Array<{
+      provider: string;
+      available: boolean;
+      ok: boolean;
+      score: number | null;
+      pass: boolean | null;
+      issues: Array<{ severity: string; message: string }>;
+      pageId: string | null;
+      page: unknown;
+      text: string;
+      error?: string;
+    }>;
+  }> {
+    const providers = params.providers?.length ? params.providers : ['doubao', 'kimi'];
+    const results: Awaited<ReturnType<AgentService['compare']>>['results'] = [];
+    for (const provider of providers) {
+      // 独立会话：避免 provider 间历史串扰；不污染用户原会话
+      const sid = `${params.sessionId}-cmp-${provider}`;
+      const res: (typeof results)[number] = {
+        provider,
+        available: true,
+        ok: false,
+        score: null,
+        pass: null,
+        issues: [],
+        pageId: null,
+        page: null,
+        text: '',
+      };
+      try {
+        for await (const chunk of this.chat({ ...params, sessionId: sid, provider })) {
+          if (chunk.type === 'text') res.text += chunk.content ?? '';
+          if (chunk.type === 'config_saved') {
+            res.ok = true;
+            res.pageId = chunk.key ?? null;
+            if (chunk.audit) {
+              res.score = chunk.audit.score;
+              res.pass = chunk.audit.pass;
+              res.issues = chunk.audit.issues ?? [];
+            }
+          }
+        }
+        // 若走了最终文本兜底（无 config_saved），从文本提取页面配置
+        if (!res.pageId) {
+          const m = res.text.match(/```(?:json)?\s*([\s\S]*?)```/);
+          if (m) {
+            try {
+              res.page = JSON.parse(m[1]);
+              res.ok = true;
+            } catch {
+              /* ignore */
+            }
+          }
+        } else {
+          // 从已落库配置回读页面，供工作台预览/采纳
+          try {
+            const item = this.configs.getPage(params.tenantId ?? 'local-bjgd', String(params.projectId ?? ''), res.pageId);
+            res.page = item?.page ?? null;
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch (e) {
+        res.error = (e as Error).message;
+      }
+      results.push(res);
+      this.logger.log(`[compare] ${provider} => score=${res.score} ok=${res.ok} err=${res.error ?? '-'}`);
+    }
+    return { ok: true, results };
   }
 }

@@ -32,6 +32,8 @@ export interface ChatChunk {
 
 export interface ChatParams {
   model?: string;
+  /** 选择 LLM Provider（mock / doubao / kimi），缺省 mock */
+  provider?: string;
   messages: ChatMessage[];
   tools?: ToolSchema[];
   temperature?: number;
