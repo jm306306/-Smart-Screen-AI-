@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
@@ -28,9 +28,27 @@ const dragPanelRef = ref<HTMLElement | null>(null);
 /** 编辑模式初始化：为所有非 center 模块分配默认 bounds（3 列瀑布排布），进入即可拖 */
 function initEditingBounds() {
   if (!editMode.value) return;
+  // 以当前 grid 布局的实际渲染位置为基准初始化 bounds（所见即所得：左右下布局保持不变）
+  const container = document.querySelector('.screen-body');
+  const cr = container?.getBoundingClientRect();
   const list = resolved.value.filter((r) => r.group !== 'center');
-  list.forEach((r, idx) => {
-    if (!editingBounds.value[r.module.id]) {
+  list.forEach((r) => {
+    if (editingBounds.value[r.module.id]) return;
+    let el: Element | null = null;
+    if (cr && cr.width > 0 && cr.height > 0) {
+      el = document.querySelector(`.panel[data-module="${CSS.escape(r.module.id)}"]`);
+    }
+    if (el) {
+      const r0 = el.getBoundingClientRect();
+      editingBounds.value[r.module.id] = {
+        x: +(((r0.left - cr.left) / cr.width) * 100).toFixed(2),
+        y: +(((r0.top - cr.top) / cr.height) * 100).toFixed(2),
+        w: +((r0.width / cr.width) * 100).toFixed(2),
+        h: +((r0.height / cr.height) * 100).toFixed(2),
+      };
+    } else {
+      // DOM 未就绪时兜底：瀑布排布（不阻塞进入编辑）
+      const idx = list.findIndex((x) => x.module.id === r.module.id);
       const col = idx % 3;
       const row = Math.floor(idx / 3);
       editingBounds.value[r.module.id] = { x: 2 + col * 32, y: 4 + row * 34, w: 30, h: 30 };
@@ -294,12 +312,19 @@ const isFree = computed(
 );
 
 // 页面配置异步加载完成后（resolved 就绪）再初始化编辑 bounds
-watch(resolved, () => {
-  if (editMode.value && resolved.value.length && !Object.keys(editingBounds.value).length) initEditingBounds();
-});
-// 点「编辑布局」按钮进入编辑：立即分配默认 bounds 转自由布局
+// 页面配置异步加载完成后（resolved 就绪、grid 渲染完成）再按当前位置初始化编辑 bounds
+watch(
+  resolved,
+  () => {
+    if (editMode.value && resolved.value.length && !Object.keys(editingBounds.value).length) {
+      nextTick(() => initEditingBounds());
+    }
+  },
+  { flush: 'post' },
+);
+// 点「编辑布局」按钮进入编辑：先读取当前 grid 布局位置，再转自由布局
 watch(editMode, (v) => {
-  if (v) initEditingBounds();
+  if (v) nextTick(() => initEditingBounds());
 });
 
 /** 进入编辑模式（导航栏「编辑布局」按钮 / ?edit=1 直链） */
@@ -462,6 +487,7 @@ let ro: ResizeObserver | null = null;
           v-for="r in resolved"
           :key="r.module.id"
           class="panel free-panel"
+          :data-module="r.module.id"
           :class="{ 'overlay-panel': r.group !== 'center' }"
           :style="[panelStyle(r), freeStyle(r)]"
           @mousedown="editMode && r.group !== 'center' ? onDragStart(r, 'move', $event) : null"
@@ -490,6 +516,7 @@ let ro: ResizeObserver | null = null;
           v-for="r in g.modules"
           :key="r.module.id"
           class="panel"
+          :data-module="r.module.id"
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
           :style="panelStyle(r)"
         >
