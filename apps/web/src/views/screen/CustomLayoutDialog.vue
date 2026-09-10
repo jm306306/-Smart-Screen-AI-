@@ -1,0 +1,459 @@
+<script setup lang="ts">
+/**
+ * 自定义布局对话框（与拖拽模式并行的第二种编辑方式）
+ * 流程：列出大屏所有非 center 模块 → 按 左侧/右侧/底部 分组
+ *  → 设置每个模块宽/高（区域内高度自动分配，超范围自动钳制）
+ *  → 调整模块所在区域 / 移除模块 → 保存后按配置生成
+ * 尺寸：默认 1920×1080，特殊画布（如 2080×1180）可修改
+ */
+import { computed, reactive, ref, watch } from 'vue';
+
+interface CustomItem {
+  id: string;
+  title: string;
+  zone: 'left' | 'right' | 'bottom';
+  width: number;
+  height: number;
+}
+interface PageRegion {
+  id: string;
+  title?: string;
+  zone?: string;
+  module?: { name?: string };
+}
+interface FreeBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const props = defineProps<{
+  modelValue: boolean;
+  regions: PageRegion[];
+  canvasW?: number;
+  canvasH?: number;
+}>();
+const emit = defineEmits<{
+  (e: 'update:modelValue', v: boolean): void;
+  (
+    e: 'save',
+    payload: { bounds: Record<string, FreeBounds>; keepIds: string[]; canvasW: number; canvasH: number },
+  ): void;
+}>();
+
+/** 头部高度（与导航栏一致）+ 模块间距 */
+const HEAD_H = 88;
+const GAP = 12;
+const MODULE_GAP = 6;
+
+const canvasW = ref(props.canvasW || 1920);
+const canvasH = ref(props.canvasH || 1080);
+const bottomH = ref(200);
+const defaultW = ref(530);
+
+const items = reactive<CustomItem[]>([]);
+const zoneOrder = ['left', 'right', 'bottom'] as const;
+const ZONE_LABEL: Record<string, string> = { left: '左侧', right: '右侧', bottom: '底部' };
+
+function titleOf(r: PageRegion) {
+  return r.title || r.module?.name || r.id;
+}
+function zoneOf(r: PageRegion): CustomItem['zone'] {
+  const z = String(r.zone || '').toLowerCase();
+  if (z.includes('right')) return 'right';
+  if (z.includes('bottom')) return 'bottom';
+  return 'left';
+}
+
+watch(
+  () => props.modelValue,
+  (v) => {
+    if (!v) return;
+    items.splice(0, items.length);
+    for (const r of props.regions) {
+      if (String(r.zone || '').toLowerCase().includes('center')) continue;
+      items.push({ id: r.id, title: titleOf(r), zone: zoneOf(r), width: defaultW.value, height: 0 });
+    }
+    if (!items.length) return;
+    for (const z of zoneOrder) redistributeZone(z);
+  },
+);
+
+/** 左右区域可用高度 = 画布高 - 头部 - 底部 - 上下间距 */
+const sideAvailable = computed(() => Math.max(200, canvasH.value - HEAD_H - bottomH.value - GAP * 2));
+const bottomAvailable = computed(() => bottomH.value);
+
+function itemsIn(zone: string) {
+  return items.filter((i) => i.zone === zone);
+}
+/** 区域内可用高度 */
+function zoneAvailable(zone: string) {
+  return zone === 'bottom' ? bottomAvailable.value : sideAvailable.value;
+}
+/** 区域内全部模块均分可用高度 */
+function redistributeZone(zone: string) {
+  const list = itemsIn(zone);
+  if (!list.length) return;
+  const avg = Math.max(60, Math.floor(zoneAvailable(zone) / list.length));
+  list.forEach((i) => (i.height = avg));
+}
+/** 修改某模块高度：其余模块自动均分剩余空间；超范围自动钳制（其他模块保留最小 60px） */
+function onHeightChange(i: CustomItem) {
+  const total = zoneAvailable(i.zone);
+  const others = itemsIn(i.zone).filter((o) => o.id !== i.id);
+  const max = total - others.length * 60;
+  if (i.height > max) i.height = max;
+  if (i.height < 60) i.height = 60;
+  if (others.length) {
+    const avg = Math.max(60, Math.floor((total - i.height) / others.length));
+    others.forEach((o) => (o.height = avg));
+  }
+}
+function onWidthChange(i: CustomItem) {
+  i.width = Math.min(1920, Math.max(180, Math.round(i.width) || defaultW.value));
+}
+function onBottomHChange() {
+  bottomH.value = Math.min(canvasH.value - HEAD_H - 40, Math.max(120, Math.round(bottomH.value) || 200));
+  redistributeZone('bottom');
+}
+function onCanvasChange() {
+  canvasW.value = Math.max(1280, Math.round(canvasW.value) || 1920);
+  canvasH.value = Math.max(720, Math.round(canvasH.value) || 1080);
+  for (const z of zoneOrder) redistributeZone(z);
+}
+function moveTo(i: CustomItem, zone: CustomItem['zone']) {
+  if (i.zone === zone) return;
+  const from = i.zone;
+  i.zone = zone;
+  i.height = 0;
+  redistributeZone(zone);
+  redistributeZone(from);
+}
+function removeItem(i: CustomItem) {
+  const idx = items.indexOf(i);
+  if (idx >= 0) items.splice(idx, 1);
+  redistributeZone(i.zone);
+}
+
+function save() {
+  const bounds: Record<string, FreeBounds> = {};
+  const keepIds: string[] = [];
+  const W = canvasW.value;
+  const H = canvasH.value;
+  // 左侧：x=GAP，y 从 GAP 纵向累加
+  let leftY = GAP;
+  for (const i of itemsIn('left')) {
+    bounds[i.id] = {
+      x: +((GAP / W) * 100).toFixed(2),
+      y: +((leftY / H) * 100).toFixed(2),
+      w: +((i.width / W) * 100).toFixed(2),
+      h: +((i.height / H) * 100).toFixed(2),
+    };
+    leftY += i.height + MODULE_GAP;
+    keepIds.push(i.id);
+  }
+  // 右侧：x = W - GAP - 宽，y 纵向累加
+  let rightY = GAP;
+  for (const i of itemsIn('right')) {
+    bounds[i.id] = {
+      x: +(((W - GAP - i.width) / W) * 100).toFixed(2),
+      y: +((rightY / H) * 100).toFixed(2),
+      w: +((i.width / W) * 100).toFixed(2),
+      h: +((i.height / H) * 100).toFixed(2),
+    };
+    rightY += i.height + MODULE_GAP;
+    keepIds.push(i.id);
+  }
+  // 底部：y = H - GAP - bottomH，模块横向均分
+  const bCount = Math.max(1, itemsIn('bottom').length);
+  const bW = (W - GAP * 2) / bCount;
+  itemsIn('bottom').forEach((i, idx) => {
+    bounds[i.id] = {
+      x: +(((GAP + idx * bW) / W) * 100).toFixed(2),
+      y: +(((H - GAP - bottomH.value) / H) * 100).toFixed(2),
+      w: +((bW / W) * 100).toFixed(2),
+      h: +((bottomH.value / H) * 100).toFixed(2),
+    };
+    keepIds.push(i.id);
+  });
+  emit('save', { bounds, keepIds, canvasW: W, canvasH: H });
+  emit('update:modelValue', false);
+}
+function close() {
+  emit('update:modelValue', false);
+}
+const zoneSummary = computed(() =>
+  zoneOrder.map((z) => `${ZONE_LABEL[z]} ${itemsIn(z).length ? itemsIn(z).length + ' 个模块' : '（空）'}`).join(' · '),
+);
+</script>
+
+<template>
+  <div v-if="modelValue" class="custom-layout-mask" @click.self="close">
+    <div class="custom-layout-dialog">
+      <header class="cl-header">
+        <span class="cl-title">自定义布局</span>
+        <button class="cl-close" @click="close">✕</button>
+      </header>
+
+      <section class="cl-config">
+        <label class="cl-field">
+          画布尺寸
+          <input v-model.number="canvasW" type="number" min="1280" step="10" @change="onCanvasChange" />
+          ×
+          <input v-model.number="canvasH" type="number" min="720" step="10" @change="onCanvasChange" />
+          px
+        </label>
+        <label class="cl-field">
+          底部区域高度
+          <input v-model.number="bottomH" type="number" min="120" step="10" @change="onBottomHChange" />
+          px
+        </label>
+        <label class="cl-field">
+          模块默认宽度
+          <input v-model.number="defaultW" type="number" min="180" step="10" />
+          px
+        </label>
+        <span class="cl-tip">{{ zoneSummary }}</span>
+      </section>
+
+      <section class="cl-zones">
+        <div v-for="z in zoneOrder" :key="z" class="cl-zone" :class="`zone-${z}`">
+          <h4 class="cl-zone-title">
+            {{ ZONE_LABEL[z] }}
+            <em>可用 {{ zoneAvailable(z) }}px</em>
+          </h4>
+          <div v-if="!itemsIn(z).length" class="cl-empty">暂无模块</div>
+          <div v-for="i in itemsIn(z)" :key="i.id" class="cl-item">
+            <span class="cl-item-name" :title="i.title">{{ i.title }}</span>
+            <label class="cl-mini">
+              宽
+              <input v-model.number="i.width" type="number" min="180" step="10" @change="onWidthChange(i)" />
+            </label>
+            <label class="cl-mini">
+              高
+              <input
+                v-model.number="i.height"
+                type="number"
+                min="60"
+                step="10"
+                @change="onHeightChange(i)"
+              />
+            </label>
+            <span class="cl-item-ops">
+              <button v-if="i.zone !== 'left'" class="cl-op" title="移到左侧" @click="moveTo(i, 'left')">←左</button>
+              <button v-if="i.zone !== 'right'" class="cl-op" title="移到右侧" @click="moveTo(i, 'right')">右→</button>
+              <button v-if="i.zone !== 'bottom'" class="cl-op" title="移到底部" @click="moveTo(i, 'bottom')">底↓</button>
+              <button class="cl-op cl-del" title="移除该模块" @click="removeItem(i)">✕</button>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <footer class="cl-footer">
+        <p class="cl-rule">
+          高度自动分配：每区模块总高 ≤ 可用高度；修改某个模块高度后，其余模块自动均分剩余空间，超范围自动钳制。
+        </p>
+        <div class="cl-actions">
+          <button class="cl-btn" @click="close">取消</button>
+          <button class="cl-btn cl-primary" @click="save">保存布局</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.custom-layout-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(4, 12, 26, 0.72);
+  backdrop-filter: blur(2px);
+}
+.custom-layout-dialog {
+  width: min(920px, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid rgba(70, 130, 210, 0.45);
+  background: linear-gradient(180deg, #0c1f3d, #0a1830);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
+  color: #d7e8ff;
+  font-size: 13px;
+  overflow: hidden;
+}
+.cl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(70, 130, 210, 0.3);
+}
+.cl-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff;
+}
+.cl-close {
+  border: 1px solid rgba(120, 170, 230, 0.4);
+  background: transparent;
+  color: #9fc4ee;
+  border-radius: 6px;
+  width: 28px;
+  height: 28px;
+  cursor: pointer;
+}
+.cl-config {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(70, 130, 210, 0.25);
+}
+.cl-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #9fc4ee;
+  white-space: nowrap;
+}
+.cl-field input {
+  width: 74px;
+  padding: 4px 8px;
+  border: 1px solid rgba(70, 130, 210, 0.5);
+  border-radius: 5px;
+  background: rgba(8, 22, 46, 0.9);
+  color: #e8f3ff;
+  font-size: 13px;
+}
+.cl-tip {
+  margin-left: auto;
+  color: #6f9fd4;
+  font-size: 12px;
+}
+.cl-zones {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  padding: 12px 16px;
+  overflow-y: auto;
+}
+.cl-zone {
+  border: 1px solid rgba(70, 130, 210, 0.3);
+  border-radius: 8px;
+  padding: 10px;
+  background: rgba(10, 26, 54, 0.5);
+}
+.cl-zone-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #bfe6ff;
+}
+.cl-zone-title em {
+  margin-left: 6px;
+  font-style: normal;
+  font-size: 11px;
+  color: #6f9fd4;
+  font-weight: 400;
+}
+.cl-empty {
+  padding: 18px 0;
+  text-align: center;
+  color: #4f77a8;
+  font-size: 12px;
+}
+.cl-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border: 1px solid rgba(70, 130, 210, 0.25);
+  border-radius: 6px;
+  background: rgba(13, 34, 66, 0.8);
+}
+.cl-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #eaf4ff;
+}
+.cl-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #7fa9d8;
+  font-size: 12px;
+}
+.cl-mini input {
+  width: 52px;
+  padding: 3px 6px;
+  border: 1px solid rgba(70, 130, 210, 0.45);
+  border-radius: 4px;
+  background: rgba(8, 22, 46, 0.9);
+  color: #e8f3ff;
+  font-size: 12px;
+}
+.cl-item-ops {
+  display: inline-flex;
+  gap: 4px;
+}
+.cl-op {
+  padding: 2px 6px;
+  border: 1px solid rgba(70, 130, 210, 0.45);
+  border-radius: 4px;
+  background: rgba(18, 48, 92, 0.7);
+  color: #a8cdf3;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cl-op:hover {
+  border-color: #46d8ff;
+  color: #46d8ff;
+}
+.cl-del {
+  border-color: rgba(220, 90, 90, 0.5);
+  color: #e89595;
+}
+.cl-footer {
+  padding: 10px 16px 14px;
+  border-top: 1px solid rgba(70, 130, 210, 0.25);
+}
+.cl-rule {
+  margin: 0 0 10px;
+  color: #6f9fd4;
+  font-size: 12px;
+}
+.cl-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.cl-btn {
+  padding: 7px 20px;
+  border: 1px solid rgba(70, 130, 210, 0.5);
+  border-radius: 6px;
+  background: rgba(14, 36, 74, 0.8);
+  color: #cfe5ff;
+  font-size: 13px;
+  cursor: pointer;
+}
+.cl-primary {
+  background: linear-gradient(180deg, #1f6fd6, #1554a8);
+  border-color: #2f7bd6;
+  color: #fff;
+  font-weight: 600;
+}
+</style>

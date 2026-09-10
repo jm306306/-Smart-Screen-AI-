@@ -67,8 +67,12 @@ function boundsOf(r: ResolvedModule): FreeBounds | undefined {
   return getFreeBounds(r.module);
 }
 
+import CustomLayoutDialog from './CustomLayoutDialog.vue';
+
 /** 对齐参考线（编辑模式拖动时显示，吸附其他模块边缘/中心） */
 const guideLines = ref<Array<{ axis: 'v' | 'h'; pos: number }>>([]);
+/** 自定义布局对话框可见性 */
+const customLayoutVisible = ref(false);
 /** 拖动/缩放时的实时尺寸（px），用于保证左右两侧宽度一致 */
 const dragSize = ref<{ w: number; h: number } | null>(null);
 
@@ -344,6 +348,47 @@ watch(editMode, (v) => {
   if (v) nextTick(() => initEditingBounds());
 });
 
+/** 自定义布局保存：按对话框配置生成 bounds 并落库（移除的模块不进 regions） */
+async function applyCustomLayout(payload: { bounds: Record<string, { x: number; y: number; w: number; h: number }>; keepIds: string[] }) {
+  const page = store.currentPage;
+  if (!page) return;
+  const regions = page.regions
+    .filter((m) => payload.keepIds.includes(m.id) || String(m.zone || '').toLowerCase().includes('center'))
+    .map((m) => {
+      const b = payload.bounds[m.id];
+      if (!b) return { ...m };
+      return { ...m, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h } } };
+    });
+  const next = { ...page, regions };
+  const q = new URLSearchParams(window.location.search);
+  const projectId = q.get('projectId');
+  const tenantId = q.get('tenantId') ?? 'local-bjgd';
+  if (!projectId) return;
+  try {
+    const res = await fetch(`/api/configs/pages/${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tenantId, page: next }),
+    });
+    const r = await res.json();
+    if (res.ok) {
+      store.loadProject({
+        ...store.project!,
+        pages: store.project!.pages.map((p) => (p.id === next.id ? (next as PageConfig) : p)),
+      });
+      ElMessage?.success?.(`自定义布局已保存：${r.id}`);
+      editMode.value = false;
+      editingBounds.value = {};
+      syncEditUrl();
+      window.dispatchEvent(new CustomEvent('ssai:edit-change', { detail: false }));
+    } else {
+      ElMessage?.error?.(r.message ?? '保存失败');
+    }
+  } catch (e) {
+    ElMessage?.error?.('保存失败：' + (e as Error).message);
+  }
+}
+
 /** 进入编辑模式（导航栏「编辑布局」按钮 / ?edit=1 直链） */
 function enterEditMode() {
   editMode.value = true;
@@ -484,7 +529,8 @@ let ro: ResizeObserver | null = null;
       <div class="scale-canvas">
       <!-- 编辑工具栏（右上角，仅编辑态；入口按钮在导航栏与登录同区） -->
       <div v-if="editMode" class="edit-toolbar">
-        <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小</span>
+        <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小 · 或使用自定义布局精确配置</span>
+        <el-button size="small" @click="customLayoutVisible = true">自定义布局</el-button>
         <el-button size="small" type="primary" @click="saveFreeLayout">保存布局</el-button>
         <el-button size="small" @click="exitEditMode()">退出编辑</el-button>
       </div>
@@ -555,6 +601,12 @@ let ro: ResizeObserver | null = null;
       </div>
       </div>
     </div>
+      <!-- 自定义布局对话框 -->
+      <CustomLayoutDialog
+        v-model="customLayoutVisible"
+        :regions="store.currentPage?.regions ?? []"
+        @save="applyCustomLayout"
+      />
     </div>
   </div>
 </template>
