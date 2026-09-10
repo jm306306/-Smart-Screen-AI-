@@ -23,5 +23,9 @@ export const useScreenStore = defineStore('screen', {
       this.currentPage = this.project?.pages.find((p) => p.id === pageId) ?? null;
     },
   },
-  persist: true,
+  // 只持久化登录态与主题：项目/页面配置每次从服务端拉取最新（避免 AI 多轮生成后旧配置残留导致菜单/页面不更新）
+  persist: {
+    key: 'screen-store',
+    pick: ['token', 'themeId'],
+  },
 });

@@ -107,7 +107,7 @@ export const freeScreenDesignerSkill: Skill = {
 ### 4.1 产品级硬约束（每次生成必须满足）
 - **必有登录**：生成的大屏系统运行时必然先经过登录页（平台统一 mock 登录 admin/admin123，守卫自动拦截），登录成功后才进入大屏。
 - **必有头部**：登录后大屏顶部自动渲染发光头部（ScreenHeader：左侧大屏标题、中间菜单、右侧用户名+退出），页面配置无需包含头部，但 layout 必须为顶部带头部布局（screen-main / screen-drawer / screen-bottom 等）。
-- **必有菜单**：生成一个页面时，在 page.menuKey 给出业务菜单 key；生成多个页面时，每个页面给 menuKey（如 home 首页 / monitor 运行监视 / video 视频监视 / diagnosis 设备诊断 / security 综合安防），头部菜单点击可切换项目内对应页面。
+- **必有菜单**：生成一个页面时，在 page.menuKey 给出业务菜单 key；生成多个页面时，每个页面给 menuKey（如 home 首页 / run 运行监视 / video 视频监视 / diagnosis 设备诊断 / security 综合安防），头部菜单点击可切换项目内对应页面。
 
 ### 4.2 修改模式（多轮改稿：用户对已有页面做修改时）
 - 系统会在提示词中注入【修改模式】与现有页面配置。此时**只改动用户提到的模块/字段**：换组件、调位置、改标题、改图表类型、增减模块等；未提及的模块保持原样。

@@ -193,10 +193,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   removed = true;
-  ro?.disconnect();
-  initWatcher?.disconnect();
-  layers.forEach((l) => l.remove());
-  map?.remove();
+  // 卸载防御：地图清理异常不得中断 Vue 卸载流程（否则页面切换后渲染可能冻结）
+  try { ro?.disconnect(); } catch { /* ignore */ }
+  try { initWatcher?.disconnect(); } catch { /* ignore */ }
+  try { layers.forEach((l) => l.remove()); } catch { /* ignore */ }
+  try { map?.remove(); } catch { /* ignore */ }
   map = null;
 });
 </script>

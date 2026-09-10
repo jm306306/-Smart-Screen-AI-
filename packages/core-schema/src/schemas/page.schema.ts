@@ -13,8 +13,12 @@ import { themeSchema } from './theme.schema';
 export const themeRefSchema = z.union([z.string().describe('主题资产 key，缺省继承项目主题'), themeSchema.describe('内嵌主题对象（自由设计）')]);
 
 export const pageSchema = z.object({
-  id: z.string().describe('页面 ID，如 page-device-diagnosis'),
+  id: z.string().describe('页面 ID，如 page-device-diagnosis（同一项目多页面时每个页面 id 唯一，不可与已有页面重复）'),
   title: z.string().describe('页面标题'),
+  menuKey: z
+    .string()
+    .optional()
+    .describe('头部菜单映射 key：home(首页)/run(运行监视)/video(视频监视)/diagnosis(设备诊断)/security(综合安防)。一个项目多个页面时每页用不同 menuKey；不传则按标题匹配菜单'),
   path: z.string().optional().describe('路由路径，如 /screen/device-diagnosis'),
   layout: z
     .enum(['screen-main', 'screen-bottom', 'screen-drawer', 'screen-drawer-main', 'screen-map-overlay'])

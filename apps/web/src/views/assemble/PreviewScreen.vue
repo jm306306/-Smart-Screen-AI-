@@ -5,6 +5,7 @@ import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
+import ErrorBoundary from '@/components/ErrorBoundary.vue';
 
 const props = defineProps<{ page?: PageConfig | null; native?: boolean }>();
 /** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量（预览与大屏一致） */
@@ -97,7 +98,12 @@ const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
 }
-onBeforeUnmount(() => disposers.forEach((fn) => fn()));
+onBeforeUnmount(() => {
+  // 卸载防御：单个资源清理异常不得中断整体卸载
+  for (const fn of disposers) {
+    try { fn(); } catch { /* ignore */ }
+  }
+});
 
 /** 画布缩放：预览缩略时按设计画布（1920×1080）scale-fit 等比完整可见；
  *  全屏（native=true）时原生 100%×100% 布局（无 transform，文字清晰）。 */
@@ -134,7 +140,9 @@ const native = computed(() => props.native !== false);
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
-            <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+            <ErrorBoundary :key="`${r.module.id}-${props.page?.id ?? 'x'}`">
+              <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+            </ErrorBoundary>
           </div>
         </div>
       </section>

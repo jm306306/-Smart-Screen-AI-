@@ -7,6 +7,7 @@ import { renderEngine } from '@/core/render-engine';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 import ScreenHeader from '@/components/layout/ScreenHeader.vue';
+import ErrorBoundary from '@/components/ErrorBoundary.vue';
 import type { ResolvedLayout, ResolvedModule } from '@/core/render-engine';
 import type { PageConfig, ProjectConfig } from '@ssai/core-schema';
 
@@ -181,7 +182,10 @@ function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
 }
 onBeforeUnmount(() => {
-  disposers.forEach((fn) => fn());
+  // 卸载防御：单个资源清理异常不得中断整体卸载（否则页面切换后渲染可能冻结）
+  for (const fn of disposers) {
+    try { fn(); } catch { /* ignore */ }
+  }
   ro?.disconnect();
 });
 
@@ -195,6 +199,8 @@ let ro: ResizeObserver | null = null;
 
 <template>
   <div class="screen-main">
+    <!-- key=当前页面 id：切换页面时强制整树重建，彻底规避动态组件（Cesium 等）卸载异常导致的渲染冻结 -->
+    <div :key="store.currentPage?.id ?? 'none'" class="screen-content">
     <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
     <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
     <div ref="scaleBoxRef" class="scale-box">
@@ -221,12 +227,15 @@ let ro: ResizeObserver | null = null;
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
-            <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+            <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
+              <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+            </ErrorBoundary>
           </div>
         </section>
       </section>
       </div>
       </div>
+    </div>
     </div>
   </div>
 </template>
@@ -246,6 +255,13 @@ let ro: ResizeObserver | null = null;
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;
   overflow: hidden;
+}
+/* 页面内容容器（key 重建区） */
+.screen-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 /* 画布层：100%×100% 原生自适应（无 transform 缩放，避免文字发糊） */
 .scale-box {

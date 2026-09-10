@@ -68,13 +68,28 @@ export class AgentService {
     // 3. 组装消息：system（技能 + 记忆）+ 会话历史 + 当前输入
     const session = this.sessions.get(sessionId);
     const memories = await this.memory.retrieve(tenantId, input);
-    // 改稿模式：项目已有页面 + 输入含修改意图 → 注入现有页面配置，AI 增量修改并覆盖保存（多轮改稿）
-    const editIntent = /(改|修改|换成|替换|调整|删|去掉|增加|添加|加一个|新增|重做|变成|改成|变为)/.test(input);
+    // 意图分流：
+    //   editIntent —— 修改已有页面（改/换/调整/删…），注入现有配置增量修改、同 id 覆盖
+    //   newPageIntent —— 新增页面（加一个X页/再生成/新增…），注入项目已有页面清单，要求生成新页面（新 id + 对应 menuKey），不得覆盖已有页面
+    const editIntent = /(改|修改|换成|替换|调整|删|去掉|重做|变成|改成|变为)/.test(input);
+    const newPageIntent =
+      /(加一个|新增|再生成|再做一个|再建|多一个|添加|再给我|帮我生成|生成一个|建一个).{0,8}(页面|页|大屏|系统)|(再|继续|接着)(生成|做一个)/.test(input);
     let editContext = '';
-    if (editIntent && projectId) {
+    if (projectId) {
       try {
         const pages = this.configs.listPages(tenantId, projectId);
-        if (pages.length) {
+        if (newPageIntent && !editIntent && pages.length) {
+          // 新增页面模式：只注入页面清单（标题/id/menuKey），不注入完整配置，避免误导模型"改旧页"
+          const menu = pages
+            .map((p) => {
+              const pg = p.page as { id?: string; title?: string; menuKey?: string };
+              return `${pg.id}（${pg.title ?? ''}${pg.menuKey ? `, 菜单=${pg.menuKey}` : ''}）`;
+            })
+            .join('；');
+          editContext =
+            `\n\n[新增页面模式] 用户希望为项目新增一个页面（不是修改已有页面）。当前项目 ${projectId} 已有页面：${menu}\n` +
+            `要求：生成一个【全新的页面配置】：page.id 必须唯一（不得与上述已有页面 id 重复）；若用户指定了菜单（如"运行监视/视频监视/设备诊断/综合安防"），page.menuKey 用对应值（home/run/video/diagnosis/security），同一菜单只允许一个页面；不要改动、不要输出已有页面。直接调用 config_generate 保存新页面。`;
+        } else if (editIntent && pages.length) {
           // 只注入与用户提及最相关的目标页面（按标题/id/menuKey 匹配），控制上下文长度、提升改稿速度与准确率
           const targets = pages.filter((p) => {
             const pg = p.page as { title?: string; id?: string; menuKey?: string };
@@ -88,7 +103,7 @@ export class AgentService {
             `\n要求：基于现有配置输出【修改后的完整新页面配置】：只改动用户提到的模块/字段，未提及的保持原样；page.id 与要修改的页面保持一致（同 id 覆盖保存）；直接调用 config_generate 保存新配置。`;
         }
       } catch (e) {
-        this.logger.warn(`[edit-mode] 加载现有页面失败: ${(e as Error).message}`);
+        this.logger.warn(`[page-context] 加载已有页面失败: ${(e as Error).message}`);
       }
     }
     const systemPrompt =
