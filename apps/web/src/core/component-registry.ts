@@ -41,6 +41,51 @@ reg('StatCard', () => import('@/components/charts/ChartBase.vue'));
 reg('DeviceStatCard', () => import('@/components/charts/ChartBase.vue'));
 reg('LineStatus', () => import('@/components/charts/ChartBase.vue'));
 
+/* ---------- AI 高频自由命名 → 通用渲染器（保证任何组件名都能渲染） ---------- */
+// 图表类：Free* / Chart 后缀变体
+reg('FreeLineChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeBarChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreePieChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeRadarChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeGaugeChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeRingChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeScatterChart', () => import('@/components/charts/ChartBase.vue'));
+reg('FreeHeatMap', () => import('@/components/charts/ChartBase.vue'));
+reg('TrendChart', () => import('@/components/charts/ChartBase.vue'));
+reg('RankChart', () => import('@/components/charts/ChartBase.vue'));
+reg('StatisticChart', () => import('@/components/charts/ChartBase.vue'));
+reg('LineChartCard', () => import('@/components/charts/ChartBase.vue'));
+reg('BarChartCard', () => import('@/components/charts/ChartBase.vue'));
+// 列表/表格类：大列表、小列表、数据表格变体
+reg('FreeDataList', () => import('@/components/charts/FreeTable.vue'));
+reg('DataListPage', () => import('@/components/charts/FreeTable.vue'));
+reg('BaseTable', () => import('@/components/charts/FreeTable.vue'));
+reg('DataTable', () => import('@/components/charts/FreeTable.vue'));
+reg('FreeList', () => import('@/components/charts/FreeTable.vue'));
+reg('RankList', () => import('@/components/charts/FreeTable.vue'));
+reg('FaultList', () => import('@/components/charts/FreeTable.vue'));
+reg('AlarmList', () => import('@/components/charts/FreeTable.vue'));
+reg('RealTimeList', () => import('@/components/charts/FreeTable.vue'));
+reg('EventList', () => import('@/components/charts/FreeTable.vue'));
+reg('WarningList', () => import('@/components/charts/FreeTable.vue'));
+// 统计卡类
+reg('FreeStat', () => import('@/components/charts/FreeStatCard.vue'));
+reg('FreeNumber', () => import('@/components/charts/FreeStatCard.vue'));
+reg('FreeStatistic', () => import('@/components/charts/FreeStatCard.vue'));
+reg('StatOverview', () => import('@/components/charts/FreeStatCard.vue'));
+reg('SummaryCard', () => import('@/components/charts/FreeStatCard.vue'));
+reg('KeyMetrics', () => import('@/components/charts/FreeStatCard.vue'));
+// 文字/标题类
+reg('FreePanel', () => import('@/components/charts/FreeText.vue'));
+reg('FreeTitle', () => import('@/components/charts/FreeText.vue'));
+reg('BasePanel', () => import('@/components/charts/FreeText.vue'));
+// 地图类
+reg('FreeGis', () => import('@/components/charts/FreeMap.vue'));
+reg('MapPanel', () => import('@/components/charts/FreeMap.vue'));
+reg('BaseMap', () => import('@/components/charts/FreeMap.vue'));
+reg('GisMap', () => import('@/components/charts/FreeMap.vue'));
+reg('ScreenMap', () => import('@/components/charts/FreeMap.vue'));
+
 /** 从资产库动态扩展注册（可由管理台/后端下发） */
 export function registerComponent(key: string, loader: () => Promise<unknown>): void {
   reg(key, loader);

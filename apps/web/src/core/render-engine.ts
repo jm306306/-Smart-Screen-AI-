@@ -4,6 +4,9 @@ import { registry } from './component-registry';
 import { createSource, type DataSource } from './data-bridge';
 import { resolveLayoutSpec, toGridTemplate, zoneToGridArea, LAYOUT_PRESETS } from './layout-presets';
 
+/** 未知组件兜底渲染器：AI 偶尔生成未注册组件名，绝不白屏，改为通用文本面板展示模块名与原始配置 */
+const FALLBACK_COMPONENT = 'FreeText';
+
 export interface ResolvedModule {
   module: Module;
   component: Component;
@@ -137,7 +140,7 @@ export class RenderEngine {
       }
       return {
         module: m,
-        component: registry.get(m.component)!,
+        component: registry.get(m.component) ?? registry.get(FALLBACK_COMPONENT) ?? ({} as Component),
         title: m.title ?? m.component,
         options: {
           ...(m.options ?? {}),

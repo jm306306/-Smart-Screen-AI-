@@ -7,6 +7,7 @@
  *   height / fontSize / emptyText
  */
 import { computed } from 'vue';
+import type { DataSource } from '@/core/data-bridge';
 
 interface Col {
   prop: string;
@@ -28,6 +29,8 @@ interface Opts {
   emptyText?: string;
   pagination?: boolean;
   pageSize?: number;
+  /** 接口绑定数据源（render-engine 注入）：REST/MQTT 返回 { list|rows|data|数组 } 自动归一化 */
+  source?: DataSource | null;
 }
 const props = withDefaults(defineProps<Opts>(), {
   columns: () => [],
@@ -36,16 +39,39 @@ const props = withDefaults(defineProps<Opts>(), {
   emptyText: '暂无数据',
   pagination: false,
   pageSize: 10,
+  source: null,
 });
 
-/** 列兼容：key → prop */
-const cols = computed<Col[]>(() =>
-  props.columns.map((c) => ({ ...c, prop: c.prop ?? (c.key as string) })),
-);
-/** 数据兼容：rows → data */
-const dataRows = computed<Array<Record<string, unknown>>>(() =>
-  props.rows && props.rows.length ? props.rows : props.data,
-);
+/** 列兼容：key → prop；若 AI 未给 columns，从首行数据自动推断列（保证任何数据都能出表） */
+const cols = computed<Col[]>(() => {
+  if (props.columns.length) {
+    return props.columns.map((c) => ({ ...c, prop: c.prop ?? (c.key as string) }));
+  }
+  const first = dataRows.value[0];
+  if (first && typeof first === 'object') {
+    return Object.keys(first).map((k) => ({ prop: k, label: k }));
+  }
+  return [];
+});
+/** 数据兼容：内联 rows/data 优先，其次 source（接口）数据归一化 */
+const dataRows = computed<Array<Record<string, unknown>>>(() => {
+  const inline = props.rows && props.rows.length ? props.rows : props.data;
+  if (inline.length) return inline;
+  const src = props.source?.data?.value;
+  // 解包常见接口包装：{code,data:{...}} / {data:[...]} / 裸数组
+  let o = src;
+  if (o && typeof o === 'object' && !Array.isArray(o)) {
+    const wrapped = (o as Record<string, unknown>).data;
+    if (wrapped && typeof wrapped === 'object') o = wrapped;
+  }
+  if (Array.isArray(o)) return o as Array<Record<string, unknown>>;
+  if (o && typeof o === 'object') {
+    const obj = o as Record<string, unknown>;
+    const cand = obj.rows ?? obj.list ?? obj.data ?? obj.items;
+    if (Array.isArray(cand)) return cand as Array<Record<string, unknown>>;
+  }
+  return [];
+});
 
 const page = computed(() => {
   const size = Math.max(1, props.pageSize ?? 10);

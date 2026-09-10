@@ -36,11 +36,19 @@ let chart: echarts.ECharts | undefined;
 
 /** 归一化数据：兼容 data 数组 / {categories,series} / source.value 各种形态 */
 function normalizeData(raw: unknown): { categories: string[]; series: Array<{ name: string; data: number[] }> } {
-  const v = (raw as { list?: unknown })?.list ?? raw;
+  // 解包常见接口包装：{code,data:{...}} / {data:[...]}
+  let src = raw;
+  if (src && typeof src === 'object' && !Array.isArray(src)) {
+    const wrapped = (src as { data?: unknown }).data;
+    if (wrapped && typeof wrapped === 'object') src = wrapped;
+  }
+  const v = (src as { list?: unknown })?.list ?? src;
   if (Array.isArray(v)) {
     const isPie = props.chartType === 'pie' || props.chartType === 'ring';
     if (isPie) {
-      return { categories: [], series: [{ name: '', data: [] }] };
+      // pie：数组元素 {name,value}
+      const items = v as Array<{ name: string; value: number }>;
+      return { categories: [], series: [{ name: '', data: items.map((i) => i.value ?? 0) }] };
     }
     // 数组元素可能是 {xField,yField...} 或 {name,value}
     const cats = v.map((it: Record<string, unknown>) => String(it[props.xField ?? 'name'] ?? it.name ?? ''));
@@ -52,9 +60,9 @@ function normalizeData(raw: unknown): { categories: string[]; series: Array<{ na
     return { categories: cats, series };
   }
   if (v && typeof v === 'object') {
-    const o = v as { categories?: unknown[]; series?: Array<{ name: string; data: number[] }>; value?: unknown };
+    const o = v as { categories?: unknown[]; xAxis?: { data?: unknown[] }; series?: Array<{ name: string; data: number[] }>; value?: unknown };
     if (Array.isArray(o.series) && o.series.length) {
-      return { categories: (o.categories as string[]) ?? [], series: o.series };
+      return { categories: (o.categories ?? o.xAxis?.data) as string[] ?? [], series: o.series };
     }
     // gauge：直接 value
     const val = Number(o.value ?? 0);

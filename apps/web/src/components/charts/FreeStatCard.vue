@@ -6,6 +6,7 @@
  *   columns: 每行列数（默认 3），gap 间距
  */
 import { computed } from 'vue';
+import type { DataSource } from '@/core/data-bridge';
 
 interface StatCardItem {
   label: string;
@@ -17,11 +18,34 @@ interface StatCardItem {
 }
 interface Opts {
   cards?: StatCardItem[];
+  /** 兼容别名：AI 可能生成 items 而非 cards */
+  items?: StatCardItem[];
   columns?: number;
   gap?: number;
   accent?: string;
+  /** 接口绑定数据源：返回 { items|cards|list } 自动归一化 */
+  source?: DataSource | null;
 }
-const props = withDefaults(defineProps<Opts>(), { cards: () => [], columns: 3, gap: 10 });
+const props = withDefaults(defineProps<Opts>(), { cards: () => [], items: () => [], columns: 3, gap: 10, source: null });
+
+/** 数据归一化：内联 cards/items 优先，其次 source（接口）返回的 items/cards/list */
+const statItems = computed<StatCardItem[]>(() => {
+  const inline = props.cards.length ? props.cards : props.items;
+  if (inline.length) return inline;
+  const src = props.source?.data?.value;
+  // 解包常见接口包装：{code,data:{...}} / {data:[...]}
+  let o = src;
+  if (o && typeof o === 'object' && !Array.isArray(o)) {
+    const wrapped = (o as Record<string, unknown>).data;
+    if (wrapped && typeof wrapped === 'object') o = wrapped;
+  }
+  if (o && typeof o === 'object' && !Array.isArray(o)) {
+    const obj = o as Record<string, unknown>;
+    const cand = obj.items ?? obj.cards ?? obj.list ?? obj.data;
+    if (Array.isArray(cand)) return cand as StatCardItem[];
+  }
+  return [];
+});
 
 const gridStyle = computed(() => ({
   display: 'grid',
@@ -35,7 +59,7 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
 <template>
   <div class="free-stat-card" :style="gridStyle">
     <div
-      v-for="(c, i) in cards"
+      v-for="(c, i) in statItems"
       :key="i"
       class="fsc-item"
       :style="{ '--card-accent': c.color ?? accent }"

@@ -7,9 +7,10 @@
  *  - options.stations:   场站 [{ name, type?, position: [lat,lng], status?: 'normal'|'warning'|'fault' }]
  *  - 默认自动 fitBounds 到管线/场站范围
  */
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import type { DataSource } from '@/core/data-bridge';
 
 export interface FreePipeline {
   name?: string;
@@ -46,6 +47,8 @@ const props = defineProps<{
     stations?: FreeStation[];
     fitBounds?: boolean;
   };
+  /** 接口绑定数据源：返回 { stations, pipelines } 或 { nodes, edges }（自动转换点位/管线） */
+  source?: DataSource | null;
 }>();
 
 function resolveOpts() {
@@ -58,6 +61,48 @@ function resolveOpts() {
     stations: props.stations ?? o.stations,
     fitBounds: props.fitBounds ?? o.fitBounds,
   };
+}
+
+/** 数据归一化：options 内联优先，其次 source（接口）——nodes/edges 自动转 stations/pipelines */
+function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[] } {
+  const opts = resolveOpts();
+  if ((opts.pipelines?.length || opts.stations?.length)) {
+    return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [] };
+  }
+  const srcRaw = props.source?.data?.value;
+  // 解包常见接口包装：{code,data:{...}}
+  let src = srcRaw;
+  if (src && typeof src === 'object' && !Array.isArray(src)) {
+    const wrapped = (src as Record<string, unknown>).data;
+    if (wrapped && typeof wrapped === 'object') src = wrapped;
+  }
+  if (src && typeof src === 'object') {
+    const s = src as Record<string, unknown>;
+    const rawSt = s.stations ?? s.nodes;
+    const rawPi = s.pipelines ?? s.edges;
+    const stations: FreeStation[] = Array.isArray(rawSt)
+      ? rawSt.map((n: any) => {
+          const pos = Array.isArray(n.position) ? n.position : [n.x, n.y];
+          return { name: n.name, type: n.type, status: n.status, position: pos, color: n.color };
+        })
+      : [];
+    const pipelines: FreePipeline[] = Array.isArray(rawPi)
+      ? rawPi
+          .map((e: any) => {
+            if (Array.isArray(e.points)) return { name: e.name, points: e.points, color: e.color, width: e.width, dashed: e.dashed };
+            // edges: 找端点坐标拼管线
+            const a = stations.find((s2) => s2.name === e.source || s2.position?.[0] === e.source);
+            const b = stations.find((s2) => s2.name === e.target || s2.position?.[0] === e.target);
+            const pa = a?.position;
+            const pb = b?.position;
+            if (pa && pb) return { name: e.name, points: [pa, pb], color: e.color, width: e.width };
+            return null;
+          })
+          .filter(Boolean)
+      : [];
+    if (stations.length || pipelines.length) return { pipelines, stations };
+  }
+  return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [] };
 }
 
 const el = ref<HTMLDivElement>();
@@ -101,75 +146,7 @@ function initMap() {
     tile.addTo(map);
     layers.push(tile);
 
-    // 管线（Polyline，可虚线/发光）
-    for (const p of opts.pipelines ?? []) {
-      if (!p.points || p.points.length < 2) continue;
-      const line = L.polyline(p.points as Array<[number, number]>, {
-        color: p.color ?? '#3AD6F6',
-        weight: p.width ?? 3,
-        opacity: 0.9,
-        dashArray: p.dashed ? '8 8' : undefined,
-      });
-      if (p.name) line.bindTooltip(p.name, { sticky: true, className: 'free-map-tip' });
-      // 光晕打底：更宽的半透明同色线，让管线在底图上更醒目、颜色更"深"更立体
-      const glow = L.polyline(p.points as Array<[number, number]>, {
-        color: p.color ?? '#3AD6F6',
-        weight: (p.width ?? 3) + 6,
-        opacity: 0.28,
-        dashArray: p.dashed ? '8 8' : undefined,
-        interactive: false,
-        className: 'free-map-pipeline-glow',
-      });
-      glow.addTo(map);
-      layers.push(glow);
-      line.addTo(map);
-      layers.push(line);
-    }
-
-    // 场站（圆点 + 名称标注）
-    for (const s of opts.stations ?? []) {
-      if (!s.position) continue;
-      const color = s.color ?? STATUS_COLOR[s.status ?? 'normal'] ?? '#3AD6F6';
-      const marker = L.circleMarker(s.position as [number, number], {
-        radius: 7,
-        color: '#0A1A33',
-        weight: 2,
-        fillColor: color,
-        fillOpacity: 0.95,
-      });
-      if (s.name) {
-        marker.bindTooltip(`${s.name}${s.type ? `（${s.type}）` : ''}`, {
-          sticky: true,
-          className: 'free-map-tip',
-        });
-        // 名称标签
-        const label = L.marker(s.position as [number, number], {
-          icon: L.divIcon({
-            className: 'free-map-label',
-            html: `<span>${s.name}</span>`,
-            iconSize: [0, 0],
-            iconAnchor: [0, 22],
-          }),
-          interactive: false,
-        });
-        label.addTo(map);
-        layers.push(label);
-      }
-      marker.addTo(map);
-      layers.push(marker);
-    }
-
-    // 自适应视野：有管线/场站时 fitBounds
-    if (opts.fitBounds !== false) {
-      const pts: Array<[number, number]> = [
-        ...(opts.pipelines ?? []).flatMap((p) => p.points ?? []),
-        ...(opts.stations ?? []).map((s) => s.position),
-      ];
-      if (pts.length >= 2) {
-        map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
-      }
-    }
-
+    renderDataLayers();
     // 面板尺寸变化时同步（overlay 浮层/抽屉布局）
     ro = new ResizeObserver(() => {
       if (map) map.invalidateSize();
@@ -178,7 +155,73 @@ function initMap() {
   } catch (e) {
     console.error('[FreeMap] init failed', e);
   }
+/** 渲染数据图层（管线 + 场站 + fitBounds）；数据更新时先清空数据层再重画 */
+function renderDataLayers() {
+  if (!map) return;
+  const kept = layers[0] ?? null; // 瓦片层
+  for (const l of [...layers]) {
+    if (l !== kept) {
+      try { l.remove(); } catch { /* ignore */ }
+      const idx = layers.indexOf(l);
+      if (idx > -1) layers.splice(idx, 1);
+    }
+  }
+  const data = resolveData();
+  const opts = resolveOpts();
+  try {
+    for (const p of data.pipelines) {
+      if (!p.points || p.points.length < 2) continue;
+      const line = L.polyline(p.points as Array<[number, number]>, {
+        color: p.color ?? '#3AD6F6', weight: p.width ?? 3, opacity: 0.9,
+        dashArray: p.dashed ? '8 8' : undefined,
+      });
+      if (p.name) line.bindTooltip(p.name, { sticky: true, className: 'free-map-tip' });
+      const glow = L.polyline(p.points as Array<[number, number]>, {
+        color: p.color ?? '#3AD6F6', weight: (p.width ?? 3) + 6, opacity: 0.28,
+        dashArray: p.dashed ? '8 8' : undefined, interactive: false, className: 'free-map-pipeline-glow',
+      });
+      glow.addTo(map); layers.push(glow);
+      line.addTo(map); layers.push(line);
+    }
+    for (const s of data.stations) {
+      if (!s.position) continue;
+      const color = s.color ?? STATUS_COLOR[s.status ?? 'normal'] ?? '#3AD6F6';
+      const marker = L.circleMarker(s.position as [number, number], {
+        radius: 7, color: '#0A1A33', weight: 2, fillColor: color, fillOpacity: 0.95,
+      });
+      if (s.name) {
+        marker.bindTooltip(`${s.name}${s.type ? `（${s.type}）` : ''}`, { sticky: true, className: 'free-map-tip' });
+        const label = L.marker(s.position as [number, number], {
+          icon: L.divIcon({ className: 'free-map-label', html: `<span>${s.name}</span>`, iconSize: [0, 0], iconAnchor: [0, 22] }),
+          interactive: false,
+        });
+        label.addTo(map); layers.push(label);
+      }
+      marker.addTo(map); layers.push(marker);
+    }
+    if (opts.fitBounds !== false) {
+      const pts: Array<[number, number]> = [
+        ...data.pipelines.flatMap((p) => p.points ?? []),
+        ...data.stations.map((s) => s.position),
+      ];
+      if (pts.length >= 2) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+    }
+  } catch (e) {
+    console.error('[FreeMap] renderDataLayers failed', e);
+  }
 }
+
+
+}
+
+/** source（接口绑定）数据到达/变化时刷新数据图层（轮询场景会周期性触发） */
+watch(
+  () => props.source?.data?.value,
+  () => {
+    if (initialized) renderDataLayers();
+  },
+  { deep: true },
+);
 
 onMounted(() => {
   nextTick(() => {

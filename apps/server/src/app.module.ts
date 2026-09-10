@@ -6,6 +6,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ConfigsModule } from './modules/configs/configs.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 import { SecurityModule } from './modules/security/security.module';
+import { MockModule } from './modules/mock/mock.module';
 
 @Module({
   imports: [
@@ -17,6 +18,7 @@ import { SecurityModule } from './modules/security/security.module';
     ConfigsModule,
     ProjectsModule,
     SecurityModule,
+    MockModule,
   ],
 })
 export class AppModule {}
