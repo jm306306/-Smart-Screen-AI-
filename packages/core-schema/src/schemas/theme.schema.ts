@@ -26,6 +26,8 @@ export const themeSchema = z.object({
     panelRadius: z.number().optional().describe('面板圆角'),
     glowColor: z.string().optional().describe('发光/辉光色，用于标题与关键数字'),
     chartPalette: z.array(z.string()).optional().describe('图表色板（ECharts color 数组）'),
+    panelBackgroundImage: z.string().optional().describe('模块面板背景图 URL（缺省用平台 le5le 材质图 /le5le-panel.png；换图=换 URL，支持 http(s) 或 / 开头本地路径）'),
+    panelBackgroundSize: z.enum(['cover', 'stretch', 'repeat']).optional().describe('面板背景图渲染：cover 等比缩放不拉伸(默认推荐) / stretch 拉伸铺满 / repeat 原尺寸平铺'),
   }),
 });
 

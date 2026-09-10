@@ -159,7 +159,15 @@ function panelStyle(r: ResolvedModule): Record<string, string> {
   }
   if (isOverlay.value && r.zoneSpec?.style) {
     const s = r.zoneSpec.style;
-    if (s.background) st.background = s.background;
+    // 背景只合并 颜色/渐变，保留平台统一模块背景图（le5le）：zone 自定义背景做叠加层，不覆盖 background-image
+    if (s.background) {
+      if (/gradient/i.test(s.background)) {
+        st.backgroundImage = `${s.background}, var(--panel-bg-image, url('/le5le-panel.png'))`;
+        st.backgroundSize = `auto, var(--panel-bg-size, cover)`;
+      } else {
+        st.backgroundColor = s.background;
+      }
+    }
     if (s.border) st.border = s.border;
     if (s.borderRadius != null) st.borderRadius = `${s.borderRadius}px`;
     if (s.boxShadow) st.boxShadow = s.boxShadow;
@@ -264,15 +272,15 @@ let ro: ResizeObserver | null = null;
 .panel-group.stack-row { flex-direction: row; }
 .panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
 .panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
-/* 面板：le5le 材质底图（平铺切角网格）+ 深蓝渐变叠加 + 发光边框 */
+/* 面板：模块背景图（默认 le5le 材质，cover 等比缩放不拉伸；可经主题 panelBackgroundImage 全局替换）+ 深蓝渐变叠加 + 发光边框 */
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
   background-color: rgba(10, 28, 58, 0.78);
   background-image:
     linear-gradient(180deg, rgba(14, 36, 74, 0.35) 0%, rgba(8, 22, 48, 0.72) 100%),
-    url('/le5le-panel.png');
+    var(--panel-bg-image, url('/le5le-panel.png'));
   background-repeat: no-repeat, no-repeat;
-  background-size: 100% 100%, 100% 100%;
+  background-size: 100% 100%, var(--panel-bg-size, cover);
   background-position: center, center;
   border: 1px solid rgba(72, 140, 210, 0.5);
   border-radius: var(--radius, 8px);
@@ -286,9 +294,9 @@ let ro: ResizeObserver | null = null;
   background-color: rgba(6, 18, 40, 0.45);
   background-image:
     linear-gradient(180deg, rgba(14, 36, 74, 0.25) 0%, rgba(6, 18, 40, 0.55) 100%),
-    url('/le5le-panel.png');
+    var(--panel-bg-image, url('/le5le-panel.png'));
   background-repeat: no-repeat, no-repeat;
-  background-size: 100% 100%, 100% 100%;
+  background-size: 100% 100%, var(--panel-bg-size, cover);
   background-position: center, center;
   border: 1px solid rgba(56, 120, 190, 0.35);
   box-shadow: inset 0 0 28px rgba(57, 214, 246, 0.06);

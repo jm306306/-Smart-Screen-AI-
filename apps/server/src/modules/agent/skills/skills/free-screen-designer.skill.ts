@@ -46,6 +46,7 @@ export const freeScreenDesignerSkill: Skill = {
 - layout="screen-map-overlay"（地图铺底）：与 screen-main 等价。
 - 中间主视图：**有地图/管网/厂区/态势场景 → zone=center 放 \`FreeMap\`**（options 里画管线 pipelines 与场站 stations）；不需要地图时 center 放 FreeChart 大图表或 FreeImage。
 - layoutSpec.canvas.scaleMode 只允许 \`fixed\` / \`scale-fit\` / \`scale-stretch\`（大屏默认 scale-fit，不要写其他值）。
+- 模块背景：每个模块面板默认使用平台统一材质底图（le5le 风格，cover 等比不拉伸）。主题 tokens 可自定义 \`panelBackgroundImage\`（背景图 URL，如 '/le5le-panel.png' 或 http(s) 链接）与 \`panelBackgroundSize\`（cover/stretch/repeat）；不传就用平台默认材质。
 
 ### 2.1 排版与密度（对标 le5le 大屏的精致感，强制遵守）
 - **模块数量克制**：左右各 2~3 个模块为佳（最多 4 个），底部 1~2 个。宁可少而精，不要塞满。

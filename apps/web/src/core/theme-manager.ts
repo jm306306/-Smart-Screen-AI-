@@ -29,6 +29,14 @@ export class ThemeManager {
     if (t.panelRadius != null) root.style.setProperty('--panel-radius', `${t.panelRadius}px`);
     if (t.glowColor) root.style.setProperty('--glow-color', t.glowColor);
     if (t.chartPalette?.length) root.style.setProperty('--chart-palette', t.chartPalette.join(','));
+    /* 模块面板背景（统一 le5le 材质，可替换：改 token 或换图 URL 即可全局生效） */
+    // 变量值必须是合法 background-image 片段：裸路径自动包 url()，否则 background-image 整条声明会被 CSS 丢弃
+    const panelBg = t.panelBackgroundImage;
+    const panelBgImage = panelBg
+      ? (/^(url|linear|radial|conic|image|repeating)/i.test(panelBg) ? panelBg : `url('${panelBg}')`)
+      : "url('/le5le-panel.png')";
+    root.style.setProperty('--panel-bg-image', panelBgImage);
+    root.style.setProperty('--panel-bg-size', t.panelBackgroundSize ?? 'cover');
   }
 
   getTheme(): ThemeConfig | null {
