@@ -24,7 +24,8 @@ export const industryTemplateSkill: Skill = {
 ### 2. 生成要求
 - 项目级生成：先首页（page.menuKey=home）再按菜单逐页；每页 page.id 唯一（建议 page-{industryKey}-{用途}），不覆盖已有页面。
 - 首页 8 区骨架：left-top / left-middle / left-bottom / center（GIS）/ right-top / right-middle / right-bottom / bottom，模块标题与数据贴合行业业务。
-- 行业通用组件白名单：FreeStatCard / FreeChart / FreeTable / FreeMap / PipelineMap / FreeImage，全部走 /api/mock REST 绑定（不写死内部接口）。
+- 行业通用组件白名单：FreeStatCard / FreeChart / FreeTable / FreeMap / PipelineMap / FreeImage，全部走 /api/mock REST 绑定（不写死内部接口）；**3D 场景组件**：GisFactory3D（industry=traffic 公交路口 / water 水厂 / oilgas 油气场站）、GisCity3D（3D 城市），zone 固定 center，无需经纬度、不显示 panel-title。
+- 行业模板 center 已内置 3D：traffic→GisFactory3D(industry=traffic)、water→GisFactory3D(industry=water)、city→GisCity3D、gas/oil/natural-gas/power-factory→GisFactory3D(油气场站/厂区)；AI 生成时保持或按需切换 2D FreeMap/PipelineMap。
 
 ### 3. 沉淀（越用越聪明）
 - AI 完成一个客户项目后，调用 \`industry_template\`（operation=sink，key=新行业key，name=模板名，industry=[行业标签]，home=首页骨架）把该项目的页面模式、主题、接口绑定沉淀为新模板；下次同类项目直接命中。
