@@ -68,11 +68,44 @@ function boundsOf(r: ResolvedModule): FreeBounds | undefined {
 }
 
 import CustomLayoutDialog from './CustomLayoutDialog.vue';
+import BaseDragDialog from '@/components/base/BaseDragDialog.vue';
+import type { GisStation, GisRegion } from '@/components/gis/gis-data';
 
 /** 对齐参考线（编辑模式拖动时显示，吸附其他模块边缘/中心） */
 const guideLines = ref<Array<{ axis: 'v' | 'h'; pos: number }>>([]);
 /** 自定义布局对话框可见性 */
 const customLayoutVisible = ref(false);
+
+/** 地图场站点击联动弹窗：点击地图场站后按页面上下文弹出对应弹窗 */
+const mapDialog = ref<{ visible: boolean; station: GisStation | null; mode: 'device' | 'video' | 'info' }>({
+  visible: false,
+  station: null,
+  mode: 'info',
+});
+const REGION_DESC: Record<string, string> = {
+  'rg-neimeng': '内蒙古区域：G6 京藏 / G7 京新等干线途径区域',
+  'rg-beijing': '北京区域：核心枢纽与城市环线覆盖区',
+  'rg-zhangjiakou': '张家口区域：京藏/京新高速交汇节点',
+  'rg-shanxi': '山西区域：G5 京昆等线路延伸区域',
+};
+function onMapStationClick(station: GisStation) {
+  const page = store.currentPage;
+  const id = page?.id ?? '';
+  // 页面上下文判定：优先取地图模块 options.stationMode，其次按页面 id 语义推断
+  const mapRegion = page?.regions.find((r) => /map/i.test(r.id) || /map/i.test(r.component ?? ''));
+  const stationMode = (mapRegion?.options as { stationMode?: string } | undefined)?.stationMode;
+  let mode: 'device' | 'video' | 'info' = 'info';
+  if (stationMode === 'device' || /device|equip|diagnos/i.test(id)) mode = 'device';
+  else if (stationMode === 'video' || /video|monitor|camera|visual/i.test(id)) mode = 'video';
+  else if (/video/i.test(station.type ?? '')) mode = 'video';
+  mapDialog.value = { visible: true, station, mode };
+}
+function onMapRegionClick(region: GisRegion) {
+  ElMessage?.info?.(REGION_DESC[region.id] ?? `${region.name}区域已高亮`);
+}
+function closeMapDialog() {
+  mapDialog.value = { visible: false, station: null, mode: 'info' };
+}
 /** 拖动/缩放时的实时尺寸（px），用于保证左右两侧宽度一致 */
 const dragSize = ref<{ w: number; h: number } | null>(null);
 
@@ -598,7 +631,14 @@ let ro: ResizeObserver | null = null;
           </div>
           <div class="panel-body">
             <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
-              <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+              <component
+                :is="r.component"
+                v-bind="r.options"
+                :source="r.source"
+                @station-click="onMapStationClick"
+                @region-click="onMapRegionClick"
+                @vue:mounted="onMountedModule(r)"
+              />
             </ErrorBoundary>
           </div>
           <div v-if="editMode && r.group !== 'center'" class="resize-handle" title="拖拽调整大小" @mousedown.stop="onDragStart(r, 'resize', $event)"></div>
@@ -630,7 +670,14 @@ let ro: ResizeObserver | null = null;
           </div>
           <div class="panel-body">
             <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
-              <component :is="r.component" v-bind="r.options" :source="r.source" @vue:mounted="onMountedModule(r)" />
+              <component
+                :is="r.component"
+                v-bind="r.options"
+                :source="r.source"
+                @station-click="onMapStationClick"
+                @region-click="onMapRegionClick"
+                @vue:mounted="onMountedModule(r)"
+              />
             </ErrorBoundary>
           </div>
         </section>
@@ -645,6 +692,73 @@ let ro: ResizeObserver | null = null;
         :regions="store.currentPage?.regions ?? []"
         @save="applyCustomLayout"
       />
+      <!-- 地图场站联动弹窗：按页面上下文展示设备/视频/场站信息 -->
+      <BaseDragDialog
+        v-if="mapDialog.station"
+        v-model:visible="mapDialog.visible"
+        :title="`${mapDialog.station.name}${mapDialog.station.type ? ' · ' + mapDialog.station.type : ''}`"
+        :styles="{ width: mapDialog.mode === 'info' ? '440px' : '560px' }"
+        @handle-close="closeMapDialog"
+      >
+        <div v-if="mapDialog.mode === 'device'" class="map-dialog-body">
+          <div class="map-dialog-head">
+            <span>场站设备详情</span>
+            <span class="map-dialog-status" :class="'st-' + (mapDialog.station.status ?? 'normal')">
+              {{ { normal: '运行正常', warning: '存在告警', fault: '故障/离线' }[mapDialog.station.status ?? 'normal'] }}
+            </span>
+          </div>
+          <div class="map-dialog-desc">场站 {{ mapDialog.station.name }} 接入设备清单：</div>
+          <table class="map-dialog-table">
+            <thead><tr><th>设备名称</th><th>类型</th><th>状态</th></tr></thead>
+            <tbody>
+              <tr><td>压力变送器 PT-01</td><td>监测仪表</td><td class="st-normal">正常</td></tr>
+              <tr><td>流量计 FM-02</td><td>计量设备</td><td class="st-normal">正常</td></tr>
+              <tr><td>阀门执行器 VA-03</td><td>控制设备</td><td :class="(mapDialog.station.status ?? 'normal') === 'fault' ? 'st-fault' : 'st-normal'">运行中</td></tr>
+              <tr><td>温度传感器 TT-04</td><td>监测仪表</td><td class="st-normal">正常</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else-if="mapDialog.mode === 'video'" class="map-dialog-body">
+          <div class="map-dialog-head">
+            <span>场站视频报警</span>
+            <span class="map-dialog-status" :class="'st-' + (mapDialog.station.status ?? 'normal')">
+              {{ { normal: '视频正常', warning: '有报警', fault: '离线' }[mapDialog.station.status ?? 'normal'] }}
+            </span>
+          </div>
+          <div class="map-dialog-desc">场站 {{ mapDialog.station.name }} 监控通道报警记录：</div>
+          <table class="map-dialog-table">
+            <thead><tr><th>通道</th><th>位置</th><th>报警类型</th><th>时间</th></tr></thead>
+            <tbody>
+              <tr><td>CH-01</td><td>入口广场</td><td class="st-warning">车辆拥堵</td><td>10:24:16</td></tr>
+              <tr><td>CH-02</td><td>出口车道</td><td class="st-normal">正常</td><td>—</td></tr>
+              <tr><td>CH-03</td><td>匝道口</td><td class="st-warning">逆行告警</td><td>10:12:03</td></tr>
+              <tr><td>CH-04</td><td>服务区</td><td class="st-normal">正常</td><td>—</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-else class="map-dialog-body">
+          <div class="map-dialog-head">
+            <span>场站信息</span>
+            <span class="map-dialog-status" :class="'st-' + (mapDialog.station.status ?? 'normal')">
+              {{ { normal: '运行正常', warning: '存在告警', fault: '故障/离线' }[mapDialog.station.status ?? 'normal'] }}
+            </span>
+          </div>
+          <div class="map-dialog-grid">
+            <div class="map-dialog-kv"><span>场站名称</span><b>{{ mapDialog.station.name }}</b></div>
+            <div class="map-dialog-kv"><span>场站类型</span><b>{{ mapDialog.station.type }}</b></div>
+            <div class="map-dialog-kv"><span>经纬度</span><b>{{ mapDialog.station.position?.[0]?.toFixed(3) }}, {{ mapDialog.station.position?.[1]?.toFixed(3) }}</b></div>
+            <div class="map-dialog-kv"><span>运行状态</span><b>{{ { normal: '运行正常', warning: '存在告警', fault: '故障/离线' }[mapDialog.station.status ?? 'normal'] }}</b></div>
+          </div>
+          <div v-if="mapDialog.station.detail" class="map-dialog-detail">
+            <div class="map-dialog-detail-title">场站指标</div>
+            <div class="map-dialog-grid">
+              <template v-for="(v, k) in mapDialog.station.detail" :key="k">
+                <div class="map-dialog-kv"><span>{{ k }}</span><b>{{ v }}</b></div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </BaseDragDialog>
     </div>
   </div>
 </template>
@@ -695,6 +809,26 @@ let ro: ResizeObserver | null = null;
   padding: 6px 10px; background: rgba(6, 18, 40, 0.85); border: 1px solid #2f6db5; border-radius: 8px;
 }
 .edit-tip { color: #9fc0ec; font-size: 12px; }
+/* 地图场站联动弹窗 */
+.map-dialog-body { padding: 4px 2px; color: #dcecff; font-size: 13px; }
+.map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 14px; font-weight: 600; color: #bde3ff; }
+.map-dialog-status { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 10px; }
+.map-dialog-status.st-normal { color: #4AD991; background: rgba(74, 217, 145, 0.14); }
+.map-dialog-status.st-warning { color: #FACC15; background: rgba(250, 204, 21, 0.14); }
+.map-dialog-status.st-fault { color: #F43F5E; background: rgba(244, 63, 94, 0.14); }
+.map-dialog-desc { color: #8fb0d8; margin-bottom: 8px; font-size: 12px; }
+.map-dialog-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.map-dialog-table th { text-align: left; padding: 6px 8px; background: rgba(30, 80, 140, 0.35); color: #9fc0ec; font-weight: 500; border-bottom: 1px solid rgba(100, 187, 255, 0.25); }
+.map-dialog-table td { padding: 6px 8px; border-bottom: 1px solid rgba(100, 187, 255, 0.12); }
+.map-dialog-table .st-normal { color: #4AD991; }
+.map-dialog-table .st-warning { color: #FACC15; }
+.map-dialog-table .st-fault { color: #F43F5E; }
+.map-dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 4px; }
+.map-dialog-kv { display: flex; flex-direction: column; gap: 2px; }
+.map-dialog-kv span { font-size: 11px; color: #8fb0d8; }
+.map-dialog-kv b { font-size: 13px; color: #e6f4ff; font-weight: 500; }
+.map-dialog-detail { margin-top: 12px; border-top: 1px solid rgba(100, 187, 255, 0.18); padding-top: 10px; }
+.map-dialog-detail-title { font-size: 12px; color: #9fc0ec; margin-bottom: 6px; }
 /* 编辑模式 resize 手柄 */
 .resize-handle {
   position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;

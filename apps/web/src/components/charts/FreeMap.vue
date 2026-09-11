@@ -11,6 +11,12 @@ import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { DataSource } from '@/core/data-bridge';
+import type { GisRegion, GisStation } from '@/components/gis/gis-data';
+
+const emit = defineEmits<{
+  (e: 'station-click', station: GisStation): void;
+  (e: 'region-click', region: GisRegion): void;
+}>();
 
 export interface FreePipeline {
   name?: string;
@@ -20,11 +26,13 @@ export interface FreePipeline {
   dashed?: boolean;
 }
 export interface FreeStation {
+  id?: string;
   name?: string;
   type?: string;
   position: [number, number];
   status?: 'normal' | 'warning' | 'fault';
   color?: string;
+  detail?: Record<string, unknown>;
 }
 
 /**
@@ -38,6 +46,7 @@ const props = defineProps<{
   dark?: boolean;
   pipelines?: FreePipeline[];
   stations?: FreeStation[];
+  regions?: GisRegion[];
   fitBounds?: boolean;
   options?: {
     center?: [number, number];
@@ -45,6 +54,7 @@ const props = defineProps<{
     dark?: boolean;
     pipelines?: FreePipeline[];
     stations?: FreeStation[];
+    regions?: GisRegion[];
     fitBounds?: boolean;
   };
   /** 接口绑定数据源：返回 { stations, pipelines } 或 { nodes, edges }（自动转换点位/管线） */
@@ -59,15 +69,16 @@ function resolveOpts() {
     dark: props.dark ?? o.dark,
     pipelines: props.pipelines ?? o.pipelines,
     stations: props.stations ?? o.stations,
+    regions: props.regions ?? o.regions,
     fitBounds: props.fitBounds ?? o.fitBounds,
   };
 }
 
 /** 数据归一化：options 内联优先，其次 source（接口）——nodes/edges 自动转 stations/pipelines */
-function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[] } {
+function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[]; regions: GisRegion[] } {
   const opts = resolveOpts();
-  if ((opts.pipelines?.length || opts.stations?.length)) {
-    return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [] };
+  if ((opts.pipelines?.length || opts.stations?.length || opts.regions?.length)) {
+    return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [], regions: opts.regions ?? [] };
   }
   const srcRaw = props.source?.data?.value;
   // 解包常见接口包装：{code,data:{...}}
@@ -100,9 +111,9 @@ function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[] } {
           })
           .filter(Boolean)
       : [];
-    if (stations.length || pipelines.length) return { pipelines, stations };
+    if (stations.length || pipelines.length) return { pipelines, stations, regions: opts.regions ?? [] };
   }
-  return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [] };
+  return { pipelines: opts.pipelines ?? [], stations: opts.stations ?? [], regions: opts.regions ?? [] };
 }
 
 const el = ref<HTMLDivElement>();
@@ -117,6 +128,11 @@ const STATUS_COLOR: Record<string, string> = {
   normal: '#3AD6F6',
   warning: '#FACC15',
   fault: '#F43F5E',
+  运行: '#3AD6F6',
+  正常: '#3AD6F6',
+  告警: '#FACC15',
+  故障: '#F43F5E',
+  离线: '#8A94A6',
 };
 
 function initMap() {
@@ -169,6 +185,34 @@ function renderDataLayers() {
   const data = resolveData();
   const opts = resolveOpts();
   try {
+    // 区域高亮（底层）：多边形半透明填充 + 发光描边 + 名称标签
+    for (const r of data.regions ?? []) {
+      if (!r.coordinates || r.coordinates.length < 3) continue;
+      // GeoJSON 为 [lng,lat]，Leaflet 需要 [lat,lng]
+      const ring = r.coordinates.map(([lng, lat]) => [lat, lng] as [number, number]);
+      const poly = L.polygon(ring, {
+        color: r.stroke ?? '#3AD6F6',
+        weight: 2,
+        opacity: 0.85,
+        fillColor: r.fill ?? 'rgba(58,214,246,0.14)',
+        fillOpacity: 1,
+      });
+      poly.on('click', () => emit('region-click', r));
+      poly.addTo(map); layers.push(poly);
+      const glow = L.polygon(ring, {
+        color: r.stroke ?? '#3AD6F6', weight: 6, opacity: 0.16,
+        fill: false, interactive: false,
+      });
+      glow.addTo(map); layers.push(glow);
+      if (r.label !== false && r.name) {
+        const center = poly.getBounds().getCenter();
+        const lab = L.marker(center, {
+          icon: L.divIcon({ className: 'free-map-label free-map-region-label', html: `<span>${r.name}</span>`, iconSize: [0, 0] }),
+          interactive: false,
+        });
+        lab.addTo(map); layers.push(lab);
+      }
+    }
     for (const p of data.pipelines) {
       if (!p.points || p.points.length < 2) continue;
       const line = L.polyline(p.points as Array<[number, number]>, {
@@ -189,6 +233,18 @@ function renderDataLayers() {
       const marker = L.circleMarker(s.position as [number, number], {
         radius: 7, color: '#0A1A33', weight: 2, fillColor: color, fillOpacity: 0.95,
       });
+      // 点击场站 → 联动弹窗（设备/视频/安防由页面上下文决定）
+      marker.on('click', () =>
+        emit('station-click', {
+          id: s.id ?? s.name ?? '',
+          name: s.name ?? '',
+          type: s.type ?? '',
+          position: s.position,
+          status: s.status ?? 'normal',
+          color,
+          detail: s.detail,
+        }),
+      );
       if (s.name) {
         marker.bindTooltip(`${s.name}${s.type ? `（${s.type}）` : ''}`, { sticky: true, className: 'free-map-tip' });
         const label = L.marker(s.position as [number, number], {
@@ -201,6 +257,7 @@ function renderDataLayers() {
     }
     if (opts.fitBounds !== false) {
       const pts: Array<[number, number]> = [
+        ...(data.regions ?? []).flatMap((r) => r.coordinates.map(([lng, lat]) => [lat, lng] as [number, number])),
         ...data.pipelines.flatMap((p) => p.points ?? []),
         ...data.stations.map((s) => s.position),
       ];
@@ -299,5 +356,17 @@ onBeforeUnmount(() => {
   border-radius: 3px;
   text-shadow: 0 0 6px rgba(58, 214, 246, 0.6);
   transform: translateX(-50%);
+}
+/* 区域高亮名称：更大更醒目 */
+.free-map-region-label span {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  color: #d9f3ff;
+  background: rgba(8, 22, 44, 0.6);
+  border-color: rgba(58, 214, 246, 0.55);
+  box-shadow: 0 0 14px rgba(58, 214, 246, 0.4);
+  transform: none;
+  padding: 2px 12px;
 }
 </style>
