@@ -35,6 +35,18 @@ export class AssetsController {
     return { ok: true, env: resolved, proxy: this.assets.envToProxyRules(resolved) };
   }
 
+  /** P1 · 行业模板库：内置 17 大行业模板 + 已沉淀模板（AI 一键生成后沉淀） */
+  @Get('industry-templates')
+  industryTemplates(@Query('tenantId') tenantId?: string) {
+    return this.assets.listIndustryTemplateCatalog(tenantId);
+  }
+
+  /** P1 · 行业模板完整骨架（含首页 regions），供一键创建项目 */
+  @Get('industry-templates/full')
+  industryTemplateFull(@Query('key') key?: string) {
+    return this.assets.getIndustryTemplateFull(key);
+  }
+
   /** 统一登录：某项目的登录/鉴权契约（同一接口、服务不同） */
   @Get('auth/:projectId/endpoints')
   resolveAuth(@Param('projectId') projectId: string, @Query('env') env: string) {

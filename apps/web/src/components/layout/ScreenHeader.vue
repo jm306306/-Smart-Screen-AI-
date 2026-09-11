@@ -6,13 +6,14 @@
  * 菜单点击 emit('menu', key)，由父级决定是否切换页面；无对应页时仅高亮。
  */
 import { computed } from 'vue';
+import SvgIcon from '@/components/SvgIcon.vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@/stores/auth';
 
 const props = withDefaults(
   defineProps<{
     title?: string;
-    menus?: Array<{ key: string; label: string }>;
+    menus?: Array<{ key: string; label: string; icon?: string }>;
     activeKey?: string;
   }>(),
   {
@@ -66,6 +67,7 @@ function onLogout() {
         type="button"
         @click="onMenu(m.key)"
       >
+        <SvgIcon v-if="m.icon" :icon="m.icon" :size="15" class="menu-icon" />
         {{ m.label }}
       </button>
     </nav>
@@ -194,3 +196,5 @@ function onLogout() {
   background: rgba(58, 214, 246, 0.12);
 }
 </style>
+
+.menu-icon { vertical-align: -2px; margin-right: 5px; }

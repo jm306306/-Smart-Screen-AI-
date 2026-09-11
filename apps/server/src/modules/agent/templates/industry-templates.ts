@@ -1,0 +1,595 @@
+/**
+ * P1 · 行业模板资产库 —— 项目级一键生成骨架
+ *
+ * 每个行业模板 = 一套可落地的"项目级配置"：主题 + 布局 + 配比 + 头部菜单 + 首页总览骨架。
+ * 配合 PAGE_TEMPLATES（页面级高频模板）使用：
+ *   - 行业模板决定"这个行业长什么样"（主题/菜单/首页）；
+ *   - 页面模板决定"每个页面放什么模块"（运行/视频/诊断/安防）。
+ *
+ * 使用方式（agent 侧）：
+ *  1) 命中行业意图（"做个智慧交通/水务/校园…"）时，注入对应行业模板骨架；
+ *  2) 要求 AI 按项目语境微调（项目名/站点/指标），调用 config_generate 落库；
+ *  3) 落库后调用 assets 沉淀（sinkPage），并把整套行业模板登记为资产（越用越聪明）。
+ *
+ * 只引用开源通用渲染组件（FreeStatCard/FreeChart/FreeTable/FreeMap/FreeImage/FreeText），
+ * 不依赖任何客户私有组件 —— 任何行业/任何环境都能渲染。
+ */
+
+export interface IndustryPageRegion {
+  id: string;
+  zone: string;
+  component: string;
+  title: string;
+  options?: Record<string, unknown>;
+}
+
+export interface IndustryTemplate {
+  /** 行业 key（traffic/water/city/agri/power/…） */
+  key: string;
+  /** 行业名称（中文，用于工作台展示） */
+  name: string;
+  /** 适用行业标签（资产检索用，可多标签） */
+  industry: string[];
+  /** 一句话描述 */
+  description: string;
+  /** 默认主题 key（THEME_PRESETS 中的 id） */
+  theme: string;
+  /** 默认布局 key（layout-presets 中的 key） */
+  layout: string;
+  /** 侧栏配比（左/右/底模块数，如 332 / 422） */
+  ratio: string;
+  /** 头部菜单（登录后导航） */
+  menu: Array<{ key: string; label: string }>;
+  /** 项目名建议（AI 生成时可加城市/公司前缀） */
+  projectName: string;
+  /** 首页总览骨架（8 区：左3 中1 右3 底1） */
+  home: {
+    title: string;
+    regions: IndustryPageRegion[];
+  };
+  /** 备注 / 行业特色说明（给 AI 的微调提示） */
+  notes?: string;
+}
+
+/** 通用 mock 绑定工具（模拟接口，不依赖真实服务） */
+const mock = {
+  rest: (path: string, poll?: number) => ({
+    type: 'rest',
+    url: `/api/mock${path}`,
+    method: 'GET',
+    ...(poll ? { poll } : {}),
+  }),
+};
+
+/**
+ * 行业模板库（18 大行业 + 通用工业兜底）。
+ * 首页均为 8 区骨架：left-top / left-middle / left-bottom / center / right-top / right-middle / right-bottom / bottom。
+ */
+export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
+  {
+    key: 'traffic',
+    name: '智慧交通',
+    industry: ['交通', 'traffic', '智慧交通'],
+    description: '交通运行态势：路网流量、拥堵指数、重点车辆、交通事件、信号控制',
+    theme: 'traffic-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧交通综合管控平台',
+    home: {
+      title: '交通运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '路网态势', options: { items: [{ label: '在途车辆', value: 8623 }, { label: '平均车速', value: '38km/h' }, { label: '拥堵路段', value: 12 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '车流量趋势', options: { chartType: 'line', series: [{ name: '断面流量', data: [420, 560, 780, 690, 820, 950, 880] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '拥堵路段TOP', options: { columns: [{ prop: 'road', label: '路段' }, { prop: 'index', label: '拥堵指数' }, { prop: 'level', label: '等级' }], data: [{ road: 'G6京藏高速', index: 8.6, level: '严重拥堵' }, { road: '三环主路', index: 7.2, level: '拥堵' }, { road: '机场高速', index: 6.4, level: '缓行' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '路网 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '交通事件', options: { chartType: 'pie', series: [{ name: '事件类型', data: [{ name: '事故', value: 6 }, { name: '拥堵', value: 14 }, { name: '施工', value: 4 }, { name: '管制', value: 3 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '信号控制', options: { items: [{ label: '联网路口', value: 326 }, { label: '绿波路段', value: 18 }, { label: '自适应比例', value: '72%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '重点车辆', options: { columns: [{ prop: 'plate', label: '车牌' }, { prop: 'type', label: '类型' }, { prop: 'status', label: '状态' }], data: [{ plate: '京A·12345', type: '公交', status: '正常运行' }, { plate: '京B·67890', type: '危化品', status: '监控中' }, { plate: '京C·24680', type: '渣土车', status: '告警' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分时流量', options: { chartType: 'bar', series: [{ name: '车流量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '地图突出路网/收费站/服务区；事件联动视频弹窗；配比可切 422 增强路网视角',
+  },
+  {
+    key: 'water',
+    name: '智慧水务',
+    industry: ['水务', 'water', '供水', '排水'],
+    description: '供水排水运行：管网压力、水质监测、泵站调度、漏损分析、用水态势',
+    theme: 'water-cyan',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧水务管控平台',
+    home: {
+      title: '水务运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '供水态势', options: { items: [{ label: '日供水量', value: '86.4万m³' }, { label: '供水压力', value: '0.32MPa' }, { label: '管网漏损率', value: '8.2%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '供水趋势', options: { chartType: 'line', series: [{ name: '供水量', data: [72, 78, 85, 90, 86, 82, 88] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '泵站运行', options: { columns: [{ prop: 'name', label: '泵站' }, { prop: 'flow', label: '流量' }, { prop: 'status', label: '状态' }], data: [{ name: '一水厂泵站', flow: '12.4万m³', status: '正常' }, { name: '二水厂泵站', flow: '9.8万m³', status: '正常' }, { name: '加压泵站', flow: '6.2万m³', status: '告警' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '管网 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '水质达标', options: { chartType: 'pie', series: [{ name: '水质', data: [{ name: '达标', value: 94 }, { name: '预警', value: 5 }, { name: '超标', value: 1 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '监测点', options: { items: [{ label: '水质监测点', value: 186 }, { label: '压力监测点', value: 342 }, { label: '流量监测点', value: 218 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '漏损预警', options: { columns: [{ prop: 'area', label: '分区' }, { prop: 'loss', label: '漏损率' }, { prop: 'level', label: '级别' }], data: [{ area: '东城分区', loss: '12.4%', level: '预警' }, { area: '西城分区', loss: '9.8%', level: '提示' }, { area: '高新分区', loss: '6.1%', level: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分区供水量', options: { chartType: 'bar', series: [{ name: '供水量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '地图突出水厂/泵站/加压站；水质超标联动报警弹窗；漏损分区可用等值面',
+  },
+  {
+    key: 'city',
+    name: '智慧城市',
+    industry: ['城市', 'city', '智慧城市', '城市治理'],
+    description: '城市运行态势：城市事件、网格治理、人口、交通、能源、安防一张图',
+    theme: 'city-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '城市总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧城市运行管理中心',
+    home: {
+      title: '城市运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '城市体征', options: { items: [{ label: '常住人口', value: '612万' }, { label: 'GDP增速', value: '6.8%' }, { label: '城市事件', value: 328 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '事件趋势', options: { chartType: 'line', series: [{ name: '受理事件', data: [320, 380, 350, 420, 390, 460, 430] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '网格事件', options: { columns: [{ prop: 'grid', label: '网格' }, { prop: 'event', label: '事件' }, { prop: 'status', label: '状态' }], data: [{ grid: 'A-03网格', event: '井盖破损', status: '处理中' }, { grid: 'B-07网格', event: '占道经营', status: '已办结' }, { grid: 'C-02网格', event: '路灯故障', status: '待派单' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '城市 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '事件类型', options: { chartType: 'pie', series: [{ name: '类型', data: [{ name: '市容环境', value: 42 }, { name: '公共设施', value: 26 }, { name: '交通秩序', value: 18 }, { name: '其他', value: 14 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '公共服务', options: { items: [{ label: '政务服务', value: '98.2%' }, { label: '一网通办', value: 1560 }, { label: '热线办结率', value: '95.6%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '重点场所', options: { columns: [{ prop: 'place', label: '场所' }, { prop: 'people', label: '实时人流' }, { prop: 'level', label: '密度' }], data: [{ place: '高铁站', people: 12480, level: '较高' }, { place: '商业中心', people: 8620, level: '正常' }, { place: '景区', people: 5230, level: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '区县事件量', options: { chartType: 'bar', series: [{ name: '事件数', data: [42, 38, 45, 40, 36, 44, 41] }] } },
+      ],
+    },
+    notes: '城市一张图：地图可叠加网格/区划高亮；事件可联动处置流程弹窗',
+  },
+  {
+    key: 'agri',
+    name: '智慧农业',
+    industry: ['农业', 'agri', '种植', '农场'],
+    description: '农业种植态势：农田墒情、气象、大棚环境、灌溉控制、农机调度',
+    theme: 'agri-green',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '环境监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧农业管控平台',
+    home: {
+      title: '农业运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '农田态势', options: { items: [{ label: '种植面积', value: '12.6万亩' }, { label: '墒情适宜', value: '86%' }, { label: '大棚数量', value: 326 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '墒情趋势', options: { chartType: 'line', series: [{ name: '土壤湿度', data: [42, 45, 40, 38, 46, 52, 48] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '气象预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '河东基地', warn: '大风', level: '黄色' }, { area: '河西基地', warn: '霜冻', level: '蓝色' }, { area: '大棚区', warn: '高温', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '农场 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '作物分布', options: { chartType: 'pie', series: [{ name: '作物', data: [{ name: '玉米', value: 42 }, { name: '小麦', value: 26 }, { name: '蔬菜', value: 18 }, { name: '水果', value: 14 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '农机作业', options: { items: [{ label: '在线农机', value: 86 }, { label: '今日作业', value: '1.2万亩' }, { label: '故障待修', value: 3 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '大棚环境', options: { columns: [{ prop: 'shed', label: '大棚' }, { prop: 'temp', label: '温度' }, { prop: 'status', label: '状态' }], data: [{ shed: '1#大棚', temp: '26.4℃', status: '正常' }, { shed: '2#大棚', temp: '31.2℃', status: '高温' }, { shed: '3#大棚', temp: '24.8℃', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '灌溉用水', options: { chartType: 'bar', series: [{ name: '用水量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '地图突出农田地块/大棚/泵房；墒情与气象联动灌溉建议',
+  },
+  {
+    key: 'power-factory',
+    name: '电力工厂',
+    industry: ['电力工厂', 'power', '电厂', '发电'],
+    description: '电厂运行：发电负荷、机组状态、能耗、环保排放、安全管控',
+    theme: 'factory-steel',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧电厂管控平台',
+    home: {
+      title: '电厂运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '机组态势', options: { items: [{ label: '当前负荷', value: '2860MW' }, { label: '负荷率', value: '82.4%' }, { label: '运行机组', value: 6 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '发电负荷', data: [2650, 2720, 2800, 2900, 2860, 2780, 2880] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '负荷' }, { prop: 'status', label: '状态' }], data: [{ unit: '1#机组', load: '480MW', status: '正常' }, { unit: '2#机组', load: '520MW', status: '正常' }, { unit: '3#机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '厂区 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '能耗占比', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '燃煤', value: 62 }, { name: '燃气', value: 24 }, { name: '厂用电', value: 14 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '环保指标', options: { items: [{ label: 'SO₂排放', value: '18.6mg/m³' }, { label: 'NOₓ排放', value: '32.4mg/m³' }, { label: '达标率', value: '100%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1#引风机', alarm: '轴承温度偏高', level: '预警' }, { device: '3#磨煤机', alarm: '振动异常', level: '提示' }, { device: '2#给水泵', alarm: '电流波动', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '发电量', options: { chartType: 'bar', series: [{ name: '日发电量', data: [420, 450, 438, 470, 460, 485, 472] }] } },
+      ],
+    },
+    notes: '厂区一张图：锅炉/汽机/辅机状态联动设备详情弹窗；环保排放超标联动告警',
+  },
+  {
+    key: 'gas',
+    name: '智慧燃气',
+    industry: ['燃气', 'gas', '城燃', '供气'],
+    description: '城镇燃气：管网压力、调压站、用气负荷、泄漏监测、巡检抢修',
+    theme: 'pipeline-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧燃气管控平台',
+    home: {
+      title: '燃气运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '供气态势', options: { items: [{ label: '日供气量', value: '286万m³' }, { label: '管网压力', value: '0.38MPa' }, { label: '调压站', value: 46 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '供气趋势', options: { chartType: 'line', series: [{ name: '供气量', data: [220, 245, 260, 280, 286, 275, 290] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '调压站状态', options: { columns: [{ prop: 'station', label: '调压站' }, { prop: 'pressure', label: '出口压力' }, { prop: 'status', label: '状态' }], data: [{ station: '城东调压站', pressure: '0.32MPa', status: '正常' }, { station: '城西调压站', pressure: '0.28MPa', status: '正常' }, { station: '高新调压站', pressure: '0.21MPa', status: '偏低' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '燃气管网 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '用气结构', options: { chartType: 'pie', series: [{ name: '用气', data: [{ name: '居民', value: 48 }, { name: '商业', value: 28 }, { name: '工业', value: 24 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '安全监测', options: { items: [{ label: '泄漏监测点', value: 1280 }, { label: '阴极保护', value: '98.6%' }, { label: '巡检完成率', value: '96.2%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '泄漏预警', options: { columns: [{ prop: 'point', label: '监测点' }, { prop: 'conc', label: '浓度' }, { prop: 'level', label: '级别' }], data: [{ point: 'P-102', conc: '12%LEL', level: '预警' }, { point: 'P-238', conc: '6%LEL', level: '提示' }, { point: 'P-056', conc: '2%LEL', level: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分时用气', options: { chartType: 'bar', series: [{ name: '用气量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '管网一张图：调压站/阀室/泄漏点；泄漏联动紧急处置弹窗',
+  },
+  {
+    key: 'oil',
+    name: '智慧石油',
+    industry: ['石油', 'oil', '油田', '炼化'],
+    description: '油气田/炼化：油井产量、储运、炼化装置、安全应急、能耗',
+    theme: 'power-amber',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧石油生产管控平台',
+    home: {
+      title: '石油生产总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '生产态势', options: { items: [{ label: '日产原油', value: '3.86万吨' }, { label: '开井数', value: 1268 }, { label: '综合含水率', value: '68.4%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '产量趋势', options: { chartType: 'line', series: [{ name: '日产油量', data: [3.6, 3.7, 3.8, 3.9, 3.86, 3.8, 3.9] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '油井状态', options: { columns: [{ prop: 'well', label: '井号' }, { prop: 'yield', label: '日产' }, { prop: 'status', label: '状态' }], data: [{ well: 'W-102', yield: '42.6t', status: '正常' }, { well: 'W-238', yield: '38.2t', status: '正常' }, { well: 'W-056', yield: '—', status: '停机' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '油田 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '电耗', value: 52 }, { name: '气耗', value: 28 }, { name: '其他', value: 20 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '安全环保', options: { items: [{ label: '重大风险源', value: 28 }, { label: '隐患整改率', value: '94.6%' }, { label: 'VOCs排放', value: '达标' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '安全预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '联合站', warn: '可燃气体', level: '预警' }, { area: '集输站', warn: '压力波动', level: '提示' }, { area: '注水站', warn: '液位偏高', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分井产量', options: { chartType: 'bar', series: [{ name: '产量', data: [420, 380, 460, 520, 410, 590, 540] }] } },
+      ],
+    },
+    notes: '油区一张图：油井/站场/管线；点击井口联动生产参数弹窗',
+  },
+  {
+    key: 'natural-gas',
+    name: '智慧天然气',
+    industry: ['天然气', 'natural-gas', '气田', 'LNG'],
+    description: '天然气全产业链：气田、处理厂、长输管道、储气库、LNG',
+    theme: 'pipeline-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧天然气管控平台',
+    home: {
+      title: '天然气运行总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '产业链态势', options: { items: [{ label: '日产气量', value: '2860万m³' }, { label: '管输里程', value: '4200km' }, { label: '储气库库存', value: '86.2%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '输气趋势', options: { chartType: 'line', series: [{ name: '输气量', data: [2650, 2780, 2820, 2900, 2860, 2790, 2920] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '处理厂运行', options: { columns: [{ prop: 'plant', label: '处理厂' }, { prop: 'capacity', label: '处理量' }, { prop: 'status', label: '状态' }], data: [{ plant: '苏里格处理厂', capacity: '1200万m³', status: '正常' }, { plant: '塔河处理厂', capacity: '860万m³', status: '正常' }, { plant: '大牛地处理厂', capacity: '640万m³', status: '检修' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '气网 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '气源结构', options: { chartType: 'pie', series: [{ name: '气源', data: [{ name: '常规气', value: 54 }, { name: '页岩气', value: 24 }, { name: '煤制气', value: 14 }, { name: '进口LNG', value: 8 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '管网健康', options: { items: [{ label: '管道完整性', value: '98.2%' }, { label: '阴极保护', value: '99.1%' }, { label: '高后果区', value: 86 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '场站告警', options: { columns: [{ prop: 'station', label: '场站' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ station: '分输站A', alarm: '压力波动', level: '预警' }, { station: '阀室B', alarm: '温度异常', level: '提示' }, { station: '压气站C', alarm: '振动偏大', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分输量', options: { chartType: 'bar', series: [{ name: '分输量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '长输管道一张图：气田/处理厂/压气站/储气库/LNG码头全链条',
+  },
+  {
+    key: 'forest',
+    name: '智慧林牧业',
+    industry: ['林牧业', 'forest', '林业', '牧业', '草场'],
+    description: '林业牧业：林场、防火监测、病虫害、牧场、牲畜、草场',
+    theme: 'agri-green',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '生态监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧林牧业监管平台',
+    home: {
+      title: '林牧业总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '生态态势', options: { items: [{ label: '林地面积', value: '86万亩' }, { label: '草场面积', value: '126万亩' }, { label: '牲畜存栏', value: '32.6万头' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '火险等级', options: { chartType: 'line', series: [{ name: '火险指数', data: [3, 4, 5, 4, 3, 5, 4] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '防火预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '北山林场', warn: '高温干燥', level: '橙色' }, { area: '东山管护站', warn: '大风', level: '黄色' }, { area: '草场区', warn: '正常', level: '绿色' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '生态 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '牲畜分布', options: { chartType: 'pie', series: [{ name: '牲畜', data: [{ name: '牛', value: 42 }, { name: '羊', value: 46 }, { name: '其他', value: 12 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '监测设施', options: { items: [{ label: '红外相机', value: 286 }, { label: '气象站', value: 42 }, { label: '电子围栏', value: 68 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '病虫害监测', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'pest', label: '病虫害' }, { prop: 'level', label: '级别' }], data: [{ area: '松林区', pest: '松毛虫', level: '预警' }, { area: '杨树区', pest: '天牛', level: '提示' }, { area: '草场区', pest: '蝗虫', level: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '草场长势', options: { chartType: 'bar', series: [{ name: 'NDVI', data: [0.42, 0.48, 0.45, 0.52, 0.56, 0.6, 0.58] }] } },
+      ],
+    },
+    notes: '生态一张图：林场/草场/牧场分区高亮；火险联动视频瞭望塔',
+  },
+  {
+    key: 'safety',
+    name: '安全生产',
+    industry: ['安全', 'safety', '安全生产', '应急'],
+    description: '安全生产：双重预防、隐患排查、风险分级、人员定位、应急联动',
+    theme: 'emerald-tech',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '风险监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '应急安防' },
+    ],
+    projectName: '安全生产监管平台',
+    home: {
+      title: '安全生产总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '安全态势', options: { items: [{ label: '今日隐患', value: 26 }, { label: '整改中', value: 8 }, { label: '重大风险', value: 3 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '隐患趋势', options: { chartType: 'line', series: [{ name: '隐患数', data: [32, 28, 35, 26, 30, 24, 26] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '隐患排查', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'hidden', label: '隐患' }, { prop: 'level', label: '级别' }], data: [{ area: '生产车间', hidden: '防护罩缺失', level: '一般' }, { area: '危化库', hidden: '通风不畅', level: '较大' }, { area: '配电室', hidden: '绝缘老化', level: '重大' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '风险 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '风险分级', options: { chartType: 'pie', series: [{ name: '风险', data: [{ name: '重大', value: 3 }, { name: '较大', value: 12 }, { name: '一般', value: 46 }, { name: '低', value: 88 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '人员定位', options: { items: [{ label: '在岗人员', value: 326 }, { label: '高风险区', value: 12 }, { label: '超时滞留', value: 2 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '应急物资', options: { columns: [{ prop: 'goods', label: '物资' }, { prop: 'stock', label: '库存' }, { prop: 'status', label: '状态' }], data: [{ goods: '呼吸器', stock: 86, status: '充足' }, { goods: '消防器材', stock: 42, status: '补充中' }, { goods: '急救包', stock: 120, status: '充足' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '演练完成率', options: { chartType: 'bar', series: [{ name: '完成率', data: [82, 90, 75, 88, 94, 86, 92] }] } },
+      ],
+    },
+    notes: '风险一张图：重大危险源/隐患点分级着色；隐患联动整改流程弹窗',
+  },
+  {
+    key: 'iot',
+    name: '智慧物联',
+    industry: ['物联', 'iot', '物联网', '设备接入'],
+    description: '物联网平台：设备接入、在线率、物模型、数据流、设备告警',
+    theme: 'iot-cyan',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '设备监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧物联管理平台',
+    home: {
+      title: '物联总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '接入态势', options: { items: [{ label: '接入设备', value: '12.8万' }, { label: '在线率', value: '98.2%' }, { label: '今日消息', value: '860万条' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '在线趋势', options: { chartType: 'line', series: [{ name: '在线设备', data: [124000, 126800, 127200, 128000, 128600, 128200, 128800] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '设备分类', options: { columns: [{ prop: 'type', label: '类型' }, { prop: 'count', label: '数量' }, { prop: 'online', label: '在线率' }], data: [{ type: '传感器', count: 68400, online: '98.8%' }, { type: '摄像头', count: 12600, online: '97.2%' }, { type: '网关', count: 3200, online: '99.1%' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '设备 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '消息类型', options: { chartType: 'pie', series: [{ name: '消息', data: [{ name: '遥测', value: 62 }, { name: '告警', value: 18 }, { name: '事件', value: 12 }, { name: '命令', value: 8 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '平台指标', options: { items: [{ label: '物模型', value: 1860 }, { label: '规则引擎', value: 328 }, { label: 'API调用', value: '120万/日' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '传感器#A102', alarm: '离线', level: '严重' }, { device: '网关#G-08', alarm: '延迟过高', level: '预警' }, { device: '摄像头#C-56', alarm: '信号弱', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '数据吞吐', options: { chartType: 'bar', series: [{ name: '消息/秒', data: [8200, 9600, 8800, 11200, 9800, 12600, 11800] }] } },
+      ],
+    },
+    notes: '物联一张图：设备点位热力呈现；设备点击联动属性/告警弹窗',
+  },
+  {
+    key: 'power-energy',
+    name: '电力能源',
+    industry: ['电力能源', 'energy', '新能源', '电网'],
+    description: '电力能源：发电、输变电、储能、新能源、碳排监测',
+    theme: 'power-amber',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '电力能源管控平台',
+    home: {
+      title: '电力能源总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '发用态势', options: { items: [{ label: '总装机', value: '4860MW' }, { label: '实时负荷', value: '3280MW' }, { label: '新能源占比', value: '42.6%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '全网负荷', data: [3100, 3250, 3380, 3420, 3280, 3180, 3320] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '电站运行', options: { columns: [{ prop: 'plant', label: '电站' }, { prop: 'power', label: '出力' }, { prop: 'status', label: '状态' }], data: [{ plant: '光伏电站A', power: '420MW', status: '正常' }, { plant: '风电场B', power: '380MW', status: '正常' }, { plant: '储能站C', power: '—', status: '充电中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '能源 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '电源结构', options: { chartType: 'pie', series: [{ name: '电源', data: [{ name: '火电', value: 38 }, { name: '光伏', value: 24 }, { name: '风电', value: 20 }, { name: '水电', value: 12 }, { name: '储能', value: 6 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '碳排监测', options: { items: [{ label: '今日碳排', value: '8600t' }, { label: '碳强度', value: '0.42t/MWh' }, { label: '绿电占比', value: '46.2%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1#主变', alarm: '油温偏高', level: '预警' }, { device: '汇流箱-12', alarm: '通讯中断', level: '提示' }, { device: '风机-08', alarm: '偏航异常', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分时出力', options: { chartType: 'bar', series: [{ name: '出力', data: [3200, 3400, 3600, 3500, 3300, 3100, 3400] }] } },
+      ],
+    },
+    notes: '能源一张图：电站/变电站/储能站/线路；新能源出力联动预测曲线',
+  },
+  {
+    key: 'campus',
+    name: '智慧校园',
+    industry: ['校园', 'campus', '学校', '教育'],
+    description: '智慧校园：师生态势、教室、能耗、安防、一卡通、教学资源',
+    theme: 'emerald-tech',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧校园管理平台',
+    home: {
+      title: '校园总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '师生态势', options: { items: [{ label: '在校学生', value: '12860' }, { label: '在校教师', value: 986 }, { label: '今日出勤率', value: '98.2%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '出入校趋势', options: { chartType: 'line', series: [{ name: '进出人次', data: [3200, 4800, 5200, 6800, 5600, 6200, 4800] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '教室使用', options: { columns: [{ prop: 'room', label: '教室' }, { prop: 'use', label: '使用率' }, { prop: 'status', label: '状态' }], data: [{ room: 'A-101', use: '86%', status: '使用中' }, { room: 'B-203', use: '—', status: '空闲' }, { room: 'C-305', use: '92%', status: '使用中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '校园 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '照明', value: 32 }, { name: '空调', value: 38 }, { name: '教学设备', value: 18 }, { name: '其他', value: 12 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '一卡通', options: { items: [{ label: '今日消费', value: '28.6万' }, { label: '食堂就餐', value: 8620 }, { label: '图书馆入馆', value: 3260 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '安防事件', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'event', label: '事件' }, { prop: 'level', label: '级别' }], data: [{ area: '北门', event: '尾随进入', level: '预警' }, { area: '实验楼', event: '门禁异常', level: '提示' }, { area: '操场', event: '滞留提醒', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '各楼栋能耗', options: { chartType: 'bar', series: [{ name: '能耗(kWh)', data: [4200, 3800, 4600, 5200, 4100, 5900, 5400] }] } },
+      ],
+    },
+    notes: '校园一张图：教学楼/宿舍/食堂/操场；学生异常行为联动视频',
+  },
+  {
+    key: 'park',
+    name: '智慧园区',
+    industry: ['园区', 'park', '产业园', '开发区'],
+    description: '智慧园区：楼宇、企业、能耗、停车、安防、招商运营',
+    theme: 'city-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '运行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '智慧园区管理平台',
+    home: {
+      title: '园区总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '园区态势', options: { items: [{ label: '入驻企业', value: 286 }, { label: '在园人数', value: '1.86万' }, { label: '入驻率', value: '92.4%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '人流量趋势', options: { chartType: 'line', series: [{ name: '在园人数', data: [15000, 16800, 18200, 19000, 18600, 17800, 18400] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '楼宇状态', options: { columns: [{ prop: 'building', label: '楼宇' }, { prop: 'occupancy', label: '入驻率' }, { prop: 'status', label: '状态' }], data: [{ building: 'A栋', occupancy: '96%', status: '正常' }, { building: 'B栋', occupancy: '88%', status: '正常' }, { building: 'C栋', occupancy: '—', status: '招商中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '园区 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '能耗分布', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: 'A栋', value: 32 }, { name: 'B栋', value: 28 }, { name: 'C栋', value: 18 }, { name: '公共区域', value: 22 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '停车运营', options: { items: [{ label: '车位总数', value: 2860 }, { label: '占用率', value: '76%' }, { label: '今日收入', value: '8.6万' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '告警事件', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'event', label: '事件' }, { prop: 'level', label: '级别' }], data: [{ area: 'B栋车库', event: '烟雾报警', level: '严重' }, { area: 'C栋配电', event: '温度偏高', level: '预警' }, { area: 'A栋大厅', event: '门禁异常', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分时能耗', options: { chartType: 'bar', series: [{ name: '能耗', data: [3200, 4100, 3800, 5200, 4600, 5900, 5400] }] } },
+      ],
+    },
+    notes: '园区一张图：楼宇/车库/配电房；能耗超标联动楼宇详情',
+  },
+  {
+    key: 'aerospace',
+    name: '航天航空',
+    industry: ['航天', 'aerospace', '航空', '卫星', '飞行'],
+    description: '航天航空：飞行器、任务、遥测、发射场、空域态势、天气',
+    theme: 'aurora-purple',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '飞行监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '综合安防' },
+    ],
+    projectName: '航天航空管控平台',
+    home: {
+      title: '航天总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '任务态势', options: { items: [{ label: '在轨飞行器', value: 86 }, { label: '今日任务', value: 12 }, { label: '在飞航班', value: 486 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '遥测趋势', options: { chartType: 'line', series: [{ name: '遥测点数', data: [4200, 4600, 4800, 5200, 5600, 5400, 5800] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '飞行器状态', options: { columns: [{ prop: 'craft', label: '飞行器' }, { prop: 'orbit', label: '轨道' }, { prop: 'status', label: '状态' }], data: [{ craft: '卫星-A', orbit: 'LEO', status: '正常' }, { craft: '卫星-B', orbit: 'GEO', status: '正常' }, { craft: '星舰-01', orbit: '—', status: '任务中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '空域 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '任务类型', options: { chartType: 'pie', series: [{ name: '任务', data: [{ name: '发射', value: 3 }, { name: '在轨测控', value: 6 }, { name: '对地观测', value: 2 }, { name: '科研实验', value: 1 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '地面设施', options: { items: [{ label: '测控站', value: 12 }, { label: '发射工位', value: 4 }, { label: '数据接收站', value: 8 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '天气预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '天气' }, { prop: 'level', label: '级别' }], data: [{ area: '发射场', warn: '强风', level: '橙色' }, { area: '回收区', warn: '多云', level: '正常' }, { area: '测控站', warn: '雷暴', level: '黄色' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '任务时间线', options: { chartType: 'bar', series: [{ name: '任务时长', data: [420, 380, 460, 520, 410, 590, 540] }] } },
+      ],
+    },
+    notes: '空域一张图：发射场/测控站/轨迹；飞行器点击联动遥测弹窗',
+  },
+  {
+    key: 'smart-home',
+    name: '智能家居',
+    industry: ['家居', 'smart-home', '家庭', '智能家居'],
+    description: '智能家居：设备、场景、能耗、安防、家庭成员、告警',
+    theme: 'tech-blue',
+    layout: 'screen-main',
+    ratio: '332',
+    menu: [
+      { key: 'home', label: '首页总览' },
+      { key: 'run', label: '设备监视' },
+      { key: 'video', label: '视频监视' },
+      { key: 'diagnosis', label: '设备诊断' },
+      { key: 'security', label: '家庭安防' },
+    ],
+    projectName: '智能家居管控平台',
+    home: {
+      title: '家居总览',
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', title: '家居态势', options: { items: [{ label: '在线设备', value: 86 }, { label: '活跃场景', value: 12 }, { label: '今日能耗', value: '18.6kWh' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', title: '能耗趋势', options: { chartType: 'line', series: [{ name: '日能耗', data: [16.2, 17.8, 18.4, 19.2, 18.6, 17.4, 18.8] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', title: '设备状态', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'room', label: '位置' }, { prop: 'status', label: '状态' }], data: [{ device: '空调', room: '客厅', status: '运行中' }, { device: '智能门锁', room: '入户', status: '正常' }, { device: '扫地机器人', room: '书房', status: '工作中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', title: '户型 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '空调', value: 42 }, { name: '照明', value: 18 }, { name: '厨电', value: 24 }, { name: '其他', value: 16 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', title: '场景联动', options: { items: [{ label: '离家模式', value: '已开启' }, { label: '睡眠模式', value: '已开启' }, { label: '安防模式', value: '布防' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', title: '安防告警', options: { columns: [{ prop: 'point', label: '点位' }, { prop: 'event', label: '事件' }, { prop: 'level', label: '级别' }], data: [{ point: '入户门', event: '门磁触发', level: '提示' }, { point: '客厅', event: '人体移动', level: '提示' }, { point: '阳台', event: '门窗告警', level: '预警' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', title: '分时能耗', options: { chartType: 'bar', series: [{ name: '能耗', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+      ],
+    },
+    notes: '户型一张图：按房间布置设备点位；设备点击联动控制弹窗',
+  },
+];
+
+/** 通用工业兜底（无匹配行业时的默认骨架） */
+export const INDUSTRY_FALLBACK: IndustryTemplate = INDUSTRY_TEMPLATES[0];
+
+/** 按行业关键词匹配模板（支持中文/英文/别名） */
+export function matchIndustryTemplate(keyword: string): IndustryTemplate | undefined {
+  const k = keyword.toLowerCase();
+  return INDUSTRY_TEMPLATES.find(
+    (t) =>
+      t.key === k ||
+      t.name.includes(keyword) ||
+      t.description.includes(keyword) ||
+      t.industry.some((i) => i.toLowerCase() === k || keyword.includes(i) || i.includes(keyword)),
+  );
+}
+
+/** 列出全部行业模板（供工作台/资产检索） */
+export function listIndustryTemplates(): Array<Pick<IndustryTemplate, 'key' | 'name' | 'industry' | 'theme' | 'layout' | 'ratio' | 'description' | 'projectName' | 'menu'>> {
+  return INDUSTRY_TEMPLATES.map((t) => ({
+    key: t.key,
+    name: t.name,
+    industry: t.industry,
+    theme: t.theme,
+    layout: t.layout,
+    ratio: t.ratio,
+    description: t.description,
+    projectName: t.projectName,
+    menu: t.menu,
+  }));
+}

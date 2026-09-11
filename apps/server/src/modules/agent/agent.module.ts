@@ -28,6 +28,7 @@ import type { LlmProvider } from './query-engine/query-engine.interface';
 import { MockLlmProvider } from './query-engine/query-engine';
 import type { EnvRepoPort } from './tools/env-query.tool';
 import type { AuthRepoPort } from './tools/auth-query.tool';
+import type { TemplateRepo } from './tools/industry-template.tool';
 
 @Module({
   // 复用 AssetsModule/ConfigsModule 导出的单例，避免 Agent 侧另起实例导致数据不同步
@@ -95,6 +96,14 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
       inject: [AssetsService],
     },
     {
+      provide: 'TEMPLATE_REPO',
+      useFactory: (a: AssetsService) => ({
+        listIndustryTemplates: (tenantId?: string, industry?: string, keyword?: string) => a.listIndustryTemplates(tenantId, industry, keyword),
+        sinkIndustryTemplate: (tpl: Record<string, unknown>, tenantId: string) => a.sinkIndustryTemplate(tpl, tenantId),
+      }),
+      inject: [AssetsService],
+    },
+    {
       provide: 'AUTH_REPO',
       useFactory: (a: AssetsService) => ({
         resolveAuthEndpoints: (projectId: string, envName: string) => a.resolveAuthEndpoints(projectId, envName),
@@ -111,8 +120,9 @@ import type { AuthRepoPort } from './tools/auth-query.tool';
         viteConfigPort: never,
         envRepo: EnvRepoPort,
         authRepo: AuthRepoPort,
-      ) => createToolsBundle(assetRepo, configPort, contractRepo, security, viteConfigPort, envRepo, authRepo),
-      inject: ['ASSET_REPO', 'CONFIG_PORT', 'CONTRACT_REPO', SecurityService, 'VITE_CONFIG_PORT', 'ENV_REPO', 'AUTH_REPO'],
+        templateRepo: TemplateRepo,
+      ) => createToolsBundle(assetRepo, configPort, contractRepo, security, viteConfigPort, envRepo, authRepo, templateRepo),
+      inject: ['ASSET_REPO', 'CONFIG_PORT', 'CONTRACT_REPO', SecurityService, 'VITE_CONFIG_PORT', 'ENV_REPO', 'AUTH_REPO', 'TEMPLATE_REPO'],
     },
     // LLM Provider 注册表：同时持有 mock/doubao/kimi（多 LLM 对比）；无 key 自动回退 mock
     {

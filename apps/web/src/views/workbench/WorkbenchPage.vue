@@ -59,6 +59,100 @@ const authEndpoints = ref<Array<{ name: string; method: string; path: string; ur
 const authEnvName = ref('');
 const activeTab = ref('build');
 
+/* ---------- P1 · 行业模板库（一键创建项目） ---------- */
+interface IndustryTpl {
+  key: string;
+  name: string;
+  industry: string[];
+  theme: string;
+  layout: string;
+  ratio: string;
+  description: string;
+  projectName: string;
+  menu: Array<{ key: string; label: string }>;
+  builtin?: boolean;
+}
+const industryTemplates = ref<IndustryTpl[]>([]);
+const selectedTpl = ref<IndustryTpl | null>(null);
+const creatingTpl = ref(false);
+
+async function loadIndustryTemplates() {
+  try {
+    const r = await api('/api/assets/industry-templates');
+    if (Array.isArray(r)) industryTemplates.value = r as IndustryTpl[];
+  } catch {
+    /* 后端未就绪时静默 */
+  }
+}
+onMounted(() => {
+  loadEnvs();
+  loadIndustryTemplates();
+});
+function pickTpl(t: IndustryTpl) {
+  selectedTpl.value = t;
+}
+/** 一键创建项目：用行业模板首页骨架写入新项目，并跳转预览 */
+async function createFromTpl() {
+  const t = selectedTpl.value;
+  if (!t) {
+    ElMessage.warning('请先选择一个行业模板');
+    return;
+  }
+  creatingTpl.value = true;
+  try {
+    // 1) 从内置目录取完整模板（含首页 regions）——后端目录接口只返回摘要
+    const dir = await api('/api/assets/industry-templates/full');
+    const full = (Array.isArray(dir) ? dir : []).find((x: Record<string, unknown>) => x.key === t.key);
+    const regions = full?.home?.regions ?? [];
+    if (!regions.length) throw new Error('模板首页骨架为空');
+    const projectId = `proj-${t.key}-${Date.now().toString(36).slice(-6)}`;
+    const page = {
+      id: `page-${t.key}-home`,
+      title: t.projectName + ' · ' + String(full?.home?.title ?? '首页总览'),
+      menuKey: 'home',
+      layout: t.layout || 'screen-main',
+      theme: t.theme || 'pipeline-blue',
+      options: { layoutRatio: t.ratio },
+      regions: regions.map((r: Record<string, unknown>) => ({
+        id: r.id,
+        zone: r.zone,
+        component: r.component,
+        title: r.title,
+        options: r.options ?? {},
+      })),
+    };
+    const r = await api(`/api/configs/pages/${encodeURIComponent(projectId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ tenantId: 'local-bjgd', page }),
+    });
+    if (!r.ok) throw new Error(r.message);
+    ElMessage.success(`「${t.name}」项目已创建：${projectId}，正在打开大屏预览`);
+    window.open(`/?tenantId=local-bjgd&projectId=${projectId}#/`, '_blank');
+  } catch (e) {
+    ElMessage.error('创建失败：' + (e as Error).message);
+  } finally {
+    creatingTpl.value = false;
+  }
+}
+
+/** 主题色预览（与 THEME_PRESETS 主色保持一致，供卡片展示） */
+const THEME_COLORS: Record<string, string> = {
+  'pipeline-blue': 'linear-gradient(135deg,#071B38,#0A2C5B)',
+  'tech-blue': 'linear-gradient(135deg,#0B1F3A,#12407F)',
+  'emerald-tech': 'linear-gradient(135deg,#062B22,#0E5C46)',
+  'aurora-purple': 'linear-gradient(135deg,#1B1035,#3B1D6E)',
+  'city-blue': 'linear-gradient(135deg,#082A4A,#1A5FB4)',
+  'traffic-blue': 'linear-gradient(135deg,#082A4A,#1A5FB4)',
+  'water-cyan': 'linear-gradient(135deg,#052E3A,#0E7C8C)',
+  'agri-green': 'linear-gradient(135deg,#0A2E1A,#1E7A3C)',
+  'iot-cyan': 'linear-gradient(135deg,#052A33,#0E7287)',
+  'power-amber': 'linear-gradient(135deg,#2A1D05,#7A520E)',
+  'factory-steel': 'linear-gradient(135deg,#14161A,#3A4658)',
+};
+function themeBg(theme: string) {
+  return THEME_COLORS[theme] ?? 'linear-gradient(135deg,#071B38,#0A2C5B)';
+}
+
 /* ---------- P2 · 交付导出（一键打包部署） ---------- */
 const deliveryMode = ref('docker');
 const deliveryEnv = ref('');
@@ -237,6 +331,7 @@ onMounted(() => {
   loadEnvs();
   loadPages();
   loadProviders();
+  loadIndustryTemplates();
 });
 
 /* ---------- ④ 版本管理（项目级快照 + 一键回滚） ---------- */
@@ -550,6 +645,61 @@ function openDragEditor() {
           </ol>
         </div>
       </el-tab-pane>
+      <!-- Tab 7：行业模板库 -->
+      <el-tab-pane label="⑦ 行业模板库（一键创建项目）" name="industry">
+        <div class="tpl-toolbar">
+          <div class="tpl-tip">内置 17 大行业模板骨架；AI 生成的新项目可在对话中一键沉淀为行业模板，这里自动出现</div>
+          <el-button type="primary" :disabled="!selectedTpl" :loading="creatingTpl" @click="createFromTpl">
+            {{ selectedTpl ? `一键创建「${selectedTpl.name}」项目` : '先选择左侧行业模板' }}
+          </el-button>
+        </div>
+        <div class="tpl-cols">
+          <div class="tpl-list">
+            <div
+              v-for="t in industryTemplates"
+              :key="t.key"
+              class="tpl-card"
+              :class="{ active: selectedTpl?.key === t.key }"
+              @click="pickTpl(t)"
+            >
+              <div class="tpl-head">
+                <span class="tpl-name">{{ t.name }}</span>
+                <span class="tpl-ratio">{{ t.ratio }}</span>
+              </div>
+              <div class="tpl-desc">{{ t.description }}</div>
+              <div class="tpl-meta">
+                <el-tag v-for="i in (t.industry || []).slice(0, 3)" :key="i" size="small" effect="plain" class="tpl-tag">{{ i }}</el-tag>
+              </div>
+              <div class="tpl-menu">
+                <span v-for="m in (t.menu || [])" :key="m.key" class="menu-chip">{{ m.label }}</span>
+              </div>
+            </div>
+            <el-empty v-if="!industryTemplates.length" description="行业模板加载中…" :image-size="60" />
+          </div>
+          <div class="tpl-detail">
+            <template v-if="selectedTpl">
+              <div class="detail-title">{{ selectedTpl.name }}</div>
+              <div class="detail-grid">
+                <div class="kv"><span>主题</span><b>{{ selectedTpl.theme }}</b></div>
+                <div class="kv"><span>布局</span><b>{{ selectedTpl.layout }}</b></div>
+                <div class="kv"><span>配比</span><b>{{ selectedTpl.ratio }}</b></div>
+                <div class="kv"><span>项目名</span><b>{{ selectedTpl.projectName }}</b></div>
+              </div>
+              <div class="detail-desc">{{ selectedTpl.description }}</div>
+              <div class="detail-sec">头部菜单</div>
+              <div class="detail-menus">
+                <span v-for="m in selectedTpl.menu" :key="m.key" class="menu-chip big">{{ m.label }}</span>
+              </div>
+              <div class="detail-sec">主题预览</div>
+              <div class="theme-preview" :style="{ background: themeBg(selectedTpl.theme) }">
+                <span>科技蓝 · 大屏质感</span>
+              </div>
+              <div class="detail-tip">创建后将打开新项目大屏预览；AI 对话中也可直接说「做个{{ selectedTpl.name }}」按此骨架生成</div>
+            </template>
+            <el-empty v-else description="← 选择左侧行业模板查看详情" :image-size="80" />
+          </div>
+        </div>
+      </el-tab-pane>
     </el-tabs>
   </div>
 </template>
@@ -597,3 +747,31 @@ function openDragEditor() {
 .issue { font-size: 12px; color: #46505c; line-height: 1.7; }
 .sev { display: inline-block; background: #fdecea; color: #c0392b; border-radius: 3px; padding: 0 6px; margin-right: 6px; font-size: 11px; }
 </style>
+
+/* 行业模板库 */
+.tpl-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.tpl-tip { font-size: 12px; color: #8a94a0; }
+.tpl-cols { display: flex; gap: 14px; align-items: flex-start; }
+.tpl-list { flex: 1 1 420px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; max-height: 560px; overflow: auto; padding: 2px; }
+.tpl-card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; cursor: pointer; transition: all .15s; }
+.tpl-card:hover { border-color: #2f6db5; box-shadow: 0 4px 14px rgba(31,94,168,.12); }
+.tpl-card.active { border-color: #1f5ea8; box-shadow: 0 0 0 2px rgba(31,94,168,.18); }
+.tpl-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tpl-name { font-size: 14px; font-weight: 600; color: #1f2d3d; }
+.tpl-ratio { background: #eef4ff; color: #1f5ea8; border-radius: 6px; padding: 1px 8px; font-size: 12px; font-weight: 600; }
+.tpl-desc { font-size: 12px; color: #46505c; line-height: 1.6; min-height: 36px; }
+.tpl-meta { display: flex; gap: 4px; flex-wrap: wrap; margin: 8px 0; }
+.tpl-tag { font-size: 11px; }
+.tpl-menu { display: flex; gap: 4px; flex-wrap: wrap; }
+.menu-chip { background: #f0f4fa; border: 1px solid #dfe7f2; color: #46505c; border-radius: 4px; padding: 1px 8px; font-size: 11px; }
+.menu-chip.big { font-size: 12px; padding: 2px 10px; }
+.tpl-detail { flex: 1 1 300px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 16px; min-width: 280px; }
+.detail-title { font-size: 16px; font-weight: 600; color: #1f2d3d; margin-bottom: 12px; }
+.detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
+.detail-grid .kv span { display: block; font-size: 11px; color: #8a94a0; }
+.detail-grid .kv b { font-size: 13px; color: #1f2d3d; }
+.detail-desc { font-size: 12px; color: #46505c; line-height: 1.7; margin: 10px 0; }
+.detail-sec { font-size: 12px; font-weight: 600; color: #1f2d3d; margin: 10px 0 6px; }
+.detail-menus { display: flex; gap: 6px; flex-wrap: wrap; }
+.theme-preview { height: 64px; border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #cfe3ff; font-size: 13px; letter-spacing: 1px; border: 1px solid rgba(255,255,255,.15); }
+.detail-tip { margin-top: 12px; font-size: 12px; color: #8a94a0; background: #f7fafc; border-radius: 6px; padding: 8px 10px; line-height: 1.7; }

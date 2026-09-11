@@ -8,7 +8,7 @@ import {
   type AuthEnv,
 } from '@ssai/core-schema';
 
-export type AssetCategory = 'component' | 'contract' | 'theme' | 'module' | 'case' | 'env' | 'auth';
+export type AssetCategory = 'component' | 'contract' | 'theme' | 'module' | 'case' | 'env' | 'auth' | 'template';
 
 export interface Asset {
   id: string;
@@ -678,6 +678,89 @@ export class AssetsService {
     this.store.set(id, full);
     this.logger.log(`asset registered: ${full.name} (${full.category})`);
     return full;
+  }
+
+  /**
+   * P1 · 行业模板一键沉淀：把一套行业项目骨架（主题/布局/配比/菜单/首页）登记为 template 资产（幂等）。
+   * 按 tenantId + category='template' + name（行业模板名）去重合并。
+   */
+  sinkIndustryTemplate(tpl: Record<string, unknown>, tenantId: string): { asset: Asset; created: boolean } {
+    const name = String(tpl.name ?? tpl.key ?? '行业模板');
+    const industry = String(tpl.key ?? 'general');
+    return this.registerAuto({
+      tenantId,
+      category: 'template',
+      name,
+      module: 'industry-template',
+      industry,
+      tags: [
+        `行业:${industry}`,
+        String(tpl.theme ?? ''),
+        String(tpl.layout ?? ''),
+        `配比:${String(tpl.ratio ?? '')}`,
+        ...(Array.isArray(tpl.industry) ? (tpl.industry as string[]) : []),
+      ].filter(Boolean),
+      payload: tpl as Record<string, unknown>,
+    });
+  }
+
+  /** 列出行业模板资产（可按行业/关键词过滤） */
+  listIndustryTemplates(tenantId?: string, industry?: string, keyword?: string): Asset[] {
+    return this.search('template', keyword, 'industry-template', tenantId, industry);
+  }
+
+  /** P1 · 行业模板完整骨架：返回内置模板全文（含 home.regions），供前端一键创建项目 */
+  getIndustryTemplateFull(key?: string): Array<Record<string, unknown>> {
+    const { INDUSTRY_TEMPLATES } = require('../agent/templates/industry-templates') as typeof import('../agent/templates/industry-templates');
+    if (key) {
+      const t = INDUSTRY_TEMPLATES.find((x) => x.key === key);
+      return t ? [t as unknown as Record<string, unknown>] : [];
+    }
+    return INDUSTRY_TEMPLATES as unknown as Array<Record<string, unknown>>;
+  }
+
+  /** P1 · 行业模板目录：内置 17 大行业模板 + 已沉淀模板，供工作台/资产检索使用 */
+  listIndustryTemplateCatalog(tenantId?: string): Array<Record<string, unknown>> {
+    // 内置目录（来自 industry-templates.ts，避免前端复制数据）
+    const { INDUSTRY_TEMPLATES } = require('../agent/templates/industry-templates') as typeof import('../agent/templates/industry-templates');
+    const builtin = INDUSTRY_TEMPLATES.map((t) => ({
+      key: t.key,
+      name: t.name,
+      industry: t.industry,
+      theme: t.theme,
+      layout: t.layout,
+      ratio: t.ratio,
+      description: t.description,
+      projectName: t.projectName,
+      menu: t.menu,
+      builtin: true,
+      sinkable: true,
+    }));
+    // 已沉淀模板（幂等合并：内置 + 用户沉淀的叠加显示，来源标记）
+    const sinked = this.listIndustryTemplates(tenantId).map((a) => {
+      const p = (a.payload ?? {}) as Record<string, unknown>;
+      return {
+        key: p.key ?? '',
+        name: a.name,
+        industry: p.industry ?? [],
+        theme: p.theme ?? '',
+        layout: p.layout ?? '',
+        ratio: p.ratio ?? '',
+        description: p.description ?? '',
+        projectName: p.projectName ?? '',
+        menu: p.menu ?? [],
+        builtin: false,
+        sinkable: true,
+        sinkedAt: p.sinkedAt ?? null,
+      };
+    });
+    const seen = new Set<string>();
+    return [...builtin, ...sinked].filter((t) => {
+      const k = String(t.key);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
   }
 
   /**

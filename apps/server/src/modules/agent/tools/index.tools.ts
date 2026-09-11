@@ -9,6 +9,7 @@ import { createEnvResolveTool, EnvRepoPort } from './env-query.tool';
 import { createAuthResolveTool, AuthRepoPort } from './auth-query.tool';
 import { createDesignSystemTool } from './design-system.tool';
 import { createUiAuditTool } from './ui-audit.tool';
+import { createIndustryTemplateTool, TemplateRepo } from './industry-template.tool';
 
 /** 组装全部业务工具 */
 export function createToolsBundle(
@@ -19,10 +20,12 @@ export function createToolsBundle(
   viteConfigPort: ViteConfigPort,
   envRepo: EnvRepoPort,
   authRepo: AuthRepoPort,
+  templateRepo: TemplateRepo,
 ): Tool[] {
   return [
     createDesignSystemTool(),
     createAssetSearchTool(assetRepo),
+    createIndustryTemplateTool(templateRepo),
     createConfigGenerateTool(configPort),
     createApiBindTool(contractRepo),
     createUiAuditTool(),

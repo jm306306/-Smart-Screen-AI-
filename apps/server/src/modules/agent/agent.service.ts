@@ -13,6 +13,7 @@ import { CommandService } from './command/command.service';
 import { ConfigsService } from '../configs/configs.service';
 import { AssetsService } from '../assets/assets.service';
 import { PAGE_TEMPLATES, matchTemplate } from './templates/page-templates';
+import { matchIndustryTemplate } from './templates/industry-templates';
 
 export interface AgentChatParams {
   tenantId: string;
@@ -98,10 +99,28 @@ export class AgentService {
         )
       : undefined;
     let editContext = '';
+    // P1 · 行业模板匹配：用户说"做个智慧交通/水务/电力工厂…" → 注入行业级模板（主题/菜单/首页骨架/项目名）
+    const industryTpl = matchIndustryTemplate(input);
     if (projectId) {
       try {
         const pages = this.configs.listPages(tenantId, projectId);
-        if (template) {
+        if (industryTpl) {
+          const menu = pages
+            .map((p) => {
+              const pg = p.page as { id?: string; title?: string; menuKey?: string };
+              return `${pg.id}（${pg.title ?? ''}${pg.menuKey ? `, 菜单=${pg.menuKey}` : ''}）`;
+            })
+            .join('；');
+          const homeJson = JSON.stringify(industryTpl.home ?? {});
+          editContext =
+            `\n\n[行业模板模式] 用户希望按「${industryTpl.name}」行业标准模板生成整套大屏。请严格采用以下行业模板规格：\n` +
+            `- 项目名建议：${industryTpl.projectName}\n` +
+            `- 主题 theme=${industryTpl.theme}（布局 layout=${industryTpl.layout}，配比 ratio=${industryTpl.ratio}）\n` +
+            `- 头部菜单（menuKey: label）：${(industryTpl.menu ?? []).map((m) => `${m.key}:${m.label}`).join('、')}\n` +
+            `- 首页骨架（home.regions 通用组件，可直接引用）：${homeJson}\n` +
+            `当前项目 ${projectId} 已有页面：${menu || '(无)'}\n` +
+            `要求：AI 按该行业模板生成项目级页面——首先生成首页（page.menuKey=home，id 建议 page-${industryTpl.key}-home），主题/布局/配比与模板一致；再按菜单依次生成各功能页（每页一个唯一 page.id，不重复、不覆盖已有页）；所有页面可直接调用 config_generate 保存；若用户只要一个页面，就只生成对应菜单页。`;
+        } else if (template) {
           // 模板模式：注入模板骨架 + 项目已有页面清单（避免 menuKey 冲突），要求 AI 按项目微调后 config_generate 保存
           const menu = pages
             .map((p) => {

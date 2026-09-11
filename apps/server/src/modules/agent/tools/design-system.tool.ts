@@ -23,9 +23,11 @@ export function createDesignSystemTool(): Tool {
             'iot-cyan',
             'power-amber',
             'factory-steel',
+            'gov-gold',
+            'night-black',
           ],
           description:
-            '设计风格：tech-blue 科技蓝(默认)/dark-space 深空黑/industrial-orange 工业橙；行业主题：traffic-blue 智慧交通/water-cyan 智慧水务/city-blue 智慧城市/agri-green 智慧农业/iot-cyan 智慧物联/power-amber 电力能源/factory-steel 智慧工厂',
+            '设计风格：tech-blue 科技蓝(默认)/dark-space 深空黑/industrial-orange 工业橙；行业主题：traffic-blue 智慧交通/water-cyan 智慧水务/city-blue 智慧城市/agri-green 智慧农业/iot-cyan 智慧物联/power-amber 电力能源/factory-steel 智慧工厂/gov-gold 政务金/night-black 深空黑 Pro',
         },
       },
       required: [],
