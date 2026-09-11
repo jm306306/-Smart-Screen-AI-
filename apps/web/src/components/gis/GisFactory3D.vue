@@ -12,9 +12,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 export interface GisFactory3DOptions {
   /** 场站名（左上角悬浮标题） */
   title?: string;
-  /** 立式储罐数量（默认 4） */
+  /** 行业场景：oilgas 油气场站 / traffic 交通公交站口 / water 水务水厂（默认 oilgas） */
+  industry?: 'oilgas' | 'traffic' | 'water';
+  /** 立式储罐数量（默认 4，oilgas 生效） */
   tanks?: number;
-  /** 球罐数量（默认 2） */
+  /** 球罐数量（默认 2，oilgas 生效） */
   spheres?: number;
   /** 自动环绕（默认 true） */
   autoRotate?: boolean;
@@ -53,8 +55,14 @@ const tankLevels: { mesh: THREE.Mesh; base: number; phase: number }[] = [];
 const flowParticles: { mesh: THREE.Mesh; path: [number, number][]; speed: number }[] = [];
 /** 告警闪烁点 */
 const alarmPoints: { mesh: THREE.Mesh; phase: number }[] = [];
-/** 进场车辆 */
+/** 进场车辆 / 移动公交 */
 let car: THREE.Group | null = null;
+/** 通用缩放呼吸元素（水面涟漪 / 信号灯球 / 告警点） */
+const pulsers: { mesh: THREE.Mesh; base: number; amp: number; speed: number; phase: number }[] = [];
+/** 颜色周期切换元素（红绿灯：红→绿→黄） */
+const colorCyclers: { mesh: THREE.Mesh; colors: number[]; interval: number; phase: number }[] = [];
+/** 聚焦动画目标（点击物体后相机飞近） */
+let focus: { target: THREE.Vector3; radius: number; done: boolean } | null = null;
 /** 场景尺度（init 与 animate 共用） */
 const SCENE_SCALE = 400;
 const raycaster = new THREE.Raycaster();
@@ -97,6 +105,7 @@ function init(): void {
   const h = Math.max(box.height, 200);
   const opt = props.options ?? {};
   const tech = opt.tech ?? false;
+  const industry = opt.industry ?? 'oilgas';
   const S = SCENE_SCALE; // 场景尺度
 
   // 主题色（写实 or 科技蓝）
@@ -163,7 +172,272 @@ function init(): void {
     return g;
   };
 
-  // 地表（山地绿）
+  // 基础大地（行业各自细化，统一铺底）
+  const ground = new THREE.Mesh(
+    geo(new THREE.PlaneGeometry(S * 3.4, S * 3.4, 1, 1)),
+    stdMat(C.ground),
+  );
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -2;
+  scene.add(ground);
+
+  if (industry === 'traffic') {
+    /* ============================ 交通 · 公交站/路口 ============================ */
+    // 十字路口沥青（两条交叉道路）
+    const roadMat = stdMat(0x4a4f57);
+    const hRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 1.5, S * 0.34)), roadMat);
+    hRoad.rotation.x = -Math.PI / 2;
+    hRoad.position.y = -0.4;
+    scene.add(hRoad);
+    const vRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 0.34, S * 1.5)), roadMat);
+    vRoad.rotation.x = -Math.PI / 2;
+    vRoad.position.y = -0.35;
+    scene.add(vRoad);
+    // 斑马线（四条）
+    const zebraMat = stdMat(0xe8e8e8);
+    for (let i = 0; i < 4; i++) {
+      const zb = new THREE.Mesh(geo(new THREE.BoxGeometry(S * 0.16, 0.1, 3.4)), zebraMat);
+      zb.position.set(i % 2 === 0 ? -6 : 6, 0.1, i < 2 ? -S * 0.05 : S * 0.05);
+      scene.add(zb);
+    }
+    // 路口中心环岛
+    const isle = new THREE.Mesh(geo(new THREE.CylinderGeometry(10, 10, 1.2, 24)), stdMat(0x2f6b4f));
+    isle.position.set(0, 0.4, 0);
+    scene.add(isle);
+    // 红绿灯（路口四角）
+    const lightPos: Array<[number, number, number]> = [[-S * 0.2, 0, -S * 0.2], [S * 0.2, 0, -S * 0.2], [-S * 0.2, 0, S * 0.2], [S * 0.2, 0, S * 0.2]];
+    for (let li = 0; li < 4; li++) {
+      const [lx, , lz] = lightPos[li];
+      const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.2, 1.4, 14, 8)), stdMat(0x3a4048));
+      pole.position.set(lx, 7, lz);
+      scene.add(pole);
+      // 灯头三色
+      const lampCols = [0xff3b30, 0xffcc00, 0x34c759];
+      for (let ci = 0; ci < 3; ci++) {
+        const lamp = new THREE.Mesh(geo(new THREE.SphereGeometry(2.4, 10, 8)), new THREE.MeshPhongMaterial({ color: lampCols[ci], emissive: lampCols[ci], emissiveIntensity: 0.15 }));
+        disposables.push(() => (lamp.material as THREE.MeshPhongMaterial).dispose());
+        lamp.position.set(lx + (li % 2 === 0 ? 3.2 : -3.2), 12.5 - ci * 4.4, lz);
+        scene.add(lamp);
+        if (ci === 0) {
+          colorCyclers.push({ mesh: lamp, colors: [lampCols[0], 0x1a1f26, lampCols[0]], interval: 6, phase: li });
+          pulsers.push({ mesh: lamp, base: 1, amp: 0.35, speed: 4, phase: li });
+        }
+      }
+      pickTargets.push({
+        mesh: pole,
+        station: {
+          id: `traffic-light-${li + 1}`,
+          name: `路口信号灯 ${li + 1}`,
+          type: '信号灯',
+          position: [40.84 + (li % 2) * 0.02, 111.75 + Math.floor(li / 2) * 0.02] as [number, number],
+          status: 'normal',
+          detail: { 方向: li % 2 === 0 ? '东西向' : '南北向', 模式: '定时控制', 周期: '60 s', 车流量: `${200 + li * 60} 辆/h` },
+        },
+      });
+    }
+    // 公交站台（南北道路两侧）
+    for (let bi = 0; bi < 2; bi++) {
+      const bx = bi === 0 ? S * 0.24 : -S * 0.24;
+      const platform = new THREE.Mesh(geo(new THREE.BoxGeometry(16, 2.6, 5)), stdMat(0x8a8f98));
+      platform.position.set(bx, 1.3, S * 0.32);
+      scene.add(platform);
+      const canopy = new THREE.Mesh(geo(new THREE.BoxGeometry(18, 0.8, 7)), stdMat(0x2e6fb7));
+      canopy.position.set(bx, 4.6, S * 0.32);
+      scene.add(canopy);
+      const pole2 = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.6, 0.6, 4.4, 6)), stdMat(0x6b7280));
+      pole2.position.set(bx, 3.4, S * 0.32);
+      scene.add(pole2);
+      // 站牌
+      const board = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 5, 0.6)), stdMat(0x1d4e89));
+      board.position.set(bx, 3.6, S * 0.29);
+      scene.add(board);
+      pickTargets.push({
+        mesh: platform,
+        station: {
+          id: `bus-stop-${bi + 1}`,
+          name: bi === 0 ? '人民路公交站' : '火车站公交站',
+          type: '公交站',
+          position: [40.85, 111.77 + bi * 0.015] as [number, number],
+          status: 'normal',
+          detail: { 线路: bi === 0 ? 'K1 / 12 / 快3' : '1 / 5 / 机场专线', 距下站: bi === 0 ? '3 分钟' : '5 分钟', 日客流量: '2.4 万人次' },
+        },
+      });
+    }
+    // 公交（沿南北道路往复）
+    const busBody = stdMat(0xe6a23c);
+    const busTop = stdMat(0xf5f5f5);
+    const busG = new THREE.Group();
+    const busMain = new THREE.Mesh(geo(new THREE.BoxGeometry(6, 4.2, 13)), busBody);
+    busMain.position.y = 3.6;
+    busG.add(busMain);
+    const busRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(5.4, 1.2, 12.4)), busTop);
+    busRoof.position.y = 6.3;
+    busG.add(busRoof);
+    const busWin = new THREE.Mesh(geo(new THREE.BoxGeometry(5.2, 1.6, 12)), stdMat(0xa8d8f0));
+    busWin.position.set(0, 4.2, 0);
+    busG.add(busWin);
+    car = busG;
+    car.position.set(S * 0.24, 0, -S * 0.9);
+    scene.add(car);
+    // 沿南北道路的小轿车（车流粒子）
+    const carColors = [0xc0392b, 0x2e86de, 0x27ae60, 0xf39c12, 0x8e44ad];
+    for (let ci2 = 0; ci2 < 10; ci2++) {
+      const cBody = new THREE.Mesh(geo(new THREE.BoxGeometry(4, 2, 7)), stdMat(carColors[ci2 % 5]));
+      cBody.position.y = 1.6;
+      const axis = ci2 % 2 === 0 ? 0 : 1; // 0 东西向 / 1 南北向
+      flowParticles.push({
+        mesh: cBody,
+        path: axis === 0 ? [[-S * 0.7, (ci2 % 3 - 1) * 30], [S * 0.7, (ci2 % 3 - 1) * 30]] as [number, number][] : [[(ci2 % 3 - 1) * 30, -S * 0.7], [(ci2 % 3 - 1) * 30, S * 0.7]] as [number, number][],
+        speed: 18 + (ci2 % 4) * 7,
+      });
+      const fp = flowParticles[flowParticles.length - 1];
+      fp.mesh.position.set(fp.path[0][0], 1.6, fp.path[0][1]);
+      scene.add(fp.mesh);
+    }
+    // 两侧楼群
+    const towerCols = [0x5a6b8c, 0x7d6a8c, 0x4d7a6a, 0x8c6a5a];
+    for (let bi2 = 0; bi2 < 12; bi2++) {
+      const bx2 = (bi2 % 2 === 0 ? 1 : -1) * (S * 0.38 + (bi2 % 3) * 26);
+      const bz2 = (Math.floor(bi2 / 2) % 3 - 1) * S * 0.24;
+      const bh = 26 + (bi2 % 4) * 10;
+      const tower = new THREE.Mesh(geo(new THREE.BoxGeometry(24, bh, 18)), stdMat(towerCols[bi2 % 4]));
+      tower.position.set(bx2, bh / 2, bz2);
+      scene.add(tower);
+      pickTargets.push({
+        mesh: tower,
+        station: {
+          id: `tower-${bi2 + 1}`,
+          name: `${['人民商场', '政务大厦', '科技园A座', '国际金融中心'][bi2 % 4]}`,
+          type: '楼宇',
+          position: [40.84 + bx2 / 100000, 111.76 + bz2 / 100000] as [number, number],
+          status: 'normal',
+          detail: { 楼层: `${Math.round(bh / 3.2)} 层`, 用途: '商业/办公', 人流量: `${100 + bi2 * 40} 人/h` },
+        },
+      });
+    }
+  } else if (industry === 'water') {
+    /* ============================ 水务 · 水厂池体 ============================ */
+    // 硬化厂区
+    const hardW = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 0.7, S * 0.5)), stdMat(C.hard));
+    hardW.rotation.x = -Math.PI / 2;
+    hardW.position.y = -0.5;
+    scene.add(hardW);
+    // 圆形沉淀池（左）
+    const poolRim = new THREE.Mesh(geo(new THREE.CylinderGeometry(34, 34, 3, 32)), stdMat(0x9aa3ad));
+    poolRim.position.set(-S * 0.22, 1.5, 0);
+    scene.add(poolRim);
+    const waterMat = stdMat(0x2f7fd0, { transparent: true, opacity: 0.82 });
+    const waterDisc = new THREE.Mesh(geo(new THREE.CircleGeometry(32, 32)), waterMat);
+    waterDisc.rotation.x = -Math.PI / 2;
+    waterDisc.position.set(-S * 0.22, 3.2, 0);
+    scene.add(waterDisc);
+    pulsers.push({ mesh: waterDisc, base: 1, amp: 0.02, speed: 2.2, phase: 0 });
+    // 池壁刻度环
+    const ring = new THREE.Mesh(geo(new THREE.TorusGeometry(33.4, 0.8, 6, 48)), stdMat(0xd8dee4));
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(-S * 0.22, 3.6, 0);
+    scene.add(ring);
+    pickTargets.push({
+      mesh: poolRim,
+      station: {
+        id: 'pool-1',
+        name: '1# 平流沉淀池',
+        type: '沉淀池',
+        position: [40.84, 111.74] as [number, number],
+        status: 'normal',
+        detail: { 处理量: '12 万 m³/d', 液位: '3.2 m', 浊度: '1.8 NTU', 运行模式: '自动' },
+      },
+    });
+    // 方形絮凝池（右）
+    const floc = new THREE.Mesh(geo(new THREE.BoxGeometry(40, 6, 40)), stdMat(0x8a939e));
+    floc.position.set(S * 0.2, 3, 0);
+    scene.add(floc);
+    const flocWater = new THREE.Mesh(geo(new THREE.PlaneGeometry(37, 37)), waterMat);
+    flocWater.rotation.x = -Math.PI / 2;
+    flocWater.position.set(S * 0.2, 6.3, 0);
+    scene.add(flocWater);
+    pickTargets.push({
+      mesh: floc,
+      station: {
+        id: 'floc-1',
+        name: '2# 絮凝反应池',
+        type: '反应池',
+        position: [40.85, 111.76] as [number, number],
+        status: 'normal',
+        detail: { 容积: '6000 m³', 搅拌机: '4 台运行', 投药: 'PAC 12 mg/L', pH: '7.2' },
+      },
+    });
+    // 水塔（中后）
+    const towerBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(7, 9, 30, 10)), stdMat(0xb8bfc6));
+    towerBase.position.set(0, 15, S * 0.22);
+    scene.add(towerBase);
+    const waterTank = new THREE.Mesh(geo(new THREE.SphereGeometry(16, 20, 14)), stdMat(0x3b82c4));
+    waterTank.position.set(0, 40, S * 0.22);
+    scene.add(waterTank);
+    const tankTopRing = new THREE.Mesh(geo(new THREE.TorusGeometry(16.5, 1.2, 6, 24)), stdMat(0xd8dee4));
+    tankTopRing.position.set(0, 40, S * 0.22);
+    scene.add(tankTopRing);
+    pickTargets.push({
+      mesh: waterTank,
+      station: {
+        id: 'tower-1',
+        name: '1# 高位水塔',
+        type: '水塔',
+        position: [40.845, 111.755] as [number, number],
+        status: 'normal',
+        detail: { 容积: '3000 m³', 水位: '82%', 出水压: '0.35 MPa', 服务区域: '东城区' },
+      },
+    });
+    // 泵房
+    const pumpHouse = new THREE.Mesh(geo(new THREE.BoxGeometry(30, 10, 18)), stdMat(0xcfd4da));
+    pumpHouse.position.set(S * 0.02, 5, -S * 0.18);
+    scene.add(pumpHouse);
+    const pumpRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(33, 2.5, 21)), stdMat(0x2e6fb7));
+    pumpRoof.position.set(S * 0.02, 11.5, -S * 0.18);
+    scene.add(pumpRoof);
+    pickTargets.push({
+      mesh: pumpHouse,
+      station: {
+        id: 'pump-1',
+        name: '一级加压泵房',
+        type: '泵房',
+        position: [40.83, 111.77] as [number, number],
+        status: 'warning',
+        detail: { 机组: '3/4 运行', 出口压力: '0.42 MPa', 流量: '860 m³/h', 电流: '128 A' },
+      },
+    });
+    // 管网（连接池-泵房-水塔）
+    const pipeMatW = stdMat(0x3fa0e8);
+    const mkPipeW = (x1: number, z1: number, x2: number, z2: number, y: number, d = 2.4) => {
+      const dx = x2 - x1, dz = z2 - z1;
+      const len = Math.hypot(dx, dz);
+      const seg = new THREE.Mesh(geo(new THREE.CylinderGeometry(d, d, len, 10)), pipeMatW);
+      seg.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
+      seg.rotation.z = Math.PI / 2;
+      seg.rotation.y = Math.atan2(dz, dx);
+      scene!.add(seg);
+      return seg;
+    };
+    const pipeSegsW: Array<[number, number, number, number, number]> = [
+      [-S * 0.22, 0, S * 0.02, -S * 0.18, 8],
+      [S * 0.02, -S * 0.18, 0, S * 0.22, 14],
+      [-S * 0.22, 0, S * 0.2, 0, 8],
+    ];
+    for (const seg of pipeSegsW) {
+      mkPipeW(seg[0], seg[1], seg[2], seg[3], seg[4]);
+      const mid: [number, number] = [(seg[0] + seg[2]) / 2, (seg[1] + seg[3]) / 2];
+      flowParticles.push({
+        mesh: new THREE.Mesh(geo(new THREE.SphereGeometry(1.3, 8, 6)), stdMat(0x9be8ff, { transparent: true, opacity: 0.95 })),
+        path: [[seg[0], seg[1]], [seg[2], seg[3]]] as [number, number][],
+        speed: 18 + Math.random() * 8,
+      });
+      const fp = flowParticles[flowParticles.length - 1];
+      fp.mesh.position.set(seg[0], seg[4] + 1.6, seg[1]);
+      scene.add(fp.mesh);
+    }
+  } else {
+    /* ============================ 油气 · 场站（现状完整保留） ============================ */
+
   const ground = new THREE.Mesh(
     geo(new THREE.PlaneGeometry(S * 2.4, S * 2.4, 1, 1)),
     stdMat(C.ground),
@@ -431,6 +705,34 @@ function init(): void {
     scene.add(mk);
   }
 
+  }
+
+  // 周边地形扩展：环山 + 地平线光带（缩放可看到"周边环境"延伸）
+  const hillMat = stdMat(tech ? 0x0d1c3a : 0x6f8f6f);
+  const hillFarMat = stdMat(tech ? 0x081326 : 0x5a7a5e);
+  for (let hi = 0; hi < 46; hi++) {
+    const ang = (hi / 46) * Math.PI * 2 + Math.random() * 0.15;
+    const dist = S * (1.0 + Math.random() * 0.9);
+    const hs = 30 + Math.random() * 70;
+    const hill = new THREE.Mesh(
+      geo(new THREE.ConeGeometry(30 + Math.random() * 40, hs, 7)),
+      hi % 2 === 0 ? hillMat : hillFarMat,
+    );
+    hill.position.set(Math.cos(ang) * dist, hs / 2 - 4, Math.sin(ang) * dist);
+    scene.add(hill);
+  }
+  // 地平线光带（科技感/写实渐变环）
+  const haloMat = new THREE.MeshBasicMaterial({
+    color: tech ? 0x39d6f6 : 0xd8e8f2,
+    transparent: true,
+    opacity: tech ? 0.35 : 0.18,
+  });
+  disposables.push(() => haloMat.dispose());
+  const halo = new THREE.Mesh(geo(new THREE.RingGeometry(S * 1.55, S * 1.75, 64)), haloMat);
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = 1;
+  scene.add(halo);
+
   // 点击联动（Raycaster）：点击储罐/球罐/管线/标识桩 → emit station-click 打开弹窗
   const onPick = (ev: MouseEvent): void => {
     if (!renderer || !camera || !host.value) return;
@@ -441,7 +743,17 @@ function init(): void {
     const hits = raycaster.intersectObjects(pickTargets.map((t) => t.mesh), false);
     if (hits.length > 0) {
       const hit = pickTargets.find((t) => t.mesh === hits[0].object);
-      if (hit) emit('station-click', hit.station as never);
+      if (hit) {
+        emit('station-click', hit.station as never);
+        // 聚焦动画：相机飞近被点击物体
+        if (controls && camera) {
+          const box = new THREE.Box3().setFromObject(hit.mesh);
+          const center = box.getCenter(new THREE.Vector3());
+          const size = box.getSize(new THREE.Vector3());
+          focus = { target: center, radius: Math.max(size.length() * 1.6, 60), done: false };
+          controls.autoRotate = false;
+        }
+      }
     }
   };
   renderer.domElement.addEventListener('click', onPick);
@@ -487,6 +799,30 @@ function animate(): void {
     const s = 1 + Math.sin(t * 5 + ap.phase) * 0.5;
     ap.mesh.scale.set(s, s, s);
     (ap.mesh.material as THREE.MeshBasicMaterial).opacity = 0.55 + Math.abs(Math.sin(t * 5 + ap.phase)) * 0.45;
+  }
+  // 通用缩放呼吸（水面涟漪 / 信号灯球）
+  for (const pu of pulsers) {
+    const s = pu.base + Math.sin(t * pu.speed + pu.phase) * pu.amp;
+    pu.mesh.scale.set(s, s, s);
+  }
+  // 红绿灯颜色周期切换
+  for (const cc of colorCyclers) {
+    const idx = Math.floor((t + cc.phase) / cc.interval) % cc.colors.length;
+    (cc.mesh.material as THREE.MeshPhongMaterial).color.setHex(cc.colors[idx]);
+    (cc.mesh.material as THREE.MeshPhongMaterial).emissive.setHex(cc.colors[idx]);
+    (cc.mesh.material as THREE.MeshPhongMaterial).emissiveIntensity = cc.colors[idx] === 0x1a1f26 ? 0.05 : 0.7;
+  }
+  // 聚焦动画：相机平滑飞近目标
+  if (focus && controls && camera) {
+    controls.target.lerp(focus.target, 0.09);
+    const dir = camera.position.clone().sub(controls.target).normalize();
+    const curR = camera.position.distanceTo(controls.target);
+    const newR = curR + (focus.radius - curR) * 0.09;
+    camera.position.copy(controls.target).add(dir.multiplyScalar(Math.max(newR, 30)));
+    if (!focus.done && Math.abs(curR - focus.radius) < 2.5) {
+      focus.done = true;
+      controls.autoRotate = props.options?.autoRotate ?? true;
+    }
   }
   // 车辆进出（沿道路 z 轴往复）
   if (car) {

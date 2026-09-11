@@ -31,7 +31,13 @@ export const mapRendererSkill: Skill = {
 
 ### 2.1 程序化 3D 场景（Three.js，对标 le5le/DataV 3D 大屏）
 - 用户要"3D 城市/智慧城市/3D 路口/3D 交通/3D 园区/3D 厂区/3D 工厂"等**非真实地理的 3D 场景**时，用 \`GisCity3D\`（Three.js 程序化生成，无外部模型、离线可跑）：options.buildings=楼栋数量、options.traffic=车流粒子数(0 关闭)、options.autoRotate=自动环绕、options.color=主色(0x39d6f6 科技蓝)、options.title=场景标题。
-- 用户要"3D 场站/场站三维/管道场站/厂区仿真/储罐区/油气场站"等**工业场站 3D 场景**时，用 \`GisFactory3D\`：options.title=场站名、options.tanks=立式储罐数、options.spheres=球罐数、options.tech=true 科技蓝风（默认写实风）、options.autoRotate、options.cameraHeight。要素：立式储罐(红环带)+球罐+红顶厂房+办公楼+黄色管线+红色标识桩+围栏+绿化+进厂道路，右上角 N 指北针+缩放控件。
+- 用户要"3D 场站/场站三维/管道场站/厂区仿真/储罐区/油气场站"等**工业场站 3D 场景**时，用 \`GisFactory3D\`（**可参数化复用，支持 industry 行业分支**）：
+  - **油气场站（默认 oilgas）**：options.industry='oilgas'（可省略）、options.title=场站名、options.tanks=立式储罐数、options.spheres=球罐数、options.tech=true 科技蓝风（默认写实风）、options.autoRotate、options.cameraHeight。要素：立式储罐(红环带)+球罐+红顶厂房+办公楼+黄色管线+红色标识桩+围栏+绿化+进厂道路。
+  - **交通路口/公交站（traffic）**：options.industry='traffic' → 十字路口沥青双道+斑马线+环岛、四组红绿灯（红绿黄周期切换+灯球呼吸）、2 个公交站台（可点击：线路/客流）、黄色公交车沿道路往复、10 辆小轿车车流（东西/南北双向往复）、两侧 12 栋楼宇（可点击：楼层/用途/人流量）。
+  - **水务水厂（water）**：options.industry='water' → 圆形沉淀池（蓝色水面涟漪呼吸+刻度环）+ 方形絮凝反应池、高位水塔（球罐+环）、一级加压泵房（warning 状态）、蓝色管网+水流流动粒子，全部可点击（处理量/液位/浊度、容积/水位/出水压、机组/流量等）。
+- **动态元素配置（P2）**：所有 3D 场景自动携带动态效果——oilgas 罐体液位 sin 波动+管线流动粒子+进厂车辆+告警闪烁点；traffic 红绿灯 6s 周期切换+公交往复+车流；water 水面涟漪呼吸+水流粒子。无需额外配置，随组件默认开启。
+- **3D 点击联动（P2）**：GisFactory3D/GisCity3D 均内置 Raycaster 点击拾取，点击储罐/球罐/管线/标识桩/公交站/楼宇/水池/水塔/泵房等目标后自动：① emit station-click 打开场站/设备详情弹窗（复用 ScreenPage 既有 mapDialog）；② 相机平滑飞近聚焦到被点击物体（聚焦期间暂停自动环绕，聚焦完成自动恢复）。字段口径与 GisStation.detail 一致，按行业组织。
+- **周边环境扩展（P2）**：3D 场景外圈自动生成 46 座环山+地平线光带，缩放相机可看到"周边地形延伸"；controls.maxDistance 已按 S*2.8 提升，可自由拉远看整体。
 - 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市 → GisCity3D；3D 场站/厂区 → GisFactory3D。
 - GisCity3D / GisFactory3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
 
