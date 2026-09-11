@@ -85,6 +85,36 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   return 'left';
 }
 
+/** 自定义配比（覆盖任意组合：左右 1–5，底部 0–2，如 332/321/521/552/000 等） */
+const ratioL = ref(3);
+const ratioR = ref(3);
+const ratioB = ref(2);
+/** 应用自定义配比（与模板同一套"裁剪+补充、不丢组件"逻辑） */
+function applyRatio() {
+  const t = {
+    name: '自定义',
+    left: Math.min(5, Math.max(1, ratioL.value)),
+    right: Math.min(5, Math.max(1, ratioR.value)),
+    bottom: Math.min(2, Math.max(0, ratioB.value)),
+  };
+  activeTemplate.value = -1;
+  for (const zone of zoneOrder) {
+    const count = t[zone as keyof typeof t] as number;
+    const placed = [...itemsIn(zone)];
+    for (let k = count; k < placed.length; k++) {
+      placed[k].hidden = true;
+    }
+    let need = Math.max(0, count - Math.min(count, placed.length));
+    for (const u of unplaced()) {
+      if (need <= 0) break;
+      u.zone = zone;
+      u.hidden = false;
+      u.height = 0;
+      need--;
+    }
+    redistributeZone(zone);
+  }
+}
 /** 应用布局模板：仅做数量配比，任何模块都不丢失——
  *  某区已放置多于模板数量 → 多出的标记"未放置"（保留在资产清单，可随时加回）
  *  某区已放置少于模板数量 → 从"未放置组件"按顺序补充（补到满足或未放置用完为止） */
@@ -230,14 +260,24 @@ function moveInZone(i: CustomItem, dir: -1 | 1) {
 }
 
 function save() {
+  const { bounds, keepIds } = computeLayout();
+  emit('save', { bounds, keepIds, canvasW: canvasW.value, canvasH: canvasH.value });
+  emit('update:modelValue', false);
+}
+
+/**
+ * 统一布局计算（保存与实时预览共用）：
+ * 左右两列通底（y/h 以 screen-body 为基准），底部模块只占左右列之间的中间区域
+ */
+function computeLayout() {
   const bounds: Record<string, FreeBounds> = {};
   const keepIds: string[] = [];
   const W = canvasW.value;
-  const RH = bodyH.value; // 渲染容器高（画布高 - 头部），bounds 的 y/h 以此为准
+  const RH = bodyH.value;
   const gap = MODULE_GAP.value;
   const lw = sideWidth('left');
   const rw = sideWidth('right');
-  // 左侧：x=GAP，y 从 GAP 起通底（高度 = 可用高）
+  // 左侧：x=GAP，y 从 GAP 起通底
   let leftY = GAP;
   for (const i of itemsIn('left')) {
     bounds[i.id] = {
@@ -275,9 +315,24 @@ function save() {
     };
     keepIds.push(i.id);
   });
-  emit('save', { bounds, keepIds, canvasW: W, canvasH: canvasH.value });
-  emit('update:modelValue', false);
+  return { bounds, keepIds };
 }
+
+/** 实时布局预览：把 computeLayout 结果转成缩略图色块（center 铺底在最底层） */
+const previewBlocks = computed(() => {
+  const { bounds } = computeLayout();
+  return Object.entries(bounds).map(([id, b]) => {
+    const it = items.find((i) => i.id === id);
+    return { ...b, id, label: it?.title ?? '', zone: it?.zone ?? '' };
+  });
+});
+const previewInfo = computed(() => {
+  const { bounds } = computeLayout();
+  const l = itemsIn('left').length;
+  const r = itemsIn('right').length;
+  const b = itemsIn('bottom').length;
+  return `当前配比：左 ${l} · 右 ${r} · 底 ${b}（模块 ${Object.keys(bounds).length} 个 + 地图铺底）`;
+});
 function close() {
   emit('update:modelValue', false);
 }
@@ -297,9 +352,30 @@ const zoneSummary = computed(() => {
         <button class="cl-close" @click="close">✕</button>
       </header>
 
+      <div class="cl-body">
+        <!-- 实时布局预览：按当前配置真实比例绘制（center 地图铺底 + 左右通底 + 底部中间） -->
+        <section class="cl-preview">
+          <h4 class="cl-preview-title">实时布局预览</h4>
+          <div class="cl-preview-canvas" :style="{ aspectRatio: canvasW + ' / ' + canvasH }">
+            <div class="cl-pv-center">地图铺底</div>
+            <div
+              v-for="blk in previewBlocks"
+              :key="blk.id"
+              class="cl-pv-block"
+              :class="`pv-${blk.zone}`"
+              :style="{ left: blk.x + '%', top: blk.y + '%', width: blk.w + '%', height: blk.h + '%' }"
+            >
+              <span class="cl-pv-label">{{ blk.label }}</span>
+            </div>
+          </div>
+          <p class="cl-pv-info">{{ previewInfo }}</p>
+        </section>
+
+        <div class="cl-main">
+
       <section class="cl-config">
         <span class="cl-field cl-templates">
-          布局模板
+          常用模板
           <button
             v-for="(t, ti) in templates"
             :key="t.name"
@@ -309,6 +385,22 @@ const zoneSummary = computed(() => {
           >
             {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
           </button>
+        </span>
+        <span class="cl-field">
+          自定义配比
+          <select v-model.number="ratioL" class="cl-select">
+            <option v-for="n in 5" :key="n" :value="n">{{ n }}</option>
+          </select>
+          左
+          <select v-model.number="ratioR" class="cl-select">
+            <option v-for="n in 5" :key="n" :value="n">{{ n }}</option>
+          </select>
+          右
+          <select v-model.number="ratioB" class="cl-select">
+            <option v-for="n in 3" :key="n" :value="n - 1">{{ n - 1 }}</option>
+          </select>
+          底
+          <button class="cl-tpl" @click="applyRatio">应用</button>
         </span>
         <label class="cl-field">
           画布尺寸
@@ -403,6 +495,8 @@ const zoneSummary = computed(() => {
           <button class="cl-btn cl-primary" @click="save">保存布局</button>
         </div>
       </footer>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -419,8 +513,8 @@ const zoneSummary = computed(() => {
   backdrop-filter: blur(2px);
 }
 .custom-layout-dialog {
-  width: min(920px, 92vw);
-  max-height: 88vh;
+  width: min(1280px, 96vw);
+  max-height: 98vh;
   display: flex;
   flex-direction: column;
   border: 1px solid rgba(70, 130, 210, 0.45);
@@ -430,6 +524,92 @@ const zoneSummary = computed(() => {
   color: #d7e8ff;
   font-size: 13px;
   overflow: hidden;
+}
+/* 主体：预览横条在上，配置/三区/未放置在下（任何窗口宽度稳定，不再横向挤压） */
+.cl-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+}
+.cl-preview {
+  flex-shrink: 0;
+  height: 196px;
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid rgba(70, 130, 210, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cl-preview-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #bfe6ff;
+}
+.cl-preview-canvas {
+  position: relative;
+  align-self: center;
+  width: 100%;
+  max-width: calc(190px * 16 / 9);
+  border: 1px solid rgba(90, 150, 220, 0.5);
+  border-radius: 6px;
+  background: rgba(6, 16, 36, 0.9);
+  overflow: hidden;
+}
+.cl-pv-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(140, 185, 240, 0.28);
+  font-size: 13px;
+  letter-spacing: 2px;
+  background: radial-gradient(ellipse at center, rgba(30, 80, 150, 0.35), rgba(8, 22, 50, 0.55));
+}
+.cl-pv-block {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  border: 1px solid rgba(160, 210, 255, 0.55);
+  overflow: hidden;
+}
+.pv-left { background: rgba(38, 108, 190, 0.55); }
+.pv-right { background: rgba(30, 150, 170, 0.55); }
+.pv-bottom { background: rgba(120, 80, 200, 0.55); }
+.cl-pv-label {
+  font-size: 10px;
+  color: #eaf4ff;
+  padding: 0 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  max-width: 100%;
+}
+.cl-pv-info {
+  margin: 0;
+  color: #6f9fd4;
+  font-size: 12px;
+}
+.cl-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cl-select {
+  width: 52px;
+  padding: 3px 4px;
+  border: 1px solid rgba(70, 130, 210, 0.5);
+  border-radius: 5px;
+  background: rgba(8, 22, 46, 0.9);
+  color: #e8f3ff;
+  font-size: 13px;
 }
 .cl-header {
   display: flex;
