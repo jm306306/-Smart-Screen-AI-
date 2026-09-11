@@ -123,6 +123,8 @@ let ro: ResizeObserver | undefined;
 let initWatcher: ResizeObserver | undefined;
 let removed = false;
 let initialized = false;
+/** 地图图例项（由当前数据动态生成） */
+const legend = ref<{ group: string; items: Array<{ label: string; color: string; kind: 'fill' | 'line' | 'point' }> }[]>([]);
 
 const STATUS_COLOR: Record<string, string> = {
   normal: '#3AD6F6',
@@ -171,6 +173,44 @@ function initMap() {
   } catch (e) {
     console.error('[FreeMap] init failed', e);
   }
+/** 生成地图图例：管辖区域色块 + 干线颜色线 + 场站类型色点（按数据动态聚合） */
+function buildLegend(data: { regions: GisRegion[]; pipelines: FreePipeline[]; stations: FreeStation[] }) {
+  const groups: { group: string; items: Array<{ label: string; color: string; kind: 'fill' | 'line' | 'point' }> }[] = [];
+  // 区域（管辖范围大板块优先，其次高亮区域，最多 3 个）
+  const juris = (data.regions ?? []).filter((r) => r.fit === true);
+  const hl = (data.regions ?? []).filter((r) => r.fit !== true && r.name);
+  const regionItems = [
+    ...juris.slice(0, 1).map((r) => ({ label: r.name ?? '管辖区域', color: r.fill ?? 'rgba(57,123,246,0.25)', kind: 'fill' as const })),
+    ...hl.slice(0, 3).map((r) => ({ label: r.name ?? '', color: r.stroke ?? '#3AD6F6', kind: 'fill' as const })),
+  ];
+  if (regionItems.length) groups.push({ group: '区域', items: regionItems });
+  // 干线（按名称去重，最多 4 条）
+  const seenLine = new Set<string>();
+  const lineItems = (data.pipelines ?? [])
+    .filter((p) => p.name && !seenLine.has(p.name) && (seenLine.add(p.name), true))
+    // 主干线（名称含 G / 高速）优先展示，城区次级线路靠后
+    .sort((a, b) => {
+      const rank = (s?: string) => (s && /G\d|高速/.test(s) ? 0 : 1);
+      return rank(a.name) - rank(b.name);
+    })
+    .slice(0, 4)
+    .map((p) => ({ label: p.name ?? '', color: p.color ?? '#3AD6F6', kind: 'line' as const }));
+  if (lineItems.length) groups.push({ group: '干线', items: lineItems });
+  // 场站类型（按 type 去重，用该类型首个站点状态色，最多 5 个）
+  const seenType = new Set<string>();
+  const typeItems: Array<{ label: string; color: string; kind: 'point' }> = [];
+  for (const s of data.stations ?? []) {
+    const t = s.type || '场站';
+    if (seenType.has(t)) continue;
+    seenType.add(t);
+    const color = s.color ?? STATUS_COLOR[s.status ?? 'normal'] ?? '#3AD6F6';
+    typeItems.push({ label: t, color, kind: 'point' });
+    if (typeItems.length >= 5) break;
+  }
+  if (typeItems.length) groups.push({ group: '场站', items: typeItems });
+  legend.value = groups;
+}
+
 /** 渲染数据图层（管线 + 场站 + fitBounds）；数据更新时先清空数据层再重画 */
 function renderDataLayers() {
   if (!map) return;
@@ -258,8 +298,10 @@ function renderDataLayers() {
       marker.addTo(map); layers.push(marker);
     }
     if (opts.fitBounds !== false) {
-      // 业务集中区（场站+管线）优先：离群大区域（如内蒙古整省）只用区域中心参与 fit，
-      // 避免视野被边缘顶点拉得过广导致业务区挤在一起无法点击。
+      // 视野策略：
+      //  - fit:true 区域（管辖范围大板块）全量顶点参与 → 宏观视野（类似"中国是一个板块"）
+      //  - fit:false 区域（子高亮）不参与视野计算
+      //  - 缺省区域：离群（中心远离业务区）仅用中心点，避免拉远
       const mainPts: Array<[number, number]> = [
         ...data.pipelines.flatMap((p) => p.points ?? []),
         ...data.stations.map((s) => s.position),
@@ -268,8 +310,9 @@ function renderDataLayers() {
       const mainBounds = mainPts.length >= 2 ? L.latLngBounds(mainPts) : null;
       for (const r of data.regions ?? []) {
         const ring = r.coordinates.map(([lng, lat]) => [lat, lng] as [number, number]);
+        if (r.fit === true) { pts.push(...ring); continue; }
+        if (r.fit === false) continue;
         const b = L.latLngBounds(ring);
-        // 区域中心远离业务区（南北超过 0.5°）→ 视为背景区域，仅用中心点参与
         if (mainBounds && (b.getCenter().lat > mainBounds.getNorth() + 0.5 || b.getCenter().lat < mainBounds.getSouth() - 0.5)) {
           pts.push(b.getCenter());
         } else {
@@ -277,11 +320,19 @@ function renderDataLayers() {
         }
       }
       if (pts.length >= 2) {
-        map.fitBounds(L.latLngBounds(pts), { padding: [25, 25] });
-        // 防止 fit 后视野过远：最小缩放 7（业务集中区保持可点击的尺寸）
-        if (map.getZoom() < 7) map.setZoom(7);
+        map.fitBounds(L.latLngBounds(pts), { padding: [40, 40], animate: false });
+        // 存在管辖范围大板块（fit:true）时强制宏观 zoom=5：
+        // 让板块占据视野主体、周边省份轮廓可见（类似"全球地图中中国是一个板块"），
+        // 场站细节靠滚轮缩放查看。
+        const hasJuris = (data.regions ?? []).some((r) => r.fit === true);
+        if (hasJuris) {
+          if (map.getZoom() > 5) map.setZoom(5);
+        } else if (map.getZoom() < 6) {
+          map.setZoom(6);
+        }
       }
     }
+    buildLegend(data);
   } catch (e) {
     console.error('[FreeMap] renderDataLayers failed', e);
   }
@@ -322,7 +373,21 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="el" class="free-map" />
+  <div ref="el" class="free-map">
+    <!-- 地图图例（右下角，数据动态生成） -->
+    <div v-if="legend.length" class="free-map-legend">
+      <div class="free-map-legend-title">地图图例</div>
+      <div v-for="g in legend" :key="g.group" class="free-map-legend-group">
+        <div class="free-map-legend-group-name">{{ g.group }}</div>
+        <div v-for="(it, i) in g.items" :key="i" class="free-map-legend-item">
+          <span v-if="it.kind === 'fill'" class="free-map-legend-swatch" :style="{ background: it.color }" />
+          <span v-else-if="it.kind === 'line'" class="free-map-legend-line" :style="{ background: it.color }" />
+          <span v-else class="free-map-legend-dot" :style="{ background: it.color }" />
+          <span class="free-map-legend-text">{{ it.label }}</span>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -351,6 +416,65 @@ onBeforeUnmount(() => {
   inset: 0;
   pointer-events: none;
   background: radial-gradient(ellipse at center, rgba(6, 26, 51, 0) 25%, rgba(4, 12, 26, 0.55) 100%);
+}
+.free-map-legend {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 900;
+  min-width: 150px;
+  padding: 8px 12px;
+  background: rgba(8, 22, 44, 0.82);
+  border: 1px solid rgba(58, 214, 246, 0.35);
+  border-radius: 6px;
+  box-shadow: 0 0 14px rgba(58, 214, 246, 0.18);
+  backdrop-filter: blur(2px);
+}
+.free-map-legend-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #bde3ff;
+  margin-bottom: 6px;
+  letter-spacing: 1px;
+}
+.free-map-legend-group {
+  margin-bottom: 5px;
+}
+.free-map-legend-group-name {
+  font-size: 11px;
+  color: #7fa8d4;
+  margin-bottom: 3px;
+}
+.free-map-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.free-map-legend-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+.free-map-legend-line {
+  width: 18px;
+  height: 3px;
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+.free-map-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+}
+.free-map-legend-text {
+  font-size: 12px;
+  color: #d9ecff;
+  line-height: 1.4;
 }
 .free-map-tip {
   background: rgba(10, 26, 51, 0.92) !important;

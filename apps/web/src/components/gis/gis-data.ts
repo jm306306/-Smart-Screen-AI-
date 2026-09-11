@@ -22,6 +22,13 @@ export interface GisRegion {
   stroke?: string;
   /** 是否显示名称标签 */
   label?: boolean;
+  /**
+   * fitBounds 参与策略：
+   *  true  → 全量顶点参与（管辖范围大板块，宏观视野）
+   *  false → 不参与视野计算（子高亮区域）
+   *  缺省  → 离群裁剪（区域中心远离业务区时仅用中心点）
+   */
+  fit?: boolean;
 }
 
 /** 管线 / 路线 */
@@ -54,8 +61,23 @@ export interface GisStation {
 /** 示意边界（简化多边形，非精确行政区划，仅用于大屏高亮演示） */
 export const TRAFFIC_REGIONS: GisRegion[] = [
   {
+    // 业务管辖范围大板块（京津冀蒙+山西轮廓）：宏观视野 fit 全量，醒目蓝色填充
+    id: 'rg-jurisdiction',
+    name: '管辖区域',
+    coordinates: [
+      [110.2, 40.6], [111.6, 42.2], [114.2, 43.4], [117.2, 44.6], [119.8, 45.2],
+      [119.4, 43.0], [118.2, 41.2], [117.6, 39.6], [117.2, 38.8], [115.6, 37.8],
+      [114.0, 37.2], [112.4, 36.2], [111.0, 35.6], [110.4, 37.2], [109.9, 39.0],
+    ],
+    fill: 'rgba(57, 123, 246, 0.22)',
+    stroke: '#397BF6',
+    label: false,
+    fit: true,
+  },
+  {
     id: 'rg-neimeng',
     name: '内蒙古',
+    fit: false,
     coordinates: [
       [104.5, 41.5], [106.0, 40.2], [108.5, 39.8], [111.0, 40.5],
       [114.0, 41.5], [117.0, 42.5], [120.0, 44.0], [123.5, 45.8],
@@ -70,6 +92,7 @@ export const TRAFFIC_REGIONS: GisRegion[] = [
   {
     id: 'rg-beijing',
     name: '北京',
+    fit: false,
     coordinates: [
       [115.4, 39.45], [115.7, 40.2], [116.3, 40.6], [116.9, 41.05],
       [117.3, 40.85], [117.5, 40.15], [117.0, 39.7], [116.3, 39.4],
@@ -82,6 +105,7 @@ export const TRAFFIC_REGIONS: GisRegion[] = [
   {
     id: 'rg-zhangjiakou',
     name: '张家口',
+    fit: false,
     coordinates: [
       [114.3, 39.8], [114.55, 40.75], [114.95, 41.3], [115.75, 41.25],
       [116.0, 40.5], [115.4, 39.95], [114.3, 39.8],
@@ -93,6 +117,7 @@ export const TRAFFIC_REGIONS: GisRegion[] = [
   {
     id: 'rg-shanxi',
     name: '山西',
+    fit: false,
     coordinates: [
       [110.5, 34.6], [111.0, 36.0], [111.6, 37.5], [112.2, 38.9],
       [112.8, 40.2], [113.6, 40.7], [114.3, 40.0], [113.9, 38.5],
