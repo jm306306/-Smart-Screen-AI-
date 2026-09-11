@@ -89,14 +89,9 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
 const ratioL = ref(3);
 const ratioR = ref(3);
 const ratioB = ref(2);
-/** 应用自定义配比（与模板同一套"裁剪+补充、不丢组件"逻辑） */
-function applyRatio() {
-  const t = {
-    name: '自定义',
-    left: Math.min(5, Math.max(1, ratioL.value)),
-    right: Math.min(5, Math.max(1, ratioR.value)),
-    bottom: Math.min(2, Math.max(0, ratioB.value)),
-  };
+/** 按数量套用配比（自定义配比 / 我的模板共用同一套"裁剪+补充、不丢组件"逻辑） */
+function applyCounts(l: number, r: number, b: number) {
+  const t = { left: l, right: r, bottom: b };
   activeTemplate.value = -1;
   for (const zone of zoneOrder) {
     const count = t[zone as keyof typeof t] as number;
@@ -114,6 +109,59 @@ function applyRatio() {
     }
     redistributeZone(zone);
   }
+}
+/** 应用自定义配比 */
+function applyRatio() {
+  applyCounts(
+    Math.min(5, Math.max(1, ratioL.value)),
+    Math.min(5, Math.max(1, ratioR.value)),
+    Math.min(2, Math.max(0, ratioB.value)),
+  );
+}
+/** 我的模板：把调好的组合存为本地模板（localStorage），下次打开一键套用 */
+interface MyTemplate {
+  name: string;
+  left: number;
+  right: number;
+  bottom: number;
+}
+const TMPL_KEY = 'ssai_custom_layout_templates';
+const savedTemplates = ref<MyTemplate[]>([]);
+const tmplName = ref('');
+function loadSavedTemplates() {
+  try {
+    const raw = localStorage.getItem(TMPL_KEY);
+    if (raw) savedTemplates.value = JSON.parse(raw);
+  } catch {
+    /* ignore */
+  }
+}
+function persistTemplates() {
+  try {
+    localStorage.setItem(TMPL_KEY, JSON.stringify(savedTemplates.value.slice(0, 10)));
+  } catch {
+    /* ignore */
+  }
+}
+function saveTemplate() {
+  const name = (tmplName.value || '').trim();
+  if (!name) return;
+  savedTemplates.value = savedTemplates.value.filter((x) => x.name !== name);
+  savedTemplates.value.push({
+    name,
+    left: itemsIn('left').length,
+    right: itemsIn('right').length,
+    bottom: itemsIn('bottom').length,
+  });
+  persistTemplates();
+  tmplName.value = '';
+}
+function removeTemplate(name: string) {
+  savedTemplates.value = savedTemplates.value.filter((x) => x.name !== name);
+  persistTemplates();
+}
+function applySavedTemplate(t: MyTemplate) {
+  applyCounts(t.left, t.right, t.bottom);
 }
 /** 应用布局模板：仅做数量配比，任何模块都不丢失——
  *  某区已放置多于模板数量 → 多出的标记"未放置"（保留在资产清单，可随时加回）
@@ -146,6 +194,7 @@ watch(
   () => props.modelValue,
   (v) => {
     if (!v) return;
+    loadSavedTemplates();
     items.splice(0, items.length);
     for (const r of props.regions) {
       const z = String(r.zone || '').toLowerCase();
@@ -385,6 +434,30 @@ const zoneSummary = computed(() => {
           >
             {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
           </button>
+          <template v-if="savedTemplates.length">
+            <span class="cl-tpl-sep">我的模板</span>
+            <button
+              v-for="t in savedTemplates"
+              :key="t.name"
+              class="cl-tpl cl-mytpl"
+              :title="`套用「${t.name}」`"
+              @click="applySavedTemplate(t)"
+            >
+              {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
+              <span class="cl-tpl-del" title="删除该模板" @click.stop="removeTemplate(t.name)">✕</span>
+            </button>
+          </template>
+        </span>
+        <span class="cl-field">
+          存为模板
+          <input
+            v-model="tmplName"
+            class="cl-tmpl-input"
+            placeholder="输入名称，保存当前左/右/底配比"
+            maxlength="8"
+            @keyup.enter="saveTemplate"
+          />
+          <button class="cl-tpl" :disabled="!tmplName.trim()" @click="saveTemplate">保存</button>
         </span>
         <span class="cl-field">
           自定义配比
@@ -673,6 +746,50 @@ const zoneSummary = computed(() => {
   color: #a8cdf3;
   font-size: 12px;
   cursor: pointer;
+}
+.cl-tpl.is-active {
+  border-color: #4aa8ff;
+  color: #fff;
+  background: rgba(30, 90, 170, 0.65);
+}
+.cl-tpl:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.cl-tpl-sep {
+  color: #4f77a8;
+  font-size: 11px;
+  margin-left: 4px;
+}
+.cl-mytpl {
+  border-color: rgba(120, 200, 170, 0.5);
+  color: #b8e8d8;
+}
+.cl-tpl-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 5px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: rgba(255, 90, 90, 0.25);
+  color: #ffb0b0;
+  font-size: 9px;
+  line-height: 1;
+}
+.cl-tpl-del:hover {
+  background: rgba(255, 60, 60, 0.55);
+  color: #fff;
+}
+.cl-tmpl-input {
+  width: 150px;
+  padding: 3px 8px;
+  border: 1px solid rgba(70, 130, 210, 0.5);
+  border-radius: 5px;
+  background: rgba(8, 22, 46, 0.9);
+  color: #e8f3ff;
+  font-size: 12px;
 }
 .cl-tpl em {
   margin-left: 4px;
