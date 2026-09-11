@@ -20,6 +20,7 @@ import { SecurityService } from '../security/security-scan.service';
 import { AssetsModule } from '../assets/assets.module';
 import { ConfigsModule } from '../configs/configs.module';
 import { createToolsBundle } from './tools/index.tools';
+import { createIndustryTemplateTool } from './tools/industry-template.tool';
 import type { ViteConfigPort } from './tools/vite-config.tool';
 import { DoubaoProvider, KimiProvider } from './query-engine/providers';
 import { LlmProviderRegistry } from './query-engine/providers/registry';
@@ -145,6 +146,8 @@ import type { TemplateRepo } from './tools/industry-template.tool';
         viteConfigPort: ViteConfigPort,
         envRepo: EnvRepoPort,
         authRepo: AuthRepoPort,
+        templateRepo: TemplateRepo,
+        skills: SkillLoader,
       ) => {
         registry.registerMany(tools);
         // 发布前安全门禁（AppSec）：存在 critical/high 漏洞阻断部署
@@ -167,9 +170,17 @@ import type { TemplateRepo } from './tools/industry-template.tool';
           const r = authRepo.resolveAuthEndpoints(String(args.projectId), String(args.envName));
           return r ? { ok: true, loginBase: r.loginBase, endpoints: r.endpoints, authEnv: r.authEnv, token: r.token } : { ok: false, message: '未找到登录契约' };
         });
-        return { ok: true, count: tools.length, hooks: 1, mcp: 4 };
+        // P2 · 行业模板对外能力（list / sink）：外部 Agent / IDE / CI 可直接调用生成行业大屏
+        const industryTool = createIndustryTemplateTool(templateRepo);
+        mcp.registerTool('ssai.industry_template', async (args) => industryTool.execute(
+          { tenantId: String(args.tenantId ?? 'local-bjgd'), projectId: String(args.projectId ?? '') } as never,
+          { operation: String(args.operation ?? 'list'), key: args.key ? String(args.key) : undefined, name: args.name ? String(args.name) : undefined, industry: Array.isArray(args.industry) ? args.industry.map(String) : undefined, home: (args.home as Record<string, unknown>) ?? undefined },
+        ));
+        // P2 · 技能清单查询：外部 Agent 可枚举本平台技能
+        mcp.registerTool('ssai.list_skills', async () => ({ ok: true, skills: skills.list().map((s) => ({ name: s.name, description: s.description, triggers: s.triggers })) }));
+        return { ok: true, count: tools.length, hooks: 1, mcp: 6 };
       },
-      inject: [ToolRegistry, HookService, 'BUSINESS_TOOLS', McpServer, SecurityService, 'VITE_CONFIG_PORT', 'ENV_REPO', 'AUTH_REPO'],
+      inject: [ToolRegistry, HookService, 'BUSINESS_TOOLS', McpServer, SecurityService, 'VITE_CONFIG_PORT', 'ENV_REPO', 'AUTH_REPO', 'TEMPLATE_REPO', SkillLoader],
     },
   ],
   exports: [AgentService, QueryEngine, ToolRegistry, McpServer, SessionService],

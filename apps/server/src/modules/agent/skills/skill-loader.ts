@@ -4,6 +4,9 @@ import { pageAssemblerSkill } from './skills/page-assembler.skill';
 import { securityScanSkill } from './skills/security-scan.skill';
 import { viteBuilderSkill } from './skills/vite-builder.skill';
 import { freeScreenDesignerSkill } from './skills/free-screen-designer.skill';
+import { mapRendererSkill } from './skills/map-renderer.skill';
+import { industryTemplateSkill } from './skills/industry-template.skill';
+import { uiThemeDesignerSkill } from './skills/ui-theme-designer.skill';
 
 /** 技能加载器：管理技能包，按触发词检索 */
 @Injectable()
@@ -16,6 +19,9 @@ export class SkillLoader {
     this.register(securityScanSkill);
     this.register(viteBuilderSkill);
     this.register(freeScreenDesignerSkill);
+    this.register(mapRendererSkill);
+    this.register(industryTemplateSkill);
+    this.register(uiThemeDesignerSkill);
   }
 
   register(skill: Skill): void {

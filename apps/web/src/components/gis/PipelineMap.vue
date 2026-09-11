@@ -27,10 +27,34 @@ export interface DevicePoint {
   status?: string;
 }
 
+/** 3D 模型（glTF/GLB）：场站/设备三维模型，Cesium Entity Model 加载 */
+export interface GisModel {
+  lat: number;
+  lng: number;
+  /** 模型地址：本地 /models/xxx.glb 或公网 CORS 允许的 glTF/GLB */
+  url: string;
+  scale?: number;
+  /** 朝向（度，0=正北顺时针） */
+  heading?: number;
+  /** 离地高度（米） */
+  height?: number;
+  name?: string;
+}
+
+/** 3D Tiles：倾斜摄影 / BIM / 白模，整块 tileset 加载 */
+export interface GisTileset {
+  url: string;
+  show?: boolean;
+}
+
 const props = defineProps<{
   center?: [number, number];
   zoom?: number;
   devicePoints?: DevicePoint[];
+  /** 三维模型列表（glTF/GLB） */
+  models?: GisModel[];
+  /** 3D Tiles 列表（倾斜摄影/BIM） */
+  tilesets?: GisTileset[];
 }>();
 
 const el = ref<HTMLDivElement>();
@@ -109,6 +133,49 @@ function initCesium() {
           disableDepthTestDistance: Number.POSITIVE_INFINITY,
         },
       });
+    });
+
+    // 三维模型（glTF/GLB）：场站、设备等 3D 实体
+    (props.models ?? []).forEach((m) => {
+      const pos = Cesium.Cartesian3.fromDegrees(m.lng, m.lat, m.height ?? 0);
+      const entity: Record<string, unknown> = {
+        position: pos,
+        model: {
+          uri: m.url,
+          scale: m.scale ?? 1,
+          minimumPixelSize: 48,
+          maximumScale: 4000,
+        },
+        orientation: Cesium.Transforms.headingPitchRollQuaternion(
+          pos,
+          new Cesium.HeadingPitchRoll(Cesium.Math.toRadians(m.heading ?? 0), 0, 0),
+        ),
+      };
+      if (m.name) {
+        entity.label = {
+          text: m.name,
+          font: '12px sans-serif',
+          fillColor: Cesium.Color.WHITE,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          outlineWidth: 2,
+          outlineColor: Cesium.Color.BLACK,
+          verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+          pixelOffset: new Cesium.Cartesian2(0, -14),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        };
+      }
+      viewer.entities.add(entity as unknown as Cesium.Entity);
+    });
+
+    // 3D Tiles（倾斜摄影 / BIM 白模）
+    (props.tilesets ?? []).forEach(async (t) => {
+      try {
+        const tileset = await Cesium.Cesium3DTileset.fromUrl(t.url);
+        tileset.show = t.show ?? true;
+        viewer.scene.primitives.add(tileset);
+      } catch (e) {
+        console.warn('[PipelineMap] 3D Tiles 加载失败（可能无网络/CORS）', t.url, e);
+      }
     });
 
     // 布局完成后校正（面板懒加载/尺寸变化）
