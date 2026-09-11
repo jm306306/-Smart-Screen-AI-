@@ -7,6 +7,7 @@
  * 尺寸：默认 1920×1080，特殊画布（如 2080×1180）可修改
  */
 import { computed, reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
 
 interface CustomItem {
   id: string;
@@ -90,10 +91,15 @@ const ratioB = ref(2);
 /** 按数量套用配比（自定义配比 / 我的模板共用同一套"裁剪+补充、不丢组件"逻辑） */
 function applyCounts(l: number, r: number, b: number) {
   const t = { left: l, right: r, bottom: b };
+  const gaps: string[] = [];
   activeTemplate.value = -1;
   for (const zone of zoneOrder) {
     const count = t[zone as keyof typeof t] as number;
     const placed = [...itemsIn(zone)];
+    const have = placed.length;
+    if (have < count) {
+      gaps.push(`${ZONE_LABEL[zone]} ${have}/${count}`);
+    }
     for (let k = count; k < placed.length; k++) {
       placed[k].hidden = true;
     }
@@ -106,6 +112,9 @@ function applyCounts(l: number, r: number, b: number) {
       need--;
     }
     redistributeZone(zone);
+  }
+  if (gaps.length) {
+    ElMessage?.warning?.(`组件不足：${gaps.join('，')}。模板仅做数量配比，组件不足时该区维持现有模块。`);
   }
 }
 /** 应用自定义配比 */
@@ -168,9 +177,13 @@ function applyTemplate(idx: number) {
   const t = templates[idx];
   if (!t) return;
   activeTemplate.value = idx;
+  const gaps: string[] = [];
   for (const zone of zoneOrder) {
     const count = t[zone];
     const placed = [...itemsIn(zone)];
+    if (placed.length < count) {
+      gaps.push(`${ZONE_LABEL[zone]} ${placed.length}/${count}`);
+    }
     // 多出的移入未放置（不删除，资产保留）
     for (let k = count; k < placed.length; k++) {
       placed[k].hidden = true;
@@ -185,6 +198,9 @@ function applyTemplate(idx: number) {
       need--;
     }
     redistributeZone(zone);
+  }
+  if (gaps.length) {
+    ElMessage?.warning?.(`组件不足：${gaps.join('，')}。模板仅做数量配比，组件不足时该区维持现有模块。`);
   }
 }
 
