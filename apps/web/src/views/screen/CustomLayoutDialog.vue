@@ -56,6 +56,21 @@ const items = reactive<CustomItem[]>([]);
 const zoneOrder = ['left', 'right', 'bottom'] as const;
 const ZONE_LABEL: Record<string, string> = { left: '左侧', right: '右侧', bottom: '底部' };
 
+/** 布局模板：每区模块数量（left/right/bottom），一键套用 */
+interface LayoutTemplate {
+  name: string;
+  left: number;
+  right: number;
+  bottom: number;
+}
+const templates: LayoutTemplate[] = [
+  { name: '经典大屏', left: 3, right: 3, bottom: 2 },
+  { name: '精简布局', left: 2, right: 2, bottom: 1 },
+  { name: '极简布局', left: 1, right: 1, bottom: 1 },
+  { name: '左重右轻', left: 4, right: 2, bottom: 2 },
+];
+const activeTemplate = ref<number>(-1);
+
 function titleOf(r: PageRegion) {
   return r.title || r.module?.name || r.id;
 }
@@ -64,6 +79,28 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   if (z.includes('right')) return 'right';
   if (z.includes('bottom')) return 'bottom';
   return 'left';
+}
+
+/** 应用布局模板：按原顺序把模块填入 左/右/底 三区（模块不足则填充到有为止，多余移除） */
+function applyTemplate(idx: number) {
+  const t = templates[idx];
+  if (!t) return;
+  activeTemplate.value = idx;
+  const order = [...items]; // 保留当前顺序
+  items.splice(0, items.length);
+  let cursor = 0;
+  const fill = (zone: CustomItem['zone'], count: number) => {
+    for (let k = 0; k < count && cursor < order.length; k++) {
+      const it = order[cursor++];
+      it.zone = zone;
+      it.height = 0;
+      items.push(it);
+    }
+  };
+  fill('left', t.left);
+  fill('right', t.right);
+  fill('bottom', t.bottom);
+  for (const z of zoneOrder) redistributeZone(z);
 }
 
 watch(
@@ -135,6 +172,18 @@ function removeItem(i: CustomItem) {
   if (idx >= 0) items.splice(idx, 1);
   redistributeZone(i.zone);
 }
+/** 区内上移/下移：调整同区模块顺序（保存时按顺序排列） */
+function moveInZone(i: CustomItem, dir: -1 | 1) {
+  const list = itemsIn(i.zone);
+  const idx = list.indexOf(i);
+  const target = idx + dir;
+  if (idx < 0 || target < 0 || target >= list.length) return;
+  const a = items.indexOf(i);
+  const b = items.indexOf(list[target]);
+  if (a < 0 || b < 0) return;
+  items.splice(a, 1);
+  items.splice(b, 0, i);
+}
 
 function save() {
   const bounds: Record<string, FreeBounds> = {};
@@ -197,6 +246,18 @@ const zoneSummary = computed(() =>
       </header>
 
       <section class="cl-config">
+        <span class="cl-field cl-templates">
+          布局模板
+          <button
+            v-for="(t, ti) in templates"
+            :key="t.name"
+            class="cl-tpl"
+            :class="{ 'is-active': activeTemplate === ti }"
+            @click="applyTemplate(ti)"
+          >
+            {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
+          </button>
+        </span>
         <label class="cl-field">
           画布尺寸
           <input v-model.number="canvasW" type="number" min="1280" step="10" @change="onCanvasChange" />
@@ -241,6 +302,15 @@ const zoneSummary = computed(() =>
               />
             </label>
             <span class="cl-item-ops">
+              <button class="cl-op" title="上移" :disabled="itemsIn(i.zone).indexOf(i) === 0" @click="moveInZone(i, -1)">↑</button>
+              <button
+                class="cl-op"
+                title="下移"
+                :disabled="itemsIn(i.zone).indexOf(i) === itemsIn(i.zone).length - 1"
+                @click="moveInZone(i, 1)"
+              >
+                ↓
+              </button>
               <button v-if="i.zone !== 'left'" class="cl-op" title="移到左侧" @click="moveTo(i, 'left')">←左</button>
               <button v-if="i.zone !== 'right'" class="cl-op" title="移到右侧" @click="moveTo(i, 'right')">右→</button>
               <button v-if="i.zone !== 'bottom'" class="cl-op" title="移到底部" @click="moveTo(i, 'bottom')">底↓</button>
@@ -337,6 +407,30 @@ const zoneSummary = computed(() =>
   color: #6f9fd4;
   font-size: 12px;
 }
+.cl-templates {
+  gap: 8px;
+}
+.cl-tpl {
+  padding: 3px 10px;
+  border: 1px solid rgba(70, 130, 210, 0.45);
+  border-radius: 5px;
+  background: rgba(14, 36, 74, 0.8);
+  color: #a8cdf3;
+  font-size: 12px;
+  cursor: pointer;
+}
+.cl-tpl em {
+  margin-left: 4px;
+  font-style: normal;
+  font-size: 11px;
+  color: #6f9fd4;
+}
+.cl-tpl.is-active {
+  border-color: #46d8ff;
+  color: #46d8ff;
+  background: rgba(28, 76, 140, 0.7);
+}
+.cl-tpl.is-active em { color: #8fe6ff; }
 .cl-zones {
   flex: 1;
   min-height: 0;
