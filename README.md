@@ -44,8 +44,8 @@
 |---|---|
 | **Tools 工具** | 8 个可组合工具：资产检索、配置生成、接口绑定、配置校验、安全扫描、工程配置生成、环境解析、登录解析 |
 | **Query Engine** | 需求 → 意图 → 多轮追问澄清（布局/主题/环境/接口）→ 并行编排 → 产物合并 |
-| **Skills 技能** | LayoutSpec 布局规格、环境资产库、AppSec 安全知识、统一登录契约 |
-| **MCP Server** | 能力标准化暴露，支持工具动态注册与扩展 |
+| **Skills 技能** | 7 个可命中技能：页面装配 / 安全扫描 / 工程配置 / 自由设计 / 地图渲染 / 行业模板 / UI 主题设计（instructions 注入模型，按触发词自动命中） |
+| **MCP Server** | 6 个对外工具：security_scan / generate_vite_config / env_targets_resolve / auth_resolve / industry_template / list_skills，可对接 @modelcontextprotocol/sdk（stdio/SSE） |
 | **SubAgent 子智能体** | 页面生成 / 接口绑定 / 布局计算 / 安全加固，并行执行、结果合并 |
 | **基础支撑** | Session 会话（多轮状态）、Context 上下文（项目/环境/约束注入）、Memory 记忆（偏好/历史资产沉淀）、Permission 权限（工具 read/write 矩阵）、Hook 钩子（校验/审计/通知） |
 
@@ -55,7 +55,7 @@
 
 - **业务组件**：设备故障列表、报警面板、报警列表、设备状态卡片、销售计划卡片
 - **图表组件**：故障排名、故障趋势、故障分类分级（ECharts 封装）
-- **GIS 组件**：业务地图（Leaflet，支持多源瓦片 / MQTT 实时点位）
+- **GIS 组件**：业务地图（Leaflet，支持多源瓦片 / MQTT 实时点位）、**Cesium 3D 地图（PipelineMap）**：管线路由、场站点、区域高亮、弹窗联动、**三维模型（glTF/GLB）与 3D Tiles（倾斜摄影/BIM）**
 
 组件资产通过权威注册表（`registry.ts`）统一管理，AI 检索、人工维护双通道。
 
