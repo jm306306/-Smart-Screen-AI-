@@ -498,6 +498,7 @@ const zoneSummary = computed(() => {
       <button class="cl-btn cl-primary" @click="save">保存布局</button>
     </div>
   </footer>
+    </div>
   </div>
 </template>
 
