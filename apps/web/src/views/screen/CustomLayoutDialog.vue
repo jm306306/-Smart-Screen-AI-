@@ -69,8 +69,6 @@ interface LayoutTemplate {
 }
 const templates: LayoutTemplate[] = [
   { name: '经典大屏', left: 3, right: 3, bottom: 2 },
-  { name: '精简布局', left: 2, right: 2, bottom: 1 },
-  { name: '极简布局', left: 1, right: 1, bottom: 1 },
   { name: '左重右轻', left: 4, right: 2, bottom: 2 },
 ];
 const activeTemplate = ref<number>(-1);
