@@ -14,12 +14,15 @@ interface CustomItem {
   zone: 'left' | 'right' | 'bottom';
   width: number;
   height: number;
+  /** true = 未放置（组件仍在页面资产里，可从"未放置组件"区随时加回） */
+  hidden?: boolean;
 }
 interface PageRegion {
   id: string;
   title?: string;
   zone?: string;
   module?: { name?: string };
+  options?: { hidden?: boolean };
 }
 interface FreeBounds {
   x: number;
@@ -82,26 +85,31 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   return 'left';
 }
 
-/** 应用布局模板：按原顺序把模块填入 左/右/底 三区（模块不足则填充到有为止，多余移除） */
+/** 应用布局模板：仅做数量配比，任何模块都不丢失——
+ *  某区已放置多于模板数量 → 多出的标记"未放置"（保留在资产清单，可随时加回）
+ *  某区已放置少于模板数量 → 从"未放置组件"按顺序补充（补到满足或未放置用完为止） */
 function applyTemplate(idx: number) {
   const t = templates[idx];
   if (!t) return;
   activeTemplate.value = idx;
-  const order = [...items]; // 保留当前顺序
-  items.splice(0, items.length);
-  let cursor = 0;
-  const fill = (zone: CustomItem['zone'], count: number) => {
-    for (let k = 0; k < count && cursor < order.length; k++) {
-      const it = order[cursor++];
-      it.zone = zone;
-      it.height = 0;
-      items.push(it);
+  for (const zone of zoneOrder) {
+    const count = t[zone];
+    const placed = [...itemsIn(zone)];
+    // 多出的移入未放置（不删除，资产保留）
+    for (let k = count; k < placed.length; k++) {
+      placed[k].hidden = true;
     }
-  };
-  fill('left', t.left);
-  fill('right', t.right);
-  fill('bottom', t.bottom);
-  for (const z of zoneOrder) redistributeZone(z);
+    // 不足的从未放置补充（不跨区搬动其它区已放置的模块）
+    let need = Math.max(0, count - Math.min(count, placed.length));
+    for (const u of unplaced()) {
+      if (need <= 0) break;
+      u.zone = zone;
+      u.hidden = false;
+      u.height = 0;
+      need--;
+    }
+    redistributeZone(zone);
+  }
 }
 
 watch(
@@ -110,8 +118,18 @@ watch(
     if (!v) return;
     items.splice(0, items.length);
     for (const r of props.regions) {
-      if (String(r.zone || '').toLowerCase().includes('center')) continue;
-      items.push({ id: r.id, title: titleOf(r), zone: zoneOf(r), width: defaultW.value, height: 0 });
+      const z = String(r.zone || '').toLowerCase();
+      // 地图/整页列表/抽屉等非 左/右/底 区域组件不列入布局资产
+      if (z.includes('center')) continue;
+      if (!/left|right|bottom/.test(z)) continue;
+      items.push({
+        id: r.id,
+        title: titleOf(r),
+        zone: zoneOf(r),
+        width: defaultW.value,
+        height: 0,
+        hidden: !!(r.options && r.options.hidden),
+      });
     }
     if (!items.length) return;
     for (const z of zoneOrder) redistributeZone(z);
@@ -130,7 +148,11 @@ function sideWidth(zone: string) {
 }
 
 function itemsIn(zone: string) {
-  return items.filter((i) => i.zone === zone);
+  return items.filter((i) => i.zone === zone && !i.hidden);
+}
+/** 未放置组件（hidden=true，资产保留在页面配置中） */
+function unplaced() {
+  return items.filter((i) => i.hidden);
 }
 /** 区域内可用高度 */
 function zoneAvailable(zone: string) {
@@ -181,10 +203,18 @@ function moveTo(i: CustomItem, zone: CustomItem['zone']) {
   redistributeZone(zone);
   redistributeZone(from);
 }
+/** 移除 = 标记未放置（组件保留在资产清单，随时可加回），不再从页面配置删除 */
 function removeItem(i: CustomItem) {
-  const idx = items.indexOf(i);
-  if (idx >= 0) items.splice(idx, 1);
+  i.hidden = true;
   redistributeZone(i.zone);
+}
+/** 把未放置组件添加回指定区域 */
+function addTo(i: CustomItem, zone: CustomItem['zone']) {
+  if (!i.hidden) return;
+  i.hidden = false;
+  i.zone = zone;
+  i.height = 0;
+  redistributeZone(zone);
 }
 /** 区内上移/下移：调整同区模块顺序（保存时按顺序排列） */
 function moveInZone(i: CustomItem, dir: -1 | 1) {
@@ -251,9 +281,12 @@ function save() {
 function close() {
   emit('update:modelValue', false);
 }
-const zoneSummary = computed(() =>
-  zoneOrder.map((z) => `${ZONE_LABEL[z]} ${itemsIn(z).length ? itemsIn(z).length + ' 个模块' : '（空）'}`).join(' · '),
-);
+const zoneSummary = computed(() => {
+  const placed = zoneOrder
+    .map((z) => `${ZONE_LABEL[z]} ${itemsIn(z).length ? itemsIn(z).length + ' 个模块' : '（空）'}`)
+    .join(' · ');
+  return unplaced().length ? `${placed} · 未放置 ${unplaced().length} 个` : placed;
+});
 </script>
 
 <template>
@@ -338,9 +371,26 @@ const zoneSummary = computed(() =>
               <button v-if="i.zone !== 'left'" class="cl-op" title="移到左侧" @click="moveTo(i, 'left')">←左</button>
               <button v-if="i.zone !== 'right'" class="cl-op" title="移到右侧" @click="moveTo(i, 'right')">右→</button>
               <button v-if="i.zone !== 'bottom'" class="cl-op" title="移到底部" @click="moveTo(i, 'bottom')">底↓</button>
-              <button class="cl-op cl-del" title="移除该模块" @click="removeItem(i)">✕</button>
+              <button class="cl-op cl-del" title="移出布局（保留组件，可随时加回）" @click="removeItem(i)">移出</button>
             </span>
           </div>
+        </div>
+      </section>
+
+      <!-- 未放置组件（资产清单）：布局中未显示的组件，随时可加回，切模板/移除永不丢失 -->
+      <section class="cl-unplaced">
+        <h4 class="cl-zone-title">
+          未放置组件
+          <em>{{ unplaced().length }} 个 · 布局中未显示，可随时添加回来</em>
+        </h4>
+        <div v-if="!unplaced().length" class="cl-empty">全部组件都在布局中，无未放置组件</div>
+        <div v-for="i in unplaced()" :key="i.id" class="cl-item cl-unplaced-item">
+          <span class="cl-item-name" :title="i.title">{{ i.title }}</span>
+          <span class="cl-item-ops">
+            <button class="cl-op" title="添加到左侧" @click="addTo(i, 'left')">←左</button>
+            <button class="cl-op" title="添加到右侧" @click="addTo(i, 'right')">右→</button>
+            <button class="cl-op" title="添加到底部" @click="addTo(i, 'bottom')">底↓</button>
+          </span>
         </div>
       </section>
 
@@ -469,6 +519,20 @@ const zoneSummary = computed(() =>
   border-radius: 8px;
   padding: 10px;
   background: rgba(10, 26, 54, 0.5);
+}
+/* 未放置组件区：独立区块，横跨底部，区别于三区 */
+.cl-unplaced {
+  border: 1px dashed rgba(110, 170, 240, 0.45);
+  border-radius: 8px;
+  padding: 10px;
+  margin: 12px 16px;
+  background: rgba(8, 20, 44, 0.45);
+}
+.cl-unplaced .cl-zone-title {
+  color: #8fc7ff;
+}
+.cl-unplaced-item {
+  opacity: 0.9;
 }
 .cl-zone-title {
   margin: 0 0 8px;

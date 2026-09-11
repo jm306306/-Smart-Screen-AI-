@@ -303,18 +303,21 @@ watch(
 );
 
 /**
- * 渲染用页面配置：编辑模式下把拖拽中的 bounds 合并进 regions（临时副本），
+ * 渲染用页面配置：过滤"未放置"（options.hidden）的组件——组件保留在页面资产里，
+ * 但不在布局中渲染；编辑模式下把拖拽中的 bounds 合并进 regions（临时副本），
  * 使渲染引擎的自由定位 / center 铺底 / 分组判断在编辑态与成品态完全一致 ——
  * 编辑时中间地图自动铺底，可在地图上排版其它模块。
  */
 const renderPage = computed(() => {
   const page = store.currentPage;
-  if (!page || !editMode.value) return page;
-  const regions = page.regions.map((m) => {
-    const b = editingBounds.value[m.id];
-    if (!b) return m;
-    return { ...m, options: { ...(m.options ?? {}), bounds: { ...b } } };
-  });
+  if (!page) return page;
+  const regions = page.regions
+    .filter((m) => !(m.options && m.options.hidden))
+    .map((m) => {
+      const b = editingBounds.value[m.id];
+      if (!b) return m;
+      return { ...m, options: { ...(m.options ?? {}), bounds: { ...b } } };
+    });
   return { ...page, regions };
 });
 
@@ -348,17 +351,23 @@ watch(editMode, (v) => {
   if (v) nextTick(() => initEditingBounds());
 });
 
-/** 自定义布局保存：按对话框配置生成 bounds 并落库（移除的模块不进 regions） */
+/** 自定义布局保存：按对话框配置生成 bounds；未放置的组件不删除，标记 hidden 保留在页面资产（可随时加回） */
 async function applyCustomLayout(payload: { bounds: Record<string, { x: number; y: number; w: number; h: number }>; keepIds: string[] }) {
   const page = store.currentPage;
   if (!page) return;
-  const regions = page.regions
-    .filter((m) => payload.keepIds.includes(m.id) || String(m.zone || '').toLowerCase().includes('center'))
-    .map((m) => {
-      const b = payload.bounds[m.id];
-      if (!b) return { ...m };
-      return { ...m, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h } } };
-    });
+  const regions = page.regions.map((m) => {
+    const isCenter = String(m.zone || '').toLowerCase().includes('center');
+    const b = payload.bounds[m.id];
+    if (!isCenter && !payload.keepIds.includes(m.id)) {
+      // 未放置：保留组件，标记隐藏（渲染引擎自动过滤）
+      return { ...m, options: { ...(m.options ?? {}), hidden: true } };
+    }
+    if (!b) {
+      // center 或无需 bounds 的模块：保持原样，清除未放置标记
+      return { ...m, options: { ...(m.options ?? {}), hidden: false } };
+    }
+    return { ...m, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h }, hidden: false } };
+  });
   const next = { ...page, regions };
   const q = new URLSearchParams(window.location.search);
   const projectId = q.get('projectId');
