@@ -149,8 +149,8 @@ function initMap() {
       zoom: opts.zoom ?? 11,
       zoomControl: false,
       attributionControl: false,
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
+      scrollWheelZoom: true,
+      doubleClickZoom: true,
       dragging: true,
     });
 
@@ -231,8 +231,10 @@ function renderDataLayers() {
       if (!s.position) continue;
       const color = s.color ?? STATUS_COLOR[s.status ?? 'normal'] ?? '#3AD6F6';
       const marker = L.circleMarker(s.position as [number, number], {
-        radius: 7, color: '#0A1A33', weight: 2, fillColor: color, fillOpacity: 0.95,
+        radius: 9, color: '#0A1A33', weight: 2.5, fillColor: color, fillOpacity: 0.95,
       });
+      marker.on('mouseover', () => marker.setStyle({ radius: 12 }));
+      marker.on('mouseout', () => marker.setStyle({ radius: 9 }));
       // 点击场站 → 联动弹窗（设备/视频/安防由页面上下文决定）
       marker.on('click', () =>
         emit('station-click', {
@@ -256,12 +258,29 @@ function renderDataLayers() {
       marker.addTo(map); layers.push(marker);
     }
     if (opts.fitBounds !== false) {
-      const pts: Array<[number, number]> = [
-        ...(data.regions ?? []).flatMap((r) => r.coordinates.map(([lng, lat]) => [lat, lng] as [number, number])),
+      // 业务集中区（场站+管线）优先：离群大区域（如内蒙古整省）只用区域中心参与 fit，
+      // 避免视野被边缘顶点拉得过广导致业务区挤在一起无法点击。
+      const mainPts: Array<[number, number]> = [
         ...data.pipelines.flatMap((p) => p.points ?? []),
         ...data.stations.map((s) => s.position),
       ];
-      if (pts.length >= 2) map.fitBounds(L.latLngBounds(pts), { padding: [30, 30] });
+      const pts: Array<[number, number]> = [...mainPts];
+      const mainBounds = mainPts.length >= 2 ? L.latLngBounds(mainPts) : null;
+      for (const r of data.regions ?? []) {
+        const ring = r.coordinates.map(([lng, lat]) => [lat, lng] as [number, number]);
+        const b = L.latLngBounds(ring);
+        // 区域中心远离业务区（南北超过 0.5°）→ 视为背景区域，仅用中心点参与
+        if (mainBounds && (b.getCenter().lat > mainBounds.getNorth() + 0.5 || b.getCenter().lat < mainBounds.getSouth() - 0.5)) {
+          pts.push(b.getCenter());
+        } else {
+          pts.push(...ring);
+        }
+      }
+      if (pts.length >= 2) {
+        map.fitBounds(L.latLngBounds(pts), { padding: [25, 25] });
+        // 防止 fit 后视野过远：最小缩放 7（业务集中区保持可点击的尺寸）
+        if (map.getZoom() < 7) map.setZoom(7);
+      }
     }
   } catch (e) {
     console.error('[FreeMap] renderDataLayers failed', e);
