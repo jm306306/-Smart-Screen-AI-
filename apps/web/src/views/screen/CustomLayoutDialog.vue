@@ -153,15 +153,19 @@ function persistTemplates() {
 function saveTemplate() {
   const name = (tmplName.value || '').trim();
   if (!name) return;
+  // 名字是 3 位数字（如 232）时，自动按 左/右/底 解析配比并先套用，避免"输入232却保存成当前3/2/2"
+  const m = /^([1-5])([1-5])([0-2])$/.exec(name);
+  if (m) {
+    applyCounts(+m[1], +m[2], +m[3]);
+  }
+  const l = itemsIn('left').length;
+  const r = itemsIn('right').length;
+  const b = itemsIn('bottom').length;
   savedTemplates.value = savedTemplates.value.filter((x) => x.name !== name);
-  savedTemplates.value.push({
-    name,
-    left: itemsIn('left').length,
-    right: itemsIn('right').length,
-    bottom: itemsIn('bottom').length,
-  });
+  savedTemplates.value.push({ name, left: l, right: r, bottom: b });
   persistTemplates();
   tmplName.value = '';
+  ElMessage?.success?.(`模板「${name}」已保存：左${l} · 右${r} · 底${b}`);
 }
 function removeTemplate(name: string) {
   savedTemplates.value = savedTemplates.value.filter((x) => x.name !== name);
