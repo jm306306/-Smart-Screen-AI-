@@ -42,10 +42,11 @@ const emit = defineEmits<{
   ): void;
 }>();
 
-/** 头部高度（与导航栏一致）+ 模块间距 */
-const HEAD_H = 88;
+/** 头部高度（与 ScreenHeader 真实高度一致：56px）——bounds 以 screen-body（画布高 - 头部）为基准 */
+const HEAD_H = 56;
 const GAP = 12;
-const MODULE_GAP = 6;
+/** 模块间距（可配置，统一作用于左右列垂直间距 / 底部模块水平间距 / 底部与左右列间距），默认 15px */
+const MODULE_GAP = ref(15);
 
 const canvasW = ref(props.canvasW || 1920);
 const canvasH = ref(props.canvasH || 1080);
@@ -117,8 +118,10 @@ watch(
   },
 );
 
-/** 左右区域可用高度 = 画布高 - 头部 - 上下间距（左右两列通底，底部模块只占中间区域） */
-const sideAvailable = computed(() => Math.max(200, canvasH.value - HEAD_H - GAP * 2));
+/** 渲染容器高 = 画布高 - 头部（bounds 的 y/h 百分比以 screen-body 为基准）
+ *  左右区域可用高 = 渲染容器高 - 上下间距（左右两列通底，底部模块只占中间区域） */
+const bodyH = computed(() => Math.max(300, canvasH.value - HEAD_H));
+const sideAvailable = computed(() => Math.max(200, bodyH.value - MODULE_GAP.value * 2));
 const bottomAvailable = computed(() => bottomH.value);
 /** 左/右列宽度：取该区首个模块宽度（底部区域宽度 = 画布 - 左右列宽 - 间距） */
 function sideWidth(zone: string) {
@@ -133,22 +136,23 @@ function itemsIn(zone: string) {
 function zoneAvailable(zone: string) {
   return zone === 'bottom' ? bottomAvailable.value : sideAvailable.value;
 }
-/** 区域内全部模块均分可用高度 */
+/** 区域内全部模块均分可用高度（减去模块间距占位：n 个模块 n-1 段间距） */
 function redistributeZone(zone: string) {
   const list = itemsIn(zone);
   if (!list.length) return;
-  const avg = Math.max(60, Math.floor(zoneAvailable(zone) / list.length));
+  const gapTotal = (list.length - 1) * MODULE_GAP.value;
+  const avg = Math.max(60, Math.floor((zoneAvailable(zone) - gapTotal) / list.length));
   list.forEach((i) => (i.height = avg));
 }
-/** 修改某模块高度：其余模块自动均分剩余空间；超范围自动钳制（其他模块保留最小 60px） */
+/** 修改某模块高度：其余模块自动均分剩余空间（扣除间距）；超范围自动钳制（其他模块保留最小 60px） */
 function onHeightChange(i: CustomItem) {
   const total = zoneAvailable(i.zone);
   const others = itemsIn(i.zone).filter((o) => o.id !== i.id);
-  const max = total - others.length * 60;
+  const max = total - others.length * 60 - others.length * MODULE_GAP.value;
   if (i.height > max) i.height = max;
   if (i.height < 60) i.height = 60;
   if (others.length) {
-    const avg = Math.max(60, Math.floor((total - i.height) / others.length));
+    const avg = Math.max(60, Math.floor((total - i.height - others.length * MODULE_GAP.value) / others.length));
     others.forEach((o) => (o.height = avg));
   }
 }
@@ -158,6 +162,11 @@ function onWidthChange(i: CustomItem) {
 function onBottomHChange() {
   bottomH.value = Math.min(canvasH.value - HEAD_H - 40, Math.max(120, Math.round(bottomH.value) || 200));
   redistributeZone('bottom');
+}
+/** 模块间距变化：左右/底部区域高度重算均分 */
+function onGapChange() {
+  MODULE_GAP.value = Math.min(40, Math.max(2, Math.round(MODULE_GAP.value) || 15));
+  for (const z of zoneOrder) redistributeZone(z);
 }
 function onCanvasChange() {
   canvasW.value = Math.max(1280, Math.round(canvasW.value) || 1920);
@@ -194,48 +203,49 @@ function save() {
   const bounds: Record<string, FreeBounds> = {};
   const keepIds: string[] = [];
   const W = canvasW.value;
-  const H = canvasH.value;
+  const RH = bodyH.value; // 渲染容器高（画布高 - 头部），bounds 的 y/h 以此为准
+  const gap = MODULE_GAP.value;
   const lw = sideWidth('left');
   const rw = sideWidth('right');
-  // 左侧：x=GAP，y 从 GAP 通底（高度 = 可用高）
+  // 左侧：x=GAP，y 从 GAP 起通底（高度 = 可用高）
   let leftY = GAP;
   for (const i of itemsIn('left')) {
     bounds[i.id] = {
       x: +((GAP / W) * 100).toFixed(2),
-      y: +((leftY / H) * 100).toFixed(2),
+      y: +((leftY / RH) * 100).toFixed(2),
       w: +((i.width / W) * 100).toFixed(2),
-      h: +((i.height / H) * 100).toFixed(2),
+      h: +((i.height / RH) * 100).toFixed(2),
     };
-    leftY += i.height + MODULE_GAP;
+    leftY += i.height + gap;
     keepIds.push(i.id);
   }
-  // 右侧：x = W - GAP - 宽，y 从 GAP 通底
+  // 右侧：x = W - GAP - 宽，y 从 GAP 起通底
   let rightY = GAP;
   for (const i of itemsIn('right')) {
     bounds[i.id] = {
       x: +(((W - GAP - i.width) / W) * 100).toFixed(2),
-      y: +((rightY / H) * 100).toFixed(2),
+      y: +((rightY / RH) * 100).toFixed(2),
       w: +((i.width / W) * 100).toFixed(2),
-      h: +((i.height / H) * 100).toFixed(2),
+      h: +((i.height / RH) * 100).toFixed(2),
     };
-    rightY += i.height + MODULE_GAP;
+    rightY += i.height + gap;
     keepIds.push(i.id);
   }
-  // 底部：只占左右两列之间的中间区域（x = GAP + 左列宽，宽 = 画布 - 左列 - 右列 - 间距），模块横向均分
-  const midX = GAP + lw;
-  const midW = Math.max(200, W - GAP * 2 - lw - rw);
+  // 底部：只占左右两列之间的中间区域（左/右各留模块间距），模块横向均分、模块间留 gap
+  const midX = GAP + lw + gap;
+  const midW = Math.max(200, W - GAP * 2 - lw - rw - gap * 2);
   const bCount = Math.max(1, itemsIn('bottom').length);
-  const bW = midW / bCount;
+  const bW = (midW - gap * (bCount - 1)) / bCount;
   itemsIn('bottom').forEach((i, idx) => {
     bounds[i.id] = {
-      x: +(((midX + idx * bW) / W) * 100).toFixed(2),
-      y: +(((H - GAP - bottomH.value) / H) * 100).toFixed(2),
+      x: +(((midX + idx * (bW + gap)) / W) * 100).toFixed(2),
+      y: +(((RH - GAP - bottomH.value) / RH) * 100).toFixed(2),
       w: +((bW / W) * 100).toFixed(2),
-      h: +((bottomH.value / H) * 100).toFixed(2),
+      h: +((bottomH.value / RH) * 100).toFixed(2),
     };
     keepIds.push(i.id);
   });
-  emit('save', { bounds, keepIds, canvasW: W, canvasH: H });
+  emit('save', { bounds, keepIds, canvasW: W, canvasH: canvasH.value });
   emit('update:modelValue', false);
 }
 function close() {
@@ -277,6 +287,11 @@ const zoneSummary = computed(() =>
         <label class="cl-field">
           底部区域高度
           <input v-model.number="bottomH" type="number" min="120" step="10" @change="onBottomHChange" />
+          px
+        </label>
+        <label class="cl-field">
+          模块间距
+          <input v-model.number="MODULE_GAP" type="number" min="2" max="40" step="1" @change="onGapChange" />
           px
         </label>
         <label class="cl-field">
