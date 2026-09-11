@@ -791,6 +791,7 @@ const zoneSummary = computed(() => {
   color: #e89595;
 }
 .cl-footer {
+  flex-shrink: 0;
   padding: 10px 16px 14px;
   border-top: 1px solid rgba(70, 130, 210, 0.25);
 }
