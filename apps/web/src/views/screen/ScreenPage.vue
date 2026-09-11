@@ -816,20 +816,21 @@ let ro: ResizeObserver | null = null;
 }
 .edit-tip { color: #9fc0ec; font-size: 12px; }
 /* 地图场站联动弹窗 */
-.map-dialog-body { padding: 4px 2px; color: #dcecff; font-size: 13px; }
-.map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; font-size: 14px; font-weight: 600; color: #bde3ff; }
+.map-dialog-body { padding: 18px 22px 20px; color: #dcecff; font-size: 13px; }
+.map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; font-size: 14px; font-weight: 600; color: #bde3ff; }
 .map-dialog-status { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 10px; }
 .map-dialog-status.st-normal { color: #4AD991; background: rgba(74, 217, 145, 0.14); }
 .map-dialog-status.st-warning { color: #FACC15; background: rgba(250, 204, 21, 0.14); }
 .map-dialog-status.st-fault { color: #F43F5E; background: rgba(244, 63, 94, 0.14); }
-.map-dialog-desc { color: #8fb0d8; margin-bottom: 8px; font-size: 12px; }
+.map-dialog-desc { color: #8fb0d8; margin-bottom: 12px; font-size: 12px; }
 .map-dialog-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.map-dialog-table th { text-align: left; padding: 6px 8px; background: rgba(30, 80, 140, 0.35); color: #9fc0ec; font-weight: 500; border-bottom: 1px solid rgba(100, 187, 255, 0.25); }
-.map-dialog-table td { padding: 6px 8px; border-bottom: 1px solid rgba(100, 187, 255, 0.12); }
+.map-dialog-table th { text-align: left; padding: 9px 12px; background: rgba(30, 80, 140, 0.35); color: #9fc0ec; font-weight: 500; border-bottom: 1px solid rgba(100, 187, 255, 0.25); }
+.map-dialog-table td { padding: 9px 12px; border-bottom: 1px solid rgba(100, 187, 255, 0.12); }
+.map-dialog-table { margin-bottom: 2px; }
 .map-dialog-table .st-normal { color: #4AD991; }
 .map-dialog-table .st-warning { color: #FACC15; }
 .map-dialog-table .st-fault { color: #F43F5E; }
-.map-dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; margin-top: 4px; }
+.map-dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; margin-top: 8px; }
 .map-dialog-kv { display: flex; flex-direction: column; gap: 2px; }
 .map-dialog-kv span { font-size: 11px; color: #8fb0d8; }
 .map-dialog-kv b { font-size: 13px; color: #e6f4ff; font-weight: 500; }

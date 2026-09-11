@@ -244,9 +244,11 @@ export function useDialogDrag(props, emit) {
   function computeDialogStyle() {
     const { width, height, center, top, left } = styleOptions.value
 
+    // 数值（设计稿基准 1920×1080）→ 换算 vw/vh（大屏场景，1920 宽下视觉等价）；
+    // 字符串（'440px' / '22vw' / 'auto' 等）→ 原样保留（浏览器应用场景固定尺寸，避免小窗口下被换算失真）
     const style = {
-      width: px2viewport(width, 'width'),
-      height: height === 'auto' ? 'auto' : px2viewport(height, 'height'),
+      width: typeof width === 'number' ? px2viewport(width, 'width') : width,
+      height: height === 'auto' ? 'auto' : typeof height === 'number' ? px2viewport(height, 'height') : height,
     }
 
     // 只有在未拖拽状态下才应用初始位置
@@ -256,8 +258,8 @@ export function useDialogDrag(props, emit) {
         style.left = '50%'
         style.transform = 'translate(-50%, -50%)'
       } else {
-        style.top = px2viewport(top, 'top')
-        style.left = px2viewport(left, 'left')
+        style.top = typeof top === 'number' ? px2viewport(top, 'top') : top
+        style.left = typeof left === 'number' ? px2viewport(left, 'left') : left
         style.transform = 'none'
       }
     }
