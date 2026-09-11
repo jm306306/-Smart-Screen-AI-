@@ -117,9 +117,14 @@ watch(
   },
 );
 
-/** 左右区域可用高度 = 画布高 - 头部 - 底部 - 上下间距 */
-const sideAvailable = computed(() => Math.max(200, canvasH.value - HEAD_H - bottomH.value - GAP * 2));
+/** 左右区域可用高度 = 画布高 - 头部 - 上下间距（左右两列通底，底部模块只占中间区域） */
+const sideAvailable = computed(() => Math.max(200, canvasH.value - HEAD_H - GAP * 2));
 const bottomAvailable = computed(() => bottomH.value);
+/** 左/右列宽度：取该区首个模块宽度（底部区域宽度 = 画布 - 左右列宽 - 间距） */
+function sideWidth(zone: string) {
+  const first = itemsIn(zone)[0];
+  return first ? first.width : defaultW.value;
+}
 
 function itemsIn(zone: string) {
   return items.filter((i) => i.zone === zone);
@@ -190,7 +195,9 @@ function save() {
   const keepIds: string[] = [];
   const W = canvasW.value;
   const H = canvasH.value;
-  // 左侧：x=GAP，y 从 GAP 纵向累加
+  const lw = sideWidth('left');
+  const rw = sideWidth('right');
+  // 左侧：x=GAP，y 从 GAP 通底（高度 = 可用高）
   let leftY = GAP;
   for (const i of itemsIn('left')) {
     bounds[i.id] = {
@@ -202,7 +209,7 @@ function save() {
     leftY += i.height + MODULE_GAP;
     keepIds.push(i.id);
   }
-  // 右侧：x = W - GAP - 宽，y 纵向累加
+  // 右侧：x = W - GAP - 宽，y 从 GAP 通底
   let rightY = GAP;
   for (const i of itemsIn('right')) {
     bounds[i.id] = {
@@ -214,12 +221,14 @@ function save() {
     rightY += i.height + MODULE_GAP;
     keepIds.push(i.id);
   }
-  // 底部：y = H - GAP - bottomH，模块横向均分
+  // 底部：只占左右两列之间的中间区域（x = GAP + 左列宽，宽 = 画布 - 左列 - 右列 - 间距），模块横向均分
+  const midX = GAP + lw;
+  const midW = Math.max(200, W - GAP * 2 - lw - rw);
   const bCount = Math.max(1, itemsIn('bottom').length);
-  const bW = (W - GAP * 2) / bCount;
+  const bW = midW / bCount;
   itemsIn('bottom').forEach((i, idx) => {
     bounds[i.id] = {
-      x: +(((GAP + idx * bW) / W) * 100).toFixed(2),
+      x: +(((midX + idx * bW) / W) * 100).toFixed(2),
       y: +(((H - GAP - bottomH.value) / H) * 100).toFixed(2),
       w: +((bW / W) * 100).toFixed(2),
       h: +((bottomH.value / H) * 100).toFixed(2),
