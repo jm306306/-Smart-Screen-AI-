@@ -486,18 +486,18 @@ const zoneSummary = computed(() => {
         </div>
       </section>
 
-      <footer class="cl-footer">
-        <p class="cl-rule">
-          高度自动分配：每区模块总高 ≤ 可用高度；修改某个模块高度后，其余模块自动均分剩余空间，超范围自动钳制。
-        </p>
-        <div class="cl-actions">
-          <button class="cl-btn" @click="close">取消</button>
-          <button class="cl-btn cl-primary" @click="save">保存布局</button>
-        </div>
-      </footer>
-        </div>
-      </div>
     </div>
+  </div>
+
+  <footer class="cl-footer">
+    <p class="cl-rule">
+      高度自动分配：每区模块总高 ≤ 可用高度；修改某个模块高度后，其余模块自动均分剩余空间，超范围自动钳制。
+    </p>
+    <div class="cl-actions">
+      <button class="cl-btn" @click="close">取消</button>
+      <button class="cl-btn cl-primary" @click="save">保存布局</button>
+    </div>
+  </footer>
   </div>
 </template>
 
@@ -531,7 +531,7 @@ const zoneSummary = computed(() => {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  overflow: hidden;
+  overflow-y: auto;
 }
 .cl-preview {
   flex-shrink: 0;
@@ -686,8 +686,7 @@ const zoneSummary = computed(() => {
 }
 .cl-tpl.is-active em { color: #8fe6ff; }
 .cl-zones {
-  flex: 1;
-  min-height: 0;
+  flex: none;
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
   gap: 10px;
