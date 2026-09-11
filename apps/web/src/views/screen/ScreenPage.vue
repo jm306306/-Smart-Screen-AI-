@@ -633,6 +633,7 @@ let ro: ResizeObserver | null = null;
           @mousedown="editMode && r.group !== 'center' ? onDragStart(r, 'move', $event) : null"
         >
           <div v-if="r.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+            <SvgIcon v-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
@@ -672,6 +673,7 @@ let ro: ResizeObserver | null = null;
         >
           <!-- 地图区（center）恒不显示标题栏；其余区域按配置 -->
           <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
+            <SvgIcon v-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
@@ -907,6 +909,7 @@ let ro: ResizeObserver | null = null;
   border-bottom: 1px solid rgba(72, 140, 210, 0.35);
   position: relative;
 }
+.panel-title-icon { margin-right: 8px; color: #46d8ff; filter: drop-shadow(0 0 6px rgba(70,216,255,0.8)); flex: none; }
 .panel-title::before {
   content: '';
   width: 4px; height: 18px; margin-right: 10px;

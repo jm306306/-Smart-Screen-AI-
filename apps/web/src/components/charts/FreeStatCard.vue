@@ -65,7 +65,7 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
       :style="{ '--card-accent': c.color ?? accent }"
     >
       <div class="fsc-label">
-        <span v-if="c.icon" class="fsc-icon">{{ c.icon }}</span>
+        <SvgIcon v-if="c.icon" :icon="c.icon" :size="14" class="fsc-icon" />
         {{ c.label }}
       </div>
       <div class="fsc-value">
@@ -103,6 +103,9 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
 }
 .fsc-label .fsc-icon {
   margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--card-accent, #39d6f6);
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--card-accent, #39d6f6) 60%, transparent));
 }
 .fsc-value {
   margin-top: 4px;

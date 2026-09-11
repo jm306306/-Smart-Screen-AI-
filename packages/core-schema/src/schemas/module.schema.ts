@@ -35,6 +35,7 @@ export const moduleSchema: z.ZodType<Module, z.ZodTypeDef, unknown> = z.lazy(() 
     zone: z.string().describe('布局区域：left-top / left-bottom / center / right-top / right-bottom / bottom'),
     component: z.string().min(1).describe('组件注册 key，如 DeviceFaultList'),
     title: z.string().optional().describe('模块标题'),
+    icon: z.string().optional().describe('模块标题图标（iconify 名，如 mdi:traffic-light）'),
     options: z.record(z.unknown()).optional().describe('组件专属配置（滚动、列数、图表类型等）'),
     binding: bindingSchema.optional().describe('数据绑定'),
     children: z.array(moduleSchema).optional().describe('嵌套子模块（如 Tabs 内多图表）'),
@@ -50,6 +51,7 @@ export type Module = {
   zone: string;
   component: string;
   title?: string;
+  icon?: string;
   options?: Record<string, unknown>;
   binding?: z.infer<typeof bindingSchema>;
   children?: Module[];

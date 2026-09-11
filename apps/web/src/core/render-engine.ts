@@ -11,6 +11,8 @@ export interface ResolvedModule {
   module: Module;
   component: Component;
   title: string;
+  /** 模块标题图标（iconify 名） */
+  icon?: string;
   options: Record<string, unknown>;
   source: DataSource | null;
   /** 该模块所在区域的计算样式（grid 占位 + 外壳样式） */
@@ -175,6 +177,7 @@ export class RenderEngine {
         module: m,
         component: registry.get(m.component) ?? registry.get(FALLBACK_COMPONENT) ?? ({} as Component),
         title: m.title ?? m.component,
+        icon: m.icon,
         options: {
           ...(m.options ?? {}),
           // 透传模块交互动作（查看详情弹窗等）

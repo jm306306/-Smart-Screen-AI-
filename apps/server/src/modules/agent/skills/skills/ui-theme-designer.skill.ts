@@ -32,6 +32,8 @@ export const uiThemeDesignerSkill: Skill = {
 - **弹窗**：内容区 padding 18px 22px 20px，元素不贴边；字段 label/value 纵向排列，间距 12px。
 - **图表（ECharts）**：grid 必须留边距（left≥44 / right≥16 / top≥28 / bottom≥30 / containLabel），折线柱状禁止贴边；tooltip/legend 文字 ≥11px；坐标轴与图例必须有。
 - **图标**：统一用 SvgIcon（iconify ep/mdi 或 ElementPlus 图标），禁止 emoji 当图标；菜单项可带 icon 字段（如 ep:video-camera / ep:monitor / ep:warning）。
+- **模块标题图标**：每个非 center 模块 region 生成时必须带 \`icon\` 字段（iconify 名，如 mdi:traffic-light），渲染在标题栏左侧（主题色+发光）；统计卡（FreeStatCard）每项可带 \`icon\` 渲染在 label 前。
+- **行业图标映射（按模块类型选）**：统计卡 stat / 折线 line / 饼图 pie / 柱状 bar / 表格 table / 地图 map —— 交通=mdi:traffic-light|chart-timeline-variant|chart-donut|chart-bar|table-large|map-marker-radius；水务=mdi:water-pump|chart-timeline-variant|chart-donut|chart-bar|table-large|water；城市=mdi:city|…；农业=mdi:sprout|…；电厂=mdi:factory|…；燃气=mdi:gas-station|…；石油=mdi:oil|…；安全=mdi:shield-check|…；物联=mdi:access-point|…；能源=mdi:lightning-bolt|…；校园=mdi:school|…；园区=mdi:office-building|…；航天=mdi:rocket|…；智能家居=mdi:home-automation|…。图标名以 mdi: 前缀为准（web 已内置 @iconify-json/mdi + @iconify-json/ep）。
 
 ### 4. 布局质感
 - 左右两侧距屏幕 10-15px；模块间距统一默认 15px；侧列默认 530 且响应式（抽屉打开时整体自适应）。
