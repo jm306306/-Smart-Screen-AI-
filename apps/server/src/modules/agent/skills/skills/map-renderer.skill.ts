@@ -31,8 +31,9 @@ export const mapRendererSkill: Skill = {
 
 ### 2.1 程序化 3D 场景（Three.js，对标 le5le/DataV 3D 大屏）
 - 用户要"3D 城市/智慧城市/3D 路口/3D 交通/3D 园区/3D 厂区/3D 工厂"等**非真实地理的 3D 场景**时，用 \`GisCity3D\`（Three.js 程序化生成，无外部模型、离线可跑）：options.buildings=楼栋数量、options.traffic=车流粒子数(0 关闭)、options.autoRotate=自动环绕、options.color=主色(0x39d6f6 科技蓝)、options.title=场景标题。
-- 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市/园区/厂区示意 → GisCity3D。
-- GisCity3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
+- 用户要"3D 场站/场站三维/管道场站/厂区仿真/储罐区/油气场站"等**工业场站 3D 场景**时，用 \`GisFactory3D\`：options.title=场站名、options.tanks=立式储罐数、options.spheres=球罐数、options.tech=true 科技蓝风（默认写实风）、options.autoRotate、options.cameraHeight。要素：立式储罐(红环带)+球罐+红顶厂房+办公楼+黄色管线+红色标识桩+围栏+绿化+进厂道路，右上角 N 指北针+缩放控件。
+- 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市 → GisCity3D；3D 场站/厂区 → GisFactory3D。
+- GisCity3D / GisFactory3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
 
 ### 3. 校验
 - 地图组件必须给 center（城市级坐标，如北京 [39.9,116.4]、呼和浩特 [40.84,111.75]）与 zoom（默认 10，城市集中区域 11-12）；GisCity3D 不需要经纬度。
