@@ -254,16 +254,32 @@ function unplaced() {
 function zoneAvailable(zone: string) {
   return zone === 'bottom' ? bottomAvailable.value : sideAvailable.value;
 }
-/** 区域内全部模块均分可用高度（减去模块间距占位：n 个模块 n-1 段间距） */
+/** 区域内模块分配：
+ * 左/右列（竖排）：全部模块均分可用高度（减去模块间距占位，n 个模块 n-1 段间距）
+ * 底部区（横排）：模块高度统一 = 底部区域高度（不存在一人一半），宽度横向均分 */
 function redistributeZone(zone: string) {
   const list = itemsIn(zone);
   if (!list.length) return;
+  if (zone === 'bottom') {
+    list.forEach((i) => (i.height = bottomH.value));
+    const W = canvasW.value;
+    const lw = sideWidth('left');
+    const rw = sideWidth('right');
+    const midW = Math.max(200, W - GAP * 2 - lw - rw - MODULE_GAP.value * 2);
+    const bW = Math.max(120, Math.floor((midW - MODULE_GAP.value * (list.length - 1)) / list.length));
+    list.forEach((i) => (i.width = bW));
+    return;
+  }
   const gapTotal = (list.length - 1) * MODULE_GAP.value;
   const avg = Math.max(60, Math.floor((zoneAvailable(zone) - gapTotal) / list.length));
   list.forEach((i) => (i.height = avg));
 }
 /** 修改某模块高度：其余模块自动均分剩余空间（扣除间距）；超范围自动钳制（其他模块保留最小 60px） */
 function onHeightChange(i: CustomItem) {
+  if (i.zone === 'bottom') {
+    i.height = bottomH.value;
+    return;
+  }
   const total = zoneAvailable(i.zone);
   const others = itemsIn(i.zone).filter((o) => o.id !== i.id);
   const max = total - others.length * 60 - others.length * MODULE_GAP.value;
@@ -275,6 +291,10 @@ function onHeightChange(i: CustomItem) {
   }
 }
 function onWidthChange(i: CustomItem) {
+  if (i.zone === 'bottom') {
+    redistributeZone('bottom');
+    return;
+  }
   i.width = Math.min(1920, Math.max(180, Math.round(i.width) || defaultW.value));
 }
 function onBottomHChange() {
@@ -527,30 +547,40 @@ const zoneSummary = computed(() => {
           <div v-if="!itemsIn(z).length" class="cl-empty">暂无模块</div>
           <div v-for="i in itemsIn(z)" :key="i.id" class="cl-item">
             <span class="cl-item-name" :title="i.title">{{ i.title }}</span>
-            <label class="cl-mini">
+            <label class="cl-mini" :title="i.zone === 'bottom' ? '底部模块横向并排，宽度自动均分' : ''">
               宽
-              <input v-model.number="i.width" type="number" min="180" step="10" @change="onWidthChange(i)" />
+              <input
+                v-model.number="i.width"
+                type="number"
+                min="180"
+                step="10"
+                :disabled="i.zone === 'bottom'"
+                @change="onWidthChange(i)"
+              />
             </label>
-            <label class="cl-mini">
+            <label class="cl-mini" :title="i.zone === 'bottom' ? '底部模块高度由「底部区域高度」统一控制' : ''">
               高
               <input
                 v-model.number="i.height"
                 type="number"
                 min="60"
                 step="10"
+                :disabled="i.zone === 'bottom'"
                 @change="onHeightChange(i)"
               />
             </label>
             <span class="cl-item-ops">
-              <button class="cl-op" title="上移" :disabled="itemsIn(i.zone).indexOf(i) === 0" @click="moveInZone(i, -1)">↑</button>
-              <button
-                class="cl-op"
-                title="下移"
-                :disabled="itemsIn(i.zone).indexOf(i) === itemsIn(i.zone).length - 1"
-                @click="moveInZone(i, 1)"
-              >
-                ↓
-              </button>
+              <template v-if="i.zone !== 'bottom'">
+                <button class="cl-op" title="上移" :disabled="itemsIn(i.zone).indexOf(i) === 0" @click="moveInZone(i, -1)">↑</button>
+                <button
+                  class="cl-op"
+                  title="下移"
+                  :disabled="itemsIn(i.zone).indexOf(i) === itemsIn(i.zone).length - 1"
+                  @click="moveInZone(i, 1)"
+                >
+                  ↓
+                </button>
+              </template>
               <button v-if="i.zone !== 'left'" class="cl-op" title="移到左侧" @click="moveTo(i, 'left')">←左</button>
               <button v-if="i.zone !== 'right'" class="cl-op" title="移到右侧" @click="moveTo(i, 'right')">右→</button>
               <button v-if="i.zone !== 'bottom'" class="cl-op" title="移到底部" @click="moveTo(i, 'bottom')">底↓</button>
