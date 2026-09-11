@@ -369,6 +369,17 @@ async function applyCustomLayout(payload: { bounds: Record<string, { x: number; 
     return { ...m, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h }, hidden: false } };
   });
   const next = { ...page, regions };
+  // 统计布局实际变化数（hidden 状态或 bounds 变化），让"保存后页面没反应"不再困惑
+  let changed = 0;
+  for (const r of regions) {
+    const o = page.regions.find((x) => x.id === r.id);
+    if (!o) continue;
+    const h1 = !!(o.options?.hidden);
+    const h2 = !!(r.options?.hidden);
+    const b1 = o.options?.bounds;
+    const b2 = r.options?.bounds;
+    if (h1 !== h2 || JSON.stringify(b1) !== JSON.stringify(b2)) changed++;
+  }
   const q = new URLSearchParams(window.location.search);
   const projectId = q.get('projectId');
   const tenantId = q.get('tenantId') ?? 'local-bjgd';
@@ -385,7 +396,11 @@ async function applyCustomLayout(payload: { bounds: Record<string, { x: number; 
         ...store.project!,
         pages: store.project!.pages.map((p) => (p.id === next.id ? (next as PageConfig) : p)),
       });
-      ElMessage?.success?.(`自定义布局已保存：${r.id}`);
+      if (changed === 0) {
+        ElMessage?.info?.(`布局无变化（当前配比与模板一致），未做调整`);
+      } else {
+        ElMessage?.success?.(`自定义布局已保存：${r.id}（${changed} 个模块布局更新）`);
+      }
       editMode.value = false;
       editingBounds.value = {};
       syncEditUrl();
