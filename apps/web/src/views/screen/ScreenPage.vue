@@ -214,10 +214,13 @@ async function saveFreeLayout() {
     });
     const r = await res.json();
     if (res.ok) {
+      // loadProject 会把 currentPage 重置为第一页（智慧大屏），保存后必须恢复原页面
+      const currentId = store.currentPage?.id;
       store.loadProject({
         ...store.project!,
         pages: store.project!.pages.map((p) => (p.id === next.id ? (next as PageConfig) : p)),
       });
+      if (currentId) store.switchPage(currentId);
       ElMessage?.success?.(`布局已保存：${r.id}`);
       editMode.value = false;
       editingBounds.value = {};
@@ -439,10 +442,13 @@ async function applyCustomLayout(
     });
     const r = await res.json();
     if (res.ok) {
+      // loadProject 会把 currentPage 重置为第一页（智慧大屏），保存后必须恢复原页面
+      const currentId = store.currentPage?.id;
       store.loadProject({
         ...store.project!,
         pages: store.project!.pages.map((p) => (p.id === next.id ? (next as PageConfig) : p)),
       });
+      if (currentId) store.switchPage(currentId);
       if (changed === 0) {
         ElMessage?.info?.(`布局无变化（当前配比与模板一致），未做调整`);
       } else {
