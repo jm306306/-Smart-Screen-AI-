@@ -84,9 +84,12 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   return 'left';
 }
 /** 根据已保存的 bounds 实际位置推导所在区域（拖拽移动后 zone 元数据可能未同步，以实际位置为准） */
-function zoneFromBounds(b: { x: number; y: number }): CustomItem['zone'] {
+function zoneFromBounds(b: { x: number; y: number; h?: number }): CustomItem['zone'] {
   const RH = bodyH.value;
   const bottomStartY = ((RH - GAP - bottomH.value) / RH) * 100;
+  // 兜底（仅当 bottomH 推导异常时）：模块紧贴画布底部且起点极低才判 bottom，
+  // 避免把通底的右侧末位模块（如 y=66.8 h=31.35）误判到底部
+  if (b.h != null && b.y >= 78 && b.y + b.h >= 96) return 'bottom';
   if (b.y >= bottomStartY - 0.5) return 'bottom';
   return b.x < 50 ? 'left' : 'right';
 }
@@ -220,6 +223,15 @@ watch(
     if (!v) return;
     loadSavedTemplates();
     items.splice(0, items.length);
+    // ① 先根据底部 zone 元数据模块的 bounds 推导底部高度，避免用默认 200 误判底部模块位置
+    for (const r of props.regions) {
+      if (!/bottom/.test(String(r.zone || '').toLowerCase())) continue;
+      const b = r.options && r.options.bounds;
+      if (b && b.h) {
+        const bh = Math.round((b.h / 100) * bodyH.value);
+        if (bh > bottomH.value) bottomH.value = bh;
+      }
+    }
     for (const r of props.regions) {
       const z = String(r.zone || '').toLowerCase();
       // 地图/整页列表/抽屉等非 左/右/底 区域组件不列入布局资产
@@ -230,7 +242,6 @@ watch(
       const zone = b ? zoneFromBounds(b) : zoneOf(r);
       const w = b ? Math.round((b.w / 100) * canvasW.value) : defaultW.value;
       const h = b ? Math.round((b.h / 100) * bodyH.value) : 0;
-      if (zone === 'bottom' && h > bottomH.value) bottomH.value = h;
       items.push({
         id: r.id,
         title: titleOf(r),
@@ -364,7 +375,10 @@ function moveInZone(i: CustomItem, dir: -1 | 1) {
 
 function save() {
   const { bounds, keepIds } = computeLayout();
-  emit('save', { bounds, keepIds, canvasW: canvasW.value, canvasH: canvasH.value, bottomH: bottomH.value });
+  // 每个模块最终区域（弹窗所见即所得）：保存时直接采用，避免二次推导与弹窗显示不一致
+  const zones: Record<string, CustomItem['zone']> = {};
+  for (const i of items) zones[i.id] = i.zone;
+  emit('save', { bounds, keepIds, canvasW: canvasW.value, canvasH: canvasH.value, bottomH: bottomH.value, zones });
   emit('update:modelValue', false);
 }
 

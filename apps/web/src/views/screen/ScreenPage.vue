@@ -358,6 +358,7 @@ async function applyCustomLayout(
     keepIds: string[];
     canvasH?: number;
     bottomH?: number;
+    zones?: Record<string, string>;
   },
 ) {
   const page = store.currentPage;
@@ -373,10 +374,12 @@ async function applyCustomLayout(
       // center 或无需 bounds 的模块：保持原样，清除未放置标记
       return { ...m, options: { ...(m.options ?? {}), hidden: false } };
     }
-    // 回写 zone：按实际位置推导所在区域（左/右/底），避免拖拽移动后 zone 元数据与 bounds 不一致
+    // 回写 zone：优先采用弹窗推导的最终区域（所见即所得），缺失时按实际位置推导兜底
     const RH = (payload.canvasH ?? 1080) - 56;
     const bottomStartY = ((RH - 15 - (payload.bottomH ?? 200)) / RH) * 100;
-    const zone = b.y >= bottomStartY - 0.5 ? 'bottom' : b.x < 50 ? 'left' : 'right';
+    const zone =
+      (payload.zones && payload.zones[m.id]) ||
+      (b.y >= bottomStartY - 0.5 ? 'bottom' : b.x < 50 ? 'left' : 'right');
     return { ...m, zone, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h }, hidden: false } };
   });
   const next = { ...page, regions };
