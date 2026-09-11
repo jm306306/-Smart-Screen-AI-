@@ -63,7 +63,16 @@ const activeTab = ref('build');
 const deliveryMode = ref('docker');
 const deliveryEnv = ref('');
 const delivering = ref(false);
-const deliveryResult = ref<Record<string, unknown> | null>(null);
+interface DeliveryResult {
+  mode?: string;
+  env?: string;
+  pageCount?: number;
+  fileCount?: number;
+  zipPath?: string;
+  downloadUrl?: string;
+  summary?: { contents?: string[] };
+}
+const deliveryResult = ref<DeliveryResult | null>(null);
 
 async function createDelivery() {
   if (!deliveryEnv.value) {
@@ -279,7 +288,16 @@ const providerList = ref<Array<{ name: string; available: boolean; fallbackReaso
 const compareInput = ref('');
 const compareProviders = ref<string[]>(['doubao', 'kimi']);
 const comparing = ref(false);
-const compareResults = ref<Array<Record<string, unknown>> | null>(null);
+interface CompareResult {
+  provider: string;
+  ok?: boolean;
+  score?: number;
+  pass?: boolean;
+  error?: string;
+  pageId?: string;
+  issues?: Array<{ severity: string; message: string }>;
+}
+const compareResults = ref<CompareResult[] | null>(null);
 
 async function loadProviders() {
   try {

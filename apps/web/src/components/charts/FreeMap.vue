@@ -99,7 +99,7 @@ function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[]; re
       : [];
     const pipelines: FreePipeline[] = Array.isArray(rawPi)
       ? rawPi
-          .map((e: any) => {
+          .map((e: any): FreePipeline | null => {
             if (Array.isArray(e.points)) return { name: e.name, points: e.points, color: e.color, width: e.width, dashed: e.dashed };
             // edges: 找端点坐标拼管线
             const a = stations.find((s2) => s2.name === e.source || s2.position?.[0] === e.source);
@@ -109,7 +109,7 @@ function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[]; re
             if (pa && pb) return { name: e.name, points: [pa, pb], color: e.color, width: e.width };
             return null;
           })
-          .filter(Boolean)
+          .filter((e): e is FreePipeline => !!e)
       : [];
     if (stations.length || pipelines.length) return { pipelines, stations, regions: opts.regions ?? [] };
   }
@@ -117,8 +117,8 @@ function resolveData(): { pipelines: FreePipeline[]; stations: FreeStation[]; re
 }
 
 const el = ref<HTMLDivElement>();
-let map: L.Map | null = null;
-let layers: Array<L.Layer> = [];
+let map: any = null;
+let layers: Array<any> = [];
 let ro: ResizeObserver | undefined;
 let initWatcher: ResizeObserver | undefined;
 let removed = false;
@@ -173,6 +173,8 @@ function initMap() {
   } catch (e) {
     console.error('[FreeMap] init failed', e);
   }
+}
+
 /** 生成地图图例：管辖区域色块 + 干线颜色线 + 场站类型色点（按数据动态聚合） */
 function buildLegend(data: { regions: GisRegion[]; pipelines: FreePipeline[]; stations: FreeStation[] }) {
   const groups: { group: string; items: Array<{ label: string; color: string; kind: 'fill' | 'line' | 'point' }> }[] = [];
@@ -336,9 +338,6 @@ function renderDataLayers() {
   } catch (e) {
     console.error('[FreeMap] renderDataLayers failed', e);
   }
-}
-
-
 }
 
 /** source（接口绑定）数据到达/变化时刷新数据图层（轮询场景会周期性触发） */

@@ -50,7 +50,7 @@ export const useAuthStore = defineStore('auth', {
         if (token) {
           this.token = token;
           if (this.resolved) setToken(this.resolved, token);
-          console.log('[auth-debug] setToken ok, storage=', sessionStorage.getItem(this.resolved.token.storageKey));
+          console.log('[auth-debug] setToken ok, storage=', sessionStorage.getItem(this.resolved?.token.storageKey ?? ''));
         } else {
           console.warn('[auth-debug] no token in login response');
         }

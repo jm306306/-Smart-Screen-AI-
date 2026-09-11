@@ -23,7 +23,7 @@ interface PageRegion {
   title?: string;
   zone?: string;
   module?: { name?: string };
-  options?: { hidden?: boolean };
+  options?: { hidden?: boolean; bounds?: FreeBounds };
 }
 interface FreeBounds {
   x: number;
@@ -42,7 +42,14 @@ const emit = defineEmits<{
   (e: 'update:modelValue', v: boolean): void;
   (
     e: 'save',
-    payload: { bounds: Record<string, FreeBounds>; keepIds: string[]; canvasW: number; canvasH: number },
+    payload: {
+      bounds: Record<string, FreeBounds>;
+      keepIds: string[];
+      canvasW: number;
+      canvasH: number;
+      bottomH: number;
+      zones: Record<string, CustomItem['zone']>;
+    },
   ): void;
 }>();
 

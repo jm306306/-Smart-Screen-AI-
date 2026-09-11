@@ -38,7 +38,7 @@ function initEditingBounds() {
     if (cr && cr.width > 0 && cr.height > 0) {
       el = document.querySelector(`.panel[data-module="${CSS.escape(r.module.id)}"]`);
     }
-    if (el) {
+    if (el && cr) {
       const r0 = el.getBoundingClientRect();
       editingBounds.value[r.module.id] = {
         x: +(((r0.left - cr.left) / cr.width) * 100).toFixed(2),
@@ -424,7 +424,7 @@ async function applyCustomLayout(
     const h1 = !!(o.options?.hidden);
     const h2 = !!(r.options?.hidden);
     const b1 = o.options?.bounds;
-    const b2 = r.options?.bounds;
+    const b2 = (r.options as { bounds?: { x: number; y: number; w: number; h: number } } | undefined)?.bounds;
     if (h1 !== h2 || JSON.stringify(b1) !== JSON.stringify(b2)) changed++;
   }
   const q = new URLSearchParams(window.location.search);
