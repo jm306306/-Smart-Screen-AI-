@@ -83,6 +83,13 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   if (z.includes('bottom')) return 'bottom';
   return 'left';
 }
+/** 根据已保存的 bounds 实际位置推导所在区域（拖拽移动后 zone 元数据可能未同步，以实际位置为准） */
+function zoneFromBounds(b: { x: number; y: number }): CustomItem['zone'] {
+  const RH = bodyH.value;
+  const bottomStartY = ((RH - GAP - bottomH.value) / RH) * 100;
+  if (b.y >= bottomStartY - 0.5) return 'bottom';
+  return b.x < 50 ? 'left' : 'right';
+}
 
 /** 自定义配比（覆盖任意组合：左右 1–5，底部 0–2，如 332/321/521/552/000 等） */
 const ratioL = ref(3);
@@ -218,17 +225,27 @@ watch(
       // 地图/整页列表/抽屉等非 左/右/底 区域组件不列入布局资产
       if (z.includes('center')) continue;
       if (!/left|right|bottom/.test(z)) continue;
+      const b = r.options && r.options.bounds;
+      // 有已保存 bounds：按实际位置推导区域、读取实际宽高（拖拽后 zone 元数据可能未同步）
+      const zone = b ? zoneFromBounds(b) : zoneOf(r);
+      const w = b ? Math.round((b.w / 100) * canvasW.value) : defaultW.value;
+      const h = b ? Math.round((b.h / 100) * bodyH.value) : 0;
+      if (zone === 'bottom' && h > bottomH.value) bottomH.value = h;
       items.push({
         id: r.id,
         title: titleOf(r),
-        zone: zoneOf(r),
-        width: defaultW.value,
-        height: 0,
+        zone,
+        width: w,
+        height: h,
         hidden: !!(r.options && r.options.hidden),
       });
     }
     if (!items.length) return;
     for (const z of zoneOrder) redistributeZone(z);
+    // 自定义配比下拉同步为当前页面实际配比（首次进入即显示 232 而非默认 332）
+    ratioL.value = itemsIn('left').length;
+    ratioR.value = itemsIn('right').length;
+    ratioB.value = itemsIn('bottom').length;
   },
 );
 
@@ -347,7 +364,7 @@ function moveInZone(i: CustomItem, dir: -1 | 1) {
 
 function save() {
   const { bounds, keepIds } = computeLayout();
-  emit('save', { bounds, keepIds, canvasW: canvasW.value, canvasH: canvasH.value });
+  emit('save', { bounds, keepIds, canvasW: canvasW.value, canvasH: canvasH.value, bottomH: bottomH.value });
   emit('update:modelValue', false);
 }
 

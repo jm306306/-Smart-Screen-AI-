@@ -352,7 +352,14 @@ watch(editMode, (v) => {
 });
 
 /** 自定义布局保存：按对话框配置生成 bounds；未放置的组件不删除，标记 hidden 保留在页面资产（可随时加回） */
-async function applyCustomLayout(payload: { bounds: Record<string, { x: number; y: number; w: number; h: number }>; keepIds: string[] }) {
+async function applyCustomLayout(
+  payload: {
+    bounds: Record<string, { x: number; y: number; w: number; h: number }>;
+    keepIds: string[];
+    canvasH?: number;
+    bottomH?: number;
+  },
+) {
   const page = store.currentPage;
   if (!page) return;
   const regions = page.regions.map((m) => {
@@ -366,7 +373,11 @@ async function applyCustomLayout(payload: { bounds: Record<string, { x: number; 
       // center 或无需 bounds 的模块：保持原样，清除未放置标记
       return { ...m, options: { ...(m.options ?? {}), hidden: false } };
     }
-    return { ...m, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h }, hidden: false } };
+    // 回写 zone：按实际位置推导所在区域（左/右/底），避免拖拽移动后 zone 元数据与 bounds 不一致
+    const RH = (payload.canvasH ?? 1080) - 56;
+    const bottomStartY = ((RH - 15 - (payload.bottomH ?? 200)) / RH) * 100;
+    const zone = b.y >= bottomStartY - 0.5 ? 'bottom' : b.x < 50 ? 'left' : 'right';
+    return { ...m, zone, options: { ...(m.options ?? {}), bounds: { x: b.x, y: b.y, w: b.w, h: b.h }, hidden: false } };
   });
   const next = { ...page, regions };
   // 统计布局实际变化数（hidden 状态或 bounds 变化），让"保存后页面没反应"不再困惑
