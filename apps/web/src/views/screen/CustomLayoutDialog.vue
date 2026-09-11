@@ -531,7 +531,7 @@ const zoneSummary = computed(() => {
   flex-direction: column;
   min-height: 0;
   flex: 1;
-  overflow-y: auto;
+  overflow: hidden;
 }
 .cl-preview {
   flex-shrink: 0;
@@ -702,10 +702,11 @@ const zoneSummary = computed(() => {
 }
 /* 未放置组件区：独立区块，横跨底部，区别于三区 */
 .cl-unplaced {
+  flex-shrink: 0;
   border: 1px dashed rgba(110, 170, 240, 0.45);
   border-radius: 8px;
-  padding: 10px;
-  margin: 12px 16px;
+  padding: 8px 10px;
+  margin: 8px 16px;
   background: rgba(8, 20, 44, 0.45);
 }
 .cl-unplaced .cl-zone-title {
