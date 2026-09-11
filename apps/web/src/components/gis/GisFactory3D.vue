@@ -146,7 +146,7 @@ function init(): void {
   controls.dampingFactor = 0.06;
   controls.maxPolarAngle = Math.PI / 2.12;
   controls.minDistance = 40;
-  controls.maxDistance = S * 1.3;
+  controls.maxDistance = S * 2.8; // 拉远可看周边环山地形扩展
   controls.autoRotate = opt.autoRotate ?? true;
   controls.autoRotateSpeed = 0.35;
   controls.target.set(0, 0, 0);
