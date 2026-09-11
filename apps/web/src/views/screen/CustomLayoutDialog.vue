@@ -440,8 +440,8 @@ const zoneSummary = computed(() => {
         <div class="cl-main">
 
       <section class="cl-config">
-        <span class="cl-field cl-templates">
-          常用模板
+        <div class="cl-row">
+          <span class="cl-row-label">布局模板</span>
           <button
             v-for="(t, ti) in templates"
             :key="t.name"
@@ -464,9 +464,7 @@ const zoneSummary = computed(() => {
               <span class="cl-tpl-del" title="删除该模板" @click.stop="removeTemplate(t.name)">✕</span>
             </button>
           </template>
-        </span>
-        <span class="cl-field">
-          存为模板
+          <span class="cl-row-label">存为模板</span>
           <input
             v-model="tmplName"
             class="cl-tmpl-input"
@@ -475,9 +473,9 @@ const zoneSummary = computed(() => {
             @keyup.enter="saveTemplate"
           />
           <button class="cl-tpl" :disabled="!tmplName.trim()" @click="saveTemplate">保存</button>
-        </span>
-        <span class="cl-field">
-          自定义配比
+        </div>
+        <div class="cl-row">
+          <span class="cl-row-label">自定义配比</span>
           <select v-model.number="ratioL" class="cl-select">
             <option v-for="n in 5" :key="n" :value="n">{{ n }}</option>
           </select>
@@ -491,37 +489,40 @@ const zoneSummary = computed(() => {
           </select>
           底
           <button class="cl-tpl" @click="applyRatio">应用</button>
-        </span>
-        <label class="cl-field">
-          画布尺寸
-          <input v-model.number="canvasW" type="number" min="1280" step="10" @change="onCanvasChange" />
-          ×
-          <input v-model.number="canvasH" type="number" min="720" step="10" @change="onCanvasChange" />
-          px
-        </label>
-        <label class="cl-field">
-          底部区域高度
-          <input v-model.number="bottomH" type="number" min="120" step="10" @change="onBottomHChange" />
-          px
-        </label>
-        <label class="cl-field">
-          模块间距
-          <input v-model.number="MODULE_GAP" type="number" min="2" max="40" step="1" @change="onGapChange" />
-          px
-        </label>
-        <label class="cl-field">
-          模块默认宽度
-          <input v-model.number="defaultW" type="number" min="180" step="10" />
-          px
-        </label>
-        <span class="cl-tip">{{ zoneSummary }}</span>
+        </div>
+        <div class="cl-row">
+          <span class="cl-row-label">画布与尺寸</span>
+          <label class="cl-field">
+            画布尺寸
+            <input v-model.number="canvasW" type="number" min="1280" step="10" @change="onCanvasChange" />
+            ×
+            <input v-model.number="canvasH" type="number" min="720" step="10" @change="onCanvasChange" />
+            px
+          </label>
+          <label class="cl-field">
+            底部区域高度
+            <input v-model.number="bottomH" type="number" min="120" step="10" @change="onBottomHChange" />
+            px
+          </label>
+          <label class="cl-field">
+            模块间距
+            <input v-model.number="MODULE_GAP" type="number" min="2" max="40" step="1" @change="onGapChange" />
+            px
+          </label>
+          <label class="cl-field">
+            模块默认宽度
+            <input v-model.number="defaultW" type="number" min="180" step="10" />
+            px
+          </label>
+          <span class="cl-tip">{{ zoneSummary }}</span>
+        </div>
       </section>
 
       <section class="cl-zones">
         <div v-for="z in zoneOrder" :key="z" class="cl-zone" :class="`zone-${z}`">
           <h4 class="cl-zone-title">
             {{ ZONE_LABEL[z] }}
-            <em>可用 {{ zoneAvailable(z) }}px</em>
+            <em>{{ itemsIn(z).length }} 个模块 · 可用 {{ zoneAvailable(z) }}px</em>
           </h4>
           <div v-if="!itemsIn(z).length" class="cl-empty">暂无模块</div>
           <div v-for="i in itemsIn(z)" :key="i.id" class="cl-item">
@@ -724,12 +725,28 @@ const zoneSummary = computed(() => {
   cursor: pointer;
 }
 .cl-config {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(70, 130, 210, 0.25);
+}
+.cl-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 14px;
-  padding: 12px 16px;
-  border-bottom: 1px solid rgba(70, 130, 210, 0.25);
+  gap: 8px;
+  row-gap: 6px;
+}
+.cl-row-label {
+  flex: none;
+  color: #8fc7ff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.cl-row-label2 {
+  margin-left: 8px;
 }
 .cl-field {
   display: inline-flex;
