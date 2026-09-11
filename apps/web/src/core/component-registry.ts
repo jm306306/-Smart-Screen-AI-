@@ -82,6 +82,12 @@ reg('BasePanel', () => import('@/components/charts/FreeText.vue'));
 // 地图类
 reg('FreeGis', () => import('@/components/charts/FreeMap.vue'));
 reg('MapPanel', () => import('@/components/charts/FreeMap.vue'));
+/* ---------- Three.js 3D 场景（程序化 3D 城市/园区/厂区，对标 le5le/DataV 3D 大屏） ---------- */
+reg('GisCity3D', () => import('@/components/gis/GisCity3D.vue'));
+reg('City3D', () => import('@/components/gis/GisCity3D.vue'));
+reg('GisScene3D', () => import('@/components/gis/GisCity3D.vue'));
+reg('Factory3D', () => import('@/components/gis/GisCity3D.vue'));
+reg('GisFactory3D', () => import('@/components/gis/GisCity3D.vue'));
 reg('BaseMap', () => import('@/components/charts/FreeMap.vue'));
 reg('GisMap', () => import('@/components/charts/FreeMap.vue'));
 reg('ScreenMap', () => import('@/components/charts/FreeMap.vue'));

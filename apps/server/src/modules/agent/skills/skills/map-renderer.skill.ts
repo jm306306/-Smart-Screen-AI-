@@ -29,8 +29,13 @@ export const mapRendererSkill: Skill = {
 - **地图弹窗联动**：模块 \`interactions\` 配置 \`{event:"click",action:"open-dialog",dialog:{title:"场站详情",width:520,fields:[{label,key}]}}\`，点击场站/设备点弹出详情；字段按业务（设备/视频/告警）组织。
 - **三维模型（P2 新增）**：\`options.models\`=[{lat,lng,url,scale?,heading?,height?,name?}] 加载 glTF/GLB 模型（本地 /models/xxx.glb 或公网 CORS 允许地址），用于场站/设备/风机等 3D 实体；\`options.tilesets\`=[{url,show?}] 加载 3D Tiles（倾斜摄影/BIM 白模）。
 
+### 2.1 程序化 3D 场景（Three.js，对标 le5le/DataV 3D 大屏）
+- 用户要"3D 城市/智慧城市/3D 路口/3D 交通/3D 园区/3D 厂区/3D 工厂"等**非真实地理的 3D 场景**时，用 \`GisCity3D\`（Three.js 程序化生成，无外部模型、离线可跑）：options.buildings=楼栋数量、options.traffic=车流粒子数(0 关闭)、options.autoRotate=自动环绕、options.color=主色(0x39d6f6 科技蓝)、options.title=场景标题。
+- 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市/园区/厂区示意 → GisCity3D。
+- GisCity3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
+
 ### 3. 校验
-- 地图组件必须给 center（城市级坐标，如北京 [39.9,116.4]、呼和浩特 [40.84,111.75]）与 zoom（默认 10，城市集中区域 11-12）。
+- 地图组件必须给 center（城市级坐标，如北京 [39.9,116.4]、呼和浩特 [40.84,111.75]）与 zoom（默认 10，城市集中区域 11-12）；GisCity3D 不需要经纬度。
 - 地图模块 zone 固定为 center；其余左右下模块不得使用地图组件。
 - 管线点坐标必须是 [lat,lng] 数字对，禁止字符串；路线闭合/分段合理。
 - 地图模块不显示 panel-title（标题栏），由场景本身呈现。`,
