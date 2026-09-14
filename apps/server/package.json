@@ -6,13 +6,16 @@
     "start": "nest start",
     "start:dev": "nest start --watch",
     "build": "nest build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "mcp": "node dist/mcp/mcp-server.mjs",
+    "build:mcp": "esbuild src/mcp/mcp-server.ts --bundle --platform=node --format=esm --outfile=dist/mcp/mcp-server.mjs --external:@nestjs/common --external:class-transformer --external:class-validator --external:rxjs --external:reflect-metadata"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.0",
     "@nestjs/common": "^10.4.15",
+    "@nestjs/config": "^3.3.0",
     "@nestjs/core": "^10.4.15",
     "@nestjs/platform-express": "^10.4.15",
-    "@nestjs/config": "^3.3.0",
     "@ssai/core-schema": "workspace:*",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -21,6 +24,7 @@
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",
     "@types/node": "^22.10.2",
+    "esbuild": "^0.28.2",
     "typescript": "^5.5.4"
   }
 }
