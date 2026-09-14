@@ -705,7 +705,7 @@ let ro: ResizeObserver | null = null;
         v-if="mapDialog.station"
         v-model:visible="mapDialog.visible"
         :title="`${mapDialog.station.name}${mapDialog.station.type ? ' · ' + mapDialog.station.type : ''}`"
-        :styles="{ width: mapDialog.mode === 'info' ? '440px' : '560px' }"
+        :styles="{ width: mapDialog.mode === 'info' ? '480px' : '600px' }"
         @handle-close="closeMapDialog"
       >
         <div v-if="mapDialog.mode === 'device'" class="map-dialog-body">
@@ -818,26 +818,26 @@ let ro: ResizeObserver | null = null;
 }
 .edit-tip { color: #9fc0ec; font-size: 12px; }
 /* 地图场站联动弹窗 */
-.map-dialog-body { padding: 18px 22px 20px; color: #dcecff; font-size: 13px; }
-.map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; font-size: 14px; font-weight: 600; color: #bde3ff; }
+.map-dialog-body { padding: 22px 26px 26px; color: #dcecff; font-size: 13px; }
+.map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 14px; font-weight: 600; color: #bde3ff; }
 .map-dialog-status { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 10px; }
 .map-dialog-status.st-normal { color: #4AD991; background: rgba(74, 217, 145, 0.14); }
 .map-dialog-status.st-warning { color: #FACC15; background: rgba(250, 204, 21, 0.14); }
 .map-dialog-status.st-fault { color: #F43F5E; background: rgba(244, 63, 94, 0.14); }
-.map-dialog-desc { color: #8fb0d8; margin-bottom: 12px; font-size: 12px; }
+.map-dialog-desc { color: #8fb0d8; margin-bottom: 14px; font-size: 12px; line-height: 1.6; }
 .map-dialog-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.map-dialog-table th { text-align: left; padding: 9px 12px; background: rgba(30, 80, 140, 0.35); color: #9fc0ec; font-weight: 500; border-bottom: 1px solid rgba(100, 187, 255, 0.25); }
-.map-dialog-table td { padding: 9px 12px; border-bottom: 1px solid rgba(100, 187, 255, 0.12); }
+.map-dialog-table th { text-align: left; padding: 11px 14px; background: rgba(30, 80, 140, 0.35); color: #9fc0ec; font-weight: 500; border-bottom: 1px solid rgba(100, 187, 255, 0.25); white-space: nowrap; }
+.map-dialog-table td { padding: 11px 14px; border-bottom: 1px solid rgba(100, 187, 255, 0.12); line-height: 1.5; }
 .map-dialog-table { margin-bottom: 2px; }
 .map-dialog-table .st-normal { color: #4AD991; }
 .map-dialog-table .st-warning { color: #FACC15; }
 .map-dialog-table .st-fault { color: #F43F5E; }
-.map-dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 20px; margin-top: 8px; }
-.map-dialog-kv { display: flex; flex-direction: column; gap: 2px; }
+.map-dialog-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 24px; margin-top: 10px; }
+.map-dialog-kv { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .map-dialog-kv span { font-size: 11px; color: #8fb0d8; }
-.map-dialog-kv b { font-size: 13px; color: #e6f4ff; font-weight: 500; }
-.map-dialog-detail { margin-top: 12px; border-top: 1px solid rgba(100, 187, 255, 0.18); padding-top: 10px; }
-.map-dialog-detail-title { font-size: 12px; color: #9fc0ec; margin-bottom: 6px; }
+.map-dialog-kv b { font-size: 13px; color: #e6f4ff; font-weight: 500; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-dialog-detail { margin-top: 14px; border-top: 1px solid rgba(100, 187, 255, 0.18); padding-top: 12px; }
+.map-dialog-detail-title { font-size: 12px; color: #9fc0ec; margin-bottom: 4px; letter-spacing: 0.5px; }
 /* 编辑模式 resize 手柄 */
 .resize-handle {
   position: absolute; right: 0; bottom: 0; width: 18px; height: 18px;
