@@ -77,7 +77,7 @@ const pickTargets: Array<{ mesh: THREE.Object3D; station: Record<string, unknown
 /** 罐体液位柱（动态波动） */
 const tankLevels: { mesh: THREE.Mesh; base: number; phase: number }[] = [];
 /** 管线流动粒子 */
-const flowParticles: { mesh: THREE.Mesh; path: [number, number][]; speed: number }[] = [];
+const flowParticles: { mesh: THREE.Object3D; path: [number, number][]; speed: number }[] = [];
 /** 告警闪烁点 */
 const alarmPoints: { mesh: THREE.Mesh; phase: number }[] = [];
 /** 进场车辆 / 移动公交 */
@@ -237,75 +237,186 @@ function init(): void {
   scene.add(ground);
 
   if (industry === 'traffic') {
-    /* ============================ 交通 · 公交站/路口 ============================ */
-    // 十字路口沥青（两条交叉道路）
-    const roadMat = stdMat(0x4a4f57);
-    const hRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 1.5, S * 0.34)), roadMat);
-    hRoad.rotation.x = -Math.PI / 2;
-    hRoad.position.y = -0.4;
-    scene.add(hRoad);
-    const vRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 0.34, S * 1.5)), roadMat);
-    vRoad.rotation.x = -Math.PI / 2;
-    vRoad.position.y = -0.35;
-    scene.add(vRoad);
-    // 斑马线（四条）
-    const zebraMat = stdMat(0xe8e8e8);
-    for (let i = 0; i < 4; i++) {
-      const zb = new THREE.Mesh(geo(new THREE.BoxGeometry(S * 0.16, 0.1, 3.4)), zebraMat);
-      zb.position.set(i % 2 === 0 ? -6 : 6, 0.1, i < 2 ? -S * 0.05 : S * 0.05);
-      scene.add(zb);
-    }
-    // 路口中心环岛
-    const isle = new THREE.Mesh(geo(new THREE.CylinderGeometry(10, 10, 1.2, 24)), stdMat(0x2f6b4f));
-    isle.position.set(0, 0.4, 0);
-    scene.add(isle);
-    // 红绿灯（路口四角）
-    const lightPos: Array<[number, number, number]> = [[-S * 0.2, 0, -S * 0.2], [S * 0.2, 0, -S * 0.2], [-S * 0.2, 0, S * 0.2], [S * 0.2, 0, S * 0.2]];
-    for (let li = 0; li < 4; li++) {
-      const [lx, , lz] = lightPos[li];
-      const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.2, 1.4, 14, 8)), stdMat(0x3a4048));
-      pole.position.set(lx, 7, lz);
-      scene.add(pole);
-      // 灯头三色
-      const lampCols = [0xff3b30, 0xffcc00, 0x34c759];
-      for (let ci = 0; ci < 3; ci++) {
-        const lamp = new THREE.Mesh(geo(new THREE.SphereGeometry(2.4, 10, 8)), new THREE.MeshPhongMaterial({ color: lampCols[ci], emissive: lampCols[ci], emissiveIntensity: 0.15 }));
-        disposables.push(() => (lamp.material as THREE.MeshPhongMaterial).dispose());
-        lamp.position.set(lx + (li % 2 === 0 ? 3.2 : -3.2), 12.5 - ci * 4.4, lz);
-        scene.add(lamp);
-        if (ci === 0) {
-          colorCyclers.push({ mesh: lamp, colors: [lampCols[0], 0x1a1f26, lampCols[0]], interval: 6, phase: li });
-          pulsers.push({ mesh: lamp, base: 1, amp: 0.35, speed: 4, phase: li });
-        }
+    /* ========== 交通 · 高真实感路口（沥青路面/车道线/悬臂红绿灯/精细车辆/带窗建筑） ========== */
+    const TEX = 256;
+    const makeTex = (draw: (ctx: CanvasRenderingContext2D, s: number) => void): THREE.Texture => {
+      const cv = document.createElement('canvas');
+      cv.width = TEX; cv.height = TEX;
+      const ctx = cv.getContext('2d')!;
+      draw(ctx, TEX);
+      const tx = new THREE.CanvasTexture(cv);
+      tx.wrapS = tx.wrapT = THREE.RepeatWrapping;
+      disposables.push(() => tx.dispose());
+      return tx;
+    };
+    // 沥青（噪点质感）
+    const asphalt = makeTex((ctx, s) => {
+      ctx.fillStyle = '#3d434b'; ctx.fillRect(0, 0, s, s);
+      for (let i = 0; i < 2800; i++) {
+        const v = 52 + Math.random() * 44;
+        ctx.fillStyle = `rgba(${v},${v},${v + 4},${0.22 + Math.random() * 0.3})`;
+        ctx.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 1.7, 1 + Math.random() * 1.7);
       }
+    });
+    // 人行道砖
+    const sideTex = makeTex((ctx, s) => {
+      ctx.fillStyle = '#85898e'; ctx.fillRect(0, 0, s, s);
+      ctx.strokeStyle = 'rgba(38,42,46,0.45)'; ctx.lineWidth = 1;
+      for (let x = 0; x <= s; x += 32) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke(); }
+      for (let y = 0; y <= s; y += 32) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
+    });
+    const asphaltMat = new THREE.MeshPhongMaterial({ map: asphalt, color: 0xffffff, shininess: 8 });
+    disposables.push(() => asphaltMat.dispose());
+    const sideMat = new THREE.MeshPhongMaterial({ map: sideTex, color: 0xffffff });
+    disposables.push(() => sideMat.dispose());
+
+    // 车行道（十字）
+    const hRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 1.5, S * 0.34)), asphaltMat);
+    hRoad.rotation.x = -Math.PI / 2; hRoad.position.y = 0.04; scene.add(hRoad);
+    const vRoad = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 0.34, S * 1.5)), asphaltMat);
+    vRoad.rotation.x = -Math.PI / 2; vRoad.position.y = 0.04; scene.add(vRoad);
+    // 人行道（四边）
+    const hSide = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 1.5, S * 0.1)), sideMat);
+    hSide.rotation.x = -Math.PI / 2; hSide.position.set(0, 0.05, S * 0.22); scene.add(hSide);
+    const hSide2 = hSide.clone(); hSide2.position.z = -S * 0.22; scene.add(hSide2);
+    const vSide = new THREE.Mesh(geo(new THREE.PlaneGeometry(S * 0.1, S * 1.5)), sideMat);
+    vSide.rotation.x = -Math.PI / 2; vSide.position.set(S * 0.22, 0.05, 0); scene.add(vSide);
+    const vSide2 = vSide.clone(); vSide2.position.x = -S * 0.22; scene.add(vSide2);
+    // 车道线
+    const mkLane = (w: number, h: number, color: number, ry: number) => {
+      const m = new THREE.Mesh(geo(new THREE.PlaneGeometry(w, h)), stdMat(color));
+      m.rotation.x = -Math.PI / 2; m.rotation.y = ry; m.position.y = 0.08;
+      return m;
+    };
+    for (let x = -S * 0.64; x <= S * 0.64; x += 26) { // 东西路中心黄虚线
+      const d = mkLane(13, 1.3, 0xe0c14a, 0); d.position.x = x; scene.add(d);
+    }
+    for (const off of [-S * 0.072, S * 0.072]) { // 东西路两侧白实线
+      const s1 = mkLane(S * 1.5, 0.85, 0xcfd6dd, 0); s1.position.set(0, 0.08, off); scene.add(s1);
+    }
+    for (let z = -S * 0.64; z <= S * 0.64; z += 26) { // 南北路中心黄虚线
+      const d = mkLane(13, 1.3, 0xe0c14a, Math.PI / 2); d.position.z = z; scene.add(d);
+    }
+    for (const off of [-S * 0.072, S * 0.072]) { // 南北路两侧白实线
+      const s1 = mkLane(S * 1.5, 0.85, 0xcfd6dd, Math.PI / 2); s1.position.set(off, 0.08, 0); scene.add(s1);
+    }
+    // 斑马线（横穿东西路 + 南北路）
+    const zebra = stdMat(0xe9ecef);
+    for (const z0 of [-S * 0.13, S * 0.13]) {
+      for (let x = -66; x <= 66; x += 14.6) {
+        const zb = new THREE.Mesh(geo(new THREE.BoxGeometry(10.6, 0.07, 2.3)), zebra);
+        zb.position.set(x, 0.08, z0); scene.add(zb);
+      }
+    }
+    for (const x0 of [-S * 0.13, S * 0.13]) {
+      for (let z = -66; z <= 66; z += 14.6) {
+        const zb = new THREE.Mesh(geo(new THREE.BoxGeometry(2.3, 0.07, 10.6)), zebra);
+        zb.position.set(x0, 0.08, z); scene.add(zb);
+      }
+    }
+    // 路口中心环岛（草皮 + 路缘 + 中心树）
+    const isleGrass = new THREE.Mesh(geo(new THREE.CylinderGeometry(10.5, 10.5, 0.5, 24)), stdMat(0x3f6b43));
+    isleGrass.position.y = 0.35; scene.add(isleGrass);
+    const isleRim = new THREE.Mesh(geo(new THREE.TorusGeometry(10.5, 0.9, 6, 28)), stdMat(0x9aa3ad));
+    isleRim.rotation.x = Math.PI / 2; isleRim.position.y = 0.62; scene.add(isleRim);
+    const isleTree = new THREE.Mesh(geo(new THREE.SphereGeometry(5.5, 12, 10)), stdMat(0x2f5d33));
+    isleTree.position.set(0, 6.2, 0); scene.add(isleTree);
+
+    // 悬臂式红绿灯（四角，真实亮灭：东西/南北两相反相 + 黄灯过渡）
+    const lightPos: Array<[number, number]> = [[-S * 0.2, -S * 0.2], [S * 0.2, -S * 0.2], [-S * 0.2, S * 0.2], [S * 0.2, S * 0.2]];
+    const DARK = 0x14161a;
+    const phaseEastWest = (arr: number[], c: number) => {
+      for (let i = 0; i < 6; i++) arr[i] = c; // 0-6s 亮
+    };
+    const phaseYellow = (arr: number[]) => { arr[6] = arr[7] = 0xf5b942; }; // 6-8s 黄
+    const phaseNorthSouth = (arr: number[], c: number) => { for (let i = 8; i < 14; i++) arr[i] = c; }; // 8-14s 亮
+    const phaseYellow2 = (arr: number[]) => { arr[14] = arr[15] = 0xf5b942; }; // 14-16s 黄
+    const mkCycle = (fill: (arr: number[]) => void): number[] => {
+      const arr = new Array<number>(16).fill(DARK);
+      fill(arr);
+      return arr;
+    };
+    for (let li = 0; li < 4; li++) {
+      const [lx, lz] = lightPos[li];
+      const isEW = lz < 0; // z 负侧两角管东西向车流
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.1, 1.5, 16.5, 10)), stdMat(0x33373d));
+      pole.position.y = 8.2; g.add(pole);
+      const base = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.4, 3, 1.6, 8)), stdMat(0x2b2e33));
+      base.position.y = 0.8; g.add(base);
+      // 悬臂（伸向路口中心）
+      const arm = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 1.3, 40)), stdMat(0x33373d));
+      arm.position.set(0, 15.8, 22);
+      g.add(arm);
+      // 灯头（黑底 + 三色圆灯）
+      const head = new THREE.Group();
+      const box = new THREE.Mesh(geo(new THREE.BoxGeometry(6.4, 16.5, 4)), stdMat(0x16181c));
+      box.position.y = 0; head.add(box);
+      const ringG = geo(new THREE.TorusGeometry(2.15, 0.5, 8, 20));
+      const ballG = geo(new THREE.SphereGeometry(1.9, 14, 12));
+      const mkLamp = (y: number, color: number, phase: number, cyc: number[]) => {
+        const ring = new THREE.Mesh(ringG, stdMat(0x0b0c0e));
+        ring.position.set(0, y, 2.3); head.add(ring);
+        const lamp = new THREE.Mesh(ballG, new THREE.MeshPhongMaterial({ color, emissive: color, emissiveIntensity: 0.05 }));
+        disposables.push(() => (lamp.material as THREE.MeshPhongMaterial).dispose());
+        lamp.scale.set(1, 0.8, 0.5); lamp.position.set(0, y, 2.55); head.add(lamp);
+        colorCyclers.push({ mesh: lamp, colors: cyc, interval: 1, phase });
+        return lamp;
+      };
+      // 东西相：红0-6 黄6-8 绿8-16；南北相相位+8
+      const redC = mkCycle((a) => phaseEastWest(a, 0xff3b30));
+      const yelC = mkCycle((a) => phaseYellow(a));
+      const grnC = mkCycle((a) => { for (let i = 8; i < 16; i++) a[i] = 0x34c759; });
+      const redC2 = mkCycle((a) => phaseNorthSouth(a, 0xff3b30));
+      const yelC2 = mkCycle((a) => phaseYellow2(a));
+      const grnC2 = mkCycle((a) => { for (let i = 0; i < 6; i++) a[i] = 0x34c759; });
+      if (isEW) {
+        mkLamp(5.8, 0xff3b30, li * 0.7, redC);
+        mkLamp(0, 0xf5b942, li * 0.7, yelC);
+        mkLamp(-5.8, 0x34c759, li * 0.7, grnC);
+      } else {
+        mkLamp(5.8, 0xff3b30, li * 0.7 + 8, redC2);
+        mkLamp(0, 0xf5b942, li * 0.7 + 8, yelC2);
+        mkLamp(-5.8, 0x34c759, li * 0.7 + 8, grnC2);
+      }
+      head.position.set(0, 14.6, 42);
+      g.add(head);
+      // 灯组朝向路口中心
+      g.position.set(lx, 0, lz);
+      g.rotation.y = Math.atan2(-lz, -lx);
+      scene.add(g);
       pickTargets.push({
-        mesh: pole,
+        mesh: arm,
         station: {
           id: `traffic-light-${li + 1}`,
           name: `路口信号灯 ${li + 1}`,
           type: '信号灯',
           position: [40.84 + (li % 2) * 0.02, 111.75 + Math.floor(li / 2) * 0.02] as [number, number],
           status: 'normal',
-          detail: { 方向: li % 2 === 0 ? '东西向' : '南北向', 模式: '定时控制', 周期: '60 s', 车流量: `${200 + li * 60} 辆/h` },
+          detail: { 方向: isEW ? '东西向' : '南北向', 模式: '智能信号控制', 周期: '60 s', 车流量: `${260 + li * 60} 辆/h` },
         },
       });
     }
-    // 公交站台（南北道路两侧）
+    // 公交站台（南北道路两侧，雨棚 + 站牌 + 候车凳）
     for (let bi = 0; bi < 2; bi++) {
       const bx = bi === 0 ? S * 0.24 : -S * 0.24;
-      const platform = new THREE.Mesh(geo(new THREE.BoxGeometry(16, 2.6, 5)), stdMat(0x8a8f98));
-      platform.position.set(bx, 1.3, S * 0.32);
-      scene.add(platform);
-      const canopy = new THREE.Mesh(geo(new THREE.BoxGeometry(18, 0.8, 7)), stdMat(0x2e6fb7));
-      canopy.position.set(bx, 4.6, S * 0.32);
-      scene.add(canopy);
-      const pole2 = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.6, 0.6, 4.4, 6)), stdMat(0x6b7280));
-      pole2.position.set(bx, 3.4, S * 0.32);
-      scene.add(pole2);
-      // 站牌
-      const board = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 5, 0.6)), stdMat(0x1d4e89));
-      board.position.set(bx, 3.6, S * 0.29);
-      scene.add(board);
+      const bg = new THREE.Group();
+      const platform = new THREE.Mesh(geo(new THREE.BoxGeometry(17, 1.1, 5.5)), stdMat(0x7c828a));
+      platform.position.y = 0.55; bg.add(platform);
+      const poleA = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.55, 0.55, 5, 8)), stdMat(0x5a6470));
+      poleA.position.set(-6.5, 2.9, 0); bg.add(poleA);
+      const poleB = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.55, 0.55, 5, 8)), stdMat(0x5a6470));
+      poleB.position.set(6.5, 2.9, 0); bg.add(poleB);
+      const canopy = new THREE.Mesh(geo(new THREE.BoxGeometry(19.5, 0.6, 7.5)), stdMat(0x2e6fb7));
+      canopy.position.y = 5.6; bg.add(canopy);
+      const back = new THREE.Mesh(geo(new THREE.BoxGeometry(17, 4.4, 0.5)), stdMat(0x9fb4c9));
+      back.position.set(0, 2.7, -3.2); bg.add(back);
+      const seat = new THREE.Mesh(geo(new THREE.BoxGeometry(8, 0.7, 1.6)), stdMat(0x4a5a6a));
+      seat.position.set(2.5, 1.0, 1.4); bg.add(seat);
+      const board = new THREE.Mesh(geo(new THREE.BoxGeometry(5.5, 6.5, 0.7)), stdMat(0x1d4e89));
+      board.position.set(0, 4.6, -2.9); bg.add(board);
+      bg.position.set(bx, 0, S * 0.32);
+      scene.add(bg);
       pickTargets.push({
         mesh: platform,
         station: {
@@ -318,44 +429,103 @@ function init(): void {
         },
       });
     }
+    // 精细车辆模型
+    const makeCar = (col: number, isBus = false): THREE.Group => {
+      const g = new THREE.Group();
+      const paint = stdMat(col, { shininess: 42 });
+      const dark = stdMat(0x14171a);
+      const glass = stdMat(0x8fb6c9, { shininess: 90 });
+      if (isBus) {
+        const body = new THREE.Mesh(geo(new THREE.BoxGeometry(6.2, 3.5, 13.5)), paint);
+        body.position.y = 2.9; g.add(body);
+        const roof = new THREE.Mesh(geo(new THREE.BoxGeometry(5.9, 0.6, 12.8)), stdMat(0xf2f2f2));
+        roof.position.y = 5.0; g.add(roof);
+        const win = new THREE.Mesh(geo(new THREE.BoxGeometry(5.6, 1.4, 11.6)), glass);
+        win.position.set(0, 3.3, 0); g.add(win);
+        for (const [wx, wz] of [[-3.1, 4.5], [3.1, 4.5], [-3.1, -4.5], [3.1, -4.5]]) {
+          const wh = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.05, 1.05, 0.55, 12)), dark);
+          wh.rotation.z = Math.PI / 2; wh.position.set(wx, 1.05, wz); g.add(wh);
+        }
+        const hl = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 0.8, 0.3)), stdMat(0xfff2c9, { emissive: 0xfff2c9, emissiveIntensity: 0.9 }));
+        hl.position.set(-1.7, 3.1, 6.78); g.add(hl);
+        const hl2 = hl.clone(); hl2.position.x = 1.7; g.add(hl2);
+      } else {
+        const body = new THREE.Mesh(geo(new THREE.BoxGeometry(4.1, 1.3, 7.0)), paint);
+        body.position.y = 1.45; g.add(body);
+        const cab = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 0.95, 3.1)), glass);
+        cab.position.set(0, 2.32, -0.2); g.add(cab);
+        const hood = new THREE.Mesh(geo(new THREE.BoxGeometry(3.9, 0.45, 2.3)), paint);
+        hood.position.set(0, 2.02, 2.2); g.add(hood);
+        for (const [wx, wz] of [[-2.1, 2.4], [2.1, 2.4], [-2.1, -2.4], [2.1, -2.4]]) {
+          const wh = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.78, 0.78, 0.5, 14)), dark);
+          wh.rotation.z = Math.PI / 2; wh.position.set(wx, 0.78, wz); g.add(wh);
+        }
+        const hl = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 0.42, 0.22)), stdMat(0xfff6d8, { emissive: 0xfff6d8, emissiveIntensity: 0.8 }));
+        hl.position.set(-1.15, 1.5, 3.52); g.add(hl);
+        const hl2 = hl.clone(); hl2.position.x = 1.15; g.add(hl2);
+        const tl = new THREE.Mesh(geo(new THREE.BoxGeometry(1.5, 0.4, 0.18)), stdMat(0xff5544, { emissive: 0xff3b30, emissiveIntensity: 0.55 }));
+        tl.position.set(0, 1.95, -3.52); g.add(tl);
+      }
+      return g;
+    };
     // 公交（沿南北道路往复）
-    const busBody = stdMat(0xe6a23c);
-    const busTop = stdMat(0xf5f5f5);
-    const busG = new THREE.Group();
-    const busMain = new THREE.Mesh(geo(new THREE.BoxGeometry(6, 4.2, 13)), busBody);
-    busMain.position.y = 3.6;
-    busG.add(busMain);
-    const busRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(5.4, 1.2, 12.4)), busTop);
-    busRoof.position.y = 6.3;
-    busG.add(busRoof);
-    const busWin = new THREE.Mesh(geo(new THREE.BoxGeometry(5.2, 1.6, 12)), stdMat(0xa8d8f0));
-    busWin.position.set(0, 4.2, 0);
-    busG.add(busWin);
+    const busG = makeCar(0xe6a23c, true);
     car = busG;
-    car.position.set(S * 0.24, 0, -S * 0.9);
+    car.position.set(0, 0, -S * 0.85);
     scene.add(car);
-    // 沿南北道路的小轿车（车流粒子）
-    const carColors = [0xc0392b, 0x2e86de, 0x27ae60, 0xf39c12, 0x8e44ad];
-    for (let ci2 = 0; ci2 < 10; ci2++) {
-      const cBody = new THREE.Mesh(geo(new THREE.BoxGeometry(4, 2, 7)), stdMat(carColors[ci2 % 5]));
-      cBody.position.y = 1.6;
-      const axis = ci2 % 2 === 0 ? 0 : 1; // 0 东西向 / 1 南北向
-      flowParticles.push({
-        mesh: cBody,
-        path: axis === 0 ? [[-S * 0.7, (ci2 % 3 - 1) * 30], [S * 0.7, (ci2 % 3 - 1) * 30]] as [number, number][] : [[(ci2 % 3 - 1) * 30, -S * 0.7], [(ci2 % 3 - 1) * 30, S * 0.7]] as [number, number][],
-        speed: 18 + (ci2 % 4) * 7,
-      });
+    // 车流（东西/南北双向，真实行驶）
+    const carColors = [0xc0392b, 0x2e86de, 0x27ae60, 0xf39c12, 0x8e44ad, 0x7f8c8d, 0xd35400, 0x1e8449];
+    for (let ci2 = 0; ci2 < 14; ci2++) {
+      const axis = ci2 % 2 === 0 ? 0 : 1;
+      const dir = ci2 % 4 < 2 ? 1 : -1;
+      const lane = (ci2 % 3 - 1) * 26;
+      const laneOff = (ci2 % 2 === 0 ? -1 : 1) * S * 0.036;
+      const cBody = makeCar(carColors[ci2 % 8]);
+      cBody.rotation.y = axis === 0 ? (dir > 0 ? Math.PI / 2 : -Math.PI / 2) : (dir > 0 ? 0 : Math.PI);
+      const path: [number, number][] = axis === 0
+        ? [[-S * 0.7, lane + laneOff], [S * 0.7, lane + laneOff]]
+        : [[lane + laneOff, -S * 0.7], [lane + laneOff, S * 0.7]];
+      if (dir < 0) path.reverse();
+      flowParticles.push({ mesh: cBody, path, speed: 22 + (ci2 % 5) * 8 });
       const fp = flowParticles[flowParticles.length - 1];
-      fp.mesh.position.set(fp.path[0][0], 1.6, fp.path[0][1]);
+      fp.mesh.position.set(fp.path[0][0], 0, fp.path[0][1]);
       scene.add(fp.mesh);
     }
-    // 两侧楼群
+    // 两侧带窗楼群
+    const buildingTexCache = new Map<number, THREE.Texture>();
+    const makeBuilding = (h: number, w: number, d: number, base: number) => {
+      const key = Math.round(h);
+      let tx = buildingTexCache.get(key);
+      if (!tx) {
+        tx = makeTex((ctx, s) => {
+          ctx.fillStyle = `#${base.toString(16).padStart(6, '0')}`;
+          ctx.fillRect(0, 0, s, s);
+          const rows = Math.max(5, Math.round(key / 8));
+          const cols = 5;
+          const cw = s / cols, ch = s / rows;
+          for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+              const lit = Math.random() < 0.5;
+              ctx.fillStyle = lit ? (Math.random() < 0.5 ? '#e8c37a' : '#9fd0ff') : '#1b232e';
+              ctx.fillRect(c * cw + cw * 0.16, r * ch + ch * 0.18, cw * 0.68, ch * 0.64);
+            }
+          }
+        });
+        tx.repeat.set(Math.max(1, Math.round(w / 5.5)), Math.max(1, Math.round(h / 8)));
+        buildingTexCache.set(key, tx);
+      }
+      const mat = new THREE.MeshPhongMaterial({ map: tx, color: 0xffffff });
+      disposables.push(() => mat.dispose());
+      const mesh = new THREE.Mesh(geo(new THREE.BoxGeometry(w, h, d)), mat);
+      mesh.castShadow = false;
+      return mesh;
+    };
     const towerCols = [0x5a6b8c, 0x7d6a8c, 0x4d7a6a, 0x8c6a5a];
     for (let bi2 = 0; bi2 < 12; bi2++) {
-      const bx2 = (bi2 % 2 === 0 ? 1 : -1) * (S * 0.38 + (bi2 % 3) * 26);
-      const bz2 = (Math.floor(bi2 / 2) % 3 - 1) * S * 0.24;
-      const bh = 26 + (bi2 % 4) * 10;
-      const tower = new THREE.Mesh(geo(new THREE.BoxGeometry(24, bh, 18)), stdMat(towerCols[bi2 % 4]));
+      const bx2 = (bi2 % 2 === 0 ? 1 : -1) * (S * 0.4 + (bi2 % 3) * 30);
+      const bz2 = (Math.floor(bi2 / 2) % 3 - 1) * S * 0.26;
+      const bh = 30 + (bi2 % 4) * 9;
+      const tower = makeBuilding(bh, 30, 22, towerCols[bi2 % 4]);
       tower.position.set(bx2, bh / 2, bz2);
       scene.add(tower);
       pickTargets.push({
@@ -366,9 +536,31 @@ function init(): void {
           type: '楼宇',
           position: [40.84 + bx2 / 100000, 111.76 + bz2 / 100000] as [number, number],
           status: 'normal',
-          detail: { 楼层: `${Math.round(bh / 3.2)} 层`, 用途: '商业/办公', 人流量: `${100 + bi2 * 40} 人/h` },
+          detail: { 楼层: `${Math.round(bh / 3.6)} 层`, 用途: '商业/办公', 人流量: `${100 + bi2 * 40} 人/h` },
         },
       });
+    }
+    // 路灯（沿路两侧）
+    const lampMat = stdMat(0x33373d);
+    const lampHeadMat = stdMat(0xfff3c9, { emissive: 0xffe9a8, emissiveIntensity: 0.85 });
+    for (let i = -4; i <= 4; i++) {
+      if (i === 0) continue;
+      const lx = i * S * 0.13;
+      for (const lz of [-S * 0.27, S * 0.27]) {
+        const lp = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.45, 0.6, 11, 8)), lampMat);
+        lp.position.set(lx, 5.5, lz); scene.add(lp);
+        const la = new THREE.Mesh(geo(new THREE.BoxGeometry(3.4, 0.7, 1.4)), lampHeadMat);
+        la.position.set(lx, 11.2, lz); scene.add(la);
+      }
+    }
+    // 行道树（路口四象限 + 楼间）
+    for (const [tx2, tz2] of [[-S * 0.42, -S * 0.42], [S * 0.42, -S * 0.42], [-S * 0.42, S * 0.42], [S * 0.42, S * 0.42], [-S * 0.5, 0], [S * 0.5, 0]] as const) {
+      const trunk = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.9, 1.3, 5.5, 8)), stdMat(0x5b4632));
+      trunk.position.set(tx2, 2.75, tz2); scene.add(trunk);
+      const crown = new THREE.Mesh(geo(new THREE.SphereGeometry(4.4, 10, 8)), stdMat(0x2f5d33));
+      crown.position.set(tx2, 7.4, tz2); scene.add(crown);
+      const crown2 = new THREE.Mesh(geo(new THREE.SphereGeometry(3.1, 8, 7)), stdMat(0x3a6b3e));
+      crown2.position.set(tx2, 9.6, tz2); scene.add(crown2);
     }
   } else if (industry === 'water') {
     /* ============================ 水务 · 水厂池体 ============================ */
