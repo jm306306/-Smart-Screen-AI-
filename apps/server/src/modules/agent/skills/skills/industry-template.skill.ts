@@ -31,7 +31,16 @@ export const industryTemplateSkill: Skill = {
 - AI 完成一个客户项目后，调用 \`industry_template\`（operation=sink，key=新行业key，name=模板名，industry=[行业标签]，home=首页骨架）把该项目的页面模式、主题、接口绑定沉淀为新模板；下次同类项目直接命中。
 - 沉淀结果会出现在工作台"⑦ 行业模板库"与资产库（AssetCategory=template）。
 
-### 4. 校验
+### 4. 子行业细化与模板继承（2026-09 P2 深化）
+- 行业命中后可再细化子行业，命中主模板后按子行业微调（颜色、模块标题、点位语义）：
+  - 交通：交通枢纽（高铁/机场）/ 高速路网 / 城市路口信号；
+  - 水务：供水调度 / 污水处理 / 水厂运维；
+  - 能源：光伏电站 / 变电站 / 电网调度；
+  - 油气：长输管道 / 场站（首站/中间站/末站）/ 城市燃气。
+- 子行业沿用主模板 theme/layout/ratio/menu，只替换 center 点位与左右下模块标题/绑定；生成后如需沉淀，sink 时给新 key（如 traffic-hub）挂在主行业下。
+- 模板质量门（生成完成自查）：登录页 ✓ / 头部菜单与页面 menuKey 一一对应 ✓ / 布局配比已应用 ✓ / 组件全在白名单 ✓ / 主题已应用（非默认黑白）✓ / 地图模块有 center ✓ / 无内部客户接口（全 /api/mock）✓ / 模块标题带 icon ✓。
+
+### 5. 校验
 - 生成的每页都必须有头部菜单对应 menuKey；不得遗漏登录（系统必带登录页，登录后直达大屏首页）。
 - 页面组件必须是平台通用组件（Free* / PipelineMap），禁止输出平台不存在的组件名。`,
   requiredTools: ['industry_template', 'config_generate'],

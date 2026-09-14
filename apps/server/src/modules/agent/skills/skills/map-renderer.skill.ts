@@ -41,6 +41,14 @@ export const mapRendererSkill: Skill = {
 - 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市 → GisCity3D；3D 场站/厂区 → GisFactory3D。
 - GisCity3D / GisFactory3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
 
+### 2.2 地图图例与行业点位语义（2026-09 P2 深化）
+- **图例（legend）**：地图有区域高亮/多类点位/多色路线时，自动生成图例（左上角或右下角，半透明面板 + 色块/线型 + 名称，文字 ≥11px）；options.legend=true 开启，默认关闭。区域高亮图例与 highlightRegions 颜色一一对应，禁止图例与渲染不一致。
+- **行业点位语义（status 统一口径）**：
+  - 交通：信号灯状态（正常=主色/故障=#FF4D4F）、路况（畅通=#39D6F6/缓行=#F5B042/拥堵=#FF4D4F）、公交站/枢纽。
+  - 水务：水厂/泵站、管网压力点（正常/低压预警=#F5B042/爆管=#FF4D4F）。
+  - 油气能源：场站/阀室/检测桩（正常/告警=#F5B042/故障=#FF4D4F）、变电站/光伏站（发电正常/停机）。
+- **路网/管网 2D 语义线型**：pipelines 支持 type 语义——高压/主管/干线（width 4 实线）、中压/支线（width 2.5 实线）、低压/规划/检修（width 2 dashed）；颜色统一取主题 chartPalette，重点线路可提亮。
+
 ### 3. 校验
 - 地图组件必须给 center（城市级坐标，如北京 [39.9,116.4]、呼和浩特 [40.84,111.75]）与 zoom（默认 10，城市集中区域 11-12）；GisCity3D 不需要经纬度。
 - 地图模块 zone 固定为 center；其余左右下模块不得使用地图组件。
