@@ -5,13 +5,36 @@
  *          + 围栏 + 绿化树木 + 进厂道路；右上角 N 指北针 + 缩放控件
  * 不依赖外部模型，离线可跑；写实色调，环绕相机 + 拖拽/滚轮
  */
-import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
+import { onMounted, onBeforeUnmount, ref, watch, useAttrs } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+/** 外部模型（glTF/glb）加载配置：真实设备模型放到场景中，可点击弹出详情 */
+export interface GisFactory3DModel {
+  /** 模型文件地址（.glb/.gltf，如 /models/duck.glb 或 https://cdn.xxx/model.glb） */
+  url: string;
+  /** 模型名称（点击弹窗标题，默认取文件名） */
+  name?: string;
+  /** 缩放（默认 1） */
+  scale?: number;
+  /** 位置 x（默认 0） */
+  x?: number;
+  /** 位置 y（默认 0） */
+  y?: number;
+  /** 位置 z（默认 0） */
+  z?: number;
+  /** 绕 Y 轴旋转（弧度，默认 0） */
+  rotY?: number;
+  /** 点击弹窗附加详情 */
+  detail?: Record<string, unknown>;
+}
 
 export interface GisFactory3DOptions {
   /** 场站名（左上角悬浮标题） */
   title?: string;
+  /** 外部模型（单个或数组）：真实设备模型叠加进 3D 场景，可点击 */
+  model?: GisFactory3DModel | GisFactory3DModel[];
   /** 行业场景：oilgas 油气场站 / traffic 交通公交站口 / water 水务水厂（默认 oilgas） */
   industry?: 'oilgas' | 'traffic' | 'water';
   /** 立式储罐数量（默认 4，oilgas 生效） */
@@ -30,6 +53,8 @@ const props = defineProps<{
   options?: GisFactory3DOptions;
   title?: string;
 }>();
+/** 兼容 v-bind 展开传参：r.options 的字段（tanks/model/industry 等）会作为 attrs 进入组件 */
+const attrs = useAttrs();
 
 const emit = defineEmits<{
   (e: 'station-click', station: { id: string; name: string; type: string; position: [number, number]; status?: string; color?: string; detail?: Record<string, unknown> }): void;
@@ -57,6 +82,10 @@ const flowParticles: { mesh: THREE.Mesh; path: [number, number][]; speed: number
 const alarmPoints: { mesh: THREE.Mesh; phase: number }[] = [];
 /** 进场车辆 / 移动公交 */
 let car: THREE.Group | null = null;
+/** 已加载的外部模型（glTF/glb），用于 dispose 清理 */
+const externalModels: THREE.Group[] = [];
+/** 已加载/已尝试的模型 URL（去重，避免 watch 重复加载） */
+const externalModelLoaded = new Set<string>();
 /** 通用缩放呼吸元素（水面涟漪 / 信号灯球 / 告警点） */
 const pulsers: { mesh: THREE.Mesh; base: number; amp: number; speed: number; phase: number }[] = [];
 /** 颜色周期切换元素（红绿灯：红→绿→黄） */
@@ -71,6 +100,17 @@ const pointerNDC = new THREE.Vector2();
 function dispose(): void {
   cancelAnimationFrame(raf);
   resizeObs?.disconnect();
+  // 清理外部模型（几何/材质），释放 GPU 资源
+  for (const g of externalModels) {
+    g.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else if (mat) mat.dispose();
+    });
+  }
+  externalModels.length = 0;
   controls?.dispose();
   disposables.forEach((fn) => fn());
   disposables.length = 0;
@@ -103,7 +143,9 @@ function init(): void {
   const box = host.value.getBoundingClientRect();
   const w = Math.max(box.width, 200);
   const h = Math.max(box.height, 200);
-  const opt = props.options ?? {};
+  // v-bind 展开传参时字段在 attrs 上；props.options 方式时字段在 options 内——合并两者，props.options 优先级更高
+  const opt: GisFactory3DOptions = { ...(attrs as GisFactory3DOptions), ...(props.options ?? {}) };
+  if (props.title) opt.title = props.title;
   const tech = opt.tech ?? false;
   const industry = opt.industry ?? 'oilgas';
   const S = SCENE_SCALE; // 场景尺度
@@ -771,8 +813,75 @@ function init(): void {
   });
   resizeObs.observe(host.value);
 
+  // 外部模型（glTF/glb）加载：真实设备模型叠加进场景，可点击
+  loadExternalModels(opt);
+
   clock = new THREE.Clock();
   animate();
+}
+
+/** 加载外部模型（glTF/glb）：模型放入场景 + 注册点击弹窗；加载失败静默降级（不影响程序化场景） */
+function loadExternalModels(opt: GisFactory3DOptions): void {
+  if (!scene) return;
+  const models = opt.model
+    ? Array.isArray(opt.model)
+      ? opt.model
+      : [opt.model]
+    : [];
+  if (!models.length) return;
+  const loader = new GLTFLoader();
+  const S = SCENE_SCALE;
+  for (const m of models) {
+    if (!m || !m.url || externalModelLoaded.has(m.url)) continue;
+    externalModelLoaded.add(m.url);
+    const scale = m.scale ?? 1;
+    const name = m.name ?? (() => {
+      const seg = String(m.url).split('/').pop() ?? 'model';
+      return seg.replace(/\.(glb|gltf)$/i, '');
+    })();
+    loader.load(
+      m.url,
+      (gltf) => {
+        const root = gltf.scene;
+        root.scale.setScalar(scale);
+        root.position.set(m.x ?? 0, m.y ?? 0, m.z ?? 0);
+        if (m.rotY) root.rotation.y = m.rotY;
+        root.traverse((o) => {
+          const mesh = o as THREE.Mesh;
+          if (mesh.isMesh) mesh.castShadow = false;
+        });
+        scene?.add(root);
+        externalModels.push(root);
+        // 注册点击：点击模型弹出详情弹窗（复用站点点选协议）
+        // 注意 onPick 的 intersectObjects 非递归（recursive=false），须逐个 mesh 注册，Group 本身打不中
+        const station = {
+            id: `model-${name}`,
+            name,
+            type: 'model',
+            position: [116, 41] as [number, number],
+            status: 'normal',
+            color: '#39d6f6',
+            detail: { model: name, url: m.url, scale, ...(m.detail ?? {}) },
+          };
+        const meshHits: THREE.Mesh[] = [];
+        root.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            (o as THREE.Mesh).name = `external-${name}`;
+            meshHits.push(o as THREE.Mesh);
+          }
+        });
+        if (!meshHits.length) meshHits.push(root as unknown as THREE.Mesh);
+        for (const mesh of meshHits) {
+          pickTargets.push({ mesh, station });
+        }
+      },
+      undefined,
+      (err) => {
+        // eslint-disable-next-line no-console
+        console.warn(`[GisFactory3D] 外部模型加载失败（已降级为纯程序化场景）: ${m.url}`, err);
+      },
+    );
+  }
 }
 
 function animate(): void {
@@ -843,6 +952,17 @@ const ctrlBtn: Record<string, string> = {
 };
 
 onMounted(() => init());
+// 页面配置异步加载完成（options.model 就位）后自动加载外部模型；
+// 首次 init 若 options 未就位，此处兜底；已加载的 URL 自动去重
+watch(
+  () => [props.options?.model, (attrs as GisFactory3DOptions).model],
+  () => {
+    if (!scene) return;
+    const merged: GisFactory3DOptions = { ...(attrs as GisFactory3DOptions), ...(props.options ?? {}) };
+    loadExternalModels(merged);
+  },
+  { deep: true },
+);
 onBeforeUnmount(() => dispose());
 
 watch(
