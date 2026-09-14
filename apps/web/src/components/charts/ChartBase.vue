@@ -167,11 +167,15 @@ function render() {
   }
 }
 
+let ro: ResizeObserver | undefined;
 onMounted(() => {
   if (!el.value) return;
   chart = echarts.init(el.value);
   render();
   window.addEventListener('resize', resize);
+  // 容器尺寸变化（拖拽/自由布局改宽高）自动重绘，解决模块变宽图表不变问题
+  ro = new ResizeObserver(() => chart?.resize());
+  ro.observe(el.value);
 });
 
 function resize() {
@@ -182,6 +186,7 @@ watch(() => [props.option, props.chartType, props.source?.data.value, props.data
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);
+  ro?.disconnect();
   chart?.dispose();
 });
 </script>

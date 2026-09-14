@@ -13,10 +13,13 @@ function data() {
 
 function resize() { chart?.resize(); }
 
+let ro: ResizeObserver | undefined;
 onMounted(() => {
   chart = echarts.init(el.value!);
   render();
   window.addEventListener('resize', resize);
+  ro = new ResizeObserver(() => chart?.resize());
+  if (el.value) ro.observe(el.value);
 });
 watch(() => props.source?.data.value, () => { render(); });
 onBeforeUnmount(() => { window.removeEventListener('resize', resize); chart?.dispose(); chart = null; });

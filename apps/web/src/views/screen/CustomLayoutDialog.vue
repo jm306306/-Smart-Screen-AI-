@@ -113,14 +113,17 @@ function zoneOf(r: PageRegion): CustomItem['zone'] {
   if (z.includes('bottom')) return 'bottom';
   return 'left';
 }
-/** 根据已保存的 bounds 实际位置推导所在区域（拖拽移动后 zone 元数据可能未同步，以实际位置为准） */
+/** 根据已保存的 bounds 实际位置推导所在区域（拖拽移动后 zone 元数据可能未同步，以实际位置为准）
+ *  底部判定加水平位置约束：底部模块横跨中部（左缘在左栏之后、右缘在右栏之前），
+ *  排除左右通底列的低位模块（左列 x≈0、右列 x≥70），修复 331/421 等布局底部模块误判 */
 function zoneFromBounds(b: { x: number; y: number; h?: number }): CustomItem['zone'] {
   const RH = bodyH.value;
   const bottomStartY = ((RH - GAP - bottomH.value) / RH) * 100;
-  // 兜底（仅当 bottomH 推导异常时）：模块紧贴画布底部且起点极低才判 bottom，
-  // 避免把通底的右侧末位模块（如 y=66.8 h=31.35）误判到底部
-  if (b.h != null && b.y >= 78 && b.y + b.h >= 96) return 'bottom';
-  if (b.y >= bottomStartY - 0.5) return 'bottom';
+  // 水平位置：左缘 15%–70% 视为中部区域（左侧通底 x<15，右侧通底 x≥70 均不判 bottom）
+  const horizontalCenter = b.x >= 15 && b.x < 70;
+  // 兜底（仅当 bottomH 推导异常时）：模块紧贴画布底部且起点极低才判 bottom
+  if (horizontalCenter && b.h != null && b.y >= 78 && b.y + b.h >= 96) return 'bottom';
+  if (horizontalCenter && b.y >= bottomStartY - 0.5) return 'bottom';
   return b.x < 50 ? 'left' : 'right';
 }
 
