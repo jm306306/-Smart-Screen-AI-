@@ -123,6 +123,19 @@ function dispose(): void {
   camera = null;
 }
 
+/** 默认取景高度：按行业拉远到全场可见（首屏即可点击公交站/楼宇/储罐，无需手动缩小） */
+/** 默认相机俯角（z 距离系数）：交通/水务用高俯视把公交站/楼宇/信号灯全部纳入画面，油气保持斜视观感 */
+function cameraZFactor(industry?: string): number {
+  if (industry === 'traffic' || industry === 'water') return 0.36;
+  return 1.05;
+}
+
+function defaultCameraHeight(industry?: string): number {
+  if (industry === 'traffic' || industry === 'water') return 360;
+  if (industry === 'oilgas') return 210;
+  return 150;
+}
+
 function zoomBy(factor: number): void {
   if (!camera || !controls) return;
   camera.position.multiplyScalar(factor);
@@ -132,8 +145,8 @@ function zoomBy(factor: number): void {
 function resetView(): void {
   if (!camera || !controls) return;
   const opt = props.options ?? {};
-  const h = opt.cameraHeight ?? 150;
-  camera.position.set(0, h, h * 1.05);
+  const h = opt.cameraHeight ?? defaultCameraHeight(opt.industry);
+  camera.position.set(0, h, h * cameraZFactor(opt.industry));
   camera.lookAt(0, 0, 0);
   controls.update();
 }
@@ -171,10 +184,10 @@ function init(): void {
   scene = new THREE.Scene();
   scene.background = new THREE.Color(tech ? 0x050b1c : 0x9fb8c8);
   scene.fog = new THREE.Fog(C.fog, S * 1.3, S * 2.4);
-  const camH = opt.cameraHeight ?? 150;
+  const camH = opt.cameraHeight ?? defaultCameraHeight(opt.industry);
 
   camera = new THREE.PerspectiveCamera(50, w / h, 1, 3000);
-  camera.position.set(0, camH, camH * 1.05);
+  camera.position.set(0, camH, camH * cameraZFactor(opt.industry));
   camera.lookAt(0, 0, 0);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });

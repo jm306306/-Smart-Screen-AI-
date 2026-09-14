@@ -41,6 +41,21 @@ export const mapRendererSkill: Skill = {
 - 真实地理坐标/卫星影像/场站三维实体 → 仍用 PipelineMap（Cesium + models/tilesets）；3D 城市 → GisCity3D；3D 场站/厂区 → GisFactory3D。
 - GisCity3D / GisFactory3D 与 PipelineMap 同属 gis 类组件，zone 固定为 center，不显示 panel-title。
 
+### 2.1.1 3D 行业模板配置样例（可直接套用，2026-09 沉淀）
+命中交通/水务/油气行业时，center 区域按以下 options 直接落地（可微调 title/数量），无需从零描述：
+
+**交通路口/公交站（GisFactory3D, industry=traffic）**：component=GisFactory3D, zone=center, options 含 industry="traffic"、title（如"人民路交通路口"）、tech=true、autoRotate=true、cameraHeight=120。
+内置：十字路口+斑马线+环岛、四组红绿灯（红 6s 周期切换+呼吸，点击弹方向/模式/周期/车流量）、2 个公交站台（点击弹线路/距下站/日客流量）、黄色公交南北往复、10 辆轿车车流（东西/南北双向）、12 栋楼宇（点击弹楼层/用途/人流量）。
+
+**水务水厂（GisFactory3D, industry=water）**：component=GisFactory3D, zone=center, options 含 industry="water"、title（如"第一水厂"）、tech=true、autoRotate=true。
+内置：圆形沉淀池（水面涟漪呼吸+刻度环，点击弹处理量/液位/浊度）、方形絮凝池（点击弹容积/搅拌机/投药/pH）、高位水塔（点击弹容积/水位/出水压）、一级加压泵房（warning 告警态，点击弹机组/出口压力/流量/电流）、蓝色管网+水流流动粒子。
+
+**油气场站（GisFactory3D, industry=oilgas）**：component=GisFactory3D, zone=center, options 含 industry="oilgas"、title（如"XX 输气首站"）、tech=true、autoRotate=true、tanks=4、spheres=2。
+内置：立式储罐（红色环带+液位 sin 波动+点击弹罐号/液位/温度/压力）、球罐（点击弹球罐参数）、红顶厂房、办公楼、黄色管线+流动粒子、红色标识桩、告警闪烁点（T-102 顶部）、围栏+绿化+进厂道路+进厂车辆。
+
+**3D 城市（GisCity3D）**：component=GisCity3D, zone=center, options 含 title（如"智慧城市"）、buildings=42、traffic=200、autoRotate=true、color=3780326（0x39d6f6）。
+内置：程序化楼群+车流粒子+自动环绕+点击弹窗；无需经纬度、离线可跑。
+
 ### 2.2 地图图例与行业点位语义（2026-09 P2 深化）
 - **图例（legend）**：地图有区域高亮/多类点位/多色路线时，自动生成图例（左上角或右下角，半透明面板 + 色块/线型 + 名称，文字 ≥11px）；options.legend=true 开启，默认关闭。区域高亮图例与 highlightRegions 颜色一一对应，禁止图例与渲染不一致。
 - **行业点位语义（status 统一口径）**：
