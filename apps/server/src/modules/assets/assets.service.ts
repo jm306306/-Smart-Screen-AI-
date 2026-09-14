@@ -844,6 +844,42 @@ export class AssetsService {
         }
       }
     }
+    // 主题资产沉淀：页面 theme（key 或 AI 自由设计内嵌对象）→ theme 资产（带行业标签），越用越聪明
+    const theme = page.theme;
+    if (theme) {
+      if (typeof theme === 'string') {
+        this.registerAuto({
+          tenantId,
+          category: 'theme',
+          name: theme,
+          module,
+          industry,
+          tags: ['主题预设', pageTitle || module, `行业:${industry}`].filter(Boolean),
+          payload: { kind: 'preset', themeKey: theme, fromProject: projectId },
+        });
+        n++;
+      } else if (typeof theme === 'object' && theme !== null) {
+        const t = theme as { id?: string; name?: string; tokens?: Record<string, unknown> };
+        const name = t.id || t.name || `${pageTitle || pageId}-theme`;
+        const tokenKeys = t.tokens ? Object.keys(t.tokens).slice(0, 12) : [];
+        this.registerAuto({
+          tenantId,
+          category: 'theme',
+          name,
+          module,
+          industry,
+          tags: ['自由设计主题', t.name || name, pageTitle || module, `行业:${industry}`].filter(Boolean),
+          payload: {
+            kind: 'inline',
+            themeId: t.id ?? null,
+            themeName: t.name ?? null,
+            tokenKeys,
+            fromProject: projectId,
+          },
+        });
+        n++;
+      }
+    }
     // 页面模式资产（module/case）：整页结构沉淀，供后续"同类页面"复用（带行业标签）
     this.registerAuto({
       tenantId,
