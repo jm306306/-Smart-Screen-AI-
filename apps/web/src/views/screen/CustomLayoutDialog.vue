@@ -78,7 +78,30 @@ interface LayoutTemplate {
 const templates: LayoutTemplate[] = [
   { name: '经典大屏', left: 3, right: 3, bottom: 2 },
   { name: '左重右轻', left: 4, right: 2, bottom: 2 },
+  { name: '三二一', left: 3, right: 2, bottom: 1 },
+  { name: '二三二', left: 2, right: 3, bottom: 2 },
+  { name: '二三一', left: 2, right: 3, bottom: 1 },
+  { name: '四二一', left: 4, right: 2, bottom: 1 },
+  { name: '二四一', left: 2, right: 4, bottom: 1 },
+  { name: '二四二', left: 2, right: 4, bottom: 2 },
 ];
+/** 特殊场景配比（较少用，折叠展示）：左/右最多 5 个，底部最多 2 个 */
+const extraTemplates: LayoutTemplate[] = [
+  { name: '均衡', left: 1, right: 1, bottom: 1 },
+  { name: '五二一', left: 5, right: 2, bottom: 1 },
+  { name: '五四一', left: 5, right: 4, bottom: 1 },
+  { name: '五三一', left: 5, right: 3, bottom: 1 },
+  { name: '五三二', left: 5, right: 3, bottom: 2 },
+  { name: '五四二', left: 5, right: 4, bottom: 2 },
+  { name: '二五一', left: 2, right: 5, bottom: 1 },
+  { name: '二五二', left: 2, right: 5, bottom: 2 },
+  { name: '三五一', left: 3, right: 5, bottom: 1 },
+  { name: '三五二', left: 3, right: 5, bottom: 2 },
+  { name: '四五二', left: 4, right: 5, bottom: 2 },
+  { name: '五五一', left: 5, right: 5, bottom: 1 },
+  { name: '五五二', left: 5, right: 5, bottom: 2 },
+];
+const showExtra = ref(false);
 const activeTemplate = ref<number>(-1);
 
 function titleOf(r: PageRegion) {
@@ -193,8 +216,11 @@ function applySavedTemplate(t: MyTemplate) {
 /** 应用布局模板：仅做数量配比，任何模块都不丢失——
  *  某区已放置多于模板数量 → 多出的标记"未放置"（保留在资产清单，可随时加回）
  *  某区已放置少于模板数量 → 从"未放置组件"按顺序补充（补到满足或未放置用完为止） */
+function allTemplates(): LayoutTemplate[] {
+  return [...templates, ...extraTemplates];
+}
 function applyTemplate(idx: number) {
-  const t = templates[idx];
+  const t = allTemplates()[idx];
   if (!t) return;
   activeTemplate.value = idx;
   for (const zone of zoneOrder) {
@@ -499,7 +525,7 @@ const zoneSummary = computed(() => {
 
       <section class="cl-config">
         <div class="cl-row">
-          <span class="cl-row-label">布局模板</span>
+          <span class="cl-row-label">常用配比</span>
           <button
             v-for="(t, ti) in templates"
             :key="t.name"
@@ -509,6 +535,20 @@ const zoneSummary = computed(() => {
           >
             {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
           </button>
+          <button class="cl-tpl cl-extra-toggle" :class="{ 'is-open': showExtra }" @click="showExtra = !showExtra">
+            {{ showExtra ? '收起' : '更多配比' }}<em>{{ showExtra ? '▲' : '▼' }}</em>
+          </button>
+          <template v-if="showExtra">
+            <button
+              v-for="(t, ti) in extraTemplates"
+              :key="t.name"
+              class="cl-tpl cl-extratpl"
+              :class="{ 'is-active': activeTemplate === templates.length + ti }"
+              @click="applyTemplate(templates.length + ti)"
+            >
+              {{ t.name }}<em>{{ t.left }}/{{ t.right }}/{{ t.bottom }}</em>
+            </button>
+          </template>
           <template v-if="savedTemplates.length">
             <span class="cl-tpl-sep">我的模板</span>
             <button

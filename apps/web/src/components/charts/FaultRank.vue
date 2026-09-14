@@ -25,7 +25,7 @@ function render() {
   const list = data() as { name?: string; value?: number }[];
   chart?.setOption({
     backgroundColor: 'transparent',
-    grid: { left: 8, right: 24, top: 8, bottom: 8, containLabel: true },
+    grid: { left: 20, right: 24, top: 20, bottom: 20, containLabel: true },
     xAxis: { type: 'value', axisLabel: { color: '#8fb6d9', fontSize: 10 }, splitLine: { lineStyle: { color: 'rgba(255,255,255,.08)' } } },
     yAxis: { type: 'category', data: list.map((i) => i.name ?? '').reverse(), axisLabel: { color: '#dff0ff', fontSize: 10 } },
     series: [{
