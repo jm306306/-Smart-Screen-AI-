@@ -47,3 +47,4 @@ package-lock.json
 # 本地持久化数据（页面/工程配置）
 .data/
 apps/web/public/cesium/
+apps/web/public/models/
