@@ -739,27 +739,25 @@ function init(): void {
     disposables.push(() => tx.dispose());
     return tx;
   };
-  // 砖墙纹理（红砖 + 水泥缝）
-  const brickTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#8f6f4f'; ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = '#cbb28a'; ctx.lineWidth = 3;
-    const bh = 26;
-    for (let r = 0; r < s / bh + 1; r++) {
-      for (let c = 0; c < s / 52 + 1; c++) {
-        const off = r % 2 === 0 ? 0 : 26;
-        const x = c * 52 + off, y = r * bh;
-        ctx.fillStyle = ['#a5785a', '#96684a', '#8f6f4f'][(r + c) % 3];
-        ctx.fillRect(x, y, 52, bh);
-        ctx.strokeRect(x, y, 52, bh);
-      }
+  // 围墙（灰色混凝土墙面，低调不抢工艺主体）
+  const wallTex = makeTexOil((ctx, s) => {
+    ctx.fillStyle = '#a7aeb6'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = 'rgba(120,128,138,0.35)';
+    for (let i = 0; i < 90; i++) {
+      ctx.fillRect(Math.random() * s, Math.random() * s, 3, 3);
+    }
+    ctx.strokeStyle = 'rgba(150,158,166,0.5)'; ctx.lineWidth = 2;
+    const bh = 34;
+    for (let y = 0; y < s; y += bh) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
     }
   });
-  brickTex.repeat.set(2, 1);
-  const brickMat = new THREE.MeshPhongMaterial({ map: brickTex, color: 0xffffff });
+  wallTex.repeat.set(3, 1);
+  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xffffff });
   disposables.push(() => brickMat.dispose());
-  const wallTopMat = stdMat(0xb9a98f);
+  const wallTopMat = stdMat(0x9aa1a8);
   const WX = S * 0.31, WZ = S * 0.23; // 围墙半宽/半深
-  const WALL_H = 9, WALL_T = 1.6, GATE_W = 52;
+  const WALL_H = 6, WALL_T = 1.2, GATE_W = 52;
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -782,16 +780,16 @@ function init(): void {
   // 大门：双门柱 + 门楣 + 站名牌 + 双开格栅门
   const gateColMat = stdMat(0x4a4f57);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
-    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 15, 4)), gateColMat);
-    col.position.set(gx, 7.5, -WZ);
+    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 10, 4)), gateColMat);
+    col.position.set(gx, 5, -WZ);
     scene.add(col);
-    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 2.6, 5)), stdMat(0x6b7078));
-    colTop.position.set(gx, 16.3, -WZ);
+    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6b7078));
+    colTop.position.set(gx, 10.9, -WZ);
     scene.add(colTop);
   }
   // 门楣横梁
-  const beam = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W + 6, 2.4, 4.4)), gateColMat);
-  beam.position.set(0, 15, -WZ);
+  const beam = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W + 6, 1.8, 4.4)), gateColMat);
+  beam.position.set(0, 9.2, -WZ);
   scene.add(beam);
   // 站名牌（Canvas 文字纹理）
   const signTex = makeTexOil((ctx, s) => {
@@ -803,8 +801,8 @@ function init(): void {
   });
   const signMat = new THREE.MeshPhongMaterial({ map: signTex, color: 0xffffff });
   disposables.push(() => signMat.dispose());
-  const sign = new THREE.Mesh(geo(new THREE.BoxGeometry(44, 13, 0.8)), signMat);
-  sign.position.set(0, 11.2, -WZ - 2.6);
+  const sign = new THREE.Mesh(geo(new THREE.BoxGeometry(44, 10, 0.8)), signMat);
+  sign.position.set(0, 6.2, -WZ - 2.6);
   scene.add(sign);
   pickTargets.push({
     mesh: sign,
@@ -824,36 +822,13 @@ function init(): void {
   const gateMat = new THREE.MeshPhongMaterial({ map: gateTex, color: 0xffffff });
   disposables.push(() => gateMat.dispose());
   for (const gdir of [-1, 1]) {
-    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 9.5, 0.7)), gateMat);
-    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 4.75, -WZ + 1.8);
+    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 6, 0.7)), gateMat);
+    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 3, -WZ + 1.8);
     scene.add(leaf);
-    const handle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 2.2, 0.9)), stdMat(0xd8b24a));
-    handle.position.set(gdir * (GATE_W / 2 - 4), 4.75, -WZ + 2.3);
+    const handle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 1.8, 0.9)), stdMat(0xd8b24a));
+    handle.position.set(gdir * (GATE_W / 2 - 4), 3, -WZ + 2.3);
     scene.add(handle);
   }
-  // 门卫室（大门旁小房，带窗）
-  const guardTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#e8e2d6'; ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = '#1d3a5f'; ctx.fillRect(s * 0.12, s * 0.14, s * 0.34, s * 0.34);
-    ctx.fillRect(s * 0.12, s * 0.58, s * 0.34, s * 0.34);
-    ctx.fillStyle = '#5a6b48'; ctx.fillRect(s * 0.58, s * 0.4, s * 0.3, s * 0.52);
-  });
-  const guardMat = new THREE.MeshPhongMaterial({ map: guardTex, color: 0xffffff });
-  disposables.push(() => guardMat.dispose());
-  const guard = new THREE.Mesh(geo(new THREE.BoxGeometry(14, 9, 10)), guardMat);
-  guard.position.set(-WX + 18, 4.5, -WZ + 14);
-  scene.add(guard);
-  const guardRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(16, 2, 12)), stdMat(0x8a4f3a));
-  guardRoof.position.set(-WX + 18, 10, -WZ + 14);
-  scene.add(guardRoof);
-  pickTargets.push({
-    mesh: guard,
-    station: {
-      id: 'guard-house', name: '门卫室', type: '值班房',
-      position: [40.82, 111.72] as [number, number], status: 'normal',
-      detail: { 功能: '进出登记 / 安防值守', 人员: '2 人/班', 消防器材: '灭火器 ×2、消防沙箱', 视频: '接入工业电视' },
-    },
-  });
 
   // 立式储罐区（左侧）
   const tanks = opt.tanks ?? 4;
@@ -1083,49 +1058,6 @@ function init(): void {
     scene.add(mk);
   }
 
-  // ===== 周界摄像头（立杆球机 ×4，点击弹视频监控信息） =====
-  const camPoleMat = stdMat(0x3a3f46);
-  const camBodyMat = stdMat(0xdde2e8, { shininess: 60 });
-  const camLensMat = stdMat(0x10141a, { shininess: 120 });
-  const camRedMat = new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.9 });
-  disposables.push(() => camRedMat.dispose());
-  const camPos: Array<[number, number, string]> = [
-    [-WX + 12, -WZ + 16, 'CAM-01 进站大门'],
-    [WX - 12, -WZ + 16, 'CAM-02 罐区入口'],
-    [-WX + 12, WZ - 16, 'CAM-03 工艺区'],
-    [WX - 12, WZ - 16, 'CAM-04 球罐区'],
-  ];
-  for (let ci = 0; ci < camPos.length; ci++) {
-    const [cx, cz, cname] = camPos[ci];
-    const pole = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.5, 0.8, 11, 8)), camPoleMat);
-    pole.position.set(cx, 5.5, cz);
-    scene.add(pole);
-    const arm = new THREE.Mesh(geo(new THREE.BoxGeometry(4, 0.7, 0.7)), camPoleMat);
-    arm.position.set(cx + 2.4, 10.6, cz);
-    scene.add(arm);
-    const camGroup = new THREE.Group();
-    const body = new THREE.Mesh(geo(new THREE.SphereGeometry(1.7, 12, 10)), camBodyMat);
-    camGroup.add(body);
-    const lens = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.8, 0.95, 2.2, 10)), camLensMat);
-    lens.rotation.z = Math.PI / 2;
-    lens.position.x = 1.5;
-    camGroup.add(lens);
-    const led = new THREE.Mesh(geo(new THREE.SphereGeometry(0.32, 8, 6)), camRedMat);
-    led.position.set(-0.9, 1.1, 0);
-    camGroup.add(led);
-    camGroup.position.set(cx + 4, 10.6, cz);
-    camGroup.lookAt(0, 2, 0);
-    scene.add(camGroup);
-    pickTargets.push({
-      mesh: camGroup,
-      station: {
-        id: `cam-${ci + 1}`, name: cname, type: '视频监控',
-        position: [40.83, 111.73] as [number, number], status: 'online',
-        detail: { 通道: `IPC-${101 + ci}`, 分辨率: '1080P', 码流: 'H.265 2Mbps', 状态: '在线', 覆盖: ci < 2 ? '大门/罐区' : '工艺/球罐区', 联动: '工业电视 · 智能巡检' },
-      },
-    });
-  }
-
   // ===== 工艺设备区：过滤分离 → 调压阀组 → 计量 → 出站（写实工艺链） =====
   const filterMat = stdPbr(0xb8bfc7, 0.85, 0.3);
   const filterBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(5, 5.6, 3, 12)), stdPbr(0x7a808a, 0.7, 0.4));
@@ -1263,42 +1195,62 @@ function init(): void {
     });
   }
 
-  // ===== 安全警示牌（严禁烟火，白底红字） =====
-  const warnTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#f2efe6'; ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = '#c23a3a'; ctx.lineWidth = 14;
-    ctx.strokeRect(12, 12, s - 24, s - 24);
-    ctx.fillStyle = '#c23a3a'; ctx.font = 'bold 82px "PingFang SC","Microsoft YaHei",sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('严禁烟火', s / 2, s / 2);
+  // ===== 放散口 + 电磁阀（黄色阀体）+ 红色管道支架（对照调压站参考图） =====
+  // 放散口：立管 + 顶部放散帽 + 黄色放散阀
+  const ventMat = stdPbr(0xc7ccd4, 0.92, 0.28);
+  const ventValveMat = stdPbr(0xd9a520, 0.85, 0.35);
+  const ventPipe = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.3, 1.5, 18, 14)), ventMat);
+  ventPipe.position.set(S * 0.05 - 8, 9, S * 0.08 - 10);
+  scene.add(ventPipe);
+  const ventCap = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.2, 2.6, 2.2, 14)), stdPbr(0x9aa1a8, 0.9, 0.3));
+  ventCap.position.set(S * 0.05 - 8, 19.2, S * 0.08 - 10);
+  scene.add(ventCap);
+  const ventValve = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.8, 1.8, 2.6, 12)), ventValveMat);
+  ventValve.position.set(S * 0.05 - 8, 9, S * 0.08 - 8);
+  scene.add(ventValve);
+  const ventH = new THREE.Mesh(geo(new THREE.TorusGeometry(1.4, 0.4, 8, 14)), ventValveMat);
+  ventH.position.set(S * 0.05 - 8, 11.4, S * 0.08 - 8);
+  scene.add(ventH);
+  pickTargets.push({
+    mesh: ventValve,
+    station: {
+      id: 'vent-1', name: 'PSV-501 放散口', type: '放散装置',
+      position: [40.84, 111.75] as [number, number], status: 'normal',
+      detail: { 类型: '安全放散阀', 整定压力: '3.2 MPa', 放散能力: '12000 Nm³/h', 状态: '关闭（自动）', 排放: '高点放散' },
+    },
   });
-  const warnMat = new THREE.MeshPhongMaterial({ map: warnTex, color: 0xffffff });
-  disposables.push(() => warnMat.dispose());
-  const warnTex2 = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#f2efe6'; ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = '#c23a3a'; ctx.lineWidth = 14;
-    ctx.strokeRect(12, 12, s - 24, s - 24);
-    ctx.fillStyle = '#c23a3a'; ctx.font = 'bold 82px "PingFang SC","Microsoft YaHei",sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('当心坠落', s / 2, s / 2);
-  });
-  const warnMat2 = new THREE.MeshPhongMaterial({ map: warnTex2, color: 0xffffff });
-  disposables.push(() => warnMat2.dispose());
-  for (const [wx2, wz2, wm, wname] of [[-S * 0.2, S * 0.12, warnMat, 'W-01 安全警示牌'], [S * 0.2, S * 0.12, warnMat2, 'W-02 安全警示牌']] as const) {
-    const wp = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.6, 0.9, 6, 8)), gateColMat);
-    wp.position.set(wx2, 3, wz2);
-    scene.add(wp);
-    const wb = new THREE.Mesh(geo(new THREE.BoxGeometry(12, 8, 0.6)), wm);
-    wb.position.set(wx2, 8.4, wz2);
-    scene.add(wb);
+  // 电磁阀（黄色阀体，接在进站管线上）
+  const solMat = stdPbr(0xd9a520, 0.85, 0.35);
+  for (const [sx, sz, sname] of [[-S * 0.08, -S * 0.02, 'ESV-601 电磁阀'], [S * 0.05 + 34 + 22, S * 0.08, 'ESV-602 电磁阀']] as const) {
+    const sBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.7, 1.7, 3.4, 12)), solMat);
+    sBody.rotation.x = Math.PI / 2;
+    sBody.position.set(sx, 5, sz);
+    scene.add(sBody);
+    const sTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.1, 1.3, 2.6, 10)), stdPbr(0x4a5158, 0.85, 0.4));
+    sTop.position.set(sx, 7.8, sz);
+    scene.add(sTop);
     pickTargets.push({
-      mesh: wb,
+      mesh: sBody,
       station: {
-        id: `warn-${wx2 < 0 ? 1 : 2}`, name: wname, type: '安全警示',
-        position: [40.83, 111.74] as [number, number], status: 'normal',
-        detail: { 内容: wname === 'W-01 安全警示牌' ? '严禁烟火' : '当心坠落', 位置: '工艺区', 类别: '安全标志牌', 标准: 'GB 2894' },
+        id: sname.includes('601') ? 'sol-1' : 'sol-2', name: sname, type: '电磁阀',
+        position: [40.84, 111.74] as [number, number], status: 'normal',
+        detail: { 类型: '电磁切断阀 DN150', 状态: '开启', 供电: 'DC24V', 防爆等级: 'ExdⅡBT4', 控制: 'ESD 联锁' },
       },
     });
+  }
+  // 红色管道支架（支撑出站管/进站管）
+  const braceMat = stdPbr(0xb03a2e, 0.35, 0.5);
+  for (const [bx, bz, by] of [[S * 0.05 + 34 + 8, S * 0.08, 6], [S * 0.05 + 34 + 20, S * 0.08, 6], [-S * 0.06, -S * 0.04, 5]] as const) {
+    const leg1 = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.7, 0.9, by, 8)), braceMat);
+    leg1.position.set(bx - 2, by / 2, bz);
+    scene.add(leg1);
+    const leg2 = leg1.clone();
+    leg2.position.set(bx + 2, by / 2, bz);
+    scene.add(leg2);
+    const yoke = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.55, 0.55, 4.6, 8)), braceMat);
+    yoke.rotation.x = Math.PI / 2;
+    yoke.position.set(bx, by, bz);
+    scene.add(yoke);
   }
 
   }
