@@ -9,6 +9,7 @@ import { onMounted, onBeforeUnmount, ref, watch, useAttrs } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 /** 外部模型（glTF/glb）加载配置：真实设备模型放到场景中，可点击弹出详情 */
 export interface GisFactory3DModel {
@@ -196,6 +197,16 @@ function init(): void {
   renderer.shadowMap.enabled = false;
   host.value.appendChild(renderer.domElement);
 
+  // PBR 环境反射贴图（金属写实质感：银管高光 / 罐体环境反光）
+  try {
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new RoomEnvironment();
+    scene.environment = pmrem.fromScene(envScene, 0.04).texture;
+    scene.environmentIntensity = tech ? 0.45 : 0.9;
+    pmrem.dispose();
+    disposables.push(() => { scene!.environment?.dispose(); });
+  } catch { /* 环境贴图失败不阻塞渲染 */ }
+
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.06;
@@ -219,6 +230,12 @@ function init(): void {
 
   const stdMat = (color: number, opts: Record<string, unknown> = {}) => {
     const m = new THREE.MeshPhongMaterial({ color, ...opts });
+    disposables.push(() => m.dispose());
+    return m;
+  };
+  /** PBR 写实材质（金属/粗糙度 + 环境反射） */
+  const stdPbr = (color: number, metalness = 0.0, roughness = 0.6, opts: Record<string, unknown> = {}) => {
+    const m = new THREE.MeshStandardMaterial({ color, metalness, roughness, ...opts });
     disposables.push(() => m.dispose());
     return m;
   };
@@ -840,8 +857,8 @@ function init(): void {
 
   // 立式储罐区（左侧）
   const tanks = opt.tanks ?? 4;
-  const tankMat = stdMat(C.tank);
-  const ringMat = stdMat(C.tankRing);
+  const tankMat = stdPbr(0xd8dde2, 0.62, 0.34);
+  const ringMat = stdPbr(0xc0392b, 0.35, 0.42);
   const tankG = geo(new THREE.CylinderGeometry(13, 13, 46, 20));
   const tankTopG = geo(new THREE.CylinderGeometry(13.6, 13.6, 3, 20));
   const liqMat = stdMat(tech ? 0x1e7fb0 : 0x3f7d46, { transparent: true, opacity: 0.65 });
@@ -880,9 +897,9 @@ function init(): void {
 
   // 球罐（右侧）
   const spheres = opt.spheres ?? 2;
-  const sphMat = stdMat(C.sphere);
+  const sphMat = stdPbr(0xe8edf2, 0.55, 0.3);
   const sphG = geo(new THREE.SphereGeometry(14, 24, 18));
-  const legMat = stdMat(0x7a7f88);
+  const legMat = stdPbr(0x7a7f88, 0.7, 0.4);
   const legG = geo(new THREE.CylinderGeometry(1.2, 1.2, 8, 6));
   for (let i = 0; i < spheres; i++) {
     const s = new THREE.Mesh(sphG, sphMat);
@@ -924,16 +941,26 @@ function init(): void {
   scene.add(officeRoof);
 
   // 黄色管线（连接罐区-厂房-球罐）
-  const pipeMat = stdMat(C.pipe);
+  const pipeMat = stdPbr(0xc7ccd4, 0.92, 0.28); // 写实银色主管道（环境反射金属质感）
+  const flangeMat = stdPbr(0x9aa1a8, 0.95, 0.3);
   const mkPipe = (x1: number, z1: number, x2: number, z2: number, y: number) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
-    const seg = new THREE.Mesh(geo(new THREE.CylinderGeometry(2, 2, len, 10)), pipeMat);
+    const seg = new THREE.Mesh(geo(new THREE.CylinderGeometry(2, 2, len, 14)), pipeMat);
     seg.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
     seg.rotation.z = Math.PI / 2;
     seg.rotation.y = Math.atan2(dz, dx);
     scene!.add(seg);
+    // 管道两端法兰盘
+    for (const fr of [0, 1]) {
+      const fx = x1 + dx * fr, fz = z1 + dz * fr;
+      const fl = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.9, 2.9, 0.9, 14)), flangeMat);
+      fl.position.set(fx, y, fz);
+      fl.rotation.z = Math.PI / 2;
+      fl.rotation.y = Math.atan2(dz, dx);
+      scene!.add(fl);
+    }
     return seg;
   };
   // 罐区汇管（横向）
@@ -1099,17 +1126,20 @@ function init(): void {
     });
   }
 
-  // ===== 工艺设备区：过滤器（绿点标识）+ 电动阀门（红色手轮） =====
-  const filterMat = stdMat(0xb8bfc7, { shininess: 50 });
-  const filterBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(5, 5.6, 3, 12)), stdMat(0x7a808a));
+  // ===== 工艺设备区：过滤分离 → 调压阀组 → 计量 → 出站（写实工艺链） =====
+  const filterMat = stdPbr(0xb8bfc7, 0.85, 0.3);
+  const filterBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(5, 5.6, 3, 12)), stdPbr(0x7a808a, 0.7, 0.4));
   filterBase.position.set(S * 0.05, 1.5, S * 0.08);
   scene.add(filterBase);
-  const filter = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.6, 4.2, 15, 14)), filterMat);
+  const filter = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.6, 4.2, 15, 16)), filterMat);
   filter.position.set(S * 0.05, 10, S * 0.08);
   scene.add(filter);
-  const filterTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.2, 2.6, 2.4, 12)), filterMat);
+  const filterTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.2, 2.6, 2.4, 14)), filterMat);
   filterTop.position.set(S * 0.05, 18.7, S * 0.08);
   scene.add(filterTop);
+  // 进站管（罐区来，银色粗管 + 法兰）
+  mkPipe(-S * 0.12, -S * 0.06, S * 0.0, S * 0.06, 5);
+  mkPipe(S * 0.0, S * 0.06, S * 0.05, S * 0.08, 5);
   // 绿色状态标识点（参考数字孪生绿色点位）
   const greenDotMat = new THREE.MeshBasicMaterial({ color: 0x34c759, transparent: true, opacity: 0.95 });
   disposables.push(() => greenDotMat.dispose());
@@ -1120,14 +1150,98 @@ function init(): void {
   pickTargets.push({
     mesh: filter,
     station: {
-      id: 'filter-1', name: 'F-101 过滤器', type: '工艺设备',
+      id: 'filter-1', name: 'F-101 过滤分离器', type: '工艺设备',
       position: [40.84, 111.75] as [number, number], status: 'normal',
       detail: { 类型: '过滤分离器', 进出口压差: '0.05 MPa', 流量: '850 m³/h', 状态: '运行', 下次保养: '2026-12-01' },
     },
   });
+  // 调压阀组（三路调压器：立式阀体 + 顶部手轮 + 短接管道 + 法兰）
+  const regMat = stdPbr(0xdde1e6, 0.8, 0.3);
+  const regBaseMat = stdPbr(0x6f767d, 0.7, 0.4);
+  const regHandMat = stdPbr(0xc23a3a, 0.3, 0.55);
+  const regPos: Array<[number, number, string]> = [
+    [S * 0.05 + 14, S * 0.08 - 10, 'PCV-301 调压器'],
+    [S * 0.05 + 14, S * 0.08 + 0, 'PCV-302 调压器'],
+    [S * 0.05 + 14, S * 0.08 + 10, 'PCV-303 调压器'],
+  ];
+  for (let ri = 0; ri < regPos.length; ri++) {
+    const [rx, rz, rname] = regPos[ri];
+    const base = new THREE.Mesh(geo(new THREE.CylinderGeometry(4.4, 5, 3.4, 14)), regBaseMat);
+    base.position.set(rx, 1.7, rz);
+    scene.add(base);
+    const body = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.9, 3.6, 9, 16)), regMat);
+    body.position.set(rx, 8, rz);
+    scene.add(body);
+    const head = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.2, 2.5, 2.6, 14)), regMat);
+    head.position.set(rx, 14.3, rz);
+    scene.add(head);
+    const stem = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.55, 0.55, 3, 8)), regBaseMat);
+    stem.position.set(rx, 16.6, rz);
+    scene.add(stem);
+    const hand = new THREE.Mesh(geo(new THREE.TorusGeometry(1.9, 0.5, 8, 18)), regHandMat);
+    hand.position.set(rx, 18.6, rz);
+    scene.add(hand);
+    // 前后短接管道（法兰）
+    const short = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.6, 1.6, 7, 12)), pipeMat);
+    short.rotation.x = Math.PI / 2;
+    short.position.set(rx - 6, 8, rz);
+    scene.add(short);
+    const short2 = short.clone();
+    short2.position.set(rx + 6, 8, rz);
+    scene.add(short2);
+    for (const fz of [rz - 3.5, rz + 3.5]) {
+      const f = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.3, 2.3, 0.8, 12)), flangeMat);
+      f.rotation.x = Math.PI / 2;
+      f.position.set(rx - 6, 8, fz);
+      scene.add(f);
+      const f2 = f.clone();
+      f2.position.set(rx + 6, 8, fz);
+      scene.add(f2);
+    }
+    pickTargets.push({
+      mesh: body,
+      station: {
+        id: `reg-${ri + 1}`, name: rname, type: '调压阀',
+        position: [40.84, 111.75] as [number, number], status: 'normal',
+        detail: { 型号: 'RTJ-4 型', 出口压力: `${0.33 + ri * 0.05} MPa`, 调节精度: '±5%', 状态: '自动调节', 控制: 'SCADA 远程' },
+      },
+    });
+  }
+  // 汇管 + 计量撬 + 出站管（银色主管 + 黄色支管）
+  mkPipe(S * 0.05 + 14 - 10, S * 0.08 - 10, S * 0.05 + 14 - 10, S * 0.08 + 10, 8); // 调压前汇管
+  const meterMat = stdPbr(0xcfd4da, 0.85, 0.3);
+  const meter = new THREE.Mesh(geo(new THREE.BoxGeometry(10, 7, 14)), meterMat);
+  meter.position.set(S * 0.05 + 34, 3.5, S * 0.08);
+  scene.add(meter);
+  const meterFace = new THREE.Mesh(geo(new THREE.CircleGeometry(2.2, 16)), stdPbr(0x2f343c, 0.2, 0.5));
+  meterFace.position.set(S * 0.05 + 34 + 5.1, 4.2, S * 0.08 - 2);
+  meterFace.rotation.y = Math.PI / 2;
+  scene.add(meterFace);
+  const meterNeedle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.4, 0.4, 1.6)), stdMat(0xd8b24a));
+  meterNeedle.position.set(S * 0.05 + 34 + 5.1, 4.2, S * 0.08 - 0.4);
+  scene.add(meterNeedle);
+  pickTargets.push({
+    mesh: meter,
+    station: {
+      id: 'meter-1', name: 'M-401 计量橇', type: '计量设备',
+      position: [40.85, 111.75] as [number, number], status: 'normal',
+      detail: { 类型: '超声流量计', 瞬时流量: '1280 m³/h', 累计量: '2.86 亿 m³', 精度: '0.5 级', 标定: '2026-06' },
+    },
+  });
+  // 出站管（向右延伸 + 黄支管去厂房）
+  mkPipe(S * 0.05 + 34 + 5, S * 0.08, S * 0.05 + 34 + 26, S * 0.08, 6);
+  mkPipe(S * 0.05 + 34 + 26, S * 0.08, S * 0.05 + 34 + 26, S * 0.14, 6);
+  const goldMat = stdPbr(0xd9a520, 0.85, 0.35);
+  const goldBranch = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.4, 1.4, 24, 12)), goldMat);
+  goldBranch.position.set(S * 0.05 + 34 + 5, 6, S * 0.08 + 12);
+  goldBranch.rotation.x = Math.PI / 2;
+  scene.add(goldBranch);
+  const goldUp = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.4, 1.4, 10, 12)), goldMat);
+  goldUp.position.set(S * 0.05 + 34 + 5, 11, S * 0.08 + 12);
+  scene.add(goldUp);
   // 电动阀（管线上红色手轮）
-  const valveBodyMat = stdMat(0x2f343c);
-  const valveWheelMat = stdMat(0xc23a3a, { shininess: 40 });
+  const valveBodyMat = stdPbr(0x2f343c, 0.85, 0.35);
+  const valveWheelMat = stdPbr(0xc23a3a, 0.3, 0.55);
   for (const [vx, vz, vname] of [[-S * 0.2, -S * 0.1, 'XV-201 罐区出口电动阀'], [S * 0.14, -S * 0.1, 'XV-202 外输调节阀']] as const) {
     const vBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.1, 2.1, 4.2, 12)), valveBodyMat);
     vBody.rotation.x = Math.PI / 2;
