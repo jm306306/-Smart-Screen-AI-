@@ -739,26 +739,26 @@ function init(): void {
     disposables.push(() => tx.dispose());
     return tx;
   };
-  // 围墙（三段式实体矮墙：勒脚 + 墙身 + 宽檐压顶，横向延展感）
+  // 围墙（红砖实体墙：勒脚 + 墙身 + 宽檐压顶，四面围合）
   const wallTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#8f969f'; ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = 'rgba(96,104,114,0.4)';
-    for (let i = 0; i < 110; i++) {
+    ctx.fillStyle = '#a34a3b'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = 'rgba(122,54,42,0.45)';
+    for (let i = 0; i < 120; i++) {
       ctx.fillRect(Math.random() * s, Math.random() * s, 3, 3);
     }
-    ctx.strokeStyle = 'rgba(126,134,144,0.55)'; ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(90,40,32,0.6)'; ctx.lineWidth = 2;
     const bh = 34;
     for (let y = 0; y < s; y += bh) {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
     }
   });
   wallTex.repeat.set(3, 1);
-  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xccd0d3 });
+  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xdcb8a8 });
   disposables.push(() => brickMat.dispose());
-  const wallTopMat = stdMat(0x757c85);
-  const wallFootMat = stdMat(0x636a73);
+  const wallTopMat = stdMat(0x6e362c);
+  const wallFootMat = stdMat(0x4a3028);
   const WX = S * 0.34, WZ = S * 0.26; // 围墙半宽/半深（适中距离，围合感清晰）
-  const WALL_H = 6, WALL_EW_H = 4.5, WALL_T = 2, GATE_W = 52; // 南北墙6 / 东西墙4.5（有轮廓不压人）
+  const WALL_H = 6, WALL_EW_H = 4.5, WALL_T = 2, GATE_W = 40; // 南北墙6 / 东西墙4.5（有轮廓不压人）
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -795,13 +795,13 @@ function init(): void {
   mkWall(-WX, WZ, WX, WZ, WALL_H / 2, WALL_H, WALL_T);                     // 北墙
   mkWall(-WX, -WZ, -WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);             // 西墙（极矮低台）
   mkWall(WX, -WZ, WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);               // 东墙（极矮低台）
-  // 大门：双门柱 + 门楣 + 站名牌 + 双开格栅门
-  const gateColMat = stdMat(0x4a4f57);
+  // 大门：双门柱 + 门楣 + 站名牌 + 双开实心门板（红砖体系，门板与墙齐高保证围合闭合）
+  const gateColMat = stdMat(0x5e3128);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
     const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 7.5, 4)), gateColMat);
     col.position.set(gx, 3.75, -WZ);
     scene.add(col);
-    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6b7078));
+    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6e362c));
     colTop.position.set(gx, 7.8, -WZ);
     scene.add(colTop);
   }
@@ -830,10 +830,10 @@ function init(): void {
       detail: { 站名: '××输气站', 类型: '工艺站场', 进站压力: '2.65 MPa', 出站压力: '0.33 MPa', 值守: '24h 有人值守' },
     },
   });
-  // 双开金属门板（深灰实心面板 + 横筋，随墙高）
+  // 双开金属门板（深红实心面板 + 横筋，随墙高，保证门洞视觉闭合）
   const gateTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#3a4048'; ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = '#5a636d'; ctx.lineWidth = 10;
+    ctx.fillStyle = '#552c24'; ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = '#7a4036'; ctx.lineWidth = 10;
     for (let y = 20; y < s; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
     ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 6;
     for (let x = 30; x < s; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke(); }
@@ -841,11 +841,11 @@ function init(): void {
   const gateMat = new THREE.MeshPhongMaterial({ map: gateTex, color: 0xffffff });
   disposables.push(() => gateMat.dispose());
   for (const gdir of [-1, 1]) {
-    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 5, 0.7)), gateMat);
-    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 2.5, -WZ + 1.8);
+    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 5.6, 0.7)), gateMat);
+    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 2.8, -WZ + 1.8);
     scene.add(leaf);
     const handle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 1.8, 0.9)), stdMat(0xd8b24a));
-    handle.position.set(gdir * (GATE_W / 2 - 4), 2.5, -WZ + 2.3);
+    handle.position.set(gdir * (GATE_W / 2 - 4), 2.8, -WZ + 2.3);
     scene.add(handle);
   }
 
