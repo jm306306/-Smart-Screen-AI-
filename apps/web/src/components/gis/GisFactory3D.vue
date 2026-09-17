@@ -757,8 +757,8 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x757c85);
   const wallFootMat = stdMat(0x636a73);
-  const WX = S * 0.43, WZ = S * 0.28; // 围墙半宽/半深（南北墙保持当前，东西墙大幅外扩退远）
-  const WALL_H = 5, WALL_EW_H = 2.5, WALL_T = 2, GATE_W = 52; // 东西两侧墙降为极矮低台，不立墙
+  const WX = S * 0.34, WZ = S * 0.26; // 围墙半宽/半深（适中距离，围合感清晰）
+  const WALL_H = 6, WALL_EW_H = 4.5, WALL_T = 2, GATE_W = 52; // 南北墙6 / 东西墙4.5（有轮廓不压人）
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -798,8 +798,8 @@ function init(): void {
   // 大门：双门柱 + 门楣 + 站名牌 + 双开格栅门
   const gateColMat = stdMat(0x4a4f57);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
-    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 7, 4)), gateColMat);
-    col.position.set(gx, 3.5, -WZ);
+    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 7.5, 4)), gateColMat);
+    col.position.set(gx, 3.75, -WZ);
     scene.add(col);
     const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6b7078));
     colTop.position.set(gx, 7.8, -WZ);
@@ -807,7 +807,7 @@ function init(): void {
   }
   // 门楣横梁
   const beam = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W + 6, 1.8, 4.4)), gateColMat);
-  beam.position.set(0, 6.8, -WZ);
+  beam.position.set(0, 7.2, -WZ);
   scene.add(beam);
   // 站名牌（Canvas 文字纹理，随墙高上移）
   const signTex = makeTexOil((ctx, s) => {
@@ -820,7 +820,7 @@ function init(): void {
   const signMat = new THREE.MeshPhongMaterial({ map: signTex, color: 0xffffff });
   disposables.push(() => signMat.dispose());
   const sign = new THREE.Mesh(geo(new THREE.BoxGeometry(44, 10, 0.8)), signMat);
-  sign.position.set(0, 5.0, -WZ - 2.6);
+  sign.position.set(0, 5.5, -WZ - 2.6);
   scene.add(sign);
   pickTargets.push({
     mesh: sign,
@@ -841,11 +841,11 @@ function init(): void {
   const gateMat = new THREE.MeshPhongMaterial({ map: gateTex, color: 0xffffff });
   disposables.push(() => gateMat.dispose());
   for (const gdir of [-1, 1]) {
-    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 4.5, 0.7)), gateMat);
-    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 2.25, -WZ + 1.8);
+    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 5, 0.7)), gateMat);
+    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 2.5, -WZ + 1.8);
     scene.add(leaf);
     const handle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 1.8, 0.9)), stdMat(0xd8b24a));
-    handle.position.set(gdir * (GATE_W / 2 - 4), 2.25, -WZ + 2.3);
+    handle.position.set(gdir * (GATE_W / 2 - 4), 2.5, -WZ + 2.3);
     scene.add(handle);
   }
 
