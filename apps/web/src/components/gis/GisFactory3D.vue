@@ -739,7 +739,7 @@ function init(): void {
     disposables.push(() => tx.dispose());
     return tx;
   };
-  // 围墙（灰色混凝土墙面，实体厚墙，低调不抢工艺主体）
+  // 围墙（三段式实体矮墙：勒脚 + 墙身 + 宽檐压顶，横向延展感）
   const wallTex = makeTexOil((ctx, s) => {
     ctx.fillStyle = '#8f969f'; ctx.fillRect(0, 0, s, s);
     ctx.fillStyle = 'rgba(96,104,114,0.4)';
@@ -756,8 +756,9 @@ function init(): void {
   const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xccd0d3 });
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x757c85);
+  const wallFootMat = stdMat(0x636a73);
   const WX = S * 0.31, WZ = S * 0.23; // 围墙半宽/半深
-  const WALL_H = 9, WALL_T = 2, GATE_W = 52;
+  const WALL_H = 7, WALL_T = 2, GATE_W = 52;
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -766,11 +767,26 @@ function init(): void {
     w.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
     if (dx === 0) w.rotation.y = Math.PI / 2;
     scene!.add(w);
-    // 压顶
-    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 4 : len + t + 4, 2.4, dz === 0 ? t + 4 : len + t + 4)), wallTopMat);
-    cap.position.set((x1 + x2) / 2, y + h / 2 + 1.2, (z1 + z2) / 2);
+    // 勒脚（底部深色基础，横向收边）
+    const foot = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2 : len + t + 2, 1.3, dz === 0 ? t + 2 : len + t + 2)), wallFootMat);
+    foot.position.set((x1 + x2) / 2, 0.65, (z1 + z2) / 2);
+    if (dx === 0) foot.rotation.y = Math.PI / 2;
+    scene!.add(foot);
+    // 宽檐压顶（横向帽檐，强调墙体横向延展）
+    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 7 : len + t + 7, 2.6, dz === 0 ? t + 7 : len + t + 7)), wallTopMat);
+    cap.position.set((x1 + x2) / 2, y + h / 2 + 1.3, (z1 + z2) / 2);
     if (dx === 0) cap.rotation.y = Math.PI / 2;
     scene!.add(cap);
+    // 墙墩（沿墙线间隔布置，实体围墙特征）
+    const colG = geo(new THREE.BoxGeometry(dx === 0 ? t + 1.6 : 4.4, h + 1.2, dz === 0 ? 4.4 : t + 1.6));
+    const step = 44;
+    for (let d = 0; d <= len; d += step) {
+      const px = x1 + (dx / len) * d;
+      const pz = z1 + (dz / len) * d;
+      const col = new THREE.Mesh(colG, wallTopMat);
+      col.position.set(px, (h + 1.2) / 2, pz);
+      scene!.add(col);
+    }
   };
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
   mkWall(GATE_W / 2 + WALL_T, -WZ, WX, -WZ, WALL_H / 2, WALL_H, WALL_T);   // 南墙右段
@@ -780,16 +796,16 @@ function init(): void {
   // 大门：双门柱 + 门楣 + 站名牌 + 双开格栅门
   const gateColMat = stdMat(0x4a4f57);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
-    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 11, 4)), gateColMat);
-    col.position.set(gx, 5.5, -WZ);
+    const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 9, 4)), gateColMat);
+    col.position.set(gx, 4.5, -WZ);
     scene.add(col);
     const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6b7078));
-    colTop.position.set(gx, 11.9, -WZ);
+    colTop.position.set(gx, 9.8, -WZ);
     scene.add(colTop);
   }
   // 门楣横梁
   const beam = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W + 6, 1.8, 4.4)), gateColMat);
-  beam.position.set(0, 10.4, -WZ);
+  beam.position.set(0, 8.6, -WZ);
   scene.add(beam);
   // 站名牌（Canvas 文字纹理，随墙高上移）
   const signTex = makeTexOil((ctx, s) => {
@@ -802,7 +818,7 @@ function init(): void {
   const signMat = new THREE.MeshPhongMaterial({ map: signTex, color: 0xffffff });
   disposables.push(() => signMat.dispose());
   const sign = new THREE.Mesh(geo(new THREE.BoxGeometry(44, 10, 0.8)), signMat);
-  sign.position.set(0, 7.2, -WZ - 2.6);
+  sign.position.set(0, 6.0, -WZ - 2.6);
   scene.add(sign);
   pickTargets.push({
     mesh: sign,
@@ -812,21 +828,22 @@ function init(): void {
       detail: { 站名: '××输气站', 类型: '工艺站场', 进站压力: '2.65 MPa', 出站压力: '0.33 MPa', 值守: '24h 有人值守' },
     },
   });
-  // 双开格栅门（金属栅栏纹理）
+  // 双开金属门板（深灰实心面板 + 横筋，随墙高）
   const gateTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#2c3138'; ctx.fillRect(0, 0, s, s);
-    ctx.strokeStyle = '#5a636d'; ctx.lineWidth = 8;
-    for (let x = 10; x < s; x += 26) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke(); }
-    for (let y = 10; y < s; y += 30) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
+    ctx.fillStyle = '#3a4048'; ctx.fillRect(0, 0, s, s);
+    ctx.strokeStyle = '#5a636d'; ctx.lineWidth = 10;
+    for (let y = 20; y < s; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke(); }
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 6;
+    for (let x = 30; x < s; x += 80) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, s); ctx.stroke(); }
   });
   const gateMat = new THREE.MeshPhongMaterial({ map: gateTex, color: 0xffffff });
   disposables.push(() => gateMat.dispose());
   for (const gdir of [-1, 1]) {
-    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 8.5, 0.7)), gateMat);
-    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 4.25, -WZ + 1.8);
+    const leaf = new THREE.Mesh(geo(new THREE.BoxGeometry(GATE_W / 2 - 3, 6.3, 0.7)), gateMat);
+    leaf.position.set(gdir * (GATE_W / 4 + 1.5), 3.15, -WZ + 1.8);
     scene.add(leaf);
     const handle = new THREE.Mesh(geo(new THREE.BoxGeometry(0.5, 1.8, 0.9)), stdMat(0xd8b24a));
-    handle.position.set(gdir * (GATE_W / 2 - 4), 4.25, -WZ + 2.3);
+    handle.position.set(gdir * (GATE_W / 2 - 4), 3.15, -WZ + 2.3);
     scene.add(handle);
   }
 
