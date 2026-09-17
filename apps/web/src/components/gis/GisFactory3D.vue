@@ -758,7 +758,7 @@ function init(): void {
   const wallTopMat = stdMat(0x757c85);
   const wallFootMat = stdMat(0x636a73);
   const WX = S * 0.43, WZ = S * 0.28; // 围墙半宽/半深（南北墙保持当前，东西墙大幅外扩退远）
-  const WALL_H = 5, WALL_T = 2, GATE_W = 52;
+  const WALL_H = 5, WALL_EW_H = 2.5, WALL_T = 2, GATE_W = 52; // 东西两侧墙降为极矮低台，不立墙
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -768,31 +768,33 @@ function init(): void {
     if (dx === 0) w.rotation.y = Math.PI / 2;
     scene!.add(w);
     // 勒脚（底部深色基础，横向收边）
-    const foot = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2 : len + t + 2, 1.3, dz === 0 ? t + 2 : len + t + 2)), wallFootMat);
-    foot.position.set((x1 + x2) / 2, 0.65, (z1 + z2) / 2);
+    const foot = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2 : len + t + 2, Math.min(1.3, h * 0.3), dz === 0 ? t + 2 : len + t + 2)), wallFootMat);
+    foot.position.set((x1 + x2) / 2, Math.min(1.3, h * 0.3) / 2, (z1 + z2) / 2);
     if (dx === 0) foot.rotation.y = Math.PI / 2;
     scene!.add(foot);
-    // 宽檐压顶（横向帽檐，强调墙体横向延展）
-    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 7 : len + t + 7, 2.6, dz === 0 ? t + 7 : len + t + 7)), wallTopMat);
-    cap.position.set((x1 + x2) / 2, y + h / 2 + 1.3, (z1 + z2) / 2);
+    // 宽檐压顶（横向帽檐，随墙高成比例）
+    const capH = Math.max(1.1, h * 0.5);
+    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 7 : len + t + 7, capH, dz === 0 ? t + 7 : len + t + 7)), wallTopMat);
+    cap.position.set((x1 + x2) / 2, y + h / 2 + capH / 2, (z1 + z2) / 2);
     if (dx === 0) cap.rotation.y = Math.PI / 2;
     scene!.add(cap);
     // 墙墩（沿墙线间隔布置，实体围墙特征）
-    const colG = geo(new THREE.BoxGeometry(dx === 0 ? t + 1.6 : 4.4, h + 1.2, dz === 0 ? 4.4 : t + 1.6));
+    const colH = h + 0.8;
+    const colG = geo(new THREE.BoxGeometry(dx === 0 ? t + 1.6 : 4.4, colH, dz === 0 ? 4.4 : t + 1.6));
     const step = 44;
     for (let d = 0; d <= len; d += step) {
       const px = x1 + (dx / len) * d;
       const pz = z1 + (dz / len) * d;
       const col = new THREE.Mesh(colG, wallTopMat);
-      col.position.set(px, (h + 1.2) / 2, pz);
+      col.position.set(px, colH / 2, pz);
       scene!.add(col);
     }
   };
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
   mkWall(GATE_W / 2 + WALL_T, -WZ, WX, -WZ, WALL_H / 2, WALL_H, WALL_T);   // 南墙右段
   mkWall(-WX, WZ, WX, WZ, WALL_H / 2, WALL_H, WALL_T);                     // 北墙
-  mkWall(-WX, -WZ, -WX, WZ, WALL_H / 2, WALL_H, WALL_T);                   // 西墙
-  mkWall(WX, -WZ, WX, WZ, WALL_H / 2, WALL_H, WALL_T);                     // 东墙
+  mkWall(-WX, -WZ, -WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);             // 西墙（极矮低台）
+  mkWall(WX, -WZ, WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);               // 东墙（极矮低台）
   // 大门：双门柱 + 门楣 + 站名牌 + 双开格栅门
   const gateColMat = stdMat(0x4a4f57);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
