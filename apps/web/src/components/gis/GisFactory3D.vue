@@ -840,8 +840,8 @@ function init(): void {
   const liqG = geo(new THREE.CylinderGeometry(11.2, 11.2, 20, 16));
   for (let i = 0; i < tanks; i++) {
     const t = new THREE.Mesh(tankG, tankMat);
-    const x = -S * 0.2 + (i % 2) * 34;
-    const z = -S * 0.1 + Math.floor(i / 2) * 40;
+    const x = S * 0.13 + (i % 2) * 34;
+    const z = -S * 0.09 + Math.floor(i / 2) * 40;
     t.position.set(x, 23, z);
     scene.add(t);
     const top = new THREE.Mesh(tankTopG, ringMat);
@@ -870,7 +870,7 @@ function init(): void {
     });
   }
 
-  // 球罐（右侧）
+  // 球罐（左侧，对照参考图）
   const spheres = opt.spheres ?? 2;
   const sphMat = stdPbr(0xe8edf2, 0.55, 0.3);
   const sphG = geo(new THREE.SphereGeometry(14, 24, 18));
@@ -878,12 +878,13 @@ function init(): void {
   const legG = geo(new THREE.CylinderGeometry(1.2, 1.2, 8, 6));
   for (let i = 0; i < spheres; i++) {
     const s = new THREE.Mesh(sphG, sphMat);
-    const x = S * 0.18 + i * 40;
-    s.position.set(x, 22, -S * 0.06);
+    const x = -S * 0.17;
+    const z = -S * 0.04 + i * 44;
+    s.position.set(x, 22, z);
     scene.add(s);
     for (let k = 0; k < 4; k++) {
       const leg = new THREE.Mesh(legG, legMat);
-      leg.position.set(x + (k % 2 === 0 ? -8 : 8), 4, -S * 0.06 + (k < 2 ? -8 : 8));
+      leg.position.set(x + (k % 2 === 0 ? -8 : 8), 4, z + (k < 2 ? -8 : 8));
       scene.add(leg);
     }
     pickTargets.push({
@@ -899,20 +900,20 @@ function init(): void {
     });
   }
 
-  // 红顶厂房 + 办公楼
+  // 红顶厂房 + 办公楼（设备区后方 z=64 一排，围墙内侧，不压管道）
   const wallMat = stdMat(C.wall);
   const roofMat = stdMat(C.roof);
   const factory = new THREE.Mesh(geo(new THREE.BoxGeometry(64, 26, 38)), wallMat);
-  factory.position.set(S * 0.14, 13, S * 0.08);
+  factory.position.set(0, 13, S * 0.16);
   scene.add(factory);
   const roof = new THREE.Mesh(geo(new THREE.BoxGeometry(68, 6, 42)), roofMat);
-  roof.position.set(S * 0.14, 30, S * 0.08);
+  roof.position.set(0, 30, S * 0.16);
   scene.add(roof);
   const office = new THREE.Mesh(geo(new THREE.BoxGeometry(30, 22, 24)), wallMat);
-  office.position.set(S * 0.02, 11, S * 0.14);
+  office.position.set(-S * 0.14, 11, S * 0.16);
   scene.add(office);
   const officeRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(33, 4, 27)), roofMat);
-  officeRoof.position.set(S * 0.02, 24, S * 0.14);
+  officeRoof.position.set(-S * 0.14, 24, S * 0.16);
   scene.add(officeRoof);
 
   // 黄色管线（连接罐区-厂房-球罐）
@@ -938,12 +939,10 @@ function init(): void {
     }
     return seg;
   };
-  // 罐区汇管（横向）
+  // 管道（横平竖直走线：进站立管 → 工艺横管，设备前方 z=12 一排）
   const pipeSegs: Array<[number, number, number, number, number]> = [
-    [-S * 0.34, -S * 0.1, S * 0.05, -S * 0.1, 6],
-    [S * 0.05, -S * 0.1, S * 0.18, -S * 0.06, 6],
-    [S * 0.18, -S * 0.06, S * 0.26, -S * 0.06, 6],
-    [S * 0.05, -S * 0.1, S * 0.14, S * 0.08, 5],
+    [S * 0.05 - 8, -S * 0.1, S * 0.05 - 8, S * 0.03, 5], // 进站立管（x=12，竖直走向）
+    [S * 0.05 - 8, S * 0.03, S * 0.26, S * 0.03, 6],     // 工艺横管（设备前方 z=12 走线）
   ];
   for (const seg of pipeSegs) {
     mkPipe(seg[0], seg[1], seg[2], seg[3], seg[4]);
@@ -978,9 +977,9 @@ function init(): void {
     fp.mesh.position.set(seg[0], seg[4] + 1.5, seg[1]);
     scene.add(fp.mesh);
   }
-  // 竖向立管
+  // 竖向立管（进站口提升）
   const upPipe = new THREE.Mesh(geo(new THREE.CylinderGeometry(2, 2, 26, 10)), pipeMat);
-  upPipe.position.set(S * 0.05, 20, -S * 0.1);
+  upPipe.position.set(S * 0.05 - 8, 20, -S * 0.1);
   scene.add(upPipe);
 
   // 红色标识桩
@@ -1069,9 +1068,8 @@ function init(): void {
   const filterTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.2, 2.6, 2.4, 14)), filterMat);
   filterTop.position.set(S * 0.05, 18.7, S * 0.08);
   scene.add(filterTop);
-  // 进站管（罐区来，银色粗管 + 法兰）
-  mkPipe(-S * 0.12, -S * 0.06, S * 0.0, S * 0.06, 5);
-  mkPipe(S * 0.0, S * 0.06, S * 0.05, S * 0.08, 5);
+  // 进站管（工艺横管经短立管接入过滤分离器，直角走线）
+  mkPipe(S * 0.05, S * 0.03, S * 0.05, S * 0.08 - 5, 5);
   // 绿色状态标识点（参考数字孪生绿色点位）
   const greenDotMat = new THREE.MeshBasicMaterial({ color: 0x34c759, transparent: true, opacity: 0.95 });
   disposables.push(() => greenDotMat.dispose());
@@ -1171,26 +1169,26 @@ function init(): void {
   const goldUp = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.4, 1.4, 10, 12)), goldMat);
   goldUp.position.set(S * 0.05 + 34 + 5, 11, S * 0.08 + 12);
   scene.add(goldUp);
-  // 电动阀（管线上红色手轮）
+  // 电动阀（工艺横管上，管线上红色手轮）
   const valveBodyMat = stdPbr(0x2f343c, 0.85, 0.35);
   const valveWheelMat = stdPbr(0xc23a3a, 0.3, 0.55);
-  for (const [vx, vz, vname] of [[-S * 0.2, -S * 0.1, 'XV-201 罐区出口电动阀'], [S * 0.14, -S * 0.1, 'XV-202 外输调节阀']] as const) {
+  for (const [vx, vz, vname] of [[S * 0.05 + 10, S * 0.03, 'XV-201 过滤后调节阀'], [S * 0.05 + 34 + 8, S * 0.03, 'XV-202 调压后调节阀']] as const) {
     const vBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.1, 2.1, 4.2, 12)), valveBodyMat);
     vBody.rotation.x = Math.PI / 2;
-    vBody.position.set(vx, 8.4, vz);
+    vBody.position.set(vx, 7.2, vz);
     scene.add(vBody);
     const stem = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.7, 0.7, 3, 8)), valveBodyMat);
-    stem.position.set(vx, 10.9, vz);
+    stem.position.set(vx, 9.7, vz);
     scene.add(stem);
     const wheel = new THREE.Mesh(geo(new THREE.TorusGeometry(1.9, 0.55, 8, 16)), valveWheelMat);
-    wheel.position.set(vx, 12.6, vz);
+    wheel.position.set(vx, 11.4, vz);
     scene.add(wheel);
     pickTargets.push({
       mesh: wheel,
       station: {
         id: vname.startsWith('XV-201') ? 'valve-1' : 'valve-2', name: vname, type: '电动阀',
         position: [40.84, 111.74] as [number, number], status: 'normal',
-        detail: { 类型: '电动球阀 DN300', 开度: `${62 + (vx < 0 ? 16 : 0)}%`, 状态: '开启', 控制方式: 'SCADA 远程 / 就地' },
+        detail: { 类型: '电动球阀 DN300', 开度: `${62 + (vx < S * 0.1 ? 16 : 0)}%`, 状态: '开启', 控制方式: 'SCADA 远程 / 就地' },
       },
     });
   }
@@ -1200,16 +1198,16 @@ function init(): void {
   const ventMat = stdPbr(0xc7ccd4, 0.92, 0.28);
   const ventValveMat = stdPbr(0xd9a520, 0.85, 0.35);
   const ventPipe = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.3, 1.5, 18, 14)), ventMat);
-  ventPipe.position.set(S * 0.05 - 8, 9, S * 0.08 - 10);
+  ventPipe.position.set(S * 0.2, 9, S * 0.16);
   scene.add(ventPipe);
   const ventCap = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.2, 2.6, 2.2, 14)), stdPbr(0x9aa1a8, 0.9, 0.3));
-  ventCap.position.set(S * 0.05 - 8, 19.2, S * 0.08 - 10);
+  ventCap.position.set(S * 0.2, 19.2, S * 0.16);
   scene.add(ventCap);
   const ventValve = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.8, 1.8, 2.6, 12)), ventValveMat);
-  ventValve.position.set(S * 0.05 - 8, 9, S * 0.08 - 8);
+  ventValve.position.set(S * 0.2, 9, S * 0.16 + 2);
   scene.add(ventValve);
   const ventH = new THREE.Mesh(geo(new THREE.TorusGeometry(1.4, 0.4, 8, 14)), ventValveMat);
-  ventH.position.set(S * 0.05 - 8, 11.4, S * 0.08 - 8);
+  ventH.position.set(S * 0.2, 11.4, S * 0.16 + 2);
   scene.add(ventH);
   pickTargets.push({
     mesh: ventValve,
@@ -1219,9 +1217,9 @@ function init(): void {
       detail: { 类型: '安全放散阀', 整定压力: '3.2 MPa', 放散能力: '12000 Nm³/h', 状态: '关闭（自动）', 排放: '高点放散' },
     },
   });
-  // 电磁阀（黄色阀体，接在进站管线上）
+  // 电磁阀（黄色阀体，接在出站管线上）
   const solMat = stdPbr(0xd9a520, 0.85, 0.35);
-  for (const [sx, sz, sname] of [[-S * 0.08, -S * 0.02, 'ESV-601 电磁阀'], [S * 0.05 + 34 + 22, S * 0.08, 'ESV-602 电磁阀']] as const) {
+  for (const [sx, sz, sname] of [[S * 0.05 + 34 + 22, S * 0.08, 'ESV-602 电磁阀']] as const) {
     const sBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.7, 1.7, 3.4, 12)), solMat);
     sBody.rotation.x = Math.PI / 2;
     sBody.position.set(sx, 5, sz);
@@ -1232,15 +1230,15 @@ function init(): void {
     pickTargets.push({
       mesh: sBody,
       station: {
-        id: sname.includes('601') ? 'sol-1' : 'sol-2', name: sname, type: '电磁阀',
+        id: 'sol-2', name: sname, type: '电磁阀',
         position: [40.84, 111.74] as [number, number], status: 'normal',
         detail: { 类型: '电磁切断阀 DN150', 状态: '开启', 供电: 'DC24V', 防爆等级: 'ExdⅡBT4', 控制: 'ESD 联锁' },
       },
     });
   }
-  // 红色管道支架（支撑出站管/进站管）
+  // 红色管道支架（支撑工艺横管/出站管）
   const braceMat = stdPbr(0xb03a2e, 0.35, 0.5);
-  for (const [bx, bz, by] of [[S * 0.05 + 34 + 8, S * 0.08, 6], [S * 0.05 + 34 + 20, S * 0.08, 6], [-S * 0.06, -S * 0.04, 5]] as const) {
+  for (const [bx, bz, by] of [[S * 0.05 + 34 + 8, S * 0.08, 6], [S * 0.05 + 34 + 20, S * 0.08, 6]] as const) {
     const leg1 = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.7, 0.9, by, 8)), braceMat);
     leg1.position.set(bx - 2, by / 2, bz);
     scene.add(leg1);
