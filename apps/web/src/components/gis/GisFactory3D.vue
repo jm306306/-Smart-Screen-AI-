@@ -133,7 +133,7 @@ function cameraZFactor(industry?: string): number {
 
 function defaultCameraHeight(industry?: string): number {
   if (industry === 'traffic' || industry === 'water') return 360;
-  if (industry === 'oilgas') return 265;
+  if (industry === 'oilgas') return 300;
   return 150;
 }
 
@@ -757,8 +757,8 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
-  const WX = S * 0.30, WZ = S * 0.26; // 围墙半宽/半深（收进相机视野内，四面完整围合：设备区→红墙圈→树木）
-  const WALL_H = 6, WALL_EW_H = 4.5, WALL_T = 2, GATE_W = 40; // 南北墙6 / 东西墙4.5（有轮廓不压人）
+  const WX = S * 0.36, WZ = S * 0.30; // 围墙半宽/半深（完全包住硬化区 124/92，形成干净外圈）
+  const WALL_H = 5, WALL_EW_H = 5, WALL_T = 2.6, GATE_W = 40; // 四面等高连续实体红墙
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -767,28 +767,6 @@ function init(): void {
     w.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
     if (dx === 0) w.rotation.y = Math.PI / 2;
     scene!.add(w);
-    // 勒脚（底部深色基础，横向收边）
-    const foot = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2 : len + t + 2, Math.min(1.3, h * 0.3), dz === 0 ? t + 2 : len + t + 2)), wallFootMat);
-    foot.position.set((x1 + x2) / 2, Math.min(1.3, h * 0.3) / 2, (z1 + z2) / 2);
-    if (dx === 0) foot.rotation.y = Math.PI / 2;
-    scene!.add(foot);
-    // 宽檐压顶（横向帽檐，随墙高成比例）
-    const capH = Math.max(1.1, h * 0.5);
-    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 7 : len + t + 7, capH, dz === 0 ? t + 7 : len + t + 7)), wallTopMat);
-    cap.position.set((x1 + x2) / 2, y + h / 2 + capH / 2, (z1 + z2) / 2);
-    if (dx === 0) cap.rotation.y = Math.PI / 2;
-    scene!.add(cap);
-    // 墙墩（沿墙线间隔布置，实体围墙特征）
-    const colH = h + 0.8;
-    const colG = geo(new THREE.BoxGeometry(dx === 0 ? t + 1.6 : 4.4, colH, dz === 0 ? 4.4 : t + 1.6));
-    const step = 44;
-    for (let d = 0; d <= len; d += step) {
-      const px = x1 + (dx / len) * d;
-      const pz = z1 + (dz / len) * d;
-      const col = new THREE.Mesh(colG, wallTopMat);
-      col.position.set(px, colH / 2, pz);
-      scene!.add(col);
-    }
   };
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
   mkWall(GATE_W / 2 + WALL_T, -WZ, WX, -WZ, WALL_H / 2, WALL_H, WALL_T);   // 南墙右段
@@ -1044,12 +1022,12 @@ function init(): void {
     let tx = rnd(-S * 0.55, S * 0.55);
     let tz = rnd(-S * 0.42, S * 0.42);
     // 避开硬化区/道路/围墙内（树全部推到矩形围墙外）
-    const wxIn = S * 0.31, wzIn = S * 0.27;
+    const wxIn = S * 0.37, wzIn = S * 0.31;
     if (Math.abs(tx) < wxIn && Math.abs(tz) < wzIn) {
       if (Math.abs(tx) / wxIn > Math.abs(tz) / wzIn) {
-        tx = (tx < 0 ? -1 : 1) * S * 0.4;
+        tx = (tx < 0 ? -1 : 1) * S * 0.45;
       } else {
-        tz = (tz < 0 ? -1 : 1) * S * 0.34;
+        tz = (tz < 0 ? -1 : 1) * S * 0.38;
       }
     }
     const tr = new THREE.Mesh(trunkG, trunkMat);
