@@ -757,7 +757,7 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
-  const WX = S * 0.34, WZ = S * 0.26; // 围墙半宽/半深（适中距离，围合感清晰）
+  const WX = S * 0.48, WZ = S * 0.36; // 围墙半宽/半深（推到树木带内圈，真正围住整个厂区：设备区→红围墙→树木）
   const WALL_H = 6, WALL_EW_H = 4.5, WALL_T = 2, GATE_W = 40; // 南北墙6 / 东西墙4.5（有轮廓不压人）
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
@@ -1043,8 +1043,8 @@ function init(): void {
   for (let i = 0; i < 34; i++) {
     let tx = rnd(-S * 0.55, S * 0.55);
     let tz = rnd(-S * 0.42, S * 0.42);
-    // 避开硬化区/道路
-    if (Math.abs(tx) < S * 0.34 && Math.abs(tz) < S * 0.26) { tx = (tx < 0 ? -1 : 1) * S * 0.4; }
+    // 避开硬化区/道路/围墙内（树全部推到围墙外圈）
+    if (Math.abs(tx) < S * 0.5 && Math.abs(tz) < S * 0.37) { tx = (tx < 0 ? -1 : 1) * S * 0.53; }
     const tr = new THREE.Mesh(trunkG, trunkMat);
     tr.position.set(tx, 4, tz);
     scene.add(tr);
