@@ -757,7 +757,7 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x757c85);
   const wallFootMat = stdMat(0x636a73);
-  const WX = S * 0.37, WZ = S * 0.28; // 围墙半宽/半深（推远，退成外围轮廓）
+  const WX = S * 0.43, WZ = S * 0.28; // 围墙半宽/半深（南北墙保持当前，东西墙大幅外扩退远）
   const WALL_H = 5, WALL_T = 2, GATE_W = 52;
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
