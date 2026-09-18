@@ -758,8 +758,8 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
-  const WX = S * 0.33, WZ = S * 0.26; // 围墙半宽/半深（紧贴设备区外围，围合感强）
-  const WALL_H = 3, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 南北墙3(横向围合主视觉)+东西墙1(贴地矮边,不再竖立碍眼)
+  const WX = S * 0.36, WZ = S * 0.30; // 围墙半宽/半深（设备区外围留空地，层次分明）
+  const WALL_H = 2, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 贴地矮红边：南北2/东西1(+压顶1), 低矮不碍眼有围合感
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
@@ -1028,12 +1028,12 @@ function init(): void {
     let tx = rnd(-S * 0.55, S * 0.55);
     let tz = rnd(-S * 0.42, S * 0.42);
     // 避开硬化区/道路/围墙内（树全部推到矩形围墙外）
-    const wxIn = S * 0.34, wzIn = S * 0.27;
+    const wxIn = S * 0.37, wzIn = S * 0.31;
     if (Math.abs(tx) < wxIn && Math.abs(tz) < wzIn) {
       if (Math.abs(tx) / wxIn > Math.abs(tz) / wzIn) {
-        tx = (tx < 0 ? -1 : 1) * S * 0.42;
+        tx = (tx < 0 ? -1 : 1) * S * 0.45;
       } else {
-        tz = (tz < 0 ? -1 : 1) * S * 0.34;
+        tz = (tz < 0 ? -1 : 1) * S * 0.38;
       }
     }
     const tr = new THREE.Mesh(trunkG, trunkMat);
