@@ -759,7 +759,7 @@ function init(): void {
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
   const WX = S * 0.33, WZ = S * 0.26; // 围墙半宽/半深（紧贴设备区外围，围合感强）
-  const WALL_H = 3, WALL_EW_H = 3, WALL_T = 2.6, GATE_W = 40; // 四面等高连续实体矮红墙（俯视成圈，不竖立）
+  const WALL_H = 3, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 南北墙3(横向围合主视觉)+东西墙1(贴地矮边,不再竖立碍眼)
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
