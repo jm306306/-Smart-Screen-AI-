@@ -128,6 +128,7 @@ function dispose(): void {
 /** 默认相机俯角（z 距离系数）：交通/水务用高俯视把公交站/楼宇/信号灯全部纳入画面，油气保持斜视观感 */
 function cameraZFactor(industry?: string): number {
   if (industry === 'traffic' || industry === 'water') return 0.36;
+  if (industry === 'oilgas') return 0.72;
   return 1.05;
 }
 
@@ -758,7 +759,7 @@ function init(): void {
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
   const WX = S * 0.36, WZ = S * 0.30; // 围墙半宽/半深（完全包住硬化区 124/92，形成干净外圈）
-  const WALL_H = 5, WALL_EW_H = 5, WALL_T = 2.6, GATE_W = 40; // 四面等高连续实体红墙
+  const WALL_H = 3, WALL_EW_H = 3, WALL_T = 2.6, GATE_W = 40; // 四面等高连续实体矮红墙（俯视成圈，不竖立）
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
