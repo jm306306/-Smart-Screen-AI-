@@ -754,7 +754,7 @@ function init(): void {
     }
   });
   wallTex.repeat.set(3, 1);
-  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xdcb8a8 });
+  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xa83228 });
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
@@ -768,6 +768,11 @@ function init(): void {
     w.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
     if (dx === 0) w.rotation.y = Math.PI / 2;
     scene!.add(w);
+    // 顶部亮红压顶横条（俯视成一圈鲜明红轮廓）
+    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2.6 : len + t + 2.6, 1, dz === 0 ? t + 2.6 : len + t + 2.6)), stdMat(0xd84a35));
+    cap.position.set((x1 + x2) / 2, y + h / 2 + 0.5, (z1 + z2) / 2);
+    if (dx === 0) cap.rotation.y = Math.PI / 2;
+    scene!.add(cap);
   };
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
   mkWall(GATE_W / 2 + WALL_T, -WZ, WX, -WZ, WALL_H / 2, WALL_H, WALL_T);   // 南墙右段
