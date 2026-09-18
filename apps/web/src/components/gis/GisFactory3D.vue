@@ -128,7 +128,7 @@ function dispose(): void {
 /** 默认相机俯角（z 距离系数）：交通/水务用高俯视把公交站/楼宇/信号灯全部纳入画面，油气保持斜视观感 */
 function cameraZFactor(industry?: string): number {
   if (industry === 'traffic' || industry === 'water') return 0.36;
-  if (industry === 'oilgas') return 0.72;
+  if (industry === 'oilgas') return 1.05;
   return 1.05;
 }
 
