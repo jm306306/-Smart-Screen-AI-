@@ -759,7 +759,7 @@ function init(): void {
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
   const WX = S * 0.36, WZ = S * 0.30; // 围墙半宽/半深（设备区外围留空地，层次分明）
-  const WALL_H = 2, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 贴地矮红边：南北2/东西1(+压顶1), 低矮不碍眼有围合感
+  const WALL_H = 4, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 前后红砖墙高4(+压顶1), 真实场站围墙高度
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
