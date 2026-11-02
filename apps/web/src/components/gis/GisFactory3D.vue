@@ -764,14 +764,13 @@ function init(): void {
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
     const dx = x2 - x1, dz = z2 - z1;
     const len = Math.hypot(dx, dz);
+    // BoxGeometry 已按 dx/dz 分支：横向墙 width=len, 纵向墙 depth=len, 无需再 rotation
     const w = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t : len + t, h, dz === 0 ? t : len + t)), brickMat);
     w.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
-    if (dx === 0) w.rotation.y = Math.PI / 2;
     scene!.add(w);
-    // 顶部亮红压顶横条（俯视成一圈鲜明红轮廓）
+    // 顶部亮红压顶
     const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2.6 : len + t + 2.6, 1, dz === 0 ? t + 2.6 : len + t + 2.6)), stdMat(0xd84a35));
     cap.position.set((x1 + x2) / 2, y + h / 2 + 0.5, (z1 + z2) / 2);
-    if (dx === 0) cap.rotation.y = Math.PI / 2;
     scene!.add(cap);
   };
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
