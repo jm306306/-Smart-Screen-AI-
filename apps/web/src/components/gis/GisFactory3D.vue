@@ -758,7 +758,7 @@ function init(): void {
   disposables.push(() => brickMat.dispose());
   const wallTopMat = stdMat(0x6e362c);
   const wallFootMat = stdMat(0x4a3028);
-  const WX = S * 0.5, WZ = S * 0.30; // 围墙半宽/半深(侧墙外扩到画面边缘, 不穿厂区)
+  const WX = S * 0.4, WZ = S * 0.30; // 围墙半宽/半深(侧墙在画面左右边缘内)
   const WALL_H = 4, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 前后红砖墙高4(+压顶1), 真实场站围墙高度
   // 北墙（整段）
   const mkWall = (x1: number, z1: number, x2: number, z2: number, y: number, h: number, t: number) => {
@@ -1061,7 +1061,7 @@ function init(): void {
     let tx = rnd(-S * 0.55, S * 0.55);
     let tz = rnd(-S * 0.42, S * 0.42);
     // 避开硬化区/道路/围墙内（树全部推到矩形围墙外）
-    const wxIn = S * 0.52, wzIn = S * 0.31;
+    const wxIn = S * 0.42, wzIn = S * 0.31;
     if (Math.abs(tx) < wxIn && Math.abs(tz) < wzIn) {
       if (Math.abs(tx) / wxIn > Math.abs(tz) / wzIn) {
         tx = (tx < 0 ? -1 : 1) * S * 0.45;
