@@ -711,10 +711,10 @@ function init(): void {
   ground.position.y = -2;
   scene.add(ground);
 
-  // 硬化作业区（灰）
+  // 硬化作业区（白水泥大方格，参考图：白色硬化地面）
   const hard = new THREE.Mesh(
-    geo(new THREE.PlaneGeometry(S * 0.55, S * 0.46)),
-    stdMat(C.hard),
+    geo(new THREE.PlaneGeometry(S * 0.78, S * 0.66)),
+    stdMat(0xd6d9dc),
   );
   hard.rotation.x = -Math.PI / 2;
   hard.position.y = -0.6;
@@ -1017,6 +1017,39 @@ function init(): void {
   alarm.position.set(-S * 0.2 + 34, 56, -S * 0.1 + 40);
   scene.add(alarm);
   alarmPoints.push({ mesh: alarm, phase: 0 });
+
+  // ===== 工艺装置区（对照参考图：前景黄色大管道横排 + 密布阀门手轮 + 红色管架） =====
+  const yellowPipeMat = stdPbr(0xe8b93b, 0.85, 0.3); // 黄色主管
+  const valveBodyMatP = stdPbr(0x2f343c, 0.85, 0.35);
+  const valveWheelMatP = stdPbr(0xc23a3a, 0.3, 0.55);
+  const rackMatP = stdPbr(0xb83a2e, 0.8, 0.4); // 红色管架
+  const rowZsP = [-46, -30]; // 前景两排平行工艺大管道
+  for (const rz of rowZsP) {
+    // 黄色主管（横向贯穿）
+    const mainP = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.6, 3.6, S * 0.5, 18)), yellowPipeMat);
+    mainP.position.set(0, 6.5, rz);
+    mainP.rotation.z = Math.PI / 2;
+    scene.add(mainP);
+    // 黑色阀体 + 红色手轮（每隔 32 一个）
+    for (let vx = -S * 0.2; vx <= S * 0.2; vx += 32) {
+      const vbP = new THREE.Mesh(geo(new THREE.CylinderGeometry(4, 4, 3.4, 12)), valveBodyMatP);
+      vbP.position.set(vx, 6.5, rz);
+      vbP.rotation.z = Math.PI / 2;
+      scene.add(vbP);
+      const stemP = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.6, 0.6, 2.6, 8)), valveBodyMatP);
+      stemP.position.set(vx, 9.5, rz);
+      scene.add(stemP);
+      const vwP = new THREE.Mesh(geo(new THREE.TorusGeometry(2.5, 0.7, 8, 16)), valveWheelMatP);
+      vwP.position.set(vx, 11.2, rz);
+      scene.add(vwP);
+    }
+    // 红色竖直管架（每隔 52 一个，支撑管道）
+    for (let rx = -S * 0.23; rx <= S * 0.23; rx += 52) {
+      const rackP = new THREE.Mesh(geo(new THREE.BoxGeometry(1.5, 13, 1.5)), rackMatP);
+      rackP.position.set(rx, 6.5, rz);
+      scene.add(rackP);
+    }
+  }
 
   // 绿化树木（环绕场区）
   const trunkMat = stdMat(C.trunk);
