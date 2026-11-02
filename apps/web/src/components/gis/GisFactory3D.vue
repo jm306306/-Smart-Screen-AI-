@@ -777,8 +777,7 @@ function init(): void {
   mkWall(-WX, -WZ, -GATE_W / 2 - WALL_T, -WZ, WALL_H / 2, WALL_H, WALL_T); // 南墙左段
   mkWall(GATE_W / 2 + WALL_T, -WZ, WX, -WZ, WALL_H / 2, WALL_H, WALL_T);   // 南墙右段
   mkWall(-WX, WZ, WX, WZ, WALL_H / 2, WALL_H, WALL_T);                     // 北墙
-  mkWall(-WX, -WZ, -WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);             // 西墙（极矮低台）
-  mkWall(WX, -WZ, WX, WZ, WALL_EW_H / 2, WALL_EW_H, WALL_T);               // 东墙（极矮低台）
+  // 东西侧墙不做：斜视下会从大门两侧斜穿场站内部（参考图场站仅前后横围墙）
   // 大门：双门柱 + 门楣 + 站名牌 + 双开实心门板（红砖体系，门板与墙齐高保证围合闭合）
   const gateColMat = stdMat(0x5e3128);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
