@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../db/database.service';
-import { toDbTime, toLocalIso } from '../db/time.util';
+import { startOfTodayLocal, toDbTime, toLocalIso } from '../db/time.util';
 import { EVENT_METRICS, METRICS, type MetricDef } from './metric-registry';
 
 export interface StatsFilter {
@@ -149,6 +149,37 @@ export class StatsService {
       total,
       card: this.card([METRICS[metric]], f, ['event'], this.countEvents(f)),
     };
+  }
+
+
+  /** 面板视图：一次返回 日/周/月 三档汇总 + 等级构成，供报警大屏单个区域直接渲染 */
+  alarmPanel(tenantId = 'local-bjgd', siteId?: string) {
+    const now = new Date();
+    const levelText: Record<string, string> = { L1: '一级', L2: '二级', L3: '三级', L4: '四级' };
+    const windows: Array<[string, Date, string]> = [
+      ['day', startOfTodayLocal(), '今日'],
+      ['week', new Date(now.getTime() - 7 * 24 * 3600 * 1000), '近 7 天'],
+      ['month', new Date(now.getTime() - 30 * 24 * 3600 * 1000), '近 30 天'],
+    ];
+
+    const out: Record<string, unknown> = {};
+    for (const [key, from, label] of windows) {
+      const filter: StatsFilter = { tenantId, from, to: now, ...(siteId ? { siteId } : {}) };
+      const summary = this.summary(['alarm_count', 'alarm_active'], filter);
+      const total = summary.values.find((v) => v.key === 'alarm_count')?.value ?? 0;
+      const pending = summary.values.find((v) => v.key === 'alarm_active')?.value ?? 0;
+      const byLevel = this.breakdown('alarm_count', 'level', filter, 4);
+      out[key] = {
+        label,
+        range: { from: toLocalIso(toDbTime(from)), to: toLocalIso(toDbTime(now)) },
+        summary: { total, pending, confirmed: Math.max(0, total - pending) },
+        details: byLevel.items
+          .filter((i) => i.value > 0)
+          .map((i) => ({ name: levelText[i.key] ?? i.key, count: i.value, percent: `${(i.ratio * 100).toFixed(1)}%` })),
+        card: summary.card,
+      };
+    }
+    return out;
   }
 
   // ---- 内部实现 ----

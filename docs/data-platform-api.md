@@ -943,3 +943,41 @@ seed 里两段真实聚集：`EG-001 storm` 47 条（S0234/S0235，2 分钟一�
 ```
 
 设计约束：大屏只播报、不交互；问答和处置放在报警列表页与详情抽屉，避免在值班大屏上放输入框。
+
+---
+
+## 17. 前端接入（2026-11-06 追加）
+
+### 17.1 统一面板接口
+
+`GET /api/v1/stats/alarm-panel?tenantId=&siteId=`
+
+一次返回 日 / 周 / 月 三档，每档含 `summary{total,pending,confirmed}` 与按等级的 `details[{name,count,percent}]`，并带口径卡。
+用于大屏单个区域渲染，避免前端为每个 Tab 发三次请求。
+
+实测（今日）：total=19、pending=3、confirmed=16；等级构成 三级 12、一级 3、二级 2、四级 2。
+
+### 17.2 组件取数改造
+
+`StationAlarmStats.vue`、`LineAlarmStats.vue` 改为：
+
+1. 声明 `props.source`；
+2. 有数据源时 `watch(source.data)` 直接映射为 `{day,week,month}`，不再订阅 MQTT；
+3. 无数据源时才回退 `mqtt-mock`。
+
+页面配置 `configs.json` 中 `r-l1`、`r-r1` 两个区域改绑 `/api/v1/stats/alarm-panel`。
+
+### 17.3 验证
+
+浏览器实测报警大屏：
+
+| 区域 | 改造前 | 改造后 |
+|---|---|---|
+| 站场报警统计 | mock 随机数 | 报警数量 19 / 待确认 3 / 已确认 16，等级构成真实 |
+| 线路报警统计 | mock 随机数 | 同上（19/3/16） |
+
+首屏存在一次渲染时序差：线路区域首次截图仍是 0，约 2 秒后数据到达刷新为真实值，属异步请求正常表现。
+
+### 17.4 仍待接入
+
+`AlarmCategoryStats`、`AlarmRankingStats`、`LineAlarmHistoryTableStats`、`LineAlarmRankingStats`、`PipelineMap` 仍走 mock 或静态数据。
