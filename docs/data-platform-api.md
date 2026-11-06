@@ -978,6 +978,22 @@ seed 里两段真实聚集：`EG-001 storm` 47 条（S0234/S0235，2 分钟一�
 
 首屏存在一次渲染时序差：线路区域首次截图仍是 0，约 2 秒后数据到达刷新为真实值，属异步请求正常表现。
 
-### 17.4 仍待接入
+### 17.4 其余区域接入（同日追加）
 
-`AlarmCategoryStats`、`AlarmRankingStats`、`LineAlarmHistoryTableStats`、`LineAlarmRankingStats`、`PipelineMap` 仍走 mock 或静态数据。
+- `AlarmCategoryStats`：读 `alarm-panel` 的 `categories[{id,name,val1,val2}]`（按类型统计，val1=总量、val2=未关闭），类型编码在后端已转中文。
+- `AlarmRankingStats` / `LineAlarmRankingStats`：新增 `GET /api/v1/stats/alarm-ranking?window=day|week|month|year`，按站点聚合返回 `{xAxis,series,total}`；同时修掉组件里写死的「1345」总量与错误的 Tab 映射（原 日/月/年，实际 Tab 是 日/周/月）。
+- `LineAlarmHistoryTableStats`：直接读 `GET /api/v1/alarms?limit=8` 的 `items`，映射为 作业区/报警描述/时间/状态 四列，状态码转中文（active→未确认、closed→已关闭等）。
+
+### 17.5 浏览器复验
+
+| 区域 | 结果 |
+|---|---|
+| 站场报警统计 | 19 / 3 / 16 |
+| 线路报警统计 | 19 / 3 / 16 |
+| 站场报警分类 | 流量低 7｜1、温度高 5｜1、ESD 触发 3｜1、门禁异常 2｜0、硫化氢超标 1｜0、振动高 1｜0 |
+| 站场报警排名 | 报警总量 19（原写死 1345） |
+| 作业区报警考核 | 8 条真实报警，含站点、标题、时间、状态 |
+
+### 17.6 仍待接入
+
+`PipelineMap`（r-c）仍绑不存在的 `/api/bjgd/alarm/map/points`，需要新增「地图点位」接口后再接。

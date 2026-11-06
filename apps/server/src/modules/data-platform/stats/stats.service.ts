@@ -176,7 +176,40 @@ export class StatsService {
         details: byLevel.items
           .filter((i) => i.value > 0)
           .map((i) => ({ name: levelText[i.key] ?? i.key, count: i.value, percent: `${(i.ratio * 100).toFixed(1)}%` })),
+        categories: (() => {
+          const byType = this.breakdown('alarm_count', 'type', filter, 20);
+          const activeByType = new Map(this.breakdown('alarm_active', 'type', filter, 20).items.map((i) => [i.key, i.value]));
+          const typeText: Record<string, string> = {
+            FLOW_LOW: '流量低', TEMP_HIGH: '温度高', COMM_FAIL: '通信中断', DOOR_OPEN: '门禁异常',
+            PRESSURE_HIGH: '压力高', PRESSURE_LOW: '压力低', H2S_HIGH: '硫化氢超标',
+            VIBRATION_HIGH: '振动高', ESD_TRIP: 'ESD 触发', LEAK_SUSPECT: '泄漏疑似',
+          };
+          return byType.items.map((i) => ({ id: i.key, name: typeText[i.key] ?? i.name, val1: i.value, val2: activeByType.get(i.key) ?? 0 }));
+        })(),
         card: summary.card,
+      };
+    }
+    return out;
+  }
+
+  /** 排行视图：按站点聚合，返回 日/月/年 三档，供报警排名柱状图直接渲染 */
+  alarmRanking(tenantId = 'local-bjgd', siteId?: string, limit = 8) {
+    const now = new Date();
+    const windows: Array<[string, Date]> = [
+      ['day', startOfTodayLocal()],
+      ['week', new Date(now.getTime() - 7 * 24 * 3600 * 1000)],
+      ['month', new Date(now.getTime() - 30 * 24 * 3600 * 1000)],
+      ['year', new Date(now.getTime() - 365 * 24 * 3600 * 1000)],
+    ];
+    const out: Record<string, unknown> = {};
+    for (const [key, from] of windows) {
+      const f: StatsFilter = { tenantId, from, to: now, ...(siteId ? { siteId } : {}) };
+      const b = this.breakdown('alarm_count', 'site', f, limit);
+      out[key] = {
+        xAxis: b.items.map((i) => i.name),
+        series: [{ name: '报警数量', data: b.items.map((i) => i.value) }],
+        total: b.total,
+        range: b.range,
       };
     }
     return out;

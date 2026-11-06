@@ -372,6 +372,11 @@ export class DataPlatformController {
     return this.ok(this.stats.alarmPanel(q.tenantId ?? 'local-bjgd', q.siteId));
   }
 
+  @Get('stats/alarm-ranking')
+  alarmRanking(@Query() q: Record<string, string>) {
+    return this.ok(this.stats.alarmRanking(q.tenantId ?? 'local-bjgd', q.siteId, this.limit(q.limit, 8, 20)));
+  }
+
   @Get('stats/series')
   series(@Query() q: Record<string, string>) {
     if (!q.metric) throw new BadRequestException('metric 不能为空');
