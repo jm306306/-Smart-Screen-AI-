@@ -1,0 +1,292 @@
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { DatabaseService } from '../db/database.service';
+import { toDbTime, toLocalIso } from '../db/time.util';
+import { EVENT_METRICS, METRICS, type MetricDef } from './metric-registry';
+
+export interface StatsFilter {
+  tenantId?: string;
+  siteId?: string;
+  assetId?: string;
+  level?: string;
+  from: Date;
+  to: Date;
+}
+
+export interface MetricValue {
+  key: string;
+  label: string;
+  value: number;
+  unit: string;
+  definition: string;
+}
+
+export interface MetricCard {
+  metrics: string[];
+  definition: string;
+  range: string;
+  sources: string[];
+  hits: number;
+  generatedAt: string;
+}
+
+const DEFAULT_TENANT = 'local-bjgd';
+
+@Injectable()
+export class StatsService {
+  constructor(private readonly db: DatabaseService) {}
+
+  catalog() {
+    return Object.values(METRICS).map((m) => ({
+      key: m.key,
+      label: m.label,
+      unit: m.unit,
+      definition: m.definition,
+      dims: m.dims,
+    }));
+  }
+
+  summary(keys: string[], f: StatsFilter) {
+    const defs = this.resolveDefs(keys);
+    const values: MetricValue[] = defs.map((d) => ({
+      key: d.key,
+      label: d.label,
+      value: this.metricValue(d.key, f),
+      unit: d.unit,
+      definition: d.definition,
+    }));
+
+    const sources = Array.from(new Set(defs.flatMap((d) => d.sources)));
+    let hits = 0;
+    if (sources.includes('event')) hits += this.countEvents(f);
+    if (sources.includes('asset')) hits += this.countAssets(f);
+    if (sources.includes('site')) hits += this.countSites(f);
+
+    return {
+      range: this.rangeOf(f),
+      values,
+      card: this.card(defs, f, sources, hits),
+    };
+  }
+
+  series(metric: string, interval: 'hour' | 'day', splitBy: string | undefined, f: StatsFilter) {
+    this.assertEventMetric(metric);
+    const bucket =
+      interval === 'hour'
+        ? "strftime('%Y-%m-%dT%H:00:00', occur_time)"
+        : "strftime('%Y-%m-%dT00:00:00', occur_time)";
+
+    const splitExpr = splitBy === 'level' ? 'level' : splitBy === 'site' ? 'site_id' : null;
+    if (splitBy && !splitExpr) throw new BadRequestException(`splitBy 仅支持 level / site`);
+
+    const { sql, params } = this.eventWhere(f, [this.metricCondition(metric)]);
+    const rows = this.db.all<{ ts: string; name: string; value: number }>(
+      `SELECT ${bucket} AS ts, ${splitExpr ? `${splitExpr} AS name` : `'${metric}' AS name`},
+              COUNT(*) AS value
+       FROM event
+       WHERE ${sql}
+       GROUP BY ts, name
+       ORDER BY ts`,
+      ...params,
+    );
+
+    const names = Array.from(new Set(rows.map((r) => r.name)));
+    const seriesData = names.map((name) => ({
+      name: this.seriesName(name, splitBy),
+      points: rows
+        .filter((r) => r.name === name)
+        .map((r) => ({ ts: toLocalIso(r.ts.replace('T', ' ')), value: Number(r.value) })),
+    }));
+
+    return {
+      range: this.rangeOf(f),
+      interval,
+      splitBy: splitBy ?? null,
+      series: seriesData,
+      card: this.card([METRICS[metric]], f, ['event'], this.countEvents(f)),
+    };
+  }
+
+  breakdown(metric: string, dim: string, f: StatsFilter, limit = 10) {
+    this.assertEventMetric(metric);
+    const dims: Record<string, { expr: string; join: string; joinKey: string }> = {
+      site: { expr: 'site_id', join: 'site', joinKey: 'id' },
+      asset: { expr: 'asset_id', join: 'asset', joinKey: 'id' },
+      level: { expr: 'level', join: '', joinKey: '' },
+      type: { expr: 'type_code', join: '', joinKey: '' },
+      status: { expr: 'status', join: '', joinKey: '' },
+    };
+    const d = dims[dim];
+    if (!d) throw new BadRequestException(`dim 仅支持 ${Object.keys(dims).join(' / ')}`);
+
+    const { sql, params } = this.eventWhere(f, [this.metricCondition(metric)]);
+    const joinSql = d.join
+      ? `LEFT JOIN ${d.join} n ON n.${d.joinKey} = g.key`
+      : '';
+    const nameSql = d.join ? 'COALESCE(n.name, g.key)' : 'g.key';
+
+    const rows = this.db.all<{ key: string; name: string; value: number }>(
+      `SELECT g.key AS key, ${nameSql} AS name, g.value AS value
+       FROM (SELECT ${d.expr} AS key, COUNT(*) AS value FROM event WHERE ${sql} GROUP BY key) g
+       ${joinSql}
+       ORDER BY g.value DESC
+       LIMIT ?`,
+      ...params,
+      limit,
+    );
+
+    const total = rows.reduce((s, r) => s + Number(r.value), 0);
+    const items = rows.map((r) => ({
+      key: r.key,
+      name: r.name,
+      value: Number(r.value),
+      ratio: total ? Number((Number(r.value) / total).toFixed(4)) : 0,
+    }));
+
+    return {
+      range: this.rangeOf(f),
+      dim,
+      items,
+      total,
+      card: this.card([METRICS[metric]], f, ['event'], this.countEvents(f)),
+    };
+  }
+
+  // ---- 内部实现 ----
+
+  private resolveDefs(keys: string[]): MetricDef[] {
+    if (!keys.length) throw new BadRequestException('metrics 不能为空');
+    if (keys.length > 12) throw new BadRequestException('一次最多查询 12 个指标');
+    const invalid = keys.filter((k) => !METRICS[k]);
+    if (invalid.length) {
+      throw new BadRequestException(`未知指标：${invalid.join(', ')}；可用：${Object.keys(METRICS).join(', ')}`);
+    }
+    return keys.map((k) => METRICS[k]);
+  }
+
+  private metricValue(key: string, f: StatsFilter): number {
+    if (key === 'device_total') return this.countAssets(f);
+    if (key === 'site_total') return this.countSites(f);
+    if (key === 'device_online_rate') {
+      const total = this.countAssets(f);
+      if (!total) return 0;
+      const online = this.db.get<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM asset WHERE tenant_id = ? AND status = 'online' ${f.siteId ? 'AND site_id = ?' : ''}`,
+        ...(f.siteId ? [this.tenant(f.tenantId), f.siteId] : [this.tenant(f.tenantId)]),
+      );
+      return Number((((online?.c ?? 0) / total) * 100).toFixed(1));
+    }
+    if (key === 'ack_avg_minutes') {
+      const { sql, params } = this.eventWhere(f, ['ack_time IS NOT NULL']);
+      const row = this.db.get<{ v: number | null }>(
+        `SELECT AVG((julianday(ack_time) - julianday(occur_time)) * 1440) AS v FROM event WHERE ${sql}`,
+        ...params,
+      );
+      return Number((row?.v ?? 0).toFixed(1));
+    }
+    const { sql, params } = this.eventWhere(f, [this.metricCondition(key)]);
+    const row = this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM event WHERE ${sql}`, ...params);
+    return Number(row?.c ?? 0);
+  }
+
+  private metricCondition(metric: string): string {
+    switch (metric) {
+      case 'alarm_total':
+        return "event_type = 'alarm' AND status NOT IN ('closed','false_positive')";
+      case 'alarm_l1':
+        return "event_type = 'alarm' AND level = 'L1' AND status NOT IN ('closed','false_positive')";
+      case 'alarm_active':
+        return "event_type = 'alarm' AND status = 'active'";
+      case 'alarm_count':
+        return "event_type = 'alarm'";
+      default:
+        throw new BadRequestException(`指标 ${metric} 不支持事件维度查询`);
+    }
+  }
+
+  private eventWhere(f: StatsFilter, extra: string[] = []): { sql: string; params: unknown[] } {
+    const parts: string[] = ['tenant_id = ?'];
+    const params: unknown[] = [this.tenant(f.tenantId)];
+
+    if (f.siteId) {
+      parts.push('site_id = ?');
+      params.push(f.siteId);
+    }
+    if (f.assetId) {
+      parts.push('asset_id = ?');
+      params.push(f.assetId);
+    }
+    if (f.level) {
+      parts.push('level = ?');
+      params.push(f.level);
+    }
+    parts.push('occur_time >= ?', 'occur_time <= ?');
+    params.push(toDbTime(f.from), toDbTime(f.to));
+
+    for (const e of extra) parts.push(e);
+    return { sql: parts.join(' AND '), params };
+  }
+
+  private countEvents(f: StatsFilter): number {
+    const { sql, params } = this.eventWhere(f);
+    return Number(this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM event WHERE ${sql}`, ...params)?.c ?? 0);
+  }
+
+  private countAssets(f: StatsFilter): number {
+    const params: unknown[] = [this.tenant(f.tenantId)];
+    let sql = 'SELECT COUNT(*) AS c FROM asset WHERE tenant_id = ?';
+    if (f.siteId) {
+      sql += ' AND site_id = ?';
+      params.push(f.siteId);
+    }
+    return Number(this.db.get<{ c: number }>(sql, ...params)?.c ?? 0);
+  }
+
+  private countSites(f: StatsFilter): number {
+    const params: unknown[] = [this.tenant(f.tenantId)];
+    let sql = 'SELECT COUNT(*) AS c FROM site WHERE tenant_id = ?';
+    if (f.siteId) {
+      sql += ' AND id = ?';
+      params.push(f.siteId);
+    }
+    return Number(this.db.get<{ c: number }>(sql, ...params)?.c ?? 0);
+  }
+
+  private assertEventMetric(metric: string): void {
+    if (!EVENT_METRICS.has(metric)) {
+      throw new BadRequestException(`series / breakdown 仅支持事件类指标：${Array.from(EVENT_METRICS).join(', ')}`);
+    }
+  }
+
+  private seriesName(name: string, splitBy?: string): string {
+    if (splitBy === 'level') return name;
+    if (splitBy === 'site') {
+      const site = this.db.get<{ name: string }>('SELECT name FROM site WHERE id = ?', name);
+      return site?.name ?? name;
+    }
+    return METRICS[name]?.label ?? name;
+  }
+
+  private card(defs: MetricDef[], f: StatsFilter, sources: string[], hits: number): MetricCard {
+    return {
+      metrics: defs.map((d) => d.key),
+      definition: defs.map((d) => `${d.key}=${d.definition}`).join('；'),
+      range: this.rangeText(f),
+      sources,
+      hits,
+      generatedAt: toLocalIso(toDbTime(new Date())) as string,
+    };
+  }
+
+  private rangeOf(f: StatsFilter): { from: string; to: string } {
+    return { from: toLocalIso(toDbTime(f.from)) as string, to: toLocalIso(toDbTime(f.to)) as string };
+  }
+
+  private rangeText(f: StatsFilter): string {
+    const r = this.rangeOf(f);
+    return `${r.from} ~ ${r.to}`;
+  }
+
+  private tenant(id?: string): string {
+    return id ?? DEFAULT_TENANT;
+  }
+}

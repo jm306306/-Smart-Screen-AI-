@@ -1,0 +1,784 @@
+# 公用数据源与后端接口规范（v1）
+
+> 对应设计文档第 24 章。目标：平台自建一套**统一领域模型 + 统一查询 API**，内置 SQLite 基准库用于演示与交付，客户现场通过适配器接入既有系统。
+> 约束：单人开发、零外部依赖优先、可随 Windows 一键包分发。
+
+---
+
+## 1. 目标 / 非目标
+
+**做**
+- 9 个跨行业实体，字段口径统一
+- `/api/v1` 资源接口 + 3 个统计接口 + 5 个报警动作
+- SQLite（演示/交付）与 Postgres（生产）双驱动
+- REST / MQTT / 只读视图 / OPC UA 四类适配器
+- 统计响应自带口径卡，前端与 AI 同源
+
+**不做（v1）**
+- 不做写模型（资产新增/编辑后台），只做只读 + 报警动作
+- 不做流式计算、不做 Kafka、不做分库分表
+- 不做完整 RBAC（沿用现有 mock-auth + tenant 隔离）
+- 不做多语言、不做单位换算（单位由 point 定义，前端按原值展示）
+
+---
+
+## 2. 领域模型
+
+```text
+org ── site ── asset ── point ── reading
+             │        │
+             └─ alarm ┴─ alarm_event ── work_order
+                              └── knowledge_doc（SOP / 案例，供 RAG）
+```
+
+| 实体 | 跨行业含义 | 说明 |
+|---|---|---|
+| org | 集团/分公司/管理处 | 树形，parentId |
+| site | 场站/厂站/泵站/阀室/变电站 | 带经纬度，可直接喂地图 |
+| asset | 压缩机/泵/阀/仪表/摄像头/变压器 | parentId 支持设备层级 |
+| point | 压力/温度/流量/液位/硫化氢/振动 | 绑定 asset，定义单位与正常区间 |
+| reading | 时序读数 | (pointId, ts) 主键 |
+| alarm | 告警/缺陷/越限 | 等级 L1–L4，状态机 |
+| alarm_event | 风暴聚合事件 | 关联多条 alarm |
+| work_order | 派单/检修 | 关联 alarm |
+| knowledge_doc | SOP/规程/案例 | 供 RAG 检索 |
+
+---
+
+## 3. DDL（SQLite / Postgres 兼容）
+
+```sql
+PRAGMA foreign_keys = ON;  -- Postgres 不需要此行
+
+CREATE TABLE org (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL,
+  parent_id   TEXT,
+  name        TEXT NOT NULL,
+  code        TEXT,
+  org_type    TEXT,              -- group / branch / division
+  sort_no     INTEGER DEFAULT 0,
+  created_at  TEXT NOT NULL
+);
+CREATE INDEX idx_org_tenant ON org(tenant_id, parent_id);
+
+CREATE TABLE site (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL,
+  org_id      TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  code        TEXT,
+  site_type   TEXT,              -- station / plant / pump / valve / substation
+  lng         REAL,
+  lat         REAL,
+  address     TEXT,
+  status      TEXT DEFAULT 'normal',   -- normal / warning / offline
+  meta        TEXT,                    -- JSON
+  updated_at  TEXT
+);
+CREATE INDEX idx_site_org ON site(tenant_id, org_id);
+CREATE INDEX idx_site_geo ON site(tenant_id, lng, lat);
+
+CREATE TABLE asset (
+  id           TEXT PRIMARY KEY,
+  tenant_id    TEXT NOT NULL,
+  site_id      TEXT NOT NULL,
+  parent_id    TEXT,
+  name         TEXT NOT NULL,
+  code         TEXT,
+  asset_type   TEXT,             -- compressor / pump / valve / meter / camera / sensor
+  model        TEXT,
+  vendor       TEXT,
+  install_date TEXT,
+  status       TEXT DEFAULT 'online',  -- online / offline / maintenance / fault
+  health       REAL,                    -- 0-100
+  meta         TEXT,
+  updated_at   TEXT
+);
+CREATE INDEX idx_asset_site ON asset(tenant_id, site_id, asset_type);
+
+CREATE TABLE point (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL,
+  asset_id    TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  code        TEXT,
+  metric      TEXT NOT NULL,     -- pressure / temperature / flow / level / h2s / vibration
+  unit        TEXT,
+  data_type   TEXT DEFAULT 'float',
+  normal_min  REAL,
+  normal_max  REAL,
+  precision_  INTEGER DEFAULT 2, -- precision 是保留字，加下划线
+  quality     TEXT DEFAULT 'good',
+  meta        TEXT
+);
+CREATE INDEX idx_point_asset ON point(tenant_id, asset_id, metric);
+
+-- 时序：不建外键，写入量大
+CREATE TABLE reading (
+  point_id  TEXT NOT NULL,
+  ts        TEXT NOT NULL,       -- ISO8601 UTC
+  value     REAL,
+  quality   TEXT DEFAULT 'good', -- good / suspect / bad / missing
+  source    TEXT,
+  PRIMARY KEY (point_id, ts)
+);
+CREATE INDEX idx_reading_ts ON reading(ts);
+
+CREATE TABLE alarm (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  site_id       TEXT,
+  asset_id      TEXT,
+  point_id      TEXT,
+  level         TEXT NOT NULL,   -- L1 / L2 / L3 / L4
+  type_code     TEXT,
+  type_name     TEXT,
+  status        TEXT NOT NULL,   -- active / ack / closed / shelved / false_positive
+  occur_time    TEXT NOT NULL,
+  ack_time      TEXT,
+  close_time    TEXT,
+  title         TEXT,
+  detail        TEXT,
+  trigger_value REAL,
+  threshold     TEXT,
+  source_system TEXT,
+  dedup_key     TEXT,
+  event_id      TEXT,
+  meta          TEXT
+);
+CREATE UNIQUE INDEX uq_alarm_dedup ON alarm(tenant_id, dedup_key);
+CREATE INDEX idx_alarm_query ON alarm(tenant_id, occur_time, level, status);
+CREATE INDEX idx_alarm_site  ON alarm(tenant_id, site_id, occur_time);
+
+CREATE TABLE alarm_event (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  root_alarm_id TEXT,
+  title         TEXT,
+  cause_type    TEXT,            -- true_alarm / instrument / duplicate / communication
+  confidence    REAL,
+  status        TEXT DEFAULT 'open',
+  member_count  INTEGER DEFAULT 0,
+  start_time    TEXT,
+  end_time      TEXT,
+  site_ids      TEXT             -- JSON array
+);
+CREATE INDEX idx_event_time ON alarm_event(tenant_id, start_time);
+
+CREATE TABLE work_order (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL,
+  alarm_id    TEXT,
+  site_id     TEXT,
+  wo_type     TEXT,              -- repair / inspect / dispatch
+  priority    TEXT,              -- L1-L4
+  status      TEXT DEFAULT 'open', -- open / assigned / doing / done / cancelled
+  assignee    TEXT,
+  title       TEXT,
+  note        TEXT,
+  result      TEXT,
+  created_at  TEXT NOT NULL,
+  closed_at   TEXT
+);
+CREATE INDEX idx_wo_query ON work_order(tenant_id, status, created_at);
+
+CREATE TABLE knowledge_doc (
+  id         TEXT PRIMARY KEY,
+  tenant_id  TEXT NOT NULL,
+  industry   TEXT,
+  doc_type   TEXT,               -- sop / regulation / case
+  title      TEXT NOT NULL,
+  content    TEXT,
+  version    TEXT,
+  tags       TEXT                -- JSON array
+);
+
+-- 动作审计（AI 与人工共用）
+CREATE TABLE action_log (
+  id              TEXT PRIMARY KEY,
+  tenant_id       TEXT NOT NULL,
+  actor_id        TEXT,
+  actor_type      TEXT,          -- human / ai
+  action          TEXT NOT NULL,
+  target_type     TEXT,          -- alarm / work_order
+  target_id       TEXT,
+  params          TEXT,
+  rollback_payload TEXT,
+  status          TEXT,          -- executed / rolled_back / failed
+  executed_at     TEXT,
+  rolled_back_at  TEXT
+);
+CREATE INDEX idx_action_target ON action_log(tenant_id, target_id, executed_at);
+```
+
+**Postgres 差异**：`REAL` → `double precision`（可选），`meta/tags` → `jsonb`，`reading` 建议 `PARTITION BY RANGE (ts)` 按月分区；向量检索用 `pgvector` 另建 `knowledge_chunk` 表。
+
+---
+
+## 4. API 契约
+
+### 4.1 统一响应
+
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "requestId": "req_7f3a",
+  "data": {}
+}
+```
+
+| code | 含义 |
+|---|---|
+| 0 | 成功 |
+| 40001 | 参数错误 |
+| 40101 | 未登录 |
+| 40301 | 无权限（跨租户） |
+| 40401 | 资源不存在 |
+| 40901 | 重复（幂等冲突） |
+| 42901 | 限流 |
+| 50001 | 内部错误 |
+
+前端 `http` 拦截器解包一次：`if (res.data?.code !== undefined) return res.data.data;`。组件契约（`source.data.value`）不变。
+
+### 4.2 分页与时间
+
+- `limit` 默认 20、上限 200
+- `cursor`：`base64(occur_time + '|' + id)`，服务端按 `(occur_time, id)` 倒序翻页
+- `from` / `to`：ISO 8601 带时区，如 `2026-09-17T00:00:00+08:00`
+- 入库统一 UTC，展示按 `tenant.timezone`
+
+### 4.3 端点
+
+| 方法 | 路径 | 关键参数 |
+|---|---|---|
+| GET | `/api/v1/orgs` | `parentId` |
+| GET | `/api/v1/sites` | `orgId`、`siteType`、`keyword`、`limit`、`cursor` |
+| GET | `/api/v1/sites/:id` | 含 `assetStats` |
+| GET | `/api/v1/assets` | `siteId`、`assetType`、`status` |
+| GET | `/api/v1/points` | `assetId`、`metric` |
+| GET | `/api/v1/points/:id/readings` | `from`、`to`、`interval`、`agg`（avg/max/min/last） |
+| GET | `/api/v1/alarms` | `level`、`status`、`siteId`、`assetId`、`from`、`to`、`keyword`、`cursor` |
+| GET | `/api/v1/alarms/:id` | 返回 `alarm` + `timeline` |
+| GET | `/api/v1/alarm-events` | `from`、`to`、`status` |
+| GET | `/api/v1/work-orders` | `status`、`assignee`、`from`、`to` |
+| GET | `/api/v1/knowledge` | `query`、`docType`、`topK` |
+| GET | `/api/v1/stats/summary` | `metrics`、`orgId`、`siteId`、`from`、`to` |
+| GET | `/api/v1/stats/series` | `metric`、`interval`、`split`、`from`、`to` |
+| GET | `/api/v1/stats/breakdown` | `metric`、`dim`、`topN`、`from`、`to` |
+| POST | `/api/v1/alarms/:id/ack` | `operator`、`note` |
+| POST | `/api/v1/alarms/:id/close` | `operator`、`causeCode`、`note` |
+| POST | `/api/v1/alarms/:id/shelve` | `minutes`（≤120）、`reason` |
+| POST | `/api/v1/alarms/:id/mark-false` | `reason`、`operator` |
+| POST | `/api/v1/alarms/:id/assign` | `assignee`、`note` |
+| POST | `/api/v1/actions/:rollbackId/rollback` | — |
+
+写接口统一要求 `Idempotency-Key` 头；同一 key 重复请求返回首次结果。
+
+### 4.4 统计响应（带口径卡）
+
+```json
+{
+  "code": 0,
+  "data": {
+    "items": [
+      { "metric": "alarm_total", "label": "报警总数", "value": 187, "unit": "条" },
+      { "metric": "alarm_l1", "label": "一级报警", "value": 3, "unit": "条" }
+    ],
+    "card": {
+      "metrics": ["alarm_total", "alarm_l1"],
+      "definition": "alarm_total = 状态非 closed/false_positive；alarm_l1 = level L1",
+      "range": "2026-09-17T00:00:00+08:00 ~ 2026-09-17T14:20:00+08:00",
+      "sources": ["alarm"],
+      "hits": 190,
+      "generatedAt": "2026-09-17T14:20:03+08:00"
+    }
+  }
+}
+```
+
+`series` 返回 `{ series: [{ name, points: [{ ts, value }] }], card }`；`breakdown` 返回 `{ rows: [{ key, label, value, ratio }], card }`。
+
+### 4.5 报警列表响应
+
+```json
+{
+  "code": 0,
+  "data": {
+    "total": 3,
+    "items": [{
+      "id": "AL-20260917-0142",
+      "level": "L1",
+      "typeCode": "ESD_TRIP",
+      "typeName": "ESD 触发",
+      "status": "ack",
+      "occurTime": "2026-09-17T14:02:00+08:00",
+      "site": { "id": "S0231", "name": "永乐站" },
+      "asset": { "id": "A-102", "name": "2#压缩机组" },
+      "title": "2#压缩机组 ESD 触发",
+      "triggerValue": null,
+      "threshold": null
+    }],
+    "nextCursor": "MjAyNi0wOS0xN1QxNDowMnxBTC0yMDI2MDkxNy0wMTQy"
+  }
+}
+```
+
+---
+
+## 5. 指标注册表（唯一口径实现）
+
+```ts
+// stats/metric-registry.ts
+export interface MetricDef {
+  key: string;
+  label: string;
+  unit: string;
+  /** 口径说明，会原样进口径卡 */
+  definition: string;
+  /** 允许的维度 */
+  dims: Array<'time' | 'org' | 'site' | 'level' | 'type' | 'asset'>;
+  /** 编译为 SQL 的聚合表达式 */
+  agg: 'count' | 'avg' | 'sum' | 'p95';
+  table: 'alarm' | 'asset' | 'reading';
+  where?: string;          // 固定过滤，如 "status NOT IN ('closed','false_positive')"
+  valueExpr?: string;      // 如 "1" 或 "trigger_value"
+  timeField: string;
+}
+
+export const METRICS: Record<string, MetricDef> = {
+  alarm_total: {
+    key: 'alarm_total', label: '报警总数', unit: '条',
+    definition: '状态非 closed/false_positive 的报警条数',
+    dims: ['time', 'org', 'site', 'level', 'type', 'asset'],
+    agg: 'count', table: 'alarm',
+    where: "status NOT IN ('closed','false_positive')",
+    timeField: 'occur_time',
+  },
+  alarm_l1: {
+    key: 'alarm_l1', label: '一级报警', unit: '条',
+    definition: 'level = L1 且未关闭的报警条数',
+    dims: ['time', 'org', 'site', 'type'],
+    agg: 'count', table: 'alarm',
+    where: "level = 'L1' AND status NOT IN ('closed','false_positive')",
+    timeField: 'occur_time',
+  },
+  ack_duration_p95: {
+    key: 'ack_duration_p95', label: '响应时长 P95', unit: '分钟',
+    definition: 'ack_time - occur_time 的 95 分位，仅统计已确认报警',
+    dims: ['time', 'org', 'site'],
+    agg: 'p95', table: 'alarm',
+    where: 'ack_time IS NOT NULL',
+    valueExpr: '(julianday(ack_time) - julianday(occur_time)) * 24 * 60',
+    timeField: 'occur_time',
+  },
+};
+```
+
+SQLite 没有 `percentile_cont`，P95 用「排序后取位」子查询；Postgres 直接 `percentile_cont(0.95)`。差异封装在 `metric-compiler.ts`。
+
+**AI 侧不再维护第二份指标定义**：`metrics.yaml` 只保留别名（"一级报警"→`alarm_l1`、"紧急"→`L1`），指向这里的 `key`。
+
+---
+
+## 6. 适配器 SPI
+
+```ts
+export interface AdapterContext {
+  tenantId: string;
+  config: Record<string, unknown>;
+}
+
+export interface DataAdapter {
+  id: string;
+  capabilities: Array<'sites' | 'assets' | 'points' | 'alarms' | 'readings' | 'actions'>;
+
+  pullSites(ctx: AdapterContext): Promise<SiteDTO[]>;
+  pullAssets(ctx: AdapterContext, siteId?: string): Promise<AssetDTO[]>;
+  pullPoints(ctx: AdapterContext, assetId?: string): Promise<PointDTO[]>;
+  pullAlarms(ctx: AdapterContext, query: AlarmQuery): Promise<AlarmDTO[]>;
+  subscribeAlarms?(ctx: AdapterContext, onAlarm: (a: AlarmDTO) => void): () => void;
+  executeAction?(ctx: AdapterContext, action: AlarmAction, params: unknown): Promise<ActionResult>;
+
+  /** 客户等级 -> 平台等级，必须实现 */
+  mapLevel(raw: string | number): 'L1' | 'L2' | 'L3' | 'L4';
+}
+```
+
+`rest.adapter.ts` 由 YAML 驱动，核心只有三件事：取列表路径、按 `map` 改字段名、按 `mapLevel` 转等级。
+
+```yaml
+# tenant/local-bjgd/adapters/customer.yaml
+adapter: rest
+baseUrl: https://customer.example.com/api
+auth:
+  type: bearer
+  tokenRef: env:CUSTOMER_TOKEN
+resources:
+  sites:
+    path: /stations
+    listPath: $.data.rows
+    map: { id: code, name: name, orgId: org_code, lng: longitude, lat: latitude, siteType: type }
+  assets:
+    path: /devices
+    listPath: $.data.list
+    map: { id: deviceId, name: deviceName, siteId: stationCode, assetType: category, status: runState }
+  alarms:
+    path: /alarms
+    listPath: $.data.records
+    map:
+      id: uuid
+      level: { "1": L1, "2": L2, "3": L3, "4": L4 }
+      occurTime: occur_time
+      status: { "0": active, "1": ack, "2": closed }
+```
+
+**降级**：适配器连续 3 次拉取失败 → 标记 `offline`，接口返回基准库最后同步快照 + `degraded: true` + `lastSyncAt`。
+
+---
+
+## 7. 前端集成
+
+1. `apps/web/src/core/data-bridge/http.ts` 增加一次解包：
+
+```ts
+http.interceptors.response.use((res) => {
+  const body = res.data;
+  if (body && typeof body === 'object' && 'code' in body && 'data' in body) {
+    return body.code === 0 ? body.data : Promise.reject(new Error(body.message));
+  }
+  return body;
+});
+```
+
+2. 页面 binding 全部改为 `/api/v1/...`，删除 `/api/mock` 依赖。
+3. 组件映射：
+   - `AlarmTable` ← `/api/v1/alarms`（`items` → `list`）
+   - `AlarmPanel` ← `/api/v1/stats/summary` + `/api/v1/alarms`
+   - `FaultTrend` ← `/api/v1/stats/series`
+   - `FaultRank` ← `/api/v1/stats/breakdown`
+   - `FaultPie` ← `/api/v1/stats/breakdown`
+   - `PipelineMap` ← `/api/v1/sites`（`sites` → `nodes`，前端 mapper 转换）
+
+---
+
+## 8. Seed 计划（演示 + 评测共用）
+
+| 数据 | 量 | 说明 |
+|---|---|---|
+| org | 1 | 北京管道 |
+| site | 6 | 永乐站、采气四厂、亦庄站、琉璃河站、良乡站、衙门口站 |
+| asset | 20 | 压缩机组、计量橇、调节阀、摄像头、UPS |
+| point | 40 | 压力、温度、流量、H2S、液位 |
+| reading | 40 × 7 天 × 24h = 6720 | 5 分钟粒度 |
+| alarm | 300 | 7 天分布，L1 占 3%、L2 占 17%、L3 占 50%、L4 占 30% |
+| alarm_event | 12 | 含 2 个风暴事件（成员 40+） |
+| work_order | 30 | 关联已处置报警 |
+| knowledge_doc | 8 | 5 条 SOP + 2 条规程 + 1 条历史案例 |
+
+Seed 脚本必须幂等：`pnpm --filter @ssai/server seed`，重复执行只补差异。
+
+---
+
+## 9. 目录结构
+
+```text
+apps/server/src/modules/data-platform/
+├── data-platform.module.ts
+├── db/
+│   ├── schema.sql
+│   ├── migrate.ts          # 启动时执行，幂等
+│   ├── kysely.ts           # dialect 切换（sqlite / pg）
+│   └── seed.ts
+├── repositories/
+│   ├── org.repo.ts
+│   ├── site.repo.ts
+│   ├── asset.repo.ts
+│   ├── point.repo.ts
+│   ├── alarm.repo.ts
+│   └── work-order.repo.ts
+├── stats/
+│   ├── metric-registry.ts
+│   ├── metric-compiler.ts
+│   └── stats.service.ts
+├── actions/
+│   ├── alarm-action.service.ts
+│   └── rollback.service.ts
+└── adapters/
+    ├── adapter.interface.ts
+    ├── rest.adapter.ts
+    ├── mqtt.adapter.ts
+    └── sqlview.adapter.ts
+```
+
+数据库文件：`apps/server/.data/app.db`（`.gitignore` 已覆盖 `.data`）。
+
+---
+
+## 10. 三周任务清单
+
+**第 1 周（已完成 2026-11-06）**
+- [x] 存储用 Node 22 内置 `node:sqlite`（零原生依赖，不引入 kysely / better-sqlite3）
+- [x] `db/schema.ts` 建表（含 event / link / object_ref，启动自动迁移）
+- [x] `db/seed.ts`（org / site / asset / point / reading / event / work_order / knowledge）
+- [x] 资源接口：health、orgs、sites、assets、points、alarms、events、objects、entities/resolve、topology/trace
+- [x] 统计接口：stats/catalog、summary、series、breakdown（响应自带口径卡）
+- [x] 统一错误包 `{ code, message, requestId, data }`（40001 等）
+- [x] curl 验收：`stats/summary?metrics=alarm_l1` 与 `alarms?level=L1` 的 total 一致
+
+**第 2 周**
+- [ ] `metric-registry` + `metric-compiler`（先支持 count / avg）
+- [ ] `stats/summary`、`stats/series`、`stats/breakdown` + 口径卡
+- [ ] 报警动作 5 个 + 状态机校验 + `action_log`
+- [ ] 回滚接口（10 分钟窗口）
+- [ ] 两个页面改绑 `/api/v1`
+
+**第 3 周**
+- [ ] `reading` 写入 + 聚合查询（interval 降采样）
+- [ ] `alarm_event` 聚合任务（5 分钟窗口定时跑）
+- [ ] `work_order` + 派单联动
+- [ ] `rest.adapter` + YAML 映射 + 导入命令
+- [ ] 第二行业数据集（water）验证公用性
+
+---
+
+## 11. 验收命令
+
+```bash
+# 报警总数
+curl -s "localhost:3000/api/v1/stats/summary?metrics=alarm_total,alarm_l1&from=2026-09-17T00:00:00+08:00&to=2026-09-17T23:59:59+08:00"
+
+# 列表 + 游标
+curl -s "localhost:3000/api/v1/alarms?level=L1&limit=20"
+
+# 时序
+curl -s "localhost:3000/api/v1/points/PT-102A/readings?interval=1h&agg=avg&from=2026-09-16T00:00:00+08:00"
+
+# 关闭报警（幂等）
+curl -s -X POST "localhost:3000/api/v1/alarms/AL-20260917-0142/close" \
+  -H "Idempotency-Key: close-AL-0142-1" \
+  -H "Content-Type: application/json" \
+  -d '{"operator":"u1001","causeCode":"instrument_drift","note":"引压管积液"}'
+
+# 回滚
+curl -s -X POST "localhost:3000/api/v1/actions/rb_xxx/rollback"
+```
+
+**一致性校验**：`alarms?level=L1` 的 `total` 必须等于 `stats/summary?metrics=alarm_l1` 的 `value`。
+
+---
+
+## 12. 通用化扩展（v1.1）：object / event / link
+
+> 对应设计文档第 25 章。目标：能力覆盖设备运行、管线、天然气、城市道路等，而不只是报警。
+
+### 12.1 三处修订
+
+| 修订 | 做法 | 原因 |
+|---|---|---|
+| alarm → event | 建 `event` 表，`event_type` 区分 alarm / inspection / incident / construction / traffic | 报警只是事件的一种 |
+| 新增 link | `link(from_id, to_id, link_type, direction, geometry, capacity)` | 管线/道路/线路共用拓扑 |
+| reading 加 value_text | 枚举状态（运行/停机/检修）存文本 | 不是所有测点都是数值 |
+
+### 12.2 DDL
+
+```sql
+CREATE TABLE event (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  event_type    TEXT NOT NULL,   -- alarm / inspection / incident / construction / traffic
+  site_id       TEXT,
+  asset_id      TEXT,
+  point_id      TEXT,
+  link_id       TEXT,
+  level         TEXT NOT NULL,   -- L1-L4
+  type_code     TEXT,
+  type_name     TEXT,
+  status        TEXT NOT NULL,   -- active / ack / closed / shelved / false_positive
+  occur_time    TEXT NOT NULL,
+  ack_time      TEXT,
+  close_time    TEXT,
+  title         TEXT,
+  detail        TEXT,
+  trigger_value REAL,
+  threshold     TEXT,
+  source_system TEXT,
+  dedup_key     TEXT,
+  group_id      TEXT,
+  meta          TEXT
+);
+CREATE UNIQUE INDEX uq_event_dedup ON event(tenant_id, dedup_key);
+CREATE INDEX idx_event_query ON event(tenant_id, event_type, occur_time, level, status);
+CREATE INDEX idx_event_object ON event(tenant_id, site_id, asset_id);
+
+CREATE TABLE event_group (
+  id              TEXT PRIMARY KEY,
+  tenant_id       TEXT NOT NULL,
+  parent_event_id TEXT,
+  rule            TEXT,          -- storm / causality / duplicate
+  member_count    INTEGER DEFAULT 0,
+  start_time      TEXT,
+  end_time        TEXT,
+  site_ids        TEXT           -- JSON array
+);
+
+CREATE TABLE link (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  link_type     TEXT NOT NULL,   -- pipeline / road / power / water
+  from_id       TEXT NOT NULL,
+  to_id         TEXT NOT NULL,
+  from_type     TEXT DEFAULT 'site',
+  to_type       TEXT DEFAULT 'site',
+  name          TEXT,
+  code          TEXT,
+  geometry      TEXT,            -- GeoJSON LineString
+  direction     TEXT DEFAULT 'forward',  -- forward / reverse / bidirectional
+  capacity      REAL,
+  capacity_unit TEXT,
+  status        TEXT DEFAULT 'normal',
+  meta          TEXT
+);
+CREATE INDEX idx_link_from ON link(tenant_id, from_id);
+CREATE INDEX idx_link_to   ON link(tenant_id, to_id);
+
+ALTER TABLE reading ADD COLUMN value_text TEXT;
+```
+
+兼容视图（SQLite 与 Postgres 均支持）：
+
+```sql
+CREATE VIEW alarm AS SELECT * FROM event WHERE event_type = 'alarm';
+
+CREATE VIEW object_ref AS
+  SELECT tenant_id, 'site'  AS object_type, id, name FROM site
+  UNION ALL SELECT tenant_id, 'asset', id, name FROM asset
+  UNION ALL SELECT tenant_id, 'link',  id, name FROM link
+  UNION ALL SELECT tenant_id, 'point', id, name FROM point;
+```
+
+`object_ref` 只给 AI 统一寻址与前端下拉，不承担读写；读写仍走类型化仓库。
+
+### 12.3 拓扑查询（递归 CTE）
+
+```sql
+-- 从某站出发，向下游追溯 3 跳
+WITH RECURSIVE down(node, depth, path) AS (
+  SELECT to_id, 1, from_id || '>' || to_id
+  FROM link
+  WHERE tenant_id = :tenant AND from_id = :start
+  UNION ALL
+  SELECT l.to_id, d.depth + 1, d.path || '>' || l.to_id
+  FROM link l
+  JOIN down d ON l.from_id = d.node
+  WHERE l.tenant_id = :tenant AND d.depth < :hops
+)
+SELECT DISTINCT node, MIN(depth) AS depth FROM down GROUP BY node ORDER BY depth;
+```
+
+- 必须有 `depth` 上限，避免环导致死循环
+- 双向链路按 `direction='bidirectional'` 额外反向查一次
+- 结果再与 `site` join，拿到站名与坐标给前端
+
+### 12.4 通用工具 → API 映射
+
+| 工具 | 端点 |
+|---|---|
+| `resolve_entity` | `GET /api/v1/entities/resolve?text=` |
+| `query_metric` | `GET /api/v1/stats/{summary,series,breakdown}` |
+| `query_objects` | `GET /api/v1/objects?type=&level=&status=&from=&to=` |
+| `get_object` | `GET /api/v1/objects/:type/:id` |
+| `trace_topology` | `GET /api/v1/topology/trace?start=&direction=downstream&hops=3` |
+| `explain_object` | `GET /api/v1/objects/:type/:id/explain` |
+| `search_knowledge` | `GET /api/v1/knowledge?query=` |
+| `act_on_object` | `POST /api/v1/objects/:type/:id/actions/:action` |
+| `watch_object` | `POST /api/v1/watch` |
+| `generate_report` | `POST /api/v1/reports` |
+
+动作接口统一走同一个入口（内部按 `action` 分发到 alarm-action / work-order / notify），比一堆 `/:id/ack`、`/:id/close` 更好维护；旧的五个 alarm 端点保留为别名。
+
+### 12.5 行业包
+
+```text
+industry-pack/<industry>/
+├── ontology.yaml
+├── metrics.yaml
+├── topology.yaml
+├── events.yaml
+├── actions.yaml
+├── sops/*.md
+├── prompts/*.md
+├── eval/*.jsonl
+└── ui/theme.json
+```
+
+```ts
+interface IndustryPack {
+  ontology: { objectTypes: ObjectTypeDef[]; synonyms: Record<string, string> };
+  metrics: Record<string, { aliasOf: string; synonyms: string[] }>;
+  topology: { linkTypes: string[]; relations: string[] };
+  events: { types: EventTypeDef[]; levelMap: Record<string, 'L1' | 'L2' | 'L3' | 'L4'> };
+  actions: { key: string; level: 'L0' | 'L1' | 'L2' | 'L3'; reversible: boolean }[];
+}
+```
+
+启动时用 zod 校验，缺字段直接启动失败——**配置错误要早暴露，不能等到用户提问才崩**。
+
+### 12.6 通用性验收用例
+
+```bash
+# 同一模板：油气
+curl -s "localhost:3000/api/v1/stats/summary?metrics=alarm_l1&siteId=S0231"
+# 同一模板：道路（换 pack 与 tenant，不改代码）
+curl -s "localhost:3000/api/v1/stats/summary?metrics=traffic_accident&linkId=R-03"
+
+# 拓扑：关阀影响范围
+curl -s "localhost:3000/api/v1/topology/trace?start=S0231&direction=downstream&hops=3"
+
+# 控制类必须拒绝
+curl -s -X POST "localhost:3000/api/v1/objects/asset/A-102/actions/close_valve"
+# 期望：403 + {"error":"requires_operation_ticket","hint":"请走操作票审批"}
+```
+
+四条硬标准：同模板跨行业可答、新行业零代码、拓扑答得对、控制类必须拒绝。
+
+---
+
+## 13. 实现进度（2026-11-06）
+
+### 13.1 已落地代码
+
+| 文件 | 作用 |
+|---|---|
+| `apps/server/src/modules/data-platform/db/schema.ts` | 建表 DDL（org/site/asset/point/reading/event/event_group/link/work_order/knowledge_doc/action_log + alarm、object_ref 视图） |
+| `db/database.service.ts` | `node:sqlite` 连接、启动自动建表、空库自动 seed |
+| `db/seed.ts` | 确定性 seed：7 站 / 20 设备 / 40 测点 / 6760 读数 / 300 报警 / 30 工单 / 8 知识 |
+| `stats/metric-registry.ts` | 8 个指标定义（口径唯一来源） |
+| `stats/stats.service.ts` | summary / series / breakdown + 口径卡 |
+| `topology.service.ts` | 递归 CTE 上下游追溯（含双向链路与 depth 上限） |
+| `data-platform.controller.ts` | `/api/v1/*` 全部读接口 |
+| `data-platform.filter.ts` | 统一错误包 `{ code, message, requestId, data }` |
+
+数据库文件：`apps/server/.data/app.db`（已 gitignore）。删库后重启服务即自动重建。
+
+### 13.2 实测结果（本机）
+
+| 请求 | 结果 |
+|---|---|
+| `GET /api/v1/health` | 7 站 / 20 设备 / 40 测点 / 6760 读数 / 300 事件 / 6 链路 |
+| `GET /api/v1/stats/summary?metrics=alarm_l1` | `3 条`（今天，含未关闭与处理中） |
+| `GET /api/v1/alarms?level=L1&from=<今天>` | `total=3`，字段含 `deviceName / alarmType / levelText` |
+| `GET /api/v1/stats/breakdown?metric=alarm_total&dim=site` | 永乐站 5、衙门口站 4、亦庄站 2、次渠站 1 |
+| `GET /api/v1/topology/trace?start=S0231&direction=downstream&hops=3` | 亦庄（1 跳）→ 琉璃河/次渠（2 跳）→ 良乡（3 跳） |
+| `GET /api/v1/entities/resolve?text=压缩` | 返回 3 个候选并标记 `ambiguous=true` |
+| `GET /api/v1/stats/summary?metrics=alarm_l9` | `400 / code=40001`，附可用指标清单 |
+
+一致性：`stats/summary` 的 `alarm_l1` 与 `alarms?level=L1` 的 `total` 均为 3。
+
+### 13.3 下一步
+
+- 动作接口：ack / close / shelve / mark-false / assign + 回滚 + `action_log`
+- 前端：`http.ts` 增加 `{code,data}` 解包；两个页面改绑 `/api/v1`
+- `IndustryPack` loader + 城市道路第二套 pack
+- 10 个通用工具的 agent tool 封装与评测集

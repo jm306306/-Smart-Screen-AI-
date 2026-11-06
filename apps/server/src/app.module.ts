@@ -4,6 +4,7 @@ import { AgentModule } from './modules/agent/agent.module';
 import { AssetsModule } from './modules/assets/assets.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { ConfigsModule } from './modules/configs/configs.module';
+import { DataPlatformModule } from './modules/data-platform/data-platform.module';
 import { ProjectsModule } from './modules/projects/projects.module';
 import { SecurityModule } from './modules/security/security.module';
 import { MockModule } from './modules/mock/mock.module';
@@ -16,6 +17,7 @@ import { MockModule } from './modules/mock/mock.module';
     AssetsModule,
     AuthModule,
     ConfigsModule,
+    DataPlatformModule,
     ProjectsModule,
     SecurityModule,
     MockModule,
