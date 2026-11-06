@@ -2,7 +2,7 @@ import { BadRequestException, Controller, Get, Param, Query, UseFilters } from '
 import { randomUUID } from 'node:crypto';
 import { DatabaseService } from './db/database.service';
 import { V1ExceptionFilter } from './data-platform.filter';
-import { startOfTodayLocal, parseTimeInput, toLocalIso } from './db/time.util';
+import { startOfTodayLocal, parseTimeInput, toDbTime, toLocalIso } from './db/time.util';
 import { StatsService, type StatsFilter } from './stats/stats.service';
 import { TopologyService, type Direction } from './topology.service';
 
@@ -172,6 +172,108 @@ export class DataPlatformController {
       ...params, limit,
     );
     return this.ok({ items: rows.map((r) => ({ ...r, occurTime: toLocalIso((r as { occur_time: string }).occur_time) })), total: rows.length });
+  }
+
+  // ---------- 事件聚合（报警风暴降噪） ----------
+
+  @Get('event-groups')
+  eventGroups(@Query() q: Record<string, string>) {
+    const limit = this.limit(q.limit, 10, 50);
+    const rows = this.db.all<{
+      id: string;
+      rule: string;
+      start_time: string;
+      end_time: string;
+      site_ids: string;
+      live_members: number;
+      l1: number;
+      top_type: string | null;
+    }>(
+      `SELECT g.id, g.rule, g.start_time, g.end_time, g.site_ids,
+              COUNT(e.id) AS live_members,
+              SUM(CASE WHEN e.level = 'L1' THEN 1 ELSE 0 END) AS l1,
+              (SELECT type_name FROM event WHERE group_id = g.id GROUP BY type_name ORDER BY COUNT(*) DESC LIMIT 1) AS top_type
+       FROM event_group g LEFT JOIN event e ON e.group_id = g.id
+       WHERE g.tenant_id = ?
+       GROUP BY g.id
+       ORDER BY g.start_time DESC LIMIT ?`,
+      q.tenantId ?? 'local-bjgd', limit,
+    );
+
+    const items = rows.map((r) => ({
+      id: r.id,
+      rule: r.rule,
+      title: r.top_type ? `${r.top_type}（聚合 ${r.live_members} 条）` : `事件组 ${r.id}`,
+      memberCount: Number(r.live_members),
+      l1Count: Number(r.l1 ?? 0),
+      siteIds: r.site_ids ? JSON.parse(r.site_ids) : [],
+      startTime: toLocalIso(r.start_time),
+      endTime: toLocalIso(r.end_time),
+    }));
+
+    return this.ok({ items, total: items.length });
+  }
+
+  @Get('event-groups/:id')
+  eventGroup(@Param('id') id: string) {
+    const group = this.db.get<Record<string, unknown>>('SELECT * FROM event_group WHERE id = ?', id);
+    if (!group) throw new BadRequestException(`事件组不存在：${id}`);
+    const members = this.db.all(
+      `SELECT id, level, type_name, status, occur_time, site_id, asset_id, title
+       FROM event WHERE group_id = ? ORDER BY occur_time`,
+      id,
+    );
+    return this.ok({
+      group: { ...group, start_time: toLocalIso(group.start_time as string) },
+      members: members.map((m) => ({
+        ...m,
+        occurTime: toLocalIso((m as { occur_time: string }).occur_time),
+      })),
+    });
+  }
+
+  /** 降噪比：原始报警条数 → 聚合事件数 */
+  @Get('stats/denoise')
+  denoise(@Query() q: Record<string, string>) {
+    const from = parseTimeInput(q.from, new Date(Date.now() - 7 * 24 * 3600 * 1000));
+    const to = parseTimeInput(q.to, new Date());
+    const range = { from: toLocalIso(toDbTime(from)), to: toLocalIso(toDbTime(to)) };
+
+    const raw = this.db.get<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM event
+       WHERE tenant_id = ? AND event_type = 'alarm' AND occur_time >= ? AND occur_time <= ?`,
+      'local-bjgd', toDbTime(from), toDbTime(to),
+    );
+    const grouped = this.db.get<{ members: number; groups: number }>(
+      `SELECT COUNT(*) AS members, COUNT(DISTINCT group_id) AS groups FROM event
+       WHERE tenant_id = ? AND event_type = 'alarm' AND group_id IS NOT NULL
+         AND occur_time >= ? AND occur_time <= ?`,
+      'local-bjgd', toDbTime(from), toDbTime(to),
+    );
+
+    const rawCount = Number(raw?.c ?? 0);
+    const groupedMembers = Number(grouped?.members ?? 0);
+    const groupCount = Number(grouped?.groups ?? 0);
+    // 只对被聚合的报警计算降噪，避免把未聚合的孤立报警算成收益
+    const ratio = groupedMembers ? Number((1 - groupCount / groupedMembers).toFixed(4)) : 0;
+    const coverage = rawCount ? Number((groupedMembers / rawCount).toFixed(4)) : 0;
+
+    return this.ok({
+      range,
+      rawEvents: rawCount,
+      groupedMembers,
+      groups: groupCount,
+      denoiseRatio: ratio,
+      coverage,
+      card: {
+        metrics: ['denoise_ratio'],
+        definition: '降噪比 = 1 - 事件组数 / 被聚合报警条数；覆盖率 = 被聚合条数 / 原始报警条数',
+        range: `${range.from} ~ ${range.to}`,
+        sources: ['event', 'event_group'],
+        hits: groupedMembers,
+        generatedAt: toLocalIso(toDbTime(new Date())),
+      },
+    });
   }
 
   // ---------- 对象与消歧 ----------

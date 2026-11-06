@@ -19,6 +19,7 @@ export class V1ExceptionFilter implements ExceptionFilter {
     const status = exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
     let message = '服务器内部错误';
+    let requiresTicket = false;
     if (exception instanceof HttpException) {
       const payload = exception.getResponse();
       message =
@@ -26,6 +27,7 @@ export class V1ExceptionFilter implements ExceptionFilter {
           ? payload
           : ((payload as { message?: string | string[] }).message ?? exception.message);
       if (Array.isArray(message)) message = message.join('；');
+      requiresTicket = Boolean((payload as { requires_operation_ticket?: boolean })?.requires_operation_ticket);
     }
 
     res.status(status).json({
@@ -33,6 +35,7 @@ export class V1ExceptionFilter implements ExceptionFilter {
       message,
       requestId: randomUUID(),
       data: null,
+      ...(requiresTicket ? { requires_operation_ticket: true } : {}),
     });
   }
 }

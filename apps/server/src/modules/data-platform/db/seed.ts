@@ -260,6 +260,8 @@ export function buildSeed(db: DatabaseSync): SeedStats {
 
     // 事件：300 条报警
     const ids: Array<{ id: string; siteId: string; level: string; status: string; occur: number }> = [];
+    const stormIds: Array<{ id: string; occur: number }> = [];
+    const causalityIds: Array<{ id: string; occur: number }> = [];
     for (let i = 0; i < 300; i++) {
       let level: string;
       if (i < 9) level = 'L1';
@@ -267,11 +269,19 @@ export function buildSeed(db: DatabaseSync): SeedStats {
       else if (i < 210) level = 'L3';
       else level = 'L4';
 
+      // 两段真实聚集：暴雨窗口 47 条（2 分钟一条），因果链 22 条（2 分钟一条）
+      const isStorm = i >= 210 && i < 257;
+      const isCausality = i >= 257 && i < 279;
+
       let occur: number;
       if (level === 'L1' && i < 3) {
         // 今天 3 条一级：08:12 / 11:05 / 14:02（本地时间）
         const hh = ['08:12:00', '11:05:00', '14:02:00'][i];
         occur = new Date(`${todayYmd}T${hh}+08:00`).getTime();
+      } else if (isStorm) {
+        occur = now - 26 * HOUR + (i - 210) * 2 * 60 * 1000;
+      } else if (isCausality) {
+        occur = now - 4 * 24 * HOUR + (i - 257) * 2 * 60 * 1000;
       } else if (level === 'L1') {
         occur = now - (2 + rnd() * 5) * 24 * HOUR;
       } else {
@@ -279,7 +289,13 @@ export function buildSeed(db: DatabaseSync): SeedStats {
       }
       occur = Math.min(occur, now - 60 * 1000);
 
-      const site = level === 'L1' && i < 3 ? SITES[0] : pick(SITES);
+      const site = level === 'L1' && i < 3
+        ? SITES[0]
+        : isStorm
+          ? (i % 2 === 0 ? SITES[3] : SITES[4])
+          : isCausality
+            ? SITES[0]
+            : pick(SITES);
       const siteAssets = ASSETS.filter((a) => a[1] === site.id);
       const asset = siteAssets.length ? pick(siteAssets) : ASSETS[0];
       const [typeCode, typeName] = pick(ALARM_TYPES[level]);
@@ -311,12 +327,25 @@ export function buildSeed(db: DatabaseSync): SeedStats {
         value, threshold, 'seed', `${typeCode}-${site.id}-${i}`, null,
       );
       ids.push({ id, siteId: site.id, level, status, occur });
+      if (isStorm) stormIds.push({ id, occur });
+      if (isCausality) causalityIds.push({ id, occur });
       stats.events++;
     }
 
-    // 两个报警风暴事件（成员数示意）
-    groupStmt.run('EG-001', TENANT, null, 'storm', 47, toDbTime(new Date(now - 26 * HOUR)), toDbTime(new Date(now - 25 * HOUR)), JSON.stringify(['S0234', 'S0235']));
-    groupStmt.run('EG-002', TENANT, null, 'causality', 22, toDbTime(new Date(now - 4 * 24 * HOUR)), toDbTime(new Date(now - 4 * 24 * HOUR + HOUR)), JSON.stringify(['S0231']));
+    // 两个事件组：成员真实落到 event.group_id
+    const linkGroup = (groupId: string, members: Array<{ id: string; occur: number }>, siteIds: string[]) => {
+      const upd = db.prepare('UPDATE event SET group_id = ? WHERE id = ?');
+      for (const m of members) upd.run(groupId, m.id);
+      const start = Math.min(...members.map((m) => m.occur));
+      const end = Math.max(...members.map((m) => m.occur));
+      groupStmt.run(
+        groupId, TENANT, null, groupId === 'EG-001' ? 'storm' : 'causality', members.length,
+        toDbTime(new Date(start)), toDbTime(new Date(end)), JSON.stringify(siteIds),
+      );
+    };
+
+    linkGroup('EG-001', stormIds, ['S0234', 'S0235']);
+    linkGroup('EG-002', causalityIds, ['S0231']);
 
     // 工单：已关闭报警的一部分
     const closed = ids.filter((e) => e.status === 'closed').slice(0, 30);

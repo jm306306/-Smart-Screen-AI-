@@ -9,8 +9,30 @@ export interface DataSource {
   dispose(): void;
 }
 
+/** 统一响应包 {code,data} 解包；兼容 mock 的 code:200 */
+function unwrap(raw: unknown): unknown {
+  if (raw && typeof raw === 'object' && 'code' in raw && 'data' in raw) {
+    const code = Number((raw as { code?: unknown }).code);
+    if (code === 0 || code === 200) return (raw as { data?: unknown }).data;
+  }
+  return raw;
+}
+
+/**
+ * 通用映射：解包 + 列表别名。
+ * /api/v1/* 返回 {items,total}，而 AlarmTable 等组件读取 list，这里补一层兼容。
+ */
+export function defaultMapper(raw: unknown): unknown {
+  const data = unwrap(raw);
+  if (data && typeof data === 'object' && 'items' in data && !('list' in data)) {
+    return { ...(data as Record<string, unknown>), list: (data as { items?: unknown }).items };
+  }
+  return data;
+}
+
 /** 映射器注册表：后端字段 → 组件 props（按契约配置） */
 const mappers: Record<string, (raw: unknown) => unknown> = {
+  default: defaultMapper,
   deviceStatusMapper: (raw) => raw, // 示例：原样透传
 };
 

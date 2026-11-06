@@ -778,7 +778,88 @@ curl -s -X POST "localhost:3000/api/v1/objects/asset/A-102/actions/close_valve"
 
 ### 13.3 下一步
 
-- 动作接口：ack / close / shelve / mark-false / assign + 回滚 + `action_log`
-- 前端：`http.ts` 增加 `{code,data}` 解包；两个页面改绑 `/api/v1`
+- 前端：`http.ts` 已加 `{code,data}` 解包 + `items→list` 别名；还需把报警大屏组件从 mqtt-mock 改为读 `props.source`
 - `IndustryPack` loader + 城市道路第二套 pack
 - 10 个通用工具的 agent tool 封装与评测集
+
+---
+
+## 14. 受控动作层（2026-11-06 追加）
+
+报警不只是"看"，还要"处置"。动作层把处置收敛成 5 个受控动作，其余一律拒绝。
+
+### 14.1 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/alarms/:id/actions` | 单条动作 `{action, actor, actorType?, reason?, approver?, assignee?}` |
+| POST | `/api/v1/alarms/actions/batch` | 批量动作，`ids` ≤ 100，同批次只允许一种动作 |
+| POST | `/api/v1/actions/:id/rollback` | 10 分钟窗口内回滚 |
+| GET | `/api/v1/actions?targetId=&limit=` | 审计流水（时间倒序） |
+
+允许动作：`ack`（确认）/ `close`（关闭）/ `shelve`（暂缓）/ `mark_false`（误报）/ `assign`（派单）。
+
+状态机（非法流转返回 `400 / 40001` 并列出允许来源）：
+
+| 动作 | 允许来源 | 结果状态 |
+|---|---|---|
+| ack | active | ack |
+| close | active、ack | closed |
+| shelve | active、ack | shelved |
+| mark_false | active、ack | false_positive |
+| assign | active、ack、shelved | 状态不变，生成工单 |
+
+红线：`close_valve`、`start_pump` 这类控制指令不在允许列表，直接返回
+`403 / 40301 / requires_operation_ticket: true`，提示走操作票，AI 永不直连 PLC/RTU/DCS。
+
+### 14.2 审计与回滚
+
+每次动作写一条 `action_log`：`actor_id / actor_type(human|agent) / action / target / params / rollback_payload / status / executed_at`。
+`params` 里带 `reason / approver / before / after / workOrderId`，满足"谁、在什么时候、对什么、做了什么、依据什么、能否回滚"。
+
+回滚窗口 10 分钟；回滚恢复 `status / ack_time / close_time`，若动作建了工单则置为 `cancelled`，并再写一条 `rollback` 审计，原记录标记 `rolled_back`。
+
+批量是逐条执行 + 逐条汇总，返回 `{total, succeeded, failed[], items[]}`，允许部分成功。
+
+### 14.3 事件聚合与降噪
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/v1/event-groups` | 事件组列表：成员数、L1 数、站点、起止时间 |
+| GET | `/api/v1/event-groups/:id` | 组详情 + 成员明细 |
+| GET | `/api/v1/stats/denoise` | 降噪比与覆盖率 |
+
+口径：`降噪比 = 1 - 事件组数 / 被聚合报警条数`；`覆盖率 = 被聚合条数 / 原始报警条数`。
+只对已聚合的报警计算降噪，未聚合的孤立报警不计入收益，避免把"没聚合"算成"降噪 100%"。
+
+seed 里两段真实聚集：`EG-001 storm` 47 条（S0234/S0235，2 分钟一条）、`EG-002 causality` 22 条（S0231）——成员必须真实写入 `event.group_id`，否则聚合查询为空。
+
+### 14.4 页面问答（语义层最小闭环）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/v1/copilot/query` | `{question, tenantId?}` |
+| GET | `/api/v1/copilot/query?q=` | 便于调试 |
+
+链路：问题 → 解析「时间 / 等级 / 站点 / 指标」→ 走统一 `/stats/*` → 组织答案 + 口径卡 + 下钻建议。
+模型不拼 SQL，只选指标、传维度；回答必须带口径卡。
+
+实测：
+
+| 问题 | 回答 |
+|---|---|
+| 北京管道今天有没有一级报警 | 有。今天（00:00 至 11:54），全部站点共发生 3 条一级报警，其中当前未关闭 3 条 |
+| 永乐站今天有几条报警 | 有。今天，永乐站共发生 5 条报警，其中当前未关闭 4 条 |
+| 全部站点近 7 天发生了多少报警 | 300 条，其中当前未关闭 109 条 |
+| 设备在线率 | 100% |
+| 设备总数 | 20 台 |
+
+### 14.5 本轮实测
+
+| 场景 | 结果 |
+|---|---|
+| ack → close → rollback | 状态 `active → ack → closed → ack`，审计三条，时间均为 `+08:00` |
+| `close_valve` | `HTTP 403`，`requires_operation_ticket: true` |
+| 批量 assign 2 条 | 生成 2 个工单，审计 `actor_type=agent` |
+| 事件组 | EG-001 47 成员 / 92 分钟；EG-002 22 成员 / 42 分钟 |
+| 降噪 | 原始 300 → 被聚合 69 → 2 组，降噪 97.1%，覆盖率 23% |
