@@ -997,3 +997,75 @@ seed 里两段真实聚集：`EG-001 storm` 47 条（S0234/S0235，2 分钟一�
 ### 17.6 仍待接入
 
 `PipelineMap`（r-c）仍绑不存在的 `/api/bjgd/alarm/map/points`，需要新增「地图点位」接口后再接。
+
+---
+
+## 18. AI 报告与文档生成（2026-11-13 追加）
+
+### 18.1 接口
+
+- `GET /api/v1/reports/today?tenantId=&siteId=&from=&to=`：今日报警统计。
+- `GET /api/v1/reports/daily?tenantId=&siteId=&from=&to=`：生产日报（比 today 多「后续关注与建议」章节）。
+- `GET /api/v1/reports/export?type=today|daily&format=markdown|csv&tenantId=&siteId=&from=&to=`：导出成文产物。
+
+查询参数：`tenantId` 默认 `local-bjgd`；`siteId` 可选；`from`/`to` 为 ISO 8601 可选窗口，缺省 `from=本地今日 00:00`、`to=当前时刻`。`type`/`format` 非法返回 `40001`。
+
+### 18.2 返回结构
+
+```json
+{
+  "meta": { "reportId": "...", "type": "daily", "tenantId": "local-bjgd", "siteId": null,
+            "range": { "from": "...", "to": "..." }, "generatedAt": "...", "templateVersion": "report-v1" },
+  "kpi": { "occurred": 300, "open": 109, "l1": 3, "pending": 25, "closed": 191,
+           "ackAvgMinutes": 9.2, "yesterdayOccurred": 0, "deltaRatio": null },
+  "bySite":  [{ "key": "...", "name": "永乐站", "value": 66, "ratio": 0.22 }],
+  "byLevel": [{ "key": "L3", "name": "三级", "value": 150, "ratio": 0.5 }],
+  "byType":  [{ "id": "FLOW_LOW", "name": "流量低", "val1": 87, "val2": 5, "ratio": 0.29 }],
+  "openItems": [{ "id": "AL-...", "occurTime": "...", "site": "...", "asset": "...",
+                  "typeName": "...", "level": "L1", "levelText": "一级", "status": "ack",
+                  "statusText": "已确认", "title": "..." }],
+  "risks": ["..."],
+  "suggestions": ["..."],
+  "sections": [{ "title": "运行概况", "paragraphs": ["..."] }],
+  "tables": [{ "title": "类型分布", "columns": ["类型", "发生", "未关闭"], "rows": [["流量低", 87, 5]] }],
+  "card": { "metrics": [], "definition": "", "range": "", "sources": [], "hits": 0, "generatedAt": "" },
+  "disclaimer": "报告数字来自语义层口径卡，可下钻到明细条目；事实与推断分离，不替代现场判断。",
+  "formats": { "markdown": "...", "csv": "..." }
+}
+```
+
+### 18.3 口径与成文规则
+
+- 取数全部走 `StatsService` 语义层（`summary` / `breakdown`），不拼业务 SQL；KPI 与大屏共用同一口径卡。
+- `occurred`=发生总量；`open`=未关闭（非 `closed`/`false_positive`）；`l1`=一级未关闭；`pending`=待确认 `active`；`closed`=`occurred-open`（含误报闭环）；`ackAvgMinutes`=已确认平均确认时长。
+- 成文为确定性规则：`risks`（一级未关闭 / 待确认 / 重复类型 ≥3）、`suggestions`（逐条派单 / 专项排查 / 误报回流）；模型仅参与后续润色，本服务内不调用大模型。
+- Markdown：标题 + 口径引用块 + KPI 行 + sections + 有数据的 tables + 免责声明；CSV：未关闭清单明细，逗号 / 引号 / 换行转义。
+- 空窗口显式成文（「本周期无分类报警」「本周期无标注遗留风险」）；事实与推断分离；导出受权限控制（接入鉴权后补齐）。
+- 后续扩展：PDF / Word / Excel / 在线文档表格产物，以及处置复盘、专题分析两类模板。
+
+### 18.4 实测（seed 窗口 2026-10-30 ~ 2026-11-07）
+
+`occurred=300、open=109、l1=3、pending=25、closed=191、ackAvg=9.2`；站点 7、等级 4、类型 10；未关闭清单 10 条；risks 3 条规则触发；Markdown / CSV 导出均正常。
+
+---
+
+## 19. 强化样本五元组沉淀（2026-11-13 追加）
+
+### 19.1 接口
+
+- `POST /api/v1/ai/traces`：写入样本。
+- `GET /api/v1/ai/traces?tenantId=&kind=&limit=`：列表（`limit` 夹在 1~200，默认 50）。
+- `POST /api/v1/ai/traces/:id/review`：回填人工评审。
+
+### 19.2 五元组与字段
+
+上下文 `context`（结构化对象，JSON 存 `context_json`）/ AI 结论 `aiResult` / 人工最终结论 `humanResult` / 处置动作 `action` / 结果 `outcome`；另存 `modelVersion`、`toolVersion`、`eventId`、`kind`（`copilot` / `diagnosis` / `report`）、`status`（`pending` / `accepted` / `corrected` / `rejected`）、`createdAt`、`reviewedAt`。
+
+### 19.3 安全约束
+
+- 回流前必须脱敏评审；原始测点时序、台账明细、人名账号联系方式、未脱敏上下文 / 图纸、私有模型权重配置模板、未评审或冲突未裁决样本不入表（对应设计 §28.5 红线）。
+- 样本默认只存本地；跨客户回流为单向、可关闭，经评审后再出域。
+
+### 19.4 实测
+
+POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `eventId` → POST review 回填 `accepted` 与人工结论；非法 `kind` 返回 `40001`。

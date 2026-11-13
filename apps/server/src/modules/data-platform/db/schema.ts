@@ -182,6 +182,26 @@ CREATE TABLE IF NOT EXISTS action_log (
 );
 CREATE INDEX IF NOT EXISTS idx_action_target ON action_log(tenant_id, target_id, executed_at);
 
+-- AI 强化样本五元组：上下文 / AI 结论 / 人工结论 / 处置动作 / 结果。
+-- 回流前必须脱敏评审；原始测点时序与台账明细不入此表（§28.3 / §28.5）。
+CREATE TABLE IF NOT EXISTS ai_trace (
+  id            TEXT PRIMARY KEY,
+  tenant_id     TEXT NOT NULL,
+  kind          TEXT NOT NULL,
+  context_json  TEXT NOT NULL,
+  ai_result     TEXT,
+  human_result  TEXT,
+  action        TEXT,
+  outcome       TEXT,
+  model_version TEXT,
+  tool_version  TEXT,
+  event_id      TEXT,
+  status        TEXT DEFAULT 'pending',
+  created_at    TEXT NOT NULL,
+  reviewed_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_trace_tenant ON ai_trace(tenant_id, kind, created_at);
+
 -- 兼容视图：报警是事件的一种；对象统一寻址只读视图
 CREATE VIEW IF NOT EXISTS alarm AS
   SELECT * FROM event WHERE event_type = 'alarm';

@@ -18,7 +18,7 @@ export class V1ExceptionFilter implements ExceptionFilter {
     const res = host.switchToHttp().getResponse<{ status(n: number): { json(b: unknown): void } }>();
     const status = exception instanceof HttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    let message = '服务器内部错误';
+    let message: string | string[] = '服务器内部错误';
     let requiresTicket = false;
     if (exception instanceof HttpException) {
       const payload = exception.getResponse();
