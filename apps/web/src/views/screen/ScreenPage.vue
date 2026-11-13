@@ -69,6 +69,7 @@ function boundsOf(r: ResolvedModule): FreeBounds | undefined {
 
 import CustomLayoutDialog from './CustomLayoutDialog.vue';
 import BaseDragDialog from '@/components/base/BaseDragDialog.vue';
+import AiAssistantOverlay from '@/components/ai/AiAssistantOverlay.vue';
 import type { GisStation, GisRegion } from '@/components/gis/gis-data';
 
 /** 对齐参考线（编辑模式拖动时显示，吸附其他模块边缘/中心） */
@@ -692,6 +693,8 @@ let ro: ResizeObserver | null = null;
       </section>
       </template>
       </div>
+      <!-- AI 数智员工全局浮层：悬浮入口 / 对话面板 / 研判抽屉 / 动作确认 -->
+      <AiAssistantOverlay />
       </div>
     </div>
       <!-- 自定义布局对话框 -->

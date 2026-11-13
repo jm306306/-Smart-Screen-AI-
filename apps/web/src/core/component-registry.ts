@@ -95,6 +95,12 @@ reg('BaseMap', () => import('@/components/charts/FreeMap.vue'));
 reg('GisMap', () => import('@/components/charts/FreeMap.vue'));
 reg('ScreenMap', () => import('@/components/charts/FreeMap.vue'));
 
+/* ---------- AI 数智员工（§23）：播报卡 / 对话面板 / 研判抽屉 / 全局浮层 ---------- */
+reg('AiBriefCard', () => import('@/components/ai/AiBriefCard.vue'));
+reg('AiCopilotPanel', () => import('@/components/ai/AiCopilotPanel.vue'));
+reg('AlarmAiDrawer', () => import('@/components/ai/AlarmAiDrawer.vue'));
+reg('AiAssistantOverlay', () => import('@/components/ai/AiAssistantOverlay.vue'));
+
 /** 从资产库动态扩展注册（可由管理台/后端下发） */
 export function registerComponent(key: string, loader: () => Promise<unknown>): void {
   reg(key, loader);

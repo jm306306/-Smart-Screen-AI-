@@ -18,6 +18,10 @@ import PipelineMap from './gis/PipelineMap.vue';
 import FaultRank from './charts/FaultRank.vue';
 import FaultTrend from './charts/FaultTrend.vue';
 import FaultPie from './charts/FaultPie.vue';
+import AiBriefCard from './ai/AiBriefCard.vue';
+import AiCopilotPanel from './ai/AiCopilotPanel.vue';
+import AlarmAiDrawer from './ai/AlarmAiDrawer.vue';
+import AiAssistantOverlay from './ai/AiAssistantOverlay.vue';
 
 export interface ComponentMeta {
   /** 注册名（与页面配置 regions[].component 一一对应） */
@@ -127,6 +131,46 @@ export const componentRegistry: ComponentMeta[] = [
     pollable: true,
     deps: ['echarts'],
     impl: FaultPie,
+    status: 'ready',
+  },
+  {
+    name: 'AiBriefCard',
+    title: 'AI 智能快报卡',
+    kind: 'business',
+    binding: ['rest'],
+    pollable: true,
+    deps: [],
+    impl: AiBriefCard,
+    status: 'ready',
+  },
+  {
+    name: 'AiCopilotPanel',
+    title: '数智员工对话面板',
+    kind: 'business',
+    binding: ['rest'],
+    pollable: false,
+    deps: [],
+    impl: AiCopilotPanel,
+    status: 'ready',
+  },
+  {
+    name: 'AlarmAiDrawer',
+    title: '报警 AI 研判抽屉',
+    kind: 'business',
+    binding: ['rest'],
+    pollable: false,
+    deps: [],
+    impl: AlarmAiDrawer,
+    status: 'ready',
+  },
+  {
+    name: 'AiAssistantOverlay',
+    title: '数智员工全局浮层',
+    kind: 'business',
+    binding: ['rest'],
+    pollable: false,
+    deps: [],
+    impl: AiAssistantOverlay,
     status: 'ready',
   },
 

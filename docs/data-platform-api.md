@@ -1069,3 +1069,37 @@ seed 里两段真实聚集：`EG-001 storm` 47 条（S0234/S0235，2 分钟一�
 ### 19.4 实测
 
 POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `eventId` → POST review 回填 `accepted` 与人工结论；非法 `kind` 返回 `40001`。
+
+---
+
+## 20. 前端 AI 数智员工组件（2026-11-13 追加）
+
+前端目录 `apps/web/src/components/ai/`，与后端 §17 问答、§17 研判、§18 报告、§19 样本沉淀一一对应；类型与接口封装集中在 `ai-types.ts` / `ai-api.ts`。
+
+### 20.1 组件清单
+
+| 组件 | 角色 | 对接接口 | 说明 |
+|---|---|---|---|
+| `AiAssistantOverlay` | 全局浮层容器 | — | 挂在 `ScreenPage` 大屏画布内；汇总入口、面板、抽屉、确认弹窗；监听 `ssai:ai-diagnose` 事件 |
+| `AiCopilotLauncher` | 悬浮入口 | — | 右下角头像按钮，点击展开/收起对话面板，可带未读角标 |
+| `AiCopilotPanel` | 知识问答 / 智能问数面板 | `POST /v1/copilot/query`、`GET /v1/reports/export` | 双 Tab、建议问题轮转、回答含站点分布 breakdown 与追问 chips；底部「智能快报」导出今日统计 MD / 生产日报 MD / 未关闭清单 CSV |
+| `AlarmAiDrawer` | 单条报警 AI 研判抽屉 | `GET /v1/alarms/:id/diagnosis` | 基本信息 / 研判结论（置信度降级标签）/ 根因排查 / 排查清单 / 影响面 / 处置 SOP / 相似案例 / 可执行动作 / 免责声明 |
+| `AiActionConfirm` | 受控动作二次确认 | `POST /v1/alarms/:id/actions` | 执行人必填；原因（除确认外）、接收人（派单）、复核人（关闭/标误报）按动作条件展示；控制类动作提示必须走操作票 |
+| `AlarmAiCell` | 行内 AI 研判入口 | — | 报警表行内小按钮，派发 `ssai:ai-diagnose` 事件 |
+| `AiBriefCard` | 区域装配播报卡 | `GET /v1/ai/brief` | 可被页面装配的 region 组件：一句话头条 + 要点 + 重点一级报警 + 快报导出入口 |
+| `AiAvatar` | 头像 | — | 确定性橙色渐变头像，不依赖外部图片资产 |
+
+### 20.2 联动与约定
+
+- 事件总线：`window.dispatchEvent(new CustomEvent('ssai:ai-diagnose', { detail: { alarmId } }))`；浮层监听后打开研判抽屉，页面内任意组件均可触发。
+- 租户：`tenantId` 取 `screen` store 的 `project.tenantId`，兜底 `local-bjgd`，随请求透传后端。
+- 样本回流：问答成功后写 `kind=copilot`，研判打开后写 `kind=diagnosis`（`eventId=alarmId`），非阻塞 try/catch，失败不阻断主流程；人工评审回填走 §19。
+- 受控动作白名单：`ack 确认 / close 关闭 / shelve 搁置 / mark_false 标误报 / assign 派单`；开关阀、启停泵、复位 PLC 等控制类动作不在前端直连，后端 `requires_operation_ticket` 时弹窗提示走操作票。
+- 注册：`core/component-registry.ts` 异步 `reg(...)` 注册；`components/registry.ts` 补装配目录元数据（`AiBriefCard` 为 ready region 组件，其余为 ready 浮层组件）。
+- 主题：抽屉 / 确认弹窗挂载到 body，暗色主题走全局选择器（`.ai-diagnosis-drawer` / `.ai-action-dialog`），与既有 bjgd 弹窗一致。
+
+### 20.3 实测
+
+- `vue-tsc --noEmit` 0 报错；`/v1/ai/brief`、`/v1/copilot/query`、`/v1/alarms/:id/diagnosis`、`/v1/reports/export`（markdown / csv）均 `code:0`。
+- 浏览器实测：悬浮入口与欢迎态渲染正常；问答返回正文 + 站点分布 + 追问 chips，copilot 样本已落库；研判抽屉各分区（结论 / 清单 / 影响面 / SOP / 相似案例 / 动作）渲染正常。
+- 待补：动作确认弹窗的真机点击闭环（本轮屏幕休眠视口不可用，代码已过类型检查、后端动作接口上一轮已实测）；PDF / Word / Excel / 在线表格产物模板；`AiBriefCard` 接入具体报警页区域配置。
