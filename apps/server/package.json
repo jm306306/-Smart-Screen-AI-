@@ -17,13 +17,17 @@
     "@nestjs/core": "^10.4.15",
     "@nestjs/platform-express": "^10.4.15",
     "@ssai/core-schema": "workspace:*",
+    "docx": "9.16.0",
+    "pdfkit": "0.21.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "xlsx": "0.18.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {
     "@nestjs/cli": "^10.4.9",
     "@types/node": "^22.10.2",
+    "@types/pdfkit": "^0.17.7",
     "esbuild": "^0.28.2",
     "typescript": "^5.5.4"
   }

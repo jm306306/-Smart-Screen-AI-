@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseService } from './db/database.service';
 import { startOfTodayLocal, toDbTime, toLocalIso } from './db/time.util';
 import { StatsService, type StatsFilter } from './stats/stats.service';
+import { MIME, fileNameOf, renderBinary, type BinaryFormat, type ReportModel } from './report-export';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -51,7 +52,9 @@ export class ReportService {
 
   export(type: ReportType, format: ExportFormat, tenantId = 'local-bjgd', siteId?: string, from?: Date, to?: Date) {
     if (type !== 'today' && type !== 'daily') throw new BadRequestException('type 仅支持 today / daily');
-    if (format !== 'markdown' && format !== 'csv') throw new BadRequestException('format 仅支持 markdown / csv');
+    if (format !== 'markdown' && format !== 'csv') {
+      throw new BadRequestException('format 仅支持 markdown / csv；PDF / Word / Excel 请使用 GET /v1/reports/download');
+    }
     const report = this.build(type, tenantId, siteId, from, to);
     return {
       meta: report.meta,
@@ -59,6 +62,18 @@ export class ReportService {
       fileName: `${type}-${report.meta.range.from.slice(0, 10)}.${format}`,
       content: format === 'csv' ? report.formats.csv : report.formats.markdown,
     };
+  }
+
+  /** 二进制产物（PDF / Word / Excel）：与 markdown / csv 同源同口径，仅换渲染器 */
+  async download(format: BinaryFormat, type: ReportType, tenantId = 'local-bjgd', siteId?: string, from?: Date, to?: Date) {
+    if (type !== 'today' && type !== 'daily') throw new BadRequestException('type 仅支持 today / daily');
+    if (format !== 'xlsx' && format !== 'docx' && format !== 'pdf') {
+      throw new BadRequestException('format 仅支持 xlsx / docx / pdf；markdown / csv 请使用 GET /v1/reports/export');
+    }
+    const report = this.build(type, tenantId, siteId, from, to);
+    const buffer = await renderBinary(report as unknown as ReportModel, format);
+    const names = fileNameOf(type, format, report.meta.range.from.slice(0, 10));
+    return { buffer, mime: MIME[format], fileName: names.ascii, displayName: names.display, meta: report.meta };
   }
 
   // ---- 组装 ----

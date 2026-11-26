@@ -1104,4 +1104,69 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - 浏览器实测：悬浮入口与欢迎态渲染正常；问答返回正文 + 站点分布 + 追问 chips，copilot 样本已落库；研判抽屉各分区（结论 / 清单 / 影响面 / SOP / 相似案例 / 动作）渲染正常，深色主题在位。
 - 动作确认弹窗已真机闭环：关闭/标误报显示复核人，派单显示接收人；空处置原因拦截「请填写处置原因」且不提交；10 分钟回滚窗口与审计提示在位。
 - `AiBriefCard` 已接入报警大屏右栏首块（`r-r0`，绑定 `/v1/ai/brief`），头条 / 降噪要点 / 重点一级报警 / 导出按钮渲染正常。
-- 待补：PDF / Word / Excel / 在线表格产物模板；审批 / 抑制 / 通知 / 调视频等扩展动作；seed 测点映射偏差修正。
+- 待补：在线表格（飞书 sheet）产物、处置复盘 / 专题分析两类模板；审批 / 抑制 / 通知 / 调视频等扩展动作；seed 测点映射偏差修正。PDF / Word / Excel 已于 §21 落地。
+
+## 21. 报告多格式产物（PDF / Word / Excel，2026-11-26 追加）
+
+### 21.1 二进制下载接口
+
+- `GET /api/v1/reports/download?type=today|daily&format=pdf|docx|xlsx&tenantId=&siteId=&from=&to=`
+- 直接写二进制流，不套 `{code,data}` 响应包：
+  - `Content-Type`：`application/pdf` / `application/vnd.openxmlformats-officedocument.wordprocessingml.document` / `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
+  - `Content-Disposition: attachment; filename="<ASCII 回退名>"; filename*=UTF-8''<中文名>`（同时兼容老浏览器与中文名）
+  - `Content-Length`、`X-Report-Id`（同一次生成的报告 ID，便于与审计日志对账）
+- 文本格式仍走 `GET /v1/reports/export`（markdown / csv，返回 JSON 内容字符串）；把 `pdf|docx|xlsx` 传给 export 会返回 `400` 并提示改用 download，避免两套入口混淆。
+- 字体缺失时抛 `PDF_FONT_UNAVAILABLE`，控制器转 `400` 并给出配置指引，不静默降级成乱码。
+
+### 21.2 三种格式的内容组织
+
+| 格式 | 实现 | 结构 |
+| --- | --- | --- |
+| PDF | `pdfkit@0.21` | A4 / 48pt 边距；标题 + 统计口径 + 蓝色分隔线；KPI 六卡三列两行；章节标题带下划线；表格斑马表头 + 竖线 + 自动分页续头 |
+| Word | `docx@9.16` | `heading1/2` 层级 + 正文段落；表格用 `Table`，表头 `DCE6F1` 底纹、`WidthType.PERCENTAGE 100` 自适应页宽；风险与建议用列表段落 |
+| Excel | `xlsx@0.18.5` | 多 sheet：`概览 / 等级分布 / 类型分布 / 站点分布 / 未关闭清单`，`!cols` 预设列宽，概览页为 label-value 竖排 |
+
+三者共用同一份 `ReportModel`（§18.2 的 meta / kpi / bySite / byLevel / byType / openItems / risks / suggestions / sections / tables），保证同一窗口、同一口径在不同载体上数字一致。
+
+### 21.3 PDF 中文字体解析（关键坑）
+
+候选顺序（`fontCandidates()`）：
+
+1. 环境变量 `REPORT_PDF_FONT`（可配 `REPORT_PDF_FONT_FAMILY` 指定 TTC 里的 face）；
+2. macOS 单 face：`/Library/Fonts/Arial Unicode.ttf`、`/System/Library/Fonts/Supplemental/Arial Unicode.ttf`；
+3. Linux 单 face：`NotoSansCJKsc-Regular.otf`、`NotoSerifCJKsc-Regular.otf`（`opentype/noto` 与 `noto-cjk` 两处路径）；
+4. TTC 兜底：`Songti.ttc`(STSongti-SC-Regular)、`Hiragino Sans GB.ttc`、`NotoSansCJK-Regular.ttc`、`uming.ttc`、`wqy-zenhei.ttc`。
+
+**TTC 不能首选**：pdfkit → fontkit 对 TTC 多 face 集合取 face 时，字形索引与宽度表可能不匹配，实测 `Songti.ttc` 会把「，」渲染成撇号、「（）」渲染成波浪线，且每个标点前后多出空隙；同一文本换 `Arial Unicode.ttf`（单 face）完全正常。因此单 face 一律排在 TTC 之前，TTC 只在前者都缺失时兜底，并在 §21.6 记为已知风险。
+
+其它编译期约束：
+- 服务端 `tsconfig` 未开 `esModuleInterop`，pdfkit 为 `export =` 形态，必须 `import PDFDocument = require('pdfkit')`，否则运行时报 `not a constructor`。
+- 未装 `@types/express`，控制器里用自定义最小 `FileResponse` 接口（`setHeader` / `end`）写流，不额外引依赖。
+
+### 21.4 实测（seed 库，窗口 2026-10-30 ~ 2026-11-07）
+
+| 场景 | 格式 | HTTP | 字节 | 产物结构 |
+| --- | --- | --- | --- | --- |
+| 生产日报 | pdf | 200 | 93,583 | 2 页，KPI 六卡规整、表头居中、竖线在位 |
+| 生产日报 | docx | 200 | 11,926 | 178 段落 / 4 张表，标题与二级标题层级正确 |
+| 生产日报 | xlsx | 200 | 28,848 | 5 个 sheet，未关闭清单 10 行明细 |
+| 今日统计（空窗口） | pdf / docx / xlsx | 200 | 49,516 / 10,292 / 17,209 | 无数据时 KPI 全 0、无明细表，仅留免责说明 |
+
+口径核对：发生 300、未关闭 109、一级未关闭 3、待确认 25、已关闭 191、平均确认时长 9.2 分钟；站点前三永乐 66 / 琉璃河 56 / 良乡 50；等级三级 150（50.0%）、四级 90（30.0%）、二级 51（17.0%）、一级 9（3.0%）。三种载体数字与 `GET /v1/reports/daily` 的 JSON 完全一致。
+
+### 21.5 前端入口
+
+新增 `ReportExportBar.vue`（`apps/web/src/components/ai/`），数智员工面板底部「智能快报」与大屏播报卡共用：
+
+- `今日统计 ▾` / `生产日报 ▾` → 菜单含 `Markdown / PDF / Word / Excel`；
+- `未关闭清单 CSV` 直出；
+- 下载走 `downloadReportFile()`：`responseType: 'blob'`，文件名前端按类型 + 日期拼（响应拦截器只返回 `data`，拿不到响应头）；二进制出错时把错误 Blob 读回 JSON 取 `message` 展示。
+
+实测：大屏播报卡点 `生产日报 → PDF` 触发真实下载 `~/Downloads/生产日报-20261126.pdf`（54,744 字节，`%PDF-1.3` 合法头）；浏览器对连续多文件下载有权限提示，属 Chrome 侧策略，非接口问题。
+
+### 21.6 已知限制
+
+- pdfkit 在中文标点附近的轻微字距空隙已随单 face 字体基本消除，但全角括号内仍略宽，属字体字形，未做逐字符字距微调。
+- 处置复盘、专题分析两类模板未实现（§27 规划四类：今日统计 / 生产日报 / 处置复盘 / 专题分析）。
+- 在线文档表格（飞书 sheet）产物未实现，当前仅本地文件。
+- 生产 Linux 环境的字体落地方式待定：统一装 Noto CJK 单 face，或随包分发字体；未定前靠 `REPORT_PDF_FONT` 注入。

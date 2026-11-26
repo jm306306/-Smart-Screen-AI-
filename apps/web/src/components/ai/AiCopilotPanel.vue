@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { askCopilot, exportReport, recordTrace, downloadText } from './ai-api';
+import { askCopilot, recordTrace } from './ai-api';
 import type { CopilotAnswer } from './ai-types';
 import AiAvatar from './AiAvatar.vue';
+import ReportExportBar from './ReportExportBar.vue';
 
 /**
  * 监视报警数智员工对话面板（§23）：
  * 左侧/右侧浮层，知识问答 + 智能问数双 Tab，问题经语义层走统一口径回答；
- * 底部「智能快报」可直接导出今日统计 / 生产日报 / 未关闭清单。
+ * 底部「智能快报」可直接导出今日统计 / 生产日报（MD/PDF/Word/Excel）与未关闭清单 CSV。
  */
 const props = defineProps<{ tenantId: string }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -30,7 +31,6 @@ const mode = ref<Mode>('knowledge');
 const messages = ref<Msg[]>([]);
 const input = ref('');
 const sending = ref(false);
-const exporting = ref<string | null>(null);
 const bodyRef = ref<HTMLElement | null>(null);
 
 const SUGGESTION_POOL = [
@@ -105,20 +105,6 @@ function onKey(e: KeyboardEvent): void {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     void send();
-  }
-}
-
-async function quickReport(type: 'today' | 'daily', format: 'markdown' | 'csv'): Promise<void> {
-  if (exporting.value) return;
-  exporting.value = `${type}-${format}`;
-  try {
-    const rep = await exportReport(type, format, props.tenantId);
-    downloadText(rep.fileName, rep.content, format === 'csv' ? 'text/csv' : 'text/markdown');
-    ElMessage.success(`已导出 ${rep.fileName}`);
-  } catch (e) {
-    ElMessage.error(`导出失败：${(e as Error).message}`);
-  } finally {
-    exporting.value = null;
   }
 }
 </script>
@@ -197,9 +183,7 @@ async function quickReport(type: 'today' | 'daily', format: 'markdown' | 'csv'):
 
       <div class="quick">
         <span class="quick-label">智能快报</span>
-        <button class="q-btn" :disabled="!!exporting" @click="void quickReport('today', 'markdown')">今日统计 MD</button>
-        <button class="q-btn" :disabled="!!exporting" @click="void quickReport('daily', 'markdown')">生产日报 MD</button>
-        <button class="q-btn" :disabled="!!exporting" @click="void quickReport('today', 'csv')">未关闭清单 CSV</button>
+        <ReportExportBar :tenant-id="props.tenantId" />
       </div>
     </footer>
   </aside>
@@ -361,17 +345,6 @@ async function quickReport(type: 'today' | 'daily', format: 'markdown' | 'csv'):
   cursor: pointer;
 }
 .send:disabled { opacity: 0.4; cursor: not-allowed; }
-.quick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.quick-label { font-size: 11px; color: #8fb0d8; }
-.q-btn {
-  border: 1px solid rgba(112, 176, 230, 0.35);
-  background: rgba(30, 80, 140, 0.28);
-  color: #cfe6ff;
-  border-radius: 8px;
-  padding: 4px 10px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.q-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.q-btn:hover { background: rgba(36, 96, 172, 0.55); }
+.quick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: relative; }
+.quick-label { font-size: 11px; color: #8fb0d8; flex: none; }
 </style>
