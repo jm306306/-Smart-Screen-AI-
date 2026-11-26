@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { PassThrough } from 'node:stream';
 // pdfkit 为 CJS `export =` 形态，服务端未开启 esModuleInterop，必须用 import = require
 import PDFDocument = require('pdfkit');
-import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
+import { Document, HeadingLevel, ImageRun, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import * as XLSX from 'xlsx';
+import { chartPng, drawChart, textBar, type ReportChart } from './report-chart';
 
 /** 报告多格式产物（§27）：由同一份结构化报告确定性渲染，口径与 markdown / csv 完全一致 */
 
@@ -47,6 +48,7 @@ export interface ReportModel {
   suggestions: string[];
   sections: ReportSection[];
   tables: ReportTable[];
+  charts?: ReportChart[];
   disclaimer: string;
 }
 
@@ -99,6 +101,9 @@ export function renderXlsx(report: ReportModel): Buffer {
     [],
     ['后续建议'],
     ...report.suggestions.map((s) => [`· ${s}`]),
+    [],
+    ['图表'],
+    ['图表数据见「图表数据」工作表；分布表内「图形」列为等宽方块条形，可直接看出相对大小'],
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{ wch: 22 }, { wch: 62 }];
@@ -106,11 +111,31 @@ export function renderXlsx(report: ReportModel): Buffer {
 
   for (const t of report.tables) {
     if (!t.rows.length) continue;
-    const sheet = XLSX.utils.aoa_to_sheet([t.columns, ...t.rows]);
-    sheet['!cols'] = t.columns.map((c) => ({ wch: c.length >= 6 ? 24 : 16 }));
+    // 数值列（第 2 列）可解析时补一列文本条，Excel 里一眼看出分布
+    const barCol = t.rows.map((r) => Number(String(r[1] ?? '').replace(/[^\d.-]/g, '')));
+    const usable = barCol.every((v) => Number.isFinite(v));
+    const max = Math.max(...barCol.filter((v) => Number.isFinite(v)), 1);
+    const header = usable ? [...t.columns, '图形'] : t.columns;
+    const rows = t.rows.map((r, i) => (usable ? [...r, textBar(barCol[i], max, 14)] : r));
+    const sheet = XLSX.utils.aoa_to_sheet([header, ...rows]);
+    sheet['!cols'] = header.map((c) => ({ wch: c.length >= 6 ? 24 : c === '图形' ? 20 : 16 }));
     // Excel sheet 名不超过 31 字符且禁用若干符号
     const name = t.title.replace(/[\\/*?[\]:]/g, '').slice(0, 31) || '明细';
     XLSX.utils.book_append_sheet(wb, sheet, name);
+  }
+
+  // 图表数据：一图一列，供用户在 Excel 内选中区域插入原生柱形 / 折线 / 饼图
+  if (report.charts?.length) {
+    const block: (string | number)[][] = [];
+    for (const c of report.charts) {
+      block.push([c.title, c.kind, c.unit]);
+      block.push(['分类', '数值']);
+      c.categories.forEach((cat, i) => block.push([cat, c.values[i] ?? 0]));
+      block.push([]);
+    }
+    const sheet = XLSX.utils.aoa_to_sheet(block);
+    sheet['!cols'] = [{ wch: 26 }, { wch: 14 }, { wch: 10 }];
+    XLSX.utils.book_append_sheet(wb, sheet, '图表数据');
   }
 
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
@@ -135,6 +160,52 @@ export async function renderDocx(report: ReportModel): Promise<Buffer> {
   for (const s of report.sections) {
     children.push(new Paragraph({ text: s.title, heading: HeadingLevel.HEADING_2 }));
     for (const p of s.paragraphs) children.push(new Paragraph({ text: p }));
+  }
+
+  // 图表：优先插位图（pdfkit 矢量渲染 → 系统转换器）；无转换器时退化为文本条表格，不阻断成文
+  if (report.charts?.length) {
+    children.push(new Paragraph({ text: '图表', heading: HeadingLevel.HEADING_2 }));
+    const picked = pickCjkFont();
+    for (const c of report.charts) {
+      children.push(new Paragraph({ text: c.title, spacing: { before: 120, after: 60 } }));
+      const img = picked ? await chartPng(c, picked.path, picked.family ?? null) : null;
+      if (img) {
+        children.push(
+          new Paragraph({
+            children: [
+              new ImageRun({
+                type: 'png',
+                data: img.buffer,
+                transformation: { width: 600, height: Math.round((600 * img.height) / img.width) },
+              }),
+            ],
+            spacing: { after: 120 },
+          }),
+        );
+      } else {
+        const max = Math.max(...c.values, 1);
+        const rows = [
+          new TableRow({
+            tableHeader: true,
+            children: ['分类', '数值', '图形'].map(
+              (h) => new TableCell({ shading: { fill: 'DCE6F1' }, children: [cellText(h, true)] }),
+            ),
+          }),
+          ...c.categories.map(
+            (cat, i) =>
+              new TableRow({
+                children: [cat, String(c.values[i] ?? 0), textBar(c.values[i] ?? 0, max, 20)].map(
+                  (v) => new TableCell({ children: [cellText(v)] }),
+                ),
+              }),
+          ),
+        ];
+        children.push(
+          new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows }),
+          new Paragraph({ text: '', spacing: { after: 80 } }),
+        );
+      }
+    }
   }
 
   for (const t of report.tables) {
@@ -212,6 +283,14 @@ function fontCandidates(): FontCandidate[] {
     { path: '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc', family: 'WenQuanYi Zen Hei' },
   );
   return out;
+}
+
+/** 取第一个存在的字体文件（Word 插图渲染时需要路径而非 pdfkit alias） */
+function pickCjkFont(): FontCandidate | null {
+  for (const c of fontCandidates()) {
+    if (existsSync(c.path)) return c;
+  }
+  return null;
 }
 
 /** 注册中文字体；无可用字体时抛 PDF_FONT_UNAVAILABLE（由控制器转 400 明确说明） */
@@ -292,6 +371,29 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
     doc.y += 6;
     for (const p of s.paragraphs) text(p, 10, '#333333', 3);
     doc.y += 6;
+  }
+
+  // 图表（矢量）：与表格同源数据，先看图再看明细
+  if (report.charts?.length) {
+    const chartH = (c: NonNullable<ReportModel['charts']>[number]): number =>
+      c.kind === 'pie' ? 150 : c.kind === 'bar' ? Math.min(160, 28 + c.categories.length * 20) : 124;
+    // 标题与第一张图必须同页，否则标题单独留在上一页底部
+    if (doc.y + 26 + chartH(report.charts[0]) > bottom) doc.addPage();
+    doc.font(font).fontSize(12).fillColor('#0b2f6b').text('图表', margin, doc.y, { width: usable });
+    doc.y += 4;
+    doc.moveTo(margin, doc.y).lineTo(margin + 60, doc.y).strokeColor('#1b7be6').lineWidth(1.5).stroke();
+    doc.y += 8;
+
+    for (const c of report.charts) {
+      const h = chartH(c);
+      if (doc.y + h + 26 > bottom) doc.addPage();
+      doc.font(font).fontSize(9).fillColor('#0b2f6b').text(c.title, margin, doc.y, { width: usable });
+      const boxY = doc.y + 14;
+      doc.rect(margin, boxY, usable, h).fillAndStroke('#fbfdff', '#e4edf7');
+      drawChart(doc, c, { x: margin + 10, y: boxY + 8, w: usable - 20, h: h - 16 }, font);
+      doc.y = boxY + h + 10;
+    }
+    doc.y += 4;
   }
 
   // 表格

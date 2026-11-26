@@ -4,6 +4,7 @@ import { DatabaseService } from './db/database.service';
 import { startOfTodayLocal, toDbTime, toLocalIso } from './db/time.util';
 import { StatsService, type StatsFilter } from './stats/stats.service';
 import { MIME, fileNameOf, renderBinary, type BinaryFormat, type ReportModel } from './report-export';
+import type { ReportChart } from './report-chart';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -112,6 +113,7 @@ export class ReportService {
     const kpi = { occurred, open, l1, pending, closed, ackAvgMinutes: ackAvg, yesterdayOccurred: yesterday, deltaRatio };
     const tables = this.tables(bySite, byLevel, typeRows, openItems);
     const sections = this.sections(type, kpi, bySite, typeRows, risks, suggestions);
+    const charts = this.charts(byLevel, bySite, typeRows, start, now, filter);
 
     const iso = (d: Date) => toLocalIso(toDbTime(d)) ?? '';
     const meta = {
@@ -135,6 +137,7 @@ export class ReportService {
       suggestions,
       sections,
       tables,
+      charts,
       card: summary.card,
       disclaimer: '报告数字来自语义层口径卡，可下钻到明细条目；事实与推断分离，不替代现场判断。',
     };
@@ -275,6 +278,73 @@ export class ReportService {
         rows: openItems.map((i) => [i.id, i.occurTime ?? '', i.site, i.asset, i.typeName, i.levelText, i.statusText]),
       },
     ];
+  }
+
+  /**
+   * 图表数据（§27）：与表格同源，只做视角切换，不另算数字。
+   * 窗口跨日走「按日」趋势，日内走「按小时」；点数不足 2 时不出折线，避免一条孤点。
+   */
+  private charts(
+    byLevel: Array<{ key: string; name: string; value: number }>,
+    bySite: Array<{ name: string; value: number }>,
+    typeRows: Array<{ name: string; val1: number }>,
+    start: Date,
+    now: Date,
+    filter: StatsFilter,
+  ): ReportChart[] {
+    const out: ReportChart[] = [];
+    if (byLevel.length) {
+      out.push({
+        id: 'level',
+        title: '等级分布',
+        kind: 'pie',
+        unit: '条',
+        categories: byLevel.map((i) => LEVEL_TEXT[i.key] ?? i.name),
+        values: byLevel.map((i) => i.value),
+      });
+    }
+
+    const siteTop = [...bySite].sort((a, b) => b.value - a.value).slice(0, 6);
+    if (siteTop.length) {
+      out.push({
+        id: 'site',
+        title: '站点分布（前 6）',
+        kind: 'bar',
+        unit: '条',
+        categories: siteTop.map((i) => i.name),
+        values: siteTop.map((i) => i.value),
+      });
+    }
+
+    const typeTop = [...typeRows].sort((a, b) => b.val1 - a.val1).slice(0, 6);
+    if (typeTop.length) {
+      out.push({
+        id: 'type',
+        title: '类型分布（前 6）',
+        kind: 'bar',
+        unit: '条',
+        categories: typeTop.map((i) => i.name),
+        values: typeTop.map((i) => i.val1),
+      });
+    }
+
+    const spanHours = (now.getTime() - start.getTime()) / HOUR;
+    const interval: 'hour' | 'day' = spanHours > 26 ? 'day' : 'hour';
+    const points = this.stats.series('alarm_count', interval, undefined, filter).series[0]?.points ?? [];
+    if (points.length >= 2) {
+      out.push({
+        id: 'trend',
+        title: interval === 'day' ? '每日报警趋势' : '每小时报警趋势',
+        kind: 'line',
+        unit: '条',
+        categories: points.map((p) => {
+          const ts = p.ts ?? '';
+          return interval === 'day' ? ts.slice(5, 10) : ts.slice(11, 16);
+        }),
+        values: points.map((p) => p.value),
+      });
+    }
+    return out;
   }
 
   private renderMarkdown(report: {
