@@ -797,6 +797,13 @@ let ro: ResizeObserver | null = null;
   display: flex;
   flex-direction: column;
 }
+/* 窄视口（<1280）兜底：大屏按 1920×1080 设计，若直接百分比压缩，左右列只剩 ~125px、
+   header 菜单被裁到窗口外，看起来像"整页向左划走"。此断点内改用最小设计宽度 + 允许滚动，
+   保持 1:1 清晰（不做 transform 缩放，避免文字发糊）；宽屏下规则不生效，布局仍原生自适应。 */
+@media (max-width: 1279px) {
+  .screen-main { overflow: auto; }
+  .screen-content { min-width: 1280px; min-height: 720px; }
+}
 /* 画布层：100%×100% 原生自适应（无 transform 缩放，避免文字发糊） */
 .scale-box {
   flex: 1;
