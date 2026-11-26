@@ -1284,3 +1284,19 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - 刷新后 `专题分析 → PDF`：`~/Downloads/报警专题分析-20261126.pdf`，37,873 B。
 
 连续第二次下载仍会触发 Chrome `multiple_downloads` 权限提示（站点级策略），刷新页面后单次下载正常；该限制与 §21.6 一致，非接口问题。
+
+---
+
+## 23. 大屏面板标题去重（2026-11-26）
+
+现象：每个模块出现两个标题头——外层统一的 `panel-title`（配置里的 `region.title`）+ 组件内部自带标题（`PanelHeader` 的「站场报警统计 ⋮⋮⋮ 日 周 月」、`AiBriefCard` 的「AI 智能快报」）。
+
+规则：组件自己画了标题栏时，外层不再渲染标题，避免重复。
+
+- 判定不靠配置开关：装配配置里的 `title` 保留（导出、无障碍、搜索仍要用），只做视觉去重。
+- 实现 `core/panel-title.ts` 的 `hideDuplicatePanelTitle(moduleId)`：模块 `@vue:mounted` 后查 `.panel[data-module]` 下的 `.panel-body`，若含 `.panel-header` 或 `[data-self-title]`，给 panel 加 `has-own-title`；样式 `.panel.has-own-title > .panel-title { display: none; }`。
+- 三处渲染路径同步接入：`ScreenPage`（大屏运行）、`PreviewScreen`（装配预览）、`ScreenMainInner`（经典大屏内嵌容器）；`AiBriefCard` 根节点标 `data-self-title="true"`。
+- 仅视觉隐藏，DOM 与外层标题文案仍在，编辑布局/无障碍不受影响。
+
+实测（报警大屏 8 个 region）：7 个业务面板 `has-own-title=true` 且外层标题 `display:none`，地图区 `r-c` 本就无外层标题；页面只剩组件自带标题（含日/周/月切换），截图比对无重复。
+
