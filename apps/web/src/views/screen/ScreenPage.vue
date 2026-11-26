@@ -5,6 +5,7 @@ import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
 import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
+import { hideDuplicatePanelTitle } from '@/core/panel-title';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 import ScreenHeader from '@/components/layout/ScreenHeader.vue';
@@ -577,6 +578,8 @@ function panelStyle(r: ResolvedModule): Record<string, string> {
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
+  // 组件自带标题栏时隐藏外层重复标题
+  hideDuplicatePanelTitle(r.module.id);
 }
 onBeforeUnmount(() => {
   // 卸载防御：单个资源清理异常不得中断整体卸载（否则页面切换后渲染可能冻结）
@@ -936,5 +939,7 @@ let ro: ResizeObserver | null = null;
 .panel-title.align-center::before { display: none; }
 .panel-title.align-right { justify-content: flex-end; }
 .panel-title.align-right::before { display: none; }
+/* 双标题去重：组件自带 PanelHeader / 标记了 data-self-title 时，外层统一标题隐藏 */
+.panel.has-own-title > .panel-title { display: none; }
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }
 </style>

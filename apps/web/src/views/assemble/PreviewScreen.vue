@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
+import { hideDuplicatePanelTitle } from '@/core/panel-title';
 import { themeManager } from '@/core/theme-manager';
 import { resolvePageTheme } from '@/core/theme-presets';
 import ErrorBoundary from '@/components/ErrorBoundary.vue';
@@ -97,6 +98,7 @@ function panelStyle(r: ResolvedModule): Record<string, string> {
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
+  hideDuplicatePanelTitle(r.module.id);
 }
 onBeforeUnmount(() => {
   // 卸载防御：单个资源清理异常不得中断整体卸载
@@ -132,6 +134,7 @@ const native = computed(() => props.native !== false);
           v-for="r in g.modules"
           :key="r.module.id"
           class="panel"
+          :data-module="r.module.id"
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
           :style="panelStyle(r)"
         >
@@ -271,6 +274,7 @@ const native = computed(() => props.native !== false);
   border-bottom: 1px solid rgba(72, 140, 210, 0.35);
   position: relative;
 }
+.panel.has-own-title > .panel-title { display: none; }
 .panel-title::before {
   content: '';
   width: 4px; height: 16px; margin-right: 10px;

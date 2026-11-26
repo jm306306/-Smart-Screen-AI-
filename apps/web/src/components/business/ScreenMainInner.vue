@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount } from 'vue';
 import type { Module, LayoutSpec } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
+import { hideDuplicatePanelTitle } from '@/core/panel-title';
 
 /**
  * 内嵌经典大屏容器（布局 screen-drawer-main 的 main 区组件）：
@@ -28,6 +29,7 @@ const resolved = computed<ResolvedModule[]>(() => renderEngine.resolve(innerPage
 const disposers: Array<() => void> = [];
 function onMountedModule(r: ResolvedModule) {
   if (r.source) disposers.push(r.source.dispose);
+  hideDuplicatePanelTitle(r.module.id);
 }
 onBeforeUnmount(() => disposers.forEach((fn) => fn()));
 </script>
@@ -38,6 +40,7 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
       v-for="r in resolved"
       :key="r.module.id"
       class="panel"
+      :data-module="r.module.id"
       :style="r.zoneStyle"
     >
       <div
@@ -72,6 +75,7 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   border-radius: 8px;
   overflow: hidden;
 }
+.panel.has-own-title > .panel-title { display: none; }
 .panel-title {
   flex: none;
   height: 30px;

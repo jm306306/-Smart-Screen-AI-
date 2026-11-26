@@ -32,7 +32,7 @@ const TYPE_COLOR: Record<string, string> = {
 </script>
 
 <template>
-  <div class="brief-card">
+  <div class="brief-card" data-self-title="true">
     <div class="hd">{{ title ?? 'AI 智能快报' }}</div>
     <div class="headline">{{ data.headline ?? '今日运行平稳' }}</div>
     <div v-if="data.items?.length" class="items">
