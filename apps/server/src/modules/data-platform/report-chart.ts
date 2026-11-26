@@ -137,9 +137,10 @@ function drawBar(
       lineBreak: false,
       ellipsis: true,
     });
-    const len = Math.max(1, (v / max) * barW);
+    // 0 值只留底槽、不画彩条：否则 1px 细线会被读成"有值"
+    const len = v > 0 ? Math.max(2, (v / max) * barW) : 0;
     doc.rect(box.x + labelW, y + rowH / 2 - 5, barW, 10).fill('#eef4fb');
-    doc.rect(box.x + labelW, y + rowH / 2 - 5, len, 10).fill(CHART_PALETTE[i % CHART_PALETTE.length]);
+    if (len > 0) doc.rect(box.x + labelW, y + rowH / 2 - 5, len, 10).fill(CHART_PALETTE[i % CHART_PALETTE.length]);
     doc.fillColor('#0b2f6b').font(font).fontSize(8.5).text(`${v}`, box.x + labelW + barW + 4, y + rowH / 2 - 6, {
       width: valueW - 6,
       lineBreak: false,

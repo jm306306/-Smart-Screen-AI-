@@ -6,16 +6,23 @@ import {
   downloadText,
   downloadReportFile,
   type ReportBinaryFormat,
+  type ReportKind,
 } from './ai-api';
 
 /**
- * 报告导出条：今日统计 / 生产日报 各带 Markdown·PDF·Word·Excel 四种格式，
- * 未关闭清单保持 CSV 直出。数智员工面板与播报卡共用，避免两处各写一套。
+ * 报告导出条：四类报告（今日统计 / 生产日报 / 处置复盘 / 专题分析）各带
+ * Markdown·PDF·Word·Excel 四种格式，未关闭清单保持 CSV 直出。
+ * 数智员工面板与播报卡共用，避免两处各写一套。
  */
 const props = defineProps<{ tenantId: string }>();
 
-type RepType = 'today' | 'daily';
-const open = ref<RepType | null>(null);
+const open = ref<ReportKind | null>(null);
+const REPORTS: ReadonlyArray<{ k: ReportKind; label: string; title: string }> = [
+  { k: 'today', label: '今日统计', title: '当日窗口：发生量、未关闭与等级结构' },
+  { k: 'daily', label: '生产日报', title: '按日汇总：态势、站点与类型分布' },
+  { k: 'review', label: '处置复盘', title: '闭环质量：时长分档、长尾案例与审计' },
+  { k: 'topic', label: '专题分析', title: '自动选题：Top 类型的态势与分布' },
+];
 const exporting = ref<string | null>(null);
 
 const FORMATS: Array<{ key: 'markdown' | ReportBinaryFormat; label: string; hint: string }> = [
@@ -25,11 +32,11 @@ const FORMATS: Array<{ key: 'markdown' | ReportBinaryFormat; label: string; hint
   { key: 'xlsx', label: 'Excel', hint: '.xlsx 多工作表明细' },
 ];
 
-function toggle(type: RepType): void {
+function toggle(type: ReportKind): void {
   open.value = open.value === type ? null : type;
 }
 
-async function run(type: RepType, format: 'markdown' | ReportBinaryFormat): Promise<void> {
+async function run(type: ReportKind, format: 'markdown' | ReportBinaryFormat): Promise<void> {
   open.value = null;
   if (exporting.value) return;
   exporting.value = `${type}-${format}`;
@@ -75,11 +82,11 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick));
 <template>
   <div class="rx-bar">
     <div
-      v-for="r in ([{ k: 'today', label: '今日统计' }, { k: 'daily', label: '生产日报' }] as const)"
+      v-for="r in REPORTS"
       :key="r.k"
       class="rx-item"
     >
-      <button class="rx-btn" :disabled="!!exporting" @click.stop="toggle(r.k)">
+      <button class="rx-btn" :disabled="!!exporting" :title="r.title" @click.stop="toggle(r.k)">
         {{ r.label }}<span class="caret">▾</span>
       </button>
       <div v-if="open === r.k" class="rx-menu">

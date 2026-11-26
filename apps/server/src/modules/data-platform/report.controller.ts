@@ -39,6 +39,18 @@ export class ReportController {
     return this.ok(this.reports.daily(q.tenantId, q.siteId || undefined, from, to));
   }
 
+  @Get('review')
+  review(@Query() q: Record<string, string>) {
+    const { from, to } = this.range(q);
+    return this.ok(this.reports.review(q.tenantId, q.siteId || undefined, from, to));
+  }
+
+  @Get('topic')
+  topic(@Query() q: Record<string, string>) {
+    const { from, to } = this.range(q);
+    return this.ok(this.reports.topic(q.tenantId, q.siteId || undefined, from, to));
+  }
+
   @Get('export')
   export(@Query() q: Record<string, string>) {
     const type = (q.type ?? 'today') as ReportType;

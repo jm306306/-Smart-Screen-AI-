@@ -41,8 +41,10 @@ export async function runAction(alarmId: string, payload: ActionPayload): Promis
 }
 
 /** 报告导出：返回文件名与成文内容 */
+export type ReportKind = 'today' | 'daily' | 'review' | 'topic';
+
 export async function exportReport(
-  type: 'today' | 'daily',
+  type: ReportKind,
   format: 'markdown' | 'csv',
   tenantId: string,
 ): Promise<ReportExport> {
@@ -119,7 +121,7 @@ async function readBinaryError(e: unknown): Promise<string> {
  * 拦截器已把响应替换为 data，故此处直接拿 Blob；文件名由前端按类型与日期拼（响应头不可见）。
  */
 export async function downloadReportFile(
-  type: 'today' | 'daily',
+  type: ReportKind,
   format: ReportBinaryFormat,
   tenantId: string,
   extra?: { siteId?: string; from?: string; to?: string },
@@ -132,7 +134,14 @@ export async function downloadReportFile(
     const blob = data instanceof Blob ? data : new Blob([data as ArrayBuffer], { type: BINARY_MIME[format] });
     const d = new Date();
     const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    const stem = type === 'daily' ? '生产日报' : '今日报警统计';
+    // 四类报告各自起名，避免 review/topic 落回"今日报警统计"
+    const STEM: Record<ReportKind, string> = {
+      today: '今日报警统计',
+      daily: '生产日报',
+      review: '报警处置复盘',
+      topic: '报警专题分析',
+    };
+    const stem = STEM[type];
     const fileName = `${stem}-${stamp}.${format}`;
     saveBlob(blob.type ? blob : new Blob([blob], { type: BINARY_MIME[format] }), fileName);
     return fileName;

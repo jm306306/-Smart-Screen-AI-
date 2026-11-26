@@ -14,6 +14,8 @@ interface ReportTable {
   title: string;
   columns: string[];
   rows: string[][];
+  /** 可选列宽权重（仅 PDF 生效）；缺省等分 */
+  widths?: number[];
 }
 interface ReportSection {
   title: string;
@@ -60,8 +62,15 @@ export const MIME: Record<BinaryFormat, string> = {
 
 const EXT: Record<BinaryFormat, string> = { xlsx: 'xlsx', docx: 'docx', pdf: 'pdf' };
 
+const TITLES: Record<string, string> = {
+  today: '今日报警统计',
+  daily: '生产日报',
+  review: '报警处置复盘',
+  topic: '报警专题分析',
+};
+
 function titleOf(type: string): string {
-  return type === 'daily' ? '生产日报' : '今日报警统计';
+  return TITLES[type] ?? '报警统计报告';
 }
 
 function rangeText(meta: ReportModel['meta']): string {
@@ -74,7 +83,8 @@ function kpiLine(kpi: ReportModel['kpi']): string {
 
 /** 文件名：ASCII 安全体 + 中文展示名（下载端按需使用） */
 export function fileNameOf(type: string, format: BinaryFormat, date: string): { ascii: string; display: string } {
-  const base = type === 'daily' ? 'daily-report' : 'today-alarm-stat';
+  const base =
+    type === 'daily' ? 'daily-report' : type === 'review' ? 'alarm-review' : type === 'topic' ? 'alarm-topic' : 'today-alarm-stat';
   return { ascii: `${base}-${date}.${EXT[format]}`, display: `${titleOf(type)}-${date}.${EXT[format]}` };
 }
 
@@ -377,16 +387,19 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
   if (report.charts?.length) {
     const chartH = (c: NonNullable<ReportModel['charts']>[number]): number =>
       c.kind === 'pie' ? 150 : c.kind === 'bar' ? Math.min(160, 28 + c.categories.length * 20) : 124;
-    // 标题与第一张图必须同页，否则标题单独留在上一页底部
-    if (doc.y + 26 + chartH(report.charts[0]) > bottom) doc.addPage();
+    // 标题 + 首图章节标题 + 首图必须同页：预算 = 章节标题(含间距 34) + 图标题(14) + 图高 + 余量
+    if (doc.y + 34 + 14 + chartH(report.charts[0]) + 10 > bottom) doc.addPage();
     doc.font(font).fontSize(12).fillColor('#0b2f6b').text('图表', margin, doc.y, { width: usable });
     doc.y += 4;
     doc.moveTo(margin, doc.y).lineTo(margin + 60, doc.y).strokeColor('#1b7be6').lineWidth(1.5).stroke();
     doc.y += 8;
 
+    let firstChart = true;
     for (const c of report.charts) {
       const h = chartH(c);
-      if (doc.y + h + 26 > bottom) doc.addPage();
+      // 首图已在章节开头整块预留，不再二次判断（否则标题留在上页、图翻页）
+      if (!firstChart && doc.y + h + 26 > bottom) doc.addPage();
+      firstChart = false;
       doc.font(font).fontSize(9).fillColor('#0b2f6b').text(c.title, margin, doc.y, { width: usable });
       const boxY = doc.y + 14;
       doc.rect(margin, boxY, usable, h).fillAndStroke('#fbfdff', '#e4edf7');
@@ -404,7 +417,11 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
     doc.y += 6;
 
     const cols = t.columns.length;
-    const colW = usable / cols;
+    // 列宽支持权重：编号/时间这类定长字段需要更宽，等分会导致折行
+    const weights = t.widths && t.widths.length === cols ? t.widths : t.columns.map(() => 1);
+    const wsum = weights.reduce((a, b) => a + b, 0);
+    const colWs = weights.map((w) => (usable * w) / wsum);
+    const colX = (i: number) => margin + colWs.slice(0, i).reduce((a, b) => a + b, 0);
     const pad = 4;
     const fontSize = 8.5;
     const drawHeader = () => {
@@ -413,14 +430,14 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
       doc.rect(margin, hy, usable, h).fill('#dce6f1');
       t.columns.forEach((c, i) => {
         // 固定 hy：逐格 text 会推进 doc.y，必须用同一基线下笔
-        doc.fillColor('#0b2f6b').font(font).fontSize(fontSize).text(c, margin + i * colW + pad, hy + 7, {
-          width: colW - pad * 2,
+        doc.fillColor('#0b2f6b').font(font).fontSize(fontSize).text(c, colX(i) + pad, hy + 7, {
+          width: colWs[i] - pad * 2,
           lineBreak: false,
           ellipsis: true,
         });
       });
       for (let i = 1; i < cols; i += 1) {
-        doc.moveTo(margin + i * colW, hy).lineTo(margin + i * colW, hy + h).strokeColor('#b9cfe6').lineWidth(0.5).stroke();
+        doc.moveTo(colX(i), hy).lineTo(colX(i), hy + h).strokeColor('#b9cfe6').lineWidth(0.5).stroke();
       }
       doc.y = hy + h;
     };
@@ -429,9 +446,9 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
     for (const row of t.rows) {
       doc.font(font).fontSize(fontSize);
       let rh = 0;
-      for (const cell of row) {
-        rh = Math.max(rh, doc.heightOfString(cell || '—', { width: colW - pad * 2 }));
-      }
+      row.forEach((cell, i) => {
+        rh = Math.max(rh, doc.heightOfString(cell || '—', { width: colWs[i] - pad * 2 }));
+      });
       rh += pad * 2;
       if (doc.y + rh > bottom) {
         doc.addPage();
@@ -441,11 +458,11 @@ export async function renderPdf(report: ReportModel): Promise<Buffer> {
       const y = doc.y;
       doc.rect(margin, y, usable, rh).strokeColor('#d5e2f0').lineWidth(0.5).stroke();
       for (let i = 1; i < cols; i += 1) {
-        doc.moveTo(margin + i * colW, y).lineTo(margin + i * colW, y + rh).strokeColor('#e4edf7').lineWidth(0.5).stroke();
+        doc.moveTo(colX(i), y).lineTo(colX(i), y + rh).strokeColor('#e4edf7').lineWidth(0.5).stroke();
       }
       row.forEach((cell, i) => {
-        doc.fillColor('#333333').font(font).fontSize(fontSize).text(cell || '—', margin + i * colW + pad, y + pad, {
-          width: colW - pad * 2,
+        doc.fillColor('#333333').font(font).fontSize(fontSize).text(cell || '—', colX(i) + pad, y + pad, {
+          width: colWs[i] - pad * 2,
         });
       });
       doc.y = y + rh;
