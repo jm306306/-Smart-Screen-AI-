@@ -7,7 +7,7 @@ import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
 import { hideDuplicatePanelTitle } from '@/core/panel-title';
 import { themeManager } from '@/core/theme-manager';
-import { resolvePageTheme } from '@/core/theme-presets';
+import { resolveEffectiveTheme } from '@/core/theme-presets';
 import ScreenHeader from '@/components/layout/ScreenHeader.vue';
 import ErrorBoundary from '@/components/ErrorBoundary.vue';
 import type { ResolvedLayout, ResolvedModule, FreeBounds } from '@/core/render-engine';
@@ -330,15 +330,14 @@ onMounted(async () => {
   if (!ok && !store.project) loadDemo();
 });
 
-/** 主题应用：页面主题（key 或内嵌对象）→ CSS 变量 */
-watch(
-  () => store.currentPage,
-  (page) => {
-    const theme = resolvePageTheme(page);
-    if (theme) themeManager.apply(theme);
-  },
-  { immediate: true },
-);
+/** 主题应用：全局选择（顶栏）> 页面 theme（key 或内嵌对象） → CSS 变量 */
+function applyPageTheme() {
+  const theme = resolveEffectiveTheme(store.currentPage);
+  if (theme) themeManager.apply(theme);
+}
+watch(() => store.currentPage, applyPageTheme, { immediate: true });
+onMounted(() => window.addEventListener('ssai:theme-reset', applyPageTheme));
+onBeforeUnmount(() => window.removeEventListener('ssai:theme-reset', applyPageTheme));
 
 /**
  * 渲染用页面配置：过滤"未放置"（options.hidden）的组件——组件保留在页面资产里，
@@ -819,7 +818,7 @@ const canvasStyle = computed(() => {
     linear-gradient(rgba(57, 214, 246, 0.04) 1px, transparent 1px),
     linear-gradient(90deg, rgba(57, 214, 246, 0.04) 1px, transparent 1px),
     radial-gradient(ellipse at 50% 0%, rgba(38, 120, 220, 0.28), transparent 60%),
-    linear-gradient(180deg, #0a1a33 0%, #06122a 55%, #040c1e 100%);
+    var(--bg-image-base, linear-gradient(180deg, #0a1a33 0%, #06122a 55%, #040c1e 100%));
   background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%;
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;

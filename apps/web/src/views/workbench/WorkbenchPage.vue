@@ -125,9 +125,12 @@ async function createFromTpl() {
       method: 'POST',
       body: JSON.stringify({ tenantId: 'local-bjgd', page }),
     });
-    if (!r.ok) throw new Error(r.message);
+    // 后端成功返回 { id: 'projectId:pageId' }，没有 ok 字段；
+    // 之前用 !r.ok 判定 → undefined 被当成失败，项目其实已创建，却提示「创建失败：undefined」且不再跳转预览。
+    const detail = r as { id?: string; ok?: boolean; message?: string };
+    if (!detail?.id && detail?.ok === false) throw new Error(detail.message ?? '保存失败');
     ElMessage.success(`「${t.name}」项目已创建：${projectId}，正在打开大屏预览`);
-    window.open(`/?tenantId=local-bjgd&projectId=${projectId}#/`, '_blank');
+    window.open(`/?tenantId=local-bjgd&projectId=${projectId}&pageId=${encodeURIComponent(page.id)}#/`, '_blank');
   } catch (e) {
     ElMessage.error('创建失败：' + (e as Error).message);
   } finally {
@@ -688,7 +691,7 @@ function openDragEditor() {
       <!-- Tab 7：行业模板库 -->
       <el-tab-pane label="⑦ 行业模板库（一键创建项目）" name="industry">
         <div class="tpl-toolbar">
-          <div class="tpl-tip">内置 17 大行业模板骨架；AI 生成的新项目可在对话中一键沉淀为行业模板，这里自动出现</div>
+          <div class="tpl-tip">内置 {{ industryTemplates.length }} 大行业模板骨架；AI 生成的新项目可在对话中一键沉淀为行业模板，这里自动出现</div>
           <el-button type="primary" :disabled="!selectedTpl" :loading="creatingTpl" @click="createFromTpl">
             {{ selectedTpl ? `一键创建「${selectedTpl.name}」项目` : '先选择左侧行业模板' }}
           </el-button>

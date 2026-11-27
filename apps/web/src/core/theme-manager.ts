@@ -30,6 +30,15 @@ export class ThemeManager {
     if (t.panelRadius != null) root.style.setProperty('--panel-radius', `${t.panelRadius}px`);
     if (t.glowColor) root.style.setProperty('--glow-color', t.glowColor);
     if (t.chartPalette?.length) root.style.setProperty('--chart-palette', t.chartPalette.join(','));
+    /* 面板材质跟随主题：顶部/底部渐变 + 描边（业务组件改读这两个变量即可换肤） */
+    root.style.setProperty('--panel-surface-top', t.panelBg);
+    root.style.setProperty('--panel-surface-bottom', t.panelBg);
+    root.style.setProperty('--panel-border', t.borderColor);
+    /* 页面底：background 可能是纯色也可能是渐变，统一转成合法的 background-image 片段 */
+    root.style.setProperty(
+      '--bg-image-base',
+      /gradient|url\(|image/i.test(t.background) ? t.background : `linear-gradient(0deg, ${t.background}, ${t.background})`,
+    );
     /* 同步 Element Plus 主色，让表单/下拉/日期/对话框跟随主题 */
     root.style.setProperty('--el-color-primary', t.primary);
     root.style.setProperty('--el-color-primary-light-3', t.accent);

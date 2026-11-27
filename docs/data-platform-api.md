@@ -1476,3 +1476,48 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - ② 布局设计：预览区左/中/右/底四块比例正确（left≈27.6%、bottom≈44.8% 居中）。
 - ①③④⑤⑥ 页签文字、按钮、代码框均为深色主题，无白底残留。
 - `vue-tsc --noEmit` 0 报错。
+
+---
+
+## 28 行业模板扩展 · 一键创建修复 · 全局换肤（2026-11-27）
+
+### 28.1 一键创建点了没反应（实际已创建）
+
+`createFromTpl()` 用 `if (!r.ok) throw new Error(r.message)` 判断成功，但后端 `POST /api/configs/pages/:projectId` 成功返回的是 `{ id: 'projectId:pageId' }`，没有 `ok` 字段 → `!undefined` 为 `true`，被判为失败：项目已经写进配置，界面却弹「创建失败：undefined」，也不跳预览。用户连续点三次就多出三个空项目。
+
+修复：改为校验 `id`（`!detail?.id && detail?.ok === false` 才抛错）；跳转 URL 补 `pageId`（之前只带 `projectId`，打开后取不到页面）。同时清理了此前误建的 4 条 `proj-power-factory-*` 记录（`configs.json.bak-20261127` 有备份）。
+
+### 28.2 模板库 16 → 24
+
+新增 8 个行业（`chemical / mine / port / airport / rail / env / new-energy / corridor`），用紧凑 seed + `buildIndustryTemplate()` 统一生成 8 区骨架（左三 / 中 GIS / 右三 / 底），组件与绑定契约与既有模板完全一致：
+
+- 智慧化工（装置负荷、罐区液位、报警分级）
+- 智慧矿山（井下人数、瓦斯、采掘面、人员定位）
+- 智慧港口（泊位计划、岸桥场桥、集卡调度）
+- 智慧机场（航班正常性、延误原因、行李分拣）
+- 智慧轨道（在线列车、正点率、车站客流）
+- 智慧环保（AQI/PM2.5、污染源超标、监测站）
+- 智慧新能源（风光储出力、SOC、弃风率）
+- 智慧管廊（舱室环境、入侵告警、巡检）
+
+工作台模板页文案改为动态数量，不再写死「17 大行业」。
+
+### 28.3 全局换肤（顶栏「主题」下拉）
+
+13 套预设（`pipeline-blue / tech-blue / emerald-tech / aurora-purple / city-blue / traffic-blue / water-cyan / agri-green / iot-cyan / power-amber / factory-steel / gov-gold / night-black`）。
+
+- `theme-presets.ts` 增加 `getThemeOverride / setThemeOverride / resolveEffectiveTheme / listThemeOptions`，选择存 localStorage（`ssai.theme.override`）。
+- 顶栏右侧加主题下拉：「跟随页面」（用 `page.theme`）或强制某套；切换后 `themeManager.apply()` 立即写 CSS 变量，大屏页与装配预览都通过 `resolveEffectiveTheme()` 取主题，`ssai:theme-reset` 事件用于清空覆盖后回落到页面主题。
+- 新增 token：`--panel-surface-top / --panel-surface-bottom / --panel-border / --bg-image-base`；`PanelHeader .panel-container` 的面板底与描边改读变量，`ScreenPage .screen-main` 的底层渐变改读 `--bg-image-base`（纯色/渐变都合法，避免 background-image 非法被丢弃）。
+- Element Plus 主色、图表色板、标题光条、图标颜色此前已联动（§25）。
+
+### 28.4 实测
+
+- 一键创建「电力工厂」→ 提示「项目已创建：proj-power-factory-xxxx，正在打开大屏预览」并新开页签（带 pageId 可直接出图）。
+- 模板接口返回 24 条。
+- 切「深空黑 Pro」：页面底 `#02060F`、面板更黑、Element 主色 `#6FA8FF`；切「翡翠绿」：页面底变深绿渐变、强调色 `#3DF0C4`；切回「科技蓝」恢复。
+- `vue-tsc` 0 报错。
+
+### 28.5 尚未穿透的部分
+
+图表（ECharts 实例在 init 时取色）与各行业写死色值的业务组件（KPI 数字、表头渐变、柱色）不会随主题即时重绘，需要「重建实例 / 改读变量」才能完全换肤，作为下一步。

@@ -595,3 +595,185 @@ export function listIndustryTemplates(): Array<Pick<IndustryTemplate, 'key' | 'n
     menu: t.menu,
   }));
 }
+/* ============================================================
+ * 扩展行业模板（2026-11-27）：化工 / 矿山 / 港口 / 机场 / 轨道 / 环保 / 新能源 / 管廊
+ * 用紧凑 seed + 统一生成器，保证 8 区骨架与既有模板完全一致（左右中底、组件与绑定契约不变）。
+ * ============================================================ */
+interface TplSeed {
+  key: string;
+  name: string;
+  industry: string[];
+  description: string;
+  theme: string;
+  projectName: string;
+  title: string;
+  notes: string;
+  mapTitle: string;
+  kpi1: Array<[string, string | number]>;
+  trend: { title: string; name: string; data: number[] };
+  table1: { title: string; cols: Array<[string, string]>; rows: Array<Array<string | number>> };
+  pie: { title: string; data: Array<{ name: string; value: number }> };
+  kpi2: Array<[string, string | number]>;
+  table2: { title: string; cols: Array<[string, string]>; rows: Array<Array<string | number>> };
+  bar: { title: string; name: string; data: number[] };
+}
+
+const tableOf = (t: TplSeed['table1']) => ({
+  columns: t.cols.map(([prop, label]) => ({ prop, label })),
+  data: t.rows.map((r) => Object.fromEntries(t.cols.map(([prop], i) => [prop, r[i]]))),
+  scroll: true,
+  poll: 5000,
+});
+
+const defaultMenu = [
+  { key: 'home', label: '首页总览' },
+  { key: 'run', label: '运行监视' },
+  { key: 'video', label: '视频监视' },
+  { key: 'diagnosis', label: '设备诊断' },
+  { key: 'security', label: '综合安防' },
+];
+
+function buildIndustryTemplate(s: TplSeed): IndustryTemplate {
+  return {
+    key: s.key,
+    name: s.name,
+    industry: s.industry,
+    description: s.description,
+    theme: s.theme,
+    layout: 'screen-main',
+    ratio: '332',
+    menu: defaultMenu,
+    projectName: s.projectName,
+    home: {
+      title: s.title,
+      regions: [
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title: s.kpi1[0]?.[0] ?? '运行指标', options: { items: s.kpi1.map(([label, value]) => ({ label, value })) } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: s.trend.title, options: { chartType: 'line', series: [{ name: s.trend.name, data: s.trend.data }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: s.table1.title, options: tableOf(s.table1) },
+        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: s.mapTitle, options: { industry: s.key, title: s.mapTitle, autoRotate: true } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: s.pie.title, options: { chartType: 'pie', series: [{ name: s.pie.title, data: s.pie.data }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: s.kpi2[0]?.[0] ?? '设备状态', options: { items: s.kpi2.map(([label, value]) => ({ label, value })) } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: s.table2.title, options: tableOf(s.table2) },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: s.bar.title, options: { chartType: 'bar', series: [{ name: s.bar.name, data: s.bar.data }] } },
+      ],
+    },
+    notes: s.notes,
+  };
+}
+
+const EXTRA_SEEDS: TplSeed[] = [
+  {
+    key: 'chemical', name: '智慧化工', theme: 'factory-steel',
+    industry: ['化工', 'chemical', '危化'],
+    description: '化工园区一张图：装置负荷、蒸汽/电力平衡、罐区液位、危化品出入库、报警分级',
+    projectName: '智慧化工园区管控平台', title: '化工园区运行总览',
+    notes: '重点做装置负荷与罐区液位；报警按红/橙/黄/蓝分级；地图标注装置区、罐区、装卸台',
+    mapTitle: '化工园区 3D', kpi1: [['在产装置', 12], ['一级报警', 2], ['园区负荷', '86%']],
+    trend: { title: '蒸汽平衡趋势', name: '外供蒸汽', data: [128, 136, 142, 138, 150, 146, 152] },
+    table1: { title: '装置运行状态', cols: [['unit', '装置'], ['load', '负荷']], rows: [['常减压', '92%'], ['催化裂化', '85%'], ['乙烯裂解', '78%']] },
+    pie: { title: '报警等级分布', data: [{ name: '一级', value: 2 }, { name: '二级', value: 5 }, { name: '三级', value: 9 }, { name: '提示', value: 14 }] },
+    kpi2: [['安全联锁投用', '98%'], ['可燃气体探测器', '126/130'], ['消防水压', '0.86MPa']],
+    table2: { title: '危化品罐区', cols: [['tank', '罐号'], ['level', '液位'], ['status', '状态']], rows: [['T-101', '72%', '正常'], ['T-205', '88%', '高液位'], ['T-308', '45%', '检修']] },
+    bar: { title: '分时能耗', name: '综合能耗', data: [320, 280, 260, 300, 340, 380, 360] },
+  },
+  {
+    key: 'mine', name: '智慧矿山', theme: 'power-amber',
+    industry: ['矿山', 'mine', '煤矿'],
+    description: '井下人员定位、瓦斯与通风监测、采掘面产量、提升运输、皮带保护',
+    projectName: '智慧矿山安全生产平台', title: '矿山生产运行总览',
+    notes: '井下人数/瓦斯/风速是最敏感三指标；地图用剖面示意，不做真实井下 3D',
+    mapTitle: '矿区总览', kpi1: [['井下人数', 186], ['瓦斯浓度', '0.42%'], ['今日产量', '3.2万吨']],
+    trend: { title: '出煤量趋势', name: '原煤产量', data: [280, 310, 295, 330, 350, 320, 340] },
+    table1: { title: '采掘面状态', cols: [['face', '工作面'], ['progress', '进度'], ['status', '状态']], rows: [['1301', '18m', '正常'], ['2305', '12m', '过断层'], ['4302', '待验收', '停产']] },
+    pie: { title: '设备状态占比', data: [{ name: '运行', value: 42 }, { name: '待机', value: 9 }, { name: '检修', value: 6 }, { name: '故障', value: 3 }] },
+    kpi2: [['主通风机', '2/2 运行'], ['排水泵', '4/5 运行'], ['皮带保护', '全部投用']],
+    table2: { title: '人员定位告警', cols: [['name', '姓名'], ['area', '区域'], ['status', '状态']], rows: [['张工', '1301 回风巷', '超时停留'], ['李工', '2305 运输巷', '正常'], ['王工', '井底车场', '越界']] },
+    bar: { title: '班次产量', name: '产量(吨)', data: [1200, 980, 1340, 1150, 1260, 1080, 1400] },
+  },
+  {
+    key: 'port', name: '智慧港口', theme: 'iot-cyan',
+    industry: ['港口', 'port', '码头'],
+    description: '泊位计划、岸桥场桥作业、堆场占用、集卡调度、船舶在港与吞吐',
+    projectName: '智慧港口生产调度平台', title: '港口生产总览',
+    notes: '地图用码头平面（泊位/堆场/闸口）；岸桥作业效率是核心 KPI',
+    mapTitle: '码头平面 3D', kpi1: [['在泊船舶', 18], ['今日吞吐', '4.6万TEU'], ['堆场占用', '73%']],
+    trend: { title: '集装箱吞吐趋势', name: '吞吐量', data: [3200, 3600, 3100, 4200, 4500, 3900, 4400] },
+    table1: { title: '泊位作业计划', cols: [['berth', '泊位'], ['ship', '船舶'], ['status', '状态']], rows: [['B1', '中远希望', '装卸中'], ['B3', '长荣恒星', '待泊'], ['B5', '马士基', '离泊']] },
+    pie: { title: '货种结构', data: [{ name: '集装箱', value: 62 }, { name: '散货', value: 21 }, { name: '件杂', value: 11 }, { name: '液体', value: 6 }] },
+    kpi2: [['岸桥', '32/36 作业'], ['场桥', '48/52 作业'], ['集卡平均周转', '28min']],
+    table2: { title: '集卡调度', cols: [['plate', '车牌'], ['task', '任务'], ['status', '状态']], rows: [['鲁A·8821', 'B3→堆场C', '在途'], ['鲁B·3302', '闸口→B1', '排队'], ['鲁C·9915', '堆场D→B5', '完成']] },
+    bar: { title: '分时集疏港', name: '集疏港量', data: [820, 640, 560, 900, 1120, 980, 860] },
+  },
+  {
+    key: 'airport', name: '智慧机场', theme: 'city-blue',
+    industry: ['机场', 'airport', '民航'],
+    description: '航班起降、延误分析、机位廊桥、旅客吞吐、行李分拣、安检流量',
+    projectName: '智慧机场运行指挥平台', title: '机场运行总览',
+    notes: '航班正常性是核心；延误原因用饼图；地图用航站楼+机坪示意',
+    mapTitle: '航站楼机坪 3D', kpi1: [['今日航班', 486], ['放行正常率', '91%'], ['旅客吞吐', '6.8万']],
+    trend: { title: '航班起降趋势', name: '架次', data: [42, 56, 68, 62, 74, 86, 78] },
+    table1: { title: '延误航班', cols: [['flight', '航班'], ['delay', '延误'], ['reason', '原因']], rows: [['CA1234', '45min', '流量控制'], ['MU5678', '32min', '天气'], ['HU9012', '28min', '机务']] },
+    pie: { title: '延误原因分布', data: [{ name: '流量控制', value: 9 }, { name: '天气', value: 6 }, { name: '机务', value: 4 }, { name: '旅客', value: 2 }] },
+    kpi2: [['廊桥占用', '38/42'], ['远机位', '16'], ['行李分拣线', '6/6 运行']],
+    table2: { title: '行李分拣告警', cols: [['line', '分拣线'], ['code', '告警'], ['status', '状态']], rows: [['L1', '堵包', '已处理'], ['L3', '读码失败', '处理中'], ['L5', '正常', '—']] },
+    bar: { title: '分时客流', name: '旅客人数', data: [3200, 2800, 4100, 6200, 5800, 4600, 3900] },
+  },
+  {
+    key: 'rail', name: '智慧轨道', theme: 'emerald-tech',
+    industry: ['轨道', 'rail', '地铁', '轨道交通'],
+    description: '在线列车、正点率、线路客流、信号设备、车站客流、故障处置',
+    projectName: '智慧轨道交通运营平台', title: '线网运营总览',
+    notes: '线网图/车站客流是重点；正点率与故障处置时长是核心指标',
+    mapTitle: '线网运行 3D', kpi1: [['在线列车', 42], ['正点率', '99.2%'], ['今日客流', '128万']],
+    trend: { title: '线网客流趋势', name: '客流量(万)', data: [86, 102, 118, 96, 124, 132, 110] },
+    table1: { title: '线路运行状态', cols: [['line', '线路'], ['trains', '在线'], ['status', '状态']], rows: [['1号线', '12', '正常'], ['2号线', '10', '限速'], ['4号线', '9', '正常']] },
+    pie: { title: '故障类型分布', data: [{ name: '信号', value: 3 }, { name: '车辆', value: 2 }, { name: '供电', value: 2 }, { name: '其他', value: 4 }] },
+    kpi2: [['信号设备在线', '99.6%'], ['闸机', '428/432'], ['平均故障处置', '12min']],
+    table2: { title: '车站客流 TOP', cols: [['station', '车站'], ['flow', '客流'], ['trend', '趋势']], rows: [['西直门', '3.2万', '↑'], ['国贸', '2.9万', '↑'], ['东直门', '2.6万', '→']] },
+    bar: { title: '分时客流', name: '进站客流', data: [620, 1820, 2480, 1560, 980, 2140, 1760] },
+  },
+  {
+    key: 'env', name: '智慧环保', theme: 'agri-green',
+    industry: ['环保', 'env', '生态环境'],
+    description: '空气质量、水质监测、污染源在线、超标预警、污水处理厂运行',
+    projectName: '智慧生态环境监测平台', title: '生态环境总览',
+    notes: 'AQI/PM2.5 与超标点位是核心；地图按行政区着色；超标联动执法',
+    mapTitle: '区域环境 3D', kpi1: [['AQI', 62], ['超标点位', 3], ['优良天数', '286天']],
+    trend: { title: 'PM2.5 趋势', name: 'PM2.5(μg/m³)', data: [38, 42, 35, 46, 32, 28, 34] },
+    table1: { title: '污染源超标', cols: [['site', '企业'], ['type', '因子'], ['status', '状态']], rows: [['某化工', 'SO₂', '超标1.2倍'], ['某热电', 'NOx', '超标0.8倍'], ['某污水厂', 'COD', '正常']] },
+    pie: { title: '污染类型', data: [{ name: '废气', value: 8 }, { name: '废水', value: 5 }, { name: '固废', value: 3 }, { name: '噪声', value: 2 }] },
+    kpi2: [['污水厂', '12/12 运行'], ['在线监测站', '86/88'], ['处理率', '98.4%']],
+    table2: { title: '监测站状态', cols: [['station', '站点'], ['aqi', 'AQI'], ['status', '状态']], rows: [['城东站', '58', '正常'], ['工业园站', '96', '轻度污染'], ['河湾站', '72', '正常']] },
+    bar: { title: '分时浓度', name: 'PM2.5', data: [30, 28, 34, 42, 38, 32, 29] },
+  },
+  {
+    key: 'new-energy', name: '智慧新能源', theme: 'aurora-purple',
+    industry: ['新能源', 'new-energy', '风电', '光伏', '储能'],
+    description: '风光储一体：实时出力、储能 SOC、场站负荷、弃风弃光率、设备可利用率',
+    projectName: '风光储一体化运营平台', title: '新能源场站总览',
+    notes: '出力曲线与 SOC 是核心；地图按场站分布；弃风弃光是考核指标',
+    mapTitle: '场站分布 3D', kpi1: [['实时出力', '142MW'], ['储能 SOC', '68%'], ['弃风率', '2.1%']],
+    trend: { title: '风光出力曲线', name: '总出力(MW)', data: [86, 112, 138, 152, 146, 124, 98] },
+    table1: { title: '场站运行', cols: [['site', '场站'], ['power', '出力'], ['status', '状态']], rows: [['张北风电', '62MW', '正常'], ['察北光伏', '48MW', '正常'], ['尚义储能', '充 12MW', '充电']] },
+    pie: { title: '能源构成', data: [{ name: '风电', value: 58 }, { name: '光伏', value: 34 }, { name: '储能', value: 8 }] },
+    kpi2: [['逆变器', '412/420'], ['风机', '86/88'], ['可利用率', '99.1%']],
+    table2: { title: '储能簇状态', cols: [['cluster', '簇'], ['soc', 'SOC'], ['temp', '温度']], rows: [['C1', '72%', '28℃'], ['C2', '65%', '31℃'], ['C3', '58%', '35℃']] },
+    bar: { title: '分时出力', name: '出力(MW)', data: [62, 78, 96, 118, 132, 108, 84] },
+  },
+  {
+    key: 'corridor', name: '智慧管廊', theme: 'night-black',
+    industry: ['管廊', 'corridor', '地下管廊'],
+    description: '地下综合管廊：舱室环境、入侵告警、风机水泵、消防、巡检与能耗',
+    projectName: '地下综合管廊监控平台', title: '管廊运行总览',
+    notes: '舱室分区图是重点；入侵/火灾是最高优先级；环境四参（温度/湿度/氧气/甲烷）常驻',
+    mapTitle: '管廊分段 3D', kpi1: [['投运舱室', 24], ['入侵告警', 1], ['环境达标率', '99.6%']],
+    trend: { title: '舱室温度趋势', name: '温度(℃)', data: [24, 26, 28, 27, 29, 31, 28] },
+    table1: { title: '舱室状态', cols: [['bay', '舱室'], ['temp', '温度'], ['status', '状态']], rows: [['A-12', '29℃', '正常'], ['B-08', '34℃', '偏高'], ['C-05', '26℃', '正常']] },
+    pie: { title: '告警类型', data: [{ name: '入侵', value: 3 }, { name: '环境', value: 5 }, { name: '设备', value: 4 }, { name: '通信', value: 1 }] },
+    kpi2: [['风机', '36/40 运行'], ['排水泵', '18/20'], ['消防主机', '在线']],
+    table2: { title: '巡检任务', cols: [['task', '任务'], ['owner', '人员'], ['status', '状态']], rows: [['A 段日巡', '张工', '进行中'], ['B 段周检', '李工', '待开始'], ['C 段维修', '王工', '已完成']] },
+    bar: { title: '分时能耗', name: '用电(kWh)', data: [820, 640, 560, 720, 880, 960, 900] },
+  },
+];
+
+INDUSTRY_TEMPLATES.push(...EXTRA_SEEDS.map(buildIndustryTemplate));

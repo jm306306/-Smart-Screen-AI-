@@ -300,3 +300,41 @@ export function resolvePageTheme(page: PageConfig | null | undefined): ThemeConf
   if (typeof t === 'string') return THEME_PRESETS[t] ?? null;
   return (t as ThemeConfig) ?? null;
 }
+
+
+/* ------------------------------------------------------------------
+ * 全局主题覆盖（顶栏「主题」选择器）
+ * 与大屏页/装配预览的 page.theme 并存：显式选择优先，清空后回到「跟随页面」。
+ * ------------------------------------------------------------------ */
+const THEME_OVERRIDE_KEY = 'ssai.theme.override';
+
+function storage(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function getThemeOverride(): string | null {
+  return storage()?.getItem(THEME_OVERRIDE_KEY) ?? null;
+}
+
+export function setThemeOverride(key: string | null): void {
+  const s = storage();
+  if (!s) return;
+  if (key) s.setItem(THEME_OVERRIDE_KEY, key);
+  else s.removeItem(THEME_OVERRIDE_KEY);
+}
+
+/** 生效主题：全局选择 > 页面 theme > 无 */
+export function resolveEffectiveTheme(page: PageConfig | null | undefined): ThemeConfig | null {
+  const override = getThemeOverride();
+  if (override && THEME_PRESETS[override]) return THEME_PRESETS[override];
+  return resolvePageTheme(page);
+}
+
+/** 主题下拉选项（按预设顺序） */
+export function listThemeOptions(): Array<{ key: string; name: string }> {
+  return Object.entries(THEME_PRESETS).map(([key, t]) => ({ key, name: t.name ?? key }));
+}
