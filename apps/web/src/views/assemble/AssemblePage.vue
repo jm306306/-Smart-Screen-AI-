@@ -160,6 +160,22 @@ onMounted(refreshPage);
   flex: 0 1 420px;
   min-width: 300px;
 }
+/* 窄窗：预览与对话上下排列，避免 420px 对话区把预览挤到不可读宽度 */
+@media (max-width: 1180px) {
+  .assemble {
+    flex-direction: column;
+  }
+  .left {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .right {
+    flex: 0 0 42%;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+}
 /* 全屏模式：只显示大屏预览，占满整个视口 */
 .is-fullscreen {
   position: fixed;

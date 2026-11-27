@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { CSSProperties } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import { renderEngine, type ResolvedModule } from '@/core/render-engine';
@@ -54,7 +54,28 @@ const groups = computed(() => {
     if (!map.has(r.group)) map.set(r.group, []);
     map.get(r.group)!.push(r);
   }
-  return Array.from(map.entries()).map(([group, modules]) => ({
+  const entries = Array.from(map.entries());
+  /** 自由定位（bounds 百分比）模式：同 zone 的多个模块各有自己的坐标与高度，
+   *  不能合并成一个组框（否则 3 个 31.35% 高的面板被挤进同一个 31.35% 框内均分 → 每个只剩 1/3）。 */
+  const isFreeBounds = entries.some(
+    ([, mods]) =>
+      mods.length > 1 &&
+      mods[0]?.zoneStyle.position === 'absolute' &&
+      /%$/.test(String(mods[0]?.zoneStyle.left ?? '')),
+  );
+  if (isFreeBounds) {
+    return entries.flatMap(([group, modules]) =>
+      modules.map((m, i) => ({
+        key: `${group}-${i}`,
+        group,
+        modules: [m],
+        style: m.zoneStyle as CSSProperties,
+        stack: m.stack ?? 'column',
+      })),
+    );
+  }
+  return entries.map(([group, modules]) => ({
+    key: group,
     group,
     modules,
     style: isOverlay.value
@@ -101,31 +122,60 @@ function onMountedModule(r: ResolvedModule) {
   hideDuplicatePanelTitle(r.module.id);
 }
 onBeforeUnmount(() => {
+  ro?.disconnect();
+  ro = null;
   // 卸载防御：单个资源清理异常不得中断整体卸载
   for (const fn of disposers) {
     try { fn(); } catch { /* ignore */ }
   }
 });
 
-/** 画布缩放：预览缩略时按设计画布（1920×1080）scale-fit 等比完整可见；
- *  全屏（native=true）时原生 100%×100% 布局（无 transform，文字清晰）。 */
+/** 画布缩放：预览固定 1920×1080 设计画布，按可用区域等比 zoom 适配。
+ *  之前走 100% 原生布局，容器宽高比与设计稿不一致时（如 1484×1020）面板被压成 100px 高、
+ *  内容被裁，表现为「模块只剩标题和一行数字」。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
-/** 预览统一原生布局：容器 100%×100%（grid 百分比模板），与大屏页同一渲染逻辑 → 所见即所得。
- *  不再等比缩略（缩略导致文字小/间距挤/表格截断）。 */
+let ro: ResizeObserver | null = null;
+const DESIGN_W = 1920;
+const DESIGN_H = 1080;
+const viewport = ref({ w: 1920, h: 1080 });
+function measureViewport() {
+  const el = scaleBoxRef.value;
+  if (!el) return;
+  viewport.value = { w: el.clientWidth, h: el.clientHeight };
+}
+const canvasStyle = computed(() => {
+  const s = Math.min(viewport.value.w / DESIGN_W, viewport.value.h / DESIGN_H) || 1;
+  return {
+    width: `${DESIGN_W}px`,
+    height: `${DESIGN_H}px`,
+    zoom: String(s.toFixed(4)),
+    left: `${Math.max(0, (viewport.value.w - DESIGN_W * s) / 2)}px`,
+    top: `${Math.max(0, (viewport.value.h - DESIGN_H * s) / 2)}px`,
+  };
+});
+onMounted(() => {
+  measureViewport();
+  nextTick(measureViewport);
+  const el = scaleBoxRef.value;
+  if (el && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => measureViewport());
+    ro.observe(el);
+  }
+});
 const native = computed(() => props.native !== false);
 </script>
 
 <template>
   <div class="preview-screen">
-    <header v-if="!native" class="preview-header">{{ page?.title ?? 'AI 生成的大屏预览' }}</header>
-    <!-- 画布层：100%×100% 原生布局（grid 百分比模板驱动），与大屏页所见即所得 -->
-    <div ref="scaleBoxRef" class="scale-box is-native">
-      <div class="scale-canvas is-native">
+    <!-- 画布层：固定 1920×1080 设计画布等比缩放，头部一起缩放，比例与真实大屏一致 -->
+    <div ref="scaleBoxRef" class="scale-box">
+      <div class="scale-canvas" :class="{ 'is-native': native }" :style="canvasStyle">
+        <!-- 装配页顶部已有页面名与「实时预览」标识，画布内不再重复标题条（缩略后仅剩 9px 空带，属噪音） -->
         <div class="preview-body" :style="layout.containerStyle">
       <!-- 容器型分组：同一组模块在一个容器内堆叠 -->
       <section
         v-for="g in groups"
-        :key="g.group"
+        :key="g.key"
         class="panel-group"
         :class="[`stack-${g.stack}`, `group-${g.group}`]"
         :style="g.style"
@@ -197,9 +247,9 @@ const native = computed(() => props.native !== false);
   position: relative;
 }
 .scale-canvas {
-  flex: none;
-  transform-origin: center center;
-  position: relative;
+  position: absolute;
+  display: flex;
+  flex-direction: column;
 }
 /* 全屏（native）：容器 100%×100% 原生布局，无 transform，文字清晰 */
 .scale-box.is-native {
@@ -213,7 +263,7 @@ const native = computed(() => props.native !== false);
 }
 .preview-body {
   display: grid;
-  height: 100%;
+  flex: 1;
   min-height: 0;
 }
 /* 容器型分组：占一个 grid cell，内部堆叠 */

@@ -1417,3 +1417,30 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 
 - 图表 `grid`：`top 18 / bottom 22`，柱状图 x 轴标签不再贴面板底边。
 - `AiBriefCard` 内容 `padding: 12px 14px 16px`，底部四个导出按钮不再压边。
+
+---
+
+## 26 对话装配预览（2026-11-27）
+
+### 26.1 现象
+
+装配页（`/assemble`）左侧预览区宽高比与设计稿不一致（宽屏约 1484×1020），每个面板只剩约 100px 高：KPI 行贴着底边、分类卡片只露半行数值、排名图不出现、考核表只剩表头、AI 快报只露一行。用户反馈为「对话装配页面显示有问题」。
+
+### 26.2 根因（两处叠加）
+
+1. **缩放分支写死**：`PreviewScreen.vue` 声明了 scale-fit 的 ref 与注释，但模板把 `.scale-box` / `.scale-canvas` 直接写成 `is-native`，CSS 强制 `width/height:100% !important` 与 `transform:none !important`，等比缩放实际从未生效。容器 1484×1020 时面板按百分比横向铺开、纵向被压。
+2. **自由定位模块被错误归组**：该页 region 各自带 `options.bounds`（`r-l1 y1.17 h31.35`、`r-l2 y33.98`、`r-l3 y66.8`），本应各占 31.35% 高。`groups` 计算却把同 zone 的 3 个模块合并成一个组框，组高取首个模块的 31.35%（339px），组内 `.panel{flex:1 1 0}` 均分 → 每个面板只有 **103px**。
+
+### 26.3 修复
+
+- 固定 **1920×1080 设计画布**：`ResizeObserver` 量 `.scale-box`，`zoom = min(w/1920, h/1080)`，`left/top` 居中，与 `ScreenPage` 同一算法（用 `zoom` 而非 `transform`，不做无谓位图缩放）。
+- **自由定位模式不归组**：检测到同 zone 多模块且首模块为 `position:absolute` + 百分比 `left` 时，逐个模块各自成组、用自身 `zoneStyle` 定位；容器型（grid/overlay）布局仍按 zone 归组堆叠。
+- 移除画布内重复的预览标题条（装配页顶部已有页面名与「实时预览」标识，缩略后仅剩 9px 空带属噪音）。
+- `AssemblePage` 窄窗（`max-width:1180px`）改为上下排列，右侧对话区不再以 420px 固定宽度把预览挤到不可读。
+
+### 26.4 实测
+
+- 454×620 视口：`.preview-wrap` 428×271、`zoom 0.2146`、面板 **525×334**，左 3 / 中地图 / 右 3 / 底部排名 7 个模块内容完整。
+- 宽屏按 1484×1020 推算 `zoom≈0.773`、画布高 835，上下留白，比例与主大屏一致。
+- 回归主大屏 `#/`：`zoom 0.2365`、面板 530×321，未受影响。
+- `vue-tsc --noEmit` 0 报错。
