@@ -93,3 +93,29 @@ export function emptyChartOption(hint = '暂无数据'): echarts.EChartsOption {
     series: [],
   }
 }
+
+
+/**
+ * 换肤后让已初始化的 ECharts 改用新色板。
+ * ECharts 只在 init 时读主题，切主题不会自动重绘；这里用 setOption 增量更新 color，
+ * 不 dispose，保留交互状态、tooltip formatter 与动画。
+ */
+export function rethemeExistingCharts(palette?: string[]): void {
+  if (typeof document === 'undefined') return
+  const colors = palette?.length ? palette : CHART_PALETTE
+  document.querySelectorAll<HTMLElement>('div').forEach((el) => {
+    const inst = echarts.getInstanceByDom(el)
+    if (!inst) return
+    try {
+      inst.setOption({ color: colors })
+    } catch {
+      /* 单个图表异常不影响其它 */
+    }
+  })
+}
+
+/** 读 CSS 变量（canvas 里的 ECharts 取不到 var()，只能在 JS 侧读） */
+export function cssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback
+}

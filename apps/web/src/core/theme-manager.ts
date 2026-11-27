@@ -1,5 +1,5 @@
 import type { ThemeConfig } from '@ssai/core-schema';
-import { applyChartTheme } from './chart-theme';
+import { applyChartTheme, rethemeExistingCharts } from './chart-theme';
 
 /**
  * 主题管理器：Design Token 驱动换肤。
@@ -45,6 +45,15 @@ export class ThemeManager {
     root.style.setProperty('--el-color-primary-dark-2', t.primary);
     /* 图表主题色板跟随主题（换肤后页面重建，图表 init 时读取新主题） */
     applyChartTheme(t.chartPalette);
+    /* 已初始化的图表：下一帧用新色板重绘（ECharts 不会自动跟随主题） */
+    if (typeof window !== 'undefined') {
+      window.requestAnimationFrame(() => rethemeExistingCharts(t.chartPalette));
+      window.dispatchEvent(new CustomEvent('ssai:theme-applied', { detail: theme }));
+    }
+    /* 语义色（告警等级不受主题影响，只做可覆盖默认值） */
+    root.style.setProperty('--warning', '#ffb020');
+    root.style.setProperty('--danger', '#ff5a6e');
+    root.style.setProperty('--success', '#2ee5a0');
     /* 模块面板背景（统一 le5le 材质，可替换：改 token 或换图 URL 即可全局生效） */
     // 变量值必须是合法 background-image 片段：裸路径自动包 url()，否则 background-image 整条声明会被 CSS 丢弃
     const panelBg = t.panelBackgroundImage;

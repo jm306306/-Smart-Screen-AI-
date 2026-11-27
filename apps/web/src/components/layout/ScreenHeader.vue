@@ -88,7 +88,7 @@ function onLogout() {
   display: flex;
   align-items: center;
   padding: 0 18px;
-  background: linear-gradient(180deg, rgba(4, 14, 32, 0.96) 0%, rgba(6, 20, 42, 0.88) 100%);
+  background: linear-gradient(180deg, var(--panel-surface-top, rgba(4, 14, 32, 0.96)) 0%, var(--panel-surface-bottom, rgba(6, 20, 42, 0.88)) 100%);
   border-bottom: 1px solid rgba(79, 160, 255, 0.16);
   position: relative;
   z-index: 10;
@@ -97,7 +97,7 @@ function onLogout() {
   content: '';
   position: absolute;
   left: 0; right: 0; bottom: -1px; height: 1px;
-  background: linear-gradient(90deg, rgba(79, 212, 255, 0) 0%, rgba(79, 212, 255, 0.45) 22%, rgba(79, 212, 255, 0.06) 70%, rgba(79, 212, 255, 0) 100%);
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--accent, #4fd4ff) 45%, transparent) 22%, color-mix(in srgb, var(--accent, #4fd4ff) 6%, transparent) 70%, transparent 100%);
 }
 .header-left {
   display: flex;
@@ -159,7 +159,7 @@ function onLogout() {
   bottom: 0;
   height: 2px;
   border-radius: 2px 2px 0 0;
-  background: #4fd4ff;
+  background: var(--accent, #4fd4ff);
   box-shadow: none;
 }
 .header-right {

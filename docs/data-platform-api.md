@@ -1521,3 +1521,33 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 ### 28.5 尚未穿透的部分
 
 图表（ECharts 实例在 init 时取色）与各行业写死色值的业务组件（KPI 数字、表头渐变、柱色）不会随主题即时重绘，需要「重建实例 / 改读变量」才能完全换肤，作为下一步。
+
+---
+
+## 29 换肤穿透：图表 · 面板 · 业务色（2026-11-27）
+
+§28 只做到页面底/面板底/Element 跟随，图表与业务组件里写死的色值不会动。本节补齐。
+
+### 29.1 ECharts 实例跟随
+
+ECharts 只在 `init` 时读主题，切主题不重绘。做法：
+
+- `chart-theme.ts` 新增 `rethemeExistingCharts(palette)`：遍历容器用 `echarts.getInstanceByDom` 找实例，`setOption({ color })` 增量换色，**不 dispose**（保住 tooltip formatter、交互状态与动画）。
+- `themeManager.apply()` 末尾在下一帧调用，并派发 `ssai:theme-applied` 事件。
+- 渐变柱色（站场/线路报警排名的 `LinearGradient`）无法用 CSS 变量，改为在 `buildChartOption()` 里用 `getComputedStyle` 读 `--accent / --primary`；两个排名组件监听 `ssai:theme-applied` 后 `setOption(option, true)` 重建。
+
+### 29.2 面板与业务色改读变量
+
+新增/使用 token：`--panel-surface-top / --panel-surface-bottom / --panel-border / --accent / --primary / --warning / --danger / --success`。
+
+- `ScreenHeader`：头部底、左侧光带、指示条改读变量；翡翠绿主题下头部变墨绿，深空黑下近黑。
+- `AlarmCategoryStats`：卡片底用 `color-mix(var(--accent) 14%/5%, transparent)`，主值 `var(--accent)`、副值 `var(--warning)`；切换后卡片带主题色调。
+- `PanelTableBox`：表头渐变改 `color-mix(var(--accent) 22%/7%)`，吸顶行底色用 `--panel-surface-bottom`。
+- 告警等级色（`LEVEL_COLORS`：红/橙/黄/蓝）保持语义固定，不随主题变化——这是安全语义，不应被换肤改写。
+
+### 29.3 实测（1:1 与整屏）
+
+- 翡翠绿：页面底深绿、头部墨绿、面板暗绿、分类卡墨绿+绿数值、排名柱转绿、环形图之外的折线/柱系列转绿。
+- 深空黑：页面底 `#02060F`、头部近黑、面板更黑、柱色转浅蓝 `#9EE8FF`、Element 主色 `#6FA8FF`。
+- 切回科技蓝恢复原色，图表无残留旧色。
+- `vue-tsc` 0 报错。
