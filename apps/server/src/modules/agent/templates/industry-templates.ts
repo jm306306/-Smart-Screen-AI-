@@ -1034,9 +1034,74 @@ const POWER_PAGES = [
   ]),
 ];
 
+
+/* ---------- 港口：四页四套布局，不再是同一张 332 骨架 ---------- */
+const PORT_PAGES = [
+  // 泊位计划：整页内容（顶部头部 + 全宽计划表 + 占用柱图），不用左中右浮层
+  { menuKey: 'nav1', title: '泊位计划', layout: 'screen-bottom', regions: [
+    { id: 's1', zone: 'main', component: 'FreeTable', icon: 'mdi:table-large', title: '泊位作业计划', options: { scroll: true, poll: 5000, columns: [{ prop: 'berth', label: '泊位' }, { prop: 'ship', label: '船舶' }, { prop: 'eta', label: 'ETA' }, { prop: 'etd', label: 'ETD' }, { prop: 'status', label: '状态' }], data: [
+      { berth: '1# 泊位', ship: 'COSCO SHIPPING ARIES', eta: '11-27 08:20', etd: '11-27 18:40', status: '作业中' },
+      { berth: '2# 泊位', ship: 'MSC VEGA', eta: '11-27 12:10', etd: '11-28 02:30', status: '待靠泊' },
+      { berth: '3# 泊位', ship: 'EVER GLORY', eta: '11-27 14:45', etd: '11-28 06:10', status: '待靠泊' },
+      { berth: '4# 泊位', ship: 'OOCL NINGBO', eta: '11-27 16:30', etd: '11-28 09:00', status: '计划中' },
+      { berth: '5# 泊位', ship: 'CMA CGM LYRA', eta: '11-28 02:00', etd: '11-28 15:20', status: '计划中' },
+    ] } },
+    { id: 's2', zone: 'main', component: 'FreeChart', icon: 'mdi:chart-bar', title: '泊位占用（未来 12 小时）', options: { chartType: 'bar', series: [{ name: '占用泊位', data: [4, 3, 2, 3, 4, 5, 4, 3] }] } },
+  ] },
+  // 岸桥作业：三栏、无底部图，中区更高
+  subPage('nav2', '岸桥作业', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:crane', title: '岸桥作业', options: { items: [{ label: '在役岸桥', value: '18/20' }, { label: '平均台时效率', value: '28.4 箱/h' }, { label: '作业中断', value: 1 }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeTable', icon: 'mdi:table-large', title: '岸桥清单', options: { scroll: true, poll: 5000, columns: [{ prop: 'crane', label: '岸桥' }, { prop: 'ship', label: '作业船舶' }, { prop: 'eff', label: '效率' }, { prop: 'status', label: '状态' }], data: [
+      { crane: 'QC01', ship: 'COSCO ARIES', eff: '31.2', status: '作业中' },
+      { crane: 'QC04', ship: 'COSCO ARIES', eff: '29.6', status: '作业中' },
+      { crane: 'QC09', ship: 'EVER GLORY', eff: '26.8', status: '作业中' },
+      { crane: 'QC12', ship: '—', eff: '—', status: '保养' },
+    ] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '台时效率趋势', options: { chartType: 'line', series: [{ name: '箱/h', data: [26, 28, 30, 29, 31, 28, 30] }] } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '岸桥作业面', options: { industry: 'port', title: '岸桥作业面' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-bar', title: '各泊位装卸量', options: { chartType: 'bar', series: [{ name: 'TEU', data: [1820, 2400, 1560, 980, 460] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '船舶在港', options: { items: [{ label: '在港船舶', value: 6 }, { label: '平均等泊', value: '2.4h' }, { label: '准班率', value: '94%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '作业异常', options: { scroll: true, poll: 5000, columns: [{ prop: 'time', label: '时间' }, { prop: 'item', label: '异常' }, { prop: 'status', label: '处理' }], data: [
+      { time: '10:12', item: 'QC09 大车行走故障', status: '已修复' },
+      { time: '11:40', item: 'QC04 吊具故障', status: '处理中' },
+      { time: '13:05', item: '1# 泊位 涌浪偏大', status: '监控中' },
+    ] } },
+  ]),
+  // 堆场管理：左整列大表 + 中央堆场 + 右侧一个饼 + 底部周转柱图
+  subPage('nav3', '堆场管理', [
+    { id: 's1', zone: 'left', component: 'FreeTable', icon: 'mdi:table-large', title: '箱区堆存', options: { scroll: true, poll: 5000, columns: [{ prop: 'yard', label: '箱区' }, { prop: 'used', label: '堆存' }, { prop: 'rate', label: '利用率' }, { prop: 'status', label: '状态' }], data: [
+      { yard: 'A 区', used: '1820/2400', rate: '76%', status: '正常' },
+      { yard: 'B 区', used: '2140/2400', rate: '89%', status: '紧张' },
+      { yard: 'C 区', used: '1260/2000', rate: '63%', status: '正常' },
+      { yard: 'D 区', used: '960/1600', rate: '60%', status: '正常' },
+      { yard: 'E 区', used: '1480/1600', rate: '93%', status: '告警' },
+      { yard: '危险品区', used: '86/120', rate: '72%', status: '受控' },
+      { yard: '冷藏区', used: '240/300', rate: '80%', status: '正常' },
+    ] } },
+    { id: 's2', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '堆场箱区分布', options: { industry: 'port', title: '堆场箱区分布' } },
+    { id: 's3', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '箱型结构', options: { chartType: 'pie', series: [{ name: '箱型', data: [{ name: '20GP', value: 4200 }, { name: '40GP', value: 3100 }, { name: '40HQ', value: 2650 }, { name: '冷藏', value: 240 }, { name: '危险品', value: 86 }] }] } },
+    { id: 's5', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '堆场效率', options: { items: [{ label: '平均堆存', value: '4.2 天' }, { label: '翻箱率', value: '8.6%' }, { label: '提箱等待', value: '26min' }] } },
+    { id: 's6', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '待提箱区', options: { scroll: true, poll: 5000, columns: [{ prop: 'yard', label: '箱区' }, { prop: 'cnt', label: '待提' }, { prop: 'age', label: '最长' }], data: [{ yard: 'A 区', cnt: 128, age: '6 天' }, { yard: 'B 区', cnt: 96, age: '4 天' }, { yard: 'E 区', cnt: 42, age: '9 天' }] } },
+    { id: 's4', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '堆场周转', options: { chartType: 'line', series: [{ name: '进场', data: [820, 960, 1040, 980, 1120, 1060, 990] }, { name: '出场', data: [760, 900, 1010, 1020, 1080, 1120, 1040] }] } },
+  ]),
+  // 集卡调度：抽屉式（左侧车辆队列 + 右侧调度大屏）
+  { menuKey: 'nav4', title: '集卡调度', layout: 'screen-drawer', regions: [
+    { id: 's1', zone: 'drawer', component: 'FreeTable', icon: 'mdi:table-large', title: '集卡队列', options: { scroll: true, poll: 5000, columns: [{ prop: 'truck', label: '集卡' }, { prop: 'status', label: '状态' }], data: [
+      { truck: 'T-102', task: 'A区-闸口', status: '运输中' },
+      { truck: 'T-118', task: 'B区-岸桥', status: '等待' },
+      { truck: 'T-126', task: 'C区-闸口', status: '运输中' },
+      { truck: 'T-133', task: 'A区-岸桥', status: '空闲' },
+      { truck: 'T-141', task: 'E区-闸口', status: '运输中' },
+    ] } },
+    { id: 's2', zone: 'main', component: 'IndustryScene', icon: 'mdi:vector-square', title: '集卡调度路径', options: { industry: 'port', title: '集卡调度路径' } },
+    { id: 's3', zone: 'main', component: 'FreeChart', icon: 'mdi:chart-bar', title: '集卡任务量（近 7 小时）', options: { chartType: 'bar', series: [{ name: '任务', data: [128, 146, 162, 154, 138, 152, 168] }] } },
+  ] },
+];
+
 const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {
   airport: AIRPORT_PAGES,
   'power-factory': POWER_PAGES,
+  port: PORT_PAGES,
 };
 
 /* ---------- 其余行业的二级页：统一骨架 + 行业名词，避免只有首页能看 ---------- */
@@ -1144,11 +1209,48 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   ];
 }
 
+/**
+ * 通用八区骨架 → 少数页改成别的骨架（整页 / 抽屉），
+ * 让「轨道」「化工」也不是四页一个样。
+ */
+const RESHAPE: Record<string, { bottom?: string[]; drawer?: string[] }> = {
+  rail: { bottom: ['nav2'], drawer: ['nav4'] },
+  chemical: { bottom: ['nav3'], drawer: ['nav4'] },
+};
+
+function pickRegion(page: ReturnType<typeof subPage>, ids: string[], zone: string) {
+  const r = page.regions.find((x) => x.id === ids[0]) ?? page.regions[0];
+  return r ? { ...r, zone } : undefined;
+}
+
+function reshapeSubPages(key: string, subs: ReturnType<typeof subPage>[]): ReturnType<typeof subPage>[] {
+  const rule = RESHAPE[key];
+  if (!rule) return subs;
+  return subs.map((p) => {
+    if (rule.bottom?.includes(p.menuKey)) {
+      // 整页：全宽大表 + 趋势图，去掉左右浮层
+      const regions = ([pickRegion(p, ['s3'], 'main'), pickRegion(p, ['s2'], 'main')] as Array<IndustryPageRegion | undefined>)
+        .filter((r): r is IndustryPageRegion => Boolean(r));
+      return { ...p, layout: 'screen-bottom', regions };
+    }
+    if (rule.drawer?.includes(p.menuKey)) {
+      // 抽屉：左侧明细队列 + 右侧场景（+ 底部量的柱图）
+      const regions = ([
+        pickRegion(p, ['s3'], 'drawer'),
+        pickRegion(p, ['s4'], 'main'),
+        pickRegion(p, ['s8'], 'main'),
+      ] as Array<IndustryPageRegion | undefined>).filter((r): r is IndustryPageRegion => Boolean(r));
+      return { ...p, layout: 'screen-drawer', regions };
+    }
+    return p;
+  });
+}
+
 function applySubPages(): void {
   for (const t of INDUSTRY_TEMPLATES) {
-    const subs = SUB_PAGES[t.key] ?? buildSubPages(t.key, t.menu ?? []);
-    if (!subs.length) continue;
-    t.subPages = subs;
+    const raw = SUB_PAGES[t.key] ?? buildSubPages(t.key, t.menu ?? []);
+    if (!raw.length) continue;
+    t.subPages = reshapeSubPages(t.key, raw);
   }
 }
 

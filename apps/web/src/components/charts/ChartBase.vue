@@ -10,9 +10,17 @@ import type { DataSource } from '@/core/data-bridge';
  *     支持 chartType: bar | line | pie | ring | gauge
  *     字段映射: xField / yField(逗号多系列) / valueField / targetField
  */
+interface ChartSeries {
+  name?: string;
+  data?: Array<number | { name: string; value: number }>;
+  categories?: string[];
+}
 interface ChartOpts {
   option?: Record<string, unknown>;
   chartType?: string;
+  /** 行业模板/历史页面通用写法：series 数组（饼图 data 元素为 {name,value}） */
+  series?: ChartSeries[];
+  categories?: string[];
   data?: unknown;
   source?: DataSource | null;
   title?: string;
@@ -77,8 +85,70 @@ const activeData = computed(() => {
   return { useOption: false as const, raw };
 });
 
+/** 没有显式 categories 时，按「近 N 小时」生成刻度，避免柱/折线图 x 轴空白 */
+function timeAxis(len: number): string[] {
+  const end = 18;
+  const out: string[] = [];
+  for (let i = len - 1; i >= 0; i -= 1) {
+    const h = (end - i + 24) % 24;
+    out.push(`${String(h).padStart(2, '0')}:00`);
+  }
+  return out;
+}
+
+/** 兼容页面通用的 series 形态（模板里 81 处都是这种） */
+function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
+  const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
+  const textColor = '#cfe3ff';
+  const axis = {
+    axisLabel: { color: textColor, fontSize: 11 },
+    axisLine: { lineStyle: { color: 'rgba(140,180,230,0.35)' } },
+  };
+  if (props.chartType === 'pie' || props.chartType === 'ring') {
+    const items = (users[0]?.data ?? []) as Array<{ name?: string; value?: number } | number>;
+    const pieData = items.map((it, i) =>
+      typeof it === 'number'
+        ? { name: `分类${i + 1}`, value: it }
+        : { name: String(it.name ?? ''), value: Number(it.value ?? 0) },
+    );
+    return {
+      color: colors,
+      tooltip: { trigger: 'item' },
+      legend: { show: props.showLegend, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+      series: [{
+        type: 'pie',
+        radius: props.chartType === 'ring' ? ['36%', '54%'] : '44%',
+        center: ['50%', '46%'],
+        label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
+        data: pieData,
+      }],
+    };
+  }
+  const cats = props.categories?.length ? props.categories : users[0]?.categories?.length ? users[0].categories : timeAxis(users[0]?.data?.length ?? 7);
+  const showLegend = Boolean(props.showLegend && users.length > 1);
+  return {
+    color: colors,
+    tooltip: { trigger: 'axis', confine: true },
+    // 图例放顶部：底部留给 x 轴刻度，避免两者叠在一起
+    legend: { show: showLegend, top: 0, textStyle: { color: textColor, fontSize: 11 } },
+    grid: { left: 44, right: 18, top: showLegend ? 34 : 28, bottom: 26, containLabel: true },
+    xAxis: { type: 'category', data: cats, ...axis },
+    yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+    series: users.map((u) => ({
+      name: u.name ?? '',
+      type: props.chartType === 'line' ? 'line' : 'bar',
+      smooth: props.chartType === 'line',
+      barMaxWidth: 18,
+      itemStyle: { borderRadius: props.chartType === 'line' ? 0 : [4, 4, 0, 0] },
+      areaStyle: props.chartType === 'line' ? { opacity: 0.12 } : undefined,
+      data: (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value)),
+    })),
+  };
+}
+
 function buildOption(): Record<string, unknown> {
   if (props.option) return props.option as Record<string, unknown>;
+  if (props.series?.length && props.chartType !== 'gauge') return optionFromSeries(props.series);
   const raw = props.source?.data.value ?? props.data;
   const { categories, series } = normalizeData(raw);
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
@@ -98,7 +168,7 @@ function buildOption(): Record<string, unknown> {
       legend: { show: props.showLegend, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
       series: [{
         type: 'pie',
-        radius: props.chartType === 'ring' ? ['48%', '70%'] : '62%',
+        radius: props.chartType === 'ring' ? ['36%', '54%'] : '44%',
         center: ['50%', '46%'],
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
         data: pieData,
@@ -160,7 +230,9 @@ function render() {
       chart.clear();
       return;
     }
-    chart.setOption(opt, true);
+    // 大屏常驻后台/内嵌窗口时 rAF 会被节流，动画停在首帧（柱高 0、饼半径 0），
+    // 所以图表统一关闭首帧动画，直接绘制终态。
+    chart.setOption({ ...opt, animation: false }, true);
   } catch (e) {
     console.warn('[ChartBase] render error', e);
     chart.clear();
@@ -182,7 +254,7 @@ function resize() {
   chart?.resize();
 }
 
-watch(() => [props.option, props.chartType, props.source?.data.value, props.data, props.xField, props.yField], render, { deep: true });
+watch(() => [props.option, props.chartType, props.series, props.categories, props.source?.data.value, props.data, props.xField, props.yField], render, { deep: true });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);

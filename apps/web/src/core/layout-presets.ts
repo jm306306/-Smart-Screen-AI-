@@ -63,7 +63,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
       col: 1,
       row: 1,
       position: 'overlay',
-      overlay: { anchor: 'bottom', width: '44.8%', left: '27.6%' },
+      overlay: { anchor: 'bottom', width: '44.8%', left: '27.6%', height: '25.5%' },
       stack: 'row',
       style: {
         titlebar: true,
