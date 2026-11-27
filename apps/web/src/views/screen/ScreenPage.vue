@@ -610,6 +610,12 @@ onBeforeUnmount(() => {
  *  这样任何窗口尺寸都看到完整、不变形的整屏，模块不会被拉高后留下大片空白。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
 let ro: ResizeObserver | null = null;
+/** 头部菜单：优先用页面自带 menu（行业模板已按行业下发），无则交给 ScreenHeader 默认值 */
+const pageMenus = computed(() => {
+  const m = (store.currentPage as (PageConfig & { menu?: Array<{ key: string; label: string; icon?: string }> }) | null)?.menu;
+  return Array.isArray(m) && m.length ? m : undefined;
+});
+
 const DESIGN_W = 1920;
 const DESIGN_H = 1080;
 const viewport = ref({ w: 1920, h: 1080 });
@@ -638,7 +644,7 @@ const canvasStyle = computed(() => {
     <!-- 画布层：1920×1080 整屏（含头部）等比缩放，保证任何窗口都看到完整、不变形的大屏 -->
     <div ref="scaleBoxRef" class="scale-box">
       <div class="scale-canvas" :style="canvasStyle">
-      <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
+      <ScreenHeader :title="store.title" :menus="pageMenus" :active-key="activeMenu" @menu="onMenu" />
       <!-- 编辑工具栏（右上角，仅编辑态；入口按钮在导航栏与登录同区） -->
       <div v-if="editMode" class="edit-toolbar">
         <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小 · 或使用自定义布局精确配置</span>

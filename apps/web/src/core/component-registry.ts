@@ -24,6 +24,7 @@ reg('FreeTable', () => import('@/components/charts/FreeTable.vue'));
 reg('FreeText', () => import('@/components/charts/FreeText.vue'));
 reg('FreeImage', () => import('@/components/charts/FreeImage.vue'));
 reg('FreeMap', () => import('@/components/charts/FreeMap.vue'));
+reg('IndustryScene', () => import('@/components/scene/IndustryScene.vue'));
 
 /**
  * AI 组件名别名：LLM 常生成通用图表/表格名，映射到真实组件，避免渲染占位。

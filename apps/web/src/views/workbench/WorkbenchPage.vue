@@ -112,6 +112,8 @@ async function createFromTpl() {
       menuKey: 'home',
       layout: t.layout || 'screen-main',
       theme: t.theme || 'pipeline-blue',
+      // 行业模板自带头部菜单（不同行业不应都是「首页/运行监视/视频监视/设备诊断/综合安防」）
+      menu: (full?.menu as Array<{ key: string; label: string }>) ?? [],
       options: { layoutRatio: t.ratio },
       regions: regions.map((r: Record<string, unknown>) => ({
         id: r.id,

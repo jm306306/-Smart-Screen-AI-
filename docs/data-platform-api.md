@@ -1589,3 +1589,68 @@ ECharts 只在 `init` 时读主题，切主题不重绘。做法：
 
 - `AiBriefCard`：快报正文行距 1.6 → 1.72、字号 12 → 12.5、条目间距 6 → 8、段落间距 10 → 12，标题行距 1.72 并加 0.2px 字距；长文不再挤成一团。
 - `LineAlarmRankingStats`：x 轴标签加 `interval: 0 + hideOverlap`，5 个站点名（衙门口站/次渠站/亦庄站/琉璃河站/永乐站）在 530px 面板内不再互相压字。
+
+
+## 31. 行业模板的主视觉与菜单行业化
+
+### 31.1 问题
+
+工作台「行业模板库」一键创建后，电力、机场、港口、矿山的孩子页面中央仍然渲染油气场站的储罐/球罐/黄色管线，头部菜单也清一色「首页总览 / 运行监视 / 视频监视 / 设备诊断 / 综合安防」。原因两条：
+
+1. `GisFactory3D` 只程序化了三种场景（`oilgas / traffic / water`），模板里传的 `industry: 'airport' | 'power' | 'mine' …` 都被当成 `oilgas` 兜底 → 全是罐区。
+2. 模板虽写了 `menu`，但 `pageSchema` 没有 `menu` 字段（zod 会 strip），且 `ScreenPage` 从未把菜单传给 `ScreenHeader`（用组件默认值）→ 菜单永远是一套。
+
+### 31.2 修复一：IndustryScene（2D 行业平面/接线图）
+
+新增 `components/scene/IndustryScene.vue`（SVG 数据驱动，不引 3D 依赖）：
+
+| 场景 key | 画面内容 |
+|---|---|
+| `power` | 变电站一次主接线：110kV 双回进线 → 双母线 → 2 台主变（带散热片）→ 10kV 母线 → 8 条馈线（F1–F8），节点标正常/预警/故障，附负载率 |
+| `airport` | 机场场面图：双跑道（18L/36R、18R/36L + 中线虚线）→ 滑行道 → T2 航站楼 + A/B 指廊 + 卫星厅 C → 廊桥机位 A1–B3、货运区、塔台 |
+| `port` | 码头平面：左侧水域/锚地 → 岸线 → 3 个泊位（在泊/装卸/空闲）→ 3 台岸桥 STS → 4 个箱区 → 闸口/查验/调度中心 |
+| `mine` | 矿区平面：三层台阶采场（同心多边形）→ 蛇形运输道路 → 破碎站/储料仓/调度室 → 卡车与主井点位 |
+| `rail` | 线路运行图：双轨主线（曲线）→ 站台 → 3 节车厢 → 信号机 → 区间 |
+| `energy` | 新能源场站：光伏方阵（三排）→ 风机区 → 升压站 → 储能柜 → 并网流动线 |
+| `generic` | 通用厂区/园区/校园/家居平面：主厂房、车间、仓储、办公、动力站 + 道路 + 点位 |
+
+统一渲染：径向深底 + 40px 网格 + 四角取景框 + 状态节点（呼吸光环，色值取 `--success/--warning/--danger/--accent`）+ 底部图例（正常/预警/故障/空闲，语义固定）+ 标题。发光线条用 SVG filter，不依赖 WebGL，多页签并存不会黑屏。
+
+### 31.3 修复二：行业档案（菜单 + 主视觉）
+
+`industry-templates.ts` 末尾新增 `INDUSTRY_PROFILES` 与 `applyIndustryProfiles()`，在所有模板 push 之后统一覆盖：
+
+- `menu`：24 个行业各一套 5 项菜单（首页固定 `key=home`，其余 `nav1..nav4`）。例：机场=机场总览/航班动态/机位资源/行李系统/场面监视；电力工厂=电厂总览/机组运行/电网潮流/能耗分析/告警中心；矿山=矿山总览/井下人员/通风瓦斯/采掘生产/皮带运输；港口=港口总览/泊位计划/岸桥作业/堆场管理/集卡调度。
+- `scene`：`IndustryScene` 行业 key；`keep` 保留原组件（油气/燃气/石油/天然气/化工仍用 `GisFactory3D oilgas`，城市用 `GisCity3D`，农业/林业/空域用 `FreeMap` 真实地图）。
+
+| 行业 | 中央主视觉 | 行业 | 中央主视觉 |
+|---|---|---|---|
+| 智慧交通 | GisFactory3D traffic | 智慧化工 | GisFactory3D oilgas（罐区） |
+| 智慧水务 | GisFactory3D water | 智慧矿山 | IndustryScene mine |
+| 智慧城市 | GisCity3D | 智慧港口 | IndustryScene port |
+| 智慧农业 | FreeMap | 智慧机场 | IndustryScene airport |
+| 电力工厂 | IndustryScene power | 智慧轨道 | IndustryScene rail |
+| 智慧燃气 | GisFactory3D oilgas | 智慧环保 | IndustryScene generic |
+| 智慧石油 | GisFactory3D oilgas | 智慧新能源 | IndustryScene energy |
+| 智慧天然气 | GisFactory3D oilgas | 智慧管廊 | IndustryScene generic |
+| 林牧业 | FreeMap | 安全生产 | IndustryScene generic |
+| 智慧物联 | IndustryScene generic | 智慧校园 | IndustryScene generic |
+| 电力能源 | IndustryScene energy | 智慧园区 | IndustryScene generic |
+| 航天航空 | FreeMap | 智能家居 | IndustryScene generic |
+
+### 31.4 修复三：菜单落到页面上
+
+- `pageSchema` 增加 `menu: [{ key, label, icon? }]`（不再被 strip）。
+- `WorkbenchPage.createFromTpl()` 创建时把模板 `menu` 写进 page。
+- `ScreenPage` 计算 `pageMenus` 并传给 `ScreenHeader`（无 menu 时回退默认值，不影响存量页面）。
+
+### 31.5 验证
+
+- 用模板接口重建 5 个测试项目（机场/电力工厂/港口/矿山/新能源），逐一打开：
+  - 机场：双跑道 + T2 + 指廊 + 机位状态点；菜单「机场总览/航班动态/机位资源/行李系统/场面监视」。
+  - 电力工厂：110kV 双母线 + 2 主变 + 8 馈线，负载率与故障节点可见；菜单「电厂总览/机组运行/电网潮流/能耗分析/告警中心」。
+  - 港口：水域 + 3 泊位 + 岸桥 + 4 箱区；菜单「港口总览/泊位计划/岸桥作业/堆场管理/集卡调度」。
+  - 矿山：三层台阶采场 + 运输道路；新能源：光伏方阵 + 风机 + 升压站。
+- `vue-tsc` 0 报错；测试项目已清理（`configs.json.bak-20261127b` 备份）。
+
+> 注意：主视觉与菜单在**创建时**写入页面配置，已建的旧项目不会自动变更，需要重新一键创建。

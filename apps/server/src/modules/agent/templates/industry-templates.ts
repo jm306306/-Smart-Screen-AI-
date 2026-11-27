@@ -777,3 +777,154 @@ const EXTRA_SEEDS: TplSeed[] = [
 ];
 
 INDUSTRY_TEMPLATES.push(...EXTRA_SEEDS.map(buildIndustryTemplate));
+
+/* ============================================================
+ * 行业首页档案（2026-11-27）
+ *
+ * 问题：早期模板统一套用「首页总览 / 运行监视 / 视频监视 / 设备诊断 / 综合安防」，
+ * 中央主视觉绝大多数走 GisFactory3D（只程序化生成油气场站的储罐/球罐/管线），
+ * 于是电力、机场、港口、矿山也显示油气罐区——行业错位。
+ *
+ * 修复：按行业给出「头部菜单 + 中央主视觉」两份档案，模板装配后统一覆盖：
+ *  - scene: 'xxx' → 换 IndustryScene（2D 行业平面/接线图，行业各自不同）
+ *  - scene: 'keep' → 保留模板原组件（GisFactory3D 油气 / GisCity3D 城市 / FreeMap 地理）
+ * ============================================================ */
+interface IndustryProfile {
+  /** 头部菜单（5 项，首页固定第一项 key=home，其余 nav1..nav4） */
+  menu: string[];
+  /** 中央主视觉：IndustryScene 的行业 key，或 keep / map */
+  scene?: string;
+  /** 主视觉标题 */
+  sceneTitle?: string;
+}
+
+const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
+  traffic: {
+    menu: ['首页总览', '路网运行', '车辆管控', '事件处置', '视频巡检'],
+    scene: 'keep',
+  },
+  water: {
+    menu: ['首页总览', '供水管网', '泵站运行', '水质监测', '巡检工单'],
+    scene: 'keep',
+  },
+  city: {
+    menu: ['城市总览', '运行监测', '事件处置', '视频巡查', '应急指挥'],
+    scene: 'keep',
+  },
+  agri: {
+    menu: ['农场总览', '环境监测', '灌溉控制', '农机作业', '产量分析'],
+    scene: 'map',
+  },
+  'power-factory': {
+    menu: ['电厂总览', '机组运行', '电网潮流', '能耗分析', '告警中心'],
+    scene: 'power',
+    sceneTitle: '厂区电力主接线',
+  },
+  gas: {
+    menu: ['燃气总览', '管网运行', '场站监控', '泄漏监测', '巡检工单'],
+    scene: 'keep',
+  },
+  petroleum: {
+    menu: ['油田总览', '井站运行', '管线输送', '计量交接', '应急指挥'],
+    scene: 'keep',
+  },
+  naturalgas: {
+    menu: ['管网总览', '输气运行', '场站监控', '泄漏监测', '调度计划'],
+    scene: 'keep',
+  },
+  forest: {
+    menu: ['林场总览', '火险监测', '巡护管理', '畜牧存栏', '生态分析'],
+    scene: 'map',
+  },
+  safety: {
+    menu: ['安全总览', '风险分区', '隐患排查', '特殊作业', '应急演练'],
+    scene: 'generic',
+    sceneTitle: '风险分区平面',
+  },
+  iot: {
+    menu: ['设备总览', '设备在线', '告警中心', '场景联动', '数据分析'],
+    scene: 'generic',
+    sceneTitle: '设备点位分布',
+  },
+  'power-energy': {
+    menu: ['能源总览', '发电监视', '电网运行', '能耗分析', '告警中心'],
+    scene: 'energy',
+    sceneTitle: '能源场站总平面',
+  },
+  campus: {
+    menu: ['校园总览', '教学运行', '安防监控', '能耗管理', '后勤保障'],
+    scene: 'generic',
+    sceneTitle: '校园平面',
+  },
+  park: {
+    menu: ['园区总览', '企业运行', '能耗监测', '安防通行', '招商服务'],
+    scene: 'generic',
+    sceneTitle: '园区平面',
+  },
+  space: {
+    menu: ['任务总览', '测控网', '载荷状态', '发射流程', '安全管控'],
+    scene: 'map',
+  },
+  home: {
+    menu: ['家居总览', '房间设备', '场景联动', '能耗分析', '家庭安防'],
+    scene: 'generic',
+    sceneTitle: '户型点位平面',
+  },
+  chemical: {
+    menu: ['园区总览', '装置运行', '罐区监控', '危化品管理', '报警处置'],
+    scene: 'keep',
+  },
+  mine: {
+    menu: ['矿山总览', '井下人员', '通风瓦斯', '采掘生产', '皮带运输'],
+    scene: 'mine',
+    sceneTitle: '矿区台阶采场',
+  },
+  port: {
+    menu: ['港口总览', '泊位计划', '岸桥作业', '堆场管理', '集卡调度'],
+    scene: 'port',
+    sceneTitle: '码头生产平面',
+  },
+  airport: {
+    menu: ['机场总览', '航班动态', '机位资源', '行李系统', '场面监视'],
+    scene: 'airport',
+    sceneTitle: '机场场面图',
+  },
+  rail: {
+    menu: ['线路总览', '列车运行', '站台客流', '信号设备', '应急处置'],
+    scene: 'rail',
+    sceneTitle: '线路运行图',
+  },
+  env: {
+    menu: ['环保总览', '排放监测', '污水处理', '空气质量', '执法检查'],
+    scene: 'generic',
+    sceneTitle: '环保设施分布',
+  },
+  'new-energy': {
+    menu: ['场站总览', '发电监视', '储能管理', '并网质量', '运维工单'],
+    scene: 'energy',
+    sceneTitle: '新能源场站平面',
+  },
+  corridor: {
+    menu: ['管廊总览', '管线运行', '泄漏监测', '巡检管理', '应急处置'],
+    scene: 'generic',
+    sceneTitle: '管廊分段平面',
+  },
+};
+
+/** 装配后统一覆盖菜单与中央主视觉（必须在所有 push 之后执行） */
+function applyIndustryProfiles(): void {
+  for (const t of INDUSTRY_TEMPLATES) {
+    const p = INDUSTRY_PROFILES[t.key];
+    if (!p) continue;
+    t.menu = p.menu.map((label, i) => ({ key: i === 0 ? 'home' : `nav${i}`, label }));
+    if (!p.scene || p.scene === 'keep' || p.scene === 'map') continue;
+    const center = t.home.regions.find((r) => r.zone === 'center');
+    if (!center) continue;
+    center.component = 'IndustryScene';
+    center.icon = 'mdi:vector-square';
+    center.title = p.sceneTitle ?? center.title;
+    center.options = { industry: p.scene, title: p.sceneTitle ?? center.title };
+  }
+}
+
+applyIndustryProfiles();

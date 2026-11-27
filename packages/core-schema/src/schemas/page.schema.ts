@@ -20,6 +20,10 @@ export const pageSchema = z.object({
     .optional()
     .describe('头部菜单映射 key：home(首页)/run(运行监视)/video(视频监视)/diagnosis(设备诊断)/security(综合安防)。一个项目多个页面时每页用不同 menuKey；不传则按标题匹配菜单'),
   path: z.string().optional().describe('路由路径，如 /screen/device-diagnosis'),
+  menu: z
+    .array(z.object({ key: z.string(), label: z.string(), icon: z.string().optional() }))
+    .optional()
+    .describe('头部菜单：行业模板按行业下发（如机场=机场总览/航班动态/机位资源/行李系统/场面监视）；缺省时前端用默认菜单'),
   layout: z
     .enum(['screen-main', 'screen-bottom', 'screen-drawer', 'screen-drawer-main', 'screen-map-overlay'])
     .default('screen-main')
