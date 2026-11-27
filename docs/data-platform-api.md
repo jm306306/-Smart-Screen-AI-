@@ -1444,3 +1444,35 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - 宽屏按 1484×1020 推算 `zoom≈0.773`、画布高 835，上下留白，比例与主大屏一致。
 - 回归主大屏 `#/`：`zoom 0.2365`、面板 530×321，未受影响。
 - `vue-tsc --noEmit` 0 报错。
+
+---
+
+## 27 工作台统一深色化（2026-11-27）
+
+### 27.1 现象
+
+工作台（`#/workbench`）整体是浅灰白底（`#f4f6fa` + 白卡片 + 深字），但全局已引入 Element Plus 深色皮肤，文本变量被改成浅色 → 浅底浅字，七个页签的内容（尤其⑦行业模板库）几乎不可读：文字淡到看不见、卡片没有边界、整页像一堆裸文本。
+
+### 27.2 结构性问题
+
+`WorkbenchPage.vue` 的 `<style scoped>` 在文件第 749 行就闭合了，**行业模板库（`.tpl-*`）整段 CSS 掉在 `<style>` 块外面**，既没有作用域也不会被编译，所以模板库这一页等于完全没有样式。
+
+### 27.3 修复
+
+- 合并两段样式到一个 `<style scoped>` 块（补回闭合标签），模板库样式重新生效。
+- 全套改深色工业风，与大屏同一套 token：底色 `radial-gradient(#0c2a4d → #071527 → #040c17)`，卡片 `linear-gradient(rgba(17,42,76,.92), rgba(8,22,42,.88))` + `1px rgba(72,158,255,.18)` 描边 + 10 圆角；文字三级 `#e6f1ff / #9fb6cf / #7e94ad`；强调色取 `var(--accent, #4fd4ff)`。
+- Element 组件随主题：`el-tabs` 页签文字/激活条/底部分隔线、`el-textarea` 代码框、`el-button` 全部走深色。
+- 页签压缩到 12.5px / 左右 12px，七个长标题在 1440 宽内不再溢出。
+- 窄窗（≤1180px）：模板库「列表 + 详情」上下排，工程配置两栏堆叠，卡片按 200px 最小列自适应。
+
+### 27.4 顺带修掉的两个预览缺陷
+
+- **布局预览四个区全叠在一起**：`resolveLayoutSpec(page.layoutSpec)` 传参错位（把 spec 当成了模板 key），实际落到默认单列预设（`1fr` + gap 0），四个 zone 全部落在 `1/1`。改为 `resolveLayoutSpec(page.layout, page.layoutSpec)`。
+- **浮层预设没有还原**：`screen-main` 的四个 zone 是 `position: overlay`（center 铺满、左右 27.6%、底部 44.8%/left 27.6%），预览却一律套 `gridArea`。新增 `zonePreviewStyle()`：overlay 走 anchor 绝对定位，容器型预设才走 `grid-area`；画布补 `position: relative`。现在预览能正确看出「地图铺底 + 左右下浮层」的比例。
+
+### 27.5 实测
+
+- ⑦ 行业模板库：16 张模板卡片深色可读，标签「交通/traffic/智慧交通」为蓝底青字胶囊，选中态青色描边。
+- ② 布局设计：预览区左/中/右/底四块比例正确（left≈27.6%、bottom≈44.8% 居中）。
+- ①③④⑤⑥ 页签文字、按钮、代码框均为深色主题，无白底残留。
+- `vue-tsc --noEmit` 0 报错。
