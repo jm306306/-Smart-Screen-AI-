@@ -82,8 +82,8 @@ export const SCREEN_BOTTOM_PRESET: LayoutSpec = {
   grid: {
     columns: ['1fr'],
     rows: ['1fr'],
-    gap: 12,
-    padding: 10,
+    gap: 16,
+    padding: 14,
   },
   zones: {
     main: { col: 1, row: 1, style: { titlebar: true } },
@@ -96,8 +96,8 @@ export const SCREEN_DRAWER_PRESET: LayoutSpec = {
   grid: {
     columns: ['200px', '1fr'],
     rows: ['1fr'],
-    gap: 12,
-    padding: 10,
+    gap: 16,
+    padding: 14,
   },
   zones: {
     drawer: { col: 1, row: 1, style: { titlebar: true } },

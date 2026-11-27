@@ -234,19 +234,26 @@ const native = computed(() => props.native !== false);
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background-color: rgba(10, 28, 58, 0.78);
+  background-color: rgba(10, 28, 58, 0.72);
   background-image:
-    linear-gradient(180deg, rgba(14, 36, 74, 0.35) 0%, rgba(8, 22, 48, 0.72) 100%),
+    linear-gradient(180deg, rgba(15, 38, 70, 0.30) 0%, rgba(6, 18, 38, 0.62) 100%),
     var(--panel-bg-image, url('/le5le-panel.png'));
   background-repeat: no-repeat, no-repeat;
   background-size: 100% 100%, var(--panel-bg-size, cover);
   background-position: center, center;
-  border: 1px solid rgba(72, 140, 210, 0.5);
-  border-radius: 8px;
+  border: 1px solid rgba(72, 158, 255, 0.22);
+  border-radius: 10px;
   box-shadow:
-    inset 0 0 22px rgba(57, 214, 246, 0.07),
-    inset 0 1px 0 rgba(160, 220, 255, 0.14);
+    inset 0 1px 0 rgba(160, 220, 255, 0.10),
+    0 8px 22px rgba(0, 0, 0, 0.28);
   overflow: hidden;
+}
+.panel :deep(.panel-container) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 /* 浮层模式：面板为半透明深蓝毛玻璃卡片 + 阴影，叠加在地图之上（背景/阴影优先由 zone.style 内联控制） */
 .overlay-panel {
@@ -265,28 +272,24 @@ const native = computed(() => props.native !== false);
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }
 /* 标题栏：渐变胶囊 + 发光 + 左装饰条（与大屏页 ScreenPage 一致） */
 .panel-title {
-  flex: none; height: 34px; padding: 0 12px 0 16px;
+  flex: none; height: 40px; padding: 0 12px 0 16px;
   display: flex; align-items: center;
-  font-size: 14px; font-weight: 700; letter-spacing: 1.5px;
-  color: #e8f6ff;
-  text-shadow: 0 0 10px rgba(90, 200, 255, 0.55);
-  background: linear-gradient(90deg, rgba(36, 96, 172, 0.9) 0%, rgba(20, 56, 110, 0.55) 45%, rgba(14, 40, 84, 0.15) 100%);
-  border-bottom: 1px solid rgba(72, 140, 210, 0.35);
+  font-size: 15px; font-weight: 600; letter-spacing: 0.5px;
+  color: #e9f4ff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(180deg, rgba(33, 82, 145, 0.55) 0%, rgba(18, 47, 88, 0.18) 100%);
+  border-bottom: 1px solid rgba(80, 160, 255, 0.16);
   position: relative;
 }
 .panel.has-own-title > .panel-title { display: none; }
 .panel-title::before {
   content: '';
-  width: 4px; height: 16px; margin-right: 10px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #46d8ff 0%, #1b7be6 100%);
-  box-shadow: 0 0 8px rgba(70, 216, 255, 0.8);
+  width: 3px; height: 18px; margin-right: 10px;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, #4fd4ff 0%, #2f7dff 100%);
+  box-shadow: 0 0 10px rgba(79, 212, 255, 0.55);
 }
-.panel-title::after {
-  content: '';
-  position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
-  background: linear-gradient(90deg, rgba(70, 216, 255, 0.8), transparent 60%);
-}
+.panel-title::after { display: none; }
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-center::before { display: none; }
 .panel-title.align-right { justify-content: flex-end; }

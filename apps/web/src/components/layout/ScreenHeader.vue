@@ -81,120 +81,126 @@ function onLogout() {
 </template>
 
 <style scoped>
+/* 顶栏 v2：低饱和深色底 + 单一主色，去掉三色渐变字与重发光，靠间距和字重建立层级 */
 .screen-header {
   flex: none;
   height: 56px;
   display: flex;
   align-items: center;
-  padding: 0 20px;
-  background: linear-gradient(180deg, rgba(5, 20, 45, 0.95) 0%, rgba(8, 30, 62, 0.85) 100%);
-  border-bottom: 1px solid rgba(58, 214, 246, 0.25);
-  box-shadow: 0 2px 18px rgba(0, 0, 0, 0.4);
+  padding: 0 18px;
+  background: linear-gradient(180deg, rgba(4, 14, 32, 0.96) 0%, rgba(6, 20, 42, 0.88) 100%);
+  border-bottom: 1px solid rgba(79, 160, 255, 0.16);
   position: relative;
   z-index: 10;
+}
+.screen-header::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, rgba(79, 212, 255, 0) 0%, rgba(79, 212, 255, 0.45) 22%, rgba(79, 212, 255, 0.06) 70%, rgba(79, 212, 255, 0) 100%);
 }
 .header-left {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 240px;
+  gap: 9px;
+  min-width: 220px;
 }
 .header-logo-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #3ad6f6;
-  box-shadow: 0 0 12px #3ad6f6, 0 0 24px rgba(58, 214, 246, 0.6);
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: linear-gradient(135deg, #4fd4ff 0%, #2f7dff 100%);
+  box-shadow: 0 0 10px rgba(79, 212, 255, 0.35);
 }
 .header-title {
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 6px;
-  color: #eaf7ff;
-  text-shadow: 0 0 14px rgba(58, 214, 246, 0.65);
-  background: linear-gradient(90deg, #7fd1ff, #3ad6f6 60%, #2bd9b0);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  color: #f2f8ff;
+  background: none;
+  text-shadow: none;
 }
 .header-menus {
   flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 2px;
   height: 100%;
 }
 .header-menu {
-  height: 34px;
-  padding: 0 18px;
-  border: none;
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
   background: transparent;
-  color: #9fc2e8;
-  font-size: 14px;
-  letter-spacing: 2px;
+  color: #93aecd;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  border-radius: 6px;
   cursor: pointer;
-  border-radius: 4px;
   position: relative;
-  transition: all 0.2s;
+  transition: color 0.18s, background 0.18s;
 }
 .header-menu:hover {
-  color: #dff4ff;
-  background: rgba(58, 214, 246, 0.08);
+  color: #d8ecff;
+  background: rgba(120, 180, 255, 0.07);
 }
 .header-menu.active {
-  color: #3ad6f6;
-  text-shadow: 0 0 10px rgba(58, 214, 246, 0.8);
-  background: rgba(58, 214, 246, 0.12);
+  color: #eaf6ff;
+  background: rgba(79, 160, 255, 0.13);
+  text-shadow: none;
 }
 .header-menu.active::after {
   content: '';
   position: absolute;
-  left: 18px;
-  right: 18px;
-  bottom: -2px;
+  left: 14px;
+  right: 14px;
+  bottom: 0;
   height: 2px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, transparent, #3ad6f6, transparent);
-  box-shadow: 0 0 8px rgba(58, 214, 246, 0.9);
+  border-radius: 2px 2px 0 0;
+  background: #4fd4ff;
+  box-shadow: none;
 }
 .header-right {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-width: 190px;
+  gap: 12px;
+  min-width: 180px;
   justify-content: flex-end;
 }
 .header-user {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
-  color: #cfe6ff;
+  font-size: 12px;
+  color: #a8c0dc;
 }
 .user-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
-  background: #2bd9b0;
-  box-shadow: 0 0 8px #2bd9b0;
+  background: #2ee5a0;
+  box-shadow: none;
 }
 .header-logout {
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid rgba(58, 214, 246, 0.4);
-  border-radius: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(120, 170, 230, 0.22);
+  border-radius: 6px;
   background: transparent;
-  color: #9fc2e8;
+  color: #93aecd;
   font-size: 12px;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.18s;
 }
 .header-logout:hover {
-  color: #dff4ff;
-  border-color: #3ad6f6;
-  background: rgba(58, 214, 246, 0.12);
+  color: #eaf6ff;
+  border-color: rgba(79, 212, 255, 0.55);
+  background: rgba(79, 212, 255, 0.08);
+}
+.menu-icon {
+  margin-right: 5px;
+  vertical-align: -2px;
 }
 </style>
-
-.menu-icon { vertical-align: -2px; margin-right: 5px; }

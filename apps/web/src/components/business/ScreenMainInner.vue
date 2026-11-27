@@ -70,24 +70,30 @@ onBeforeUnmount(() => disposers.forEach((fn) => fn()));
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: #0f2240;
-  border: 1px solid #1c3a5f;
-  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(15, 38, 70, 0.88) 0%, rgba(7, 20, 40, 0.82) 100%);
+  border: 1px solid rgba(72, 158, 255, 0.22);
+  border-radius: 10px;
   overflow: hidden;
 }
-.panel.has-own-title > .panel-title { display: none; }
-.panel-title {
+.panel.has-own-title > .panel-title {
   flex: none;
-  height: 30px;
-  padding: 0 10px;
+  height: 36px;
+  padding: 0 12px 0 14px;
   display: flex;
   align-items: center;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  letter-spacing: 1px;
-  color: #cfe3ff;
-  border-bottom: 1px solid #1c3a5f;
-  background: rgba(255, 255, 255, 0.04);
+  letter-spacing: 0.5px;
+  color: #e9f4ff;
+  border-bottom: 1px solid rgba(80, 160, 255, 0.16);
+  background: linear-gradient(180deg, rgba(33, 82, 145, 0.55) 0%, rgba(18, 47, 88, 0.18) 100%);
+  position: relative;
+}
+.panel-title::before {
+  content: '';
+  width: 3px; height: 16px; margin-right: 9px;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, #4fd4ff 0%, #2f7dff 100%);
 }
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-right { justify-content: flex-end; }

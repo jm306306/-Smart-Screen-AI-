@@ -58,22 +58,34 @@ onBeforeUnmount(() => {
 html, body, #app { margin: 0; height: 100%; }
 .app-shell { display: flex; flex-direction: column; height: 100%; }
 .app-nav {
-  height: 44px; flex: none;
-  display: flex; align-items: center; gap: 8px;
+  height: 46px; flex: none;
+  display: flex; align-items: center; gap: 4px;
   padding: 0 16px;
-  background: #0f2240; color: #e6f1ff;
-  font-size: 14px;
+  background: #071426;
+  border-bottom: 1px solid rgba(79, 160, 255, 0.14);
+  color: #e6f1ff;
+  font-size: 13px;
   position: relative;
   z-index: 3000; /* 高于 Element Plus popper/dialog 默认 2000，避免被下拉/弹窗浮层遮挡导致点不到导航 */
 }
-.app-brand { font-weight: 700; letter-spacing: 1px; margin-right: 12px; }
+.app-brand {
+  margin-right: 16px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #c9ddf5;
+  white-space: nowrap;
+}
 .nav-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .nav-item {
-  border: none; background: transparent; color: #b9cce6;
-  padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 13px;
+  flex: none;
+  border: none; background: transparent; color: #8fa9c8;
+  padding: 0 12px; height: 28px; border-radius: 6px;
+  cursor: pointer; font-size: 13px; white-space: nowrap;
+  transition: color 0.18s, background 0.18s;
 }
-.nav-item.active { background: #1b7be6; color: #fff; }
-.edit-nav { border: 1px solid #2f6db5; color: #9fc0ec; }
-.edit-nav:hover { background: #15335e; color: #fff; }
-.nav-login { color: #7d9ac2; font-size: 12px; }
-</style>
+.nav-item:hover { color: #d8ecff; background: rgba(120, 180, 255, 0.07); }
+.nav-item.active { background: rgba(79, 160, 255, 0.14); color: #eaf6ff; }
+.edit-nav { border: 1px solid rgba(120, 170, 230, 0.22); color: #9ab6d8; }
+.edit-nav:hover { background: rgba(79, 212, 255, 0.08); color: #eaf6ff; border-color: rgba(79, 212, 255, 0.5); }
+.nav-login { color: #7d9ac2; font-size: 12px; white-space: nowrap; }</style>

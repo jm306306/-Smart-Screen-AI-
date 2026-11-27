@@ -581,22 +581,54 @@ function onMountedModule(r: ResolvedModule) {
   // 组件自带标题栏时隐藏外层重复标题
   hideDuplicatePanelTitle(r.module.id);
 }
+onMounted(() => {
+  measureViewport();
+  nextTick(measureViewport);
+  const el = scaleBoxRef.value;
+  if (el && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => measureViewport());
+    ro.observe(el);
+  }
+  window.addEventListener('resize', measureViewport);
+});
+
 onBeforeUnmount(() => {
+  ro?.disconnect();
+  ro = null;
+  window.removeEventListener('resize', measureViewport);
   // 卸载防御：单个资源清理异常不得中断整体卸载（否则页面切换后渲染可能冻结）
   for (const fn of disposers) {
     try { fn(); } catch { /* ignore */ }
   }
-  ro?.disconnect();
   window.removeEventListener('ssai:toggle-edit', onToggleEdit as EventListener);
   window.removeEventListener('mousemove', onDragMove as EventListener);
   window.removeEventListener('mouseup', onDragEnd);
 });
 
-/** 大屏页采用原生自适应布局（容器 100%×100%，grid 百分比模板驱动）：
- *  文字/图表永远 1:1 原生渲染（清晰锐利），并随窗口自适应撑满、与头部对齐。
- *  不再对画布做 transform 缩放（缩放会导致文字发糊）。 */
+/** 画布等比适配（scale-fit）：
+ *  设计稿 1920×1080（头部 56 独立），内容区 1920×1024。按可用区域等比缩放，
+ *  用 CSS zoom（矢量重排、文字清晰）而不是 transform（放大后发糊）。
+ *  这样任何窗口尺寸都看到完整、不变形的整屏，模块不会被拉高后留下大片空白。 */
 const scaleBoxRef = ref<HTMLElement | null>(null);
 let ro: ResizeObserver | null = null;
+const DESIGN_W = 1920;
+const DESIGN_H = 1080;
+const viewport = ref({ w: 1920, h: 1080 });
+function measureViewport() {
+  const el = scaleBoxRef.value;
+  if (!el) return;
+  viewport.value = { w: el.clientWidth, h: el.clientHeight };
+}
+const canvasStyle = computed(() => {
+  const s = Math.min(viewport.value.w / DESIGN_W, viewport.value.h / DESIGN_H) || 1;
+  return {
+    width: `${DESIGN_W}px`,
+    height: `${DESIGN_H}px`,
+    zoom: String(s.toFixed(4)),
+    left: `${Math.max(0, (viewport.value.w - DESIGN_W * s) / 2)}px`,
+    top: `${Math.max(0, (viewport.value.h - DESIGN_H * s) / 2)}px`,
+  };
+});
 
 </script>
 
@@ -604,10 +636,10 @@ let ro: ResizeObserver | null = null;
   <div class="screen-main">
     <!-- key=当前页面 id：切换页面时强制整树重建，彻底规避动态组件（Cesium 等）卸载异常导致的渲染冻结 -->
     <div :key="store.currentPage?.id ?? 'none'" class="screen-content">
-    <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
-    <!-- 画布层：容器 100%×100% 原生自适应（grid 百分比模板驱动，无 transform 缩放） -->
+    <!-- 画布层：1920×1080 整屏（含头部）等比缩放，保证任何窗口都看到完整、不变形的大屏 -->
     <div ref="scaleBoxRef" class="scale-box">
-      <div class="scale-canvas">
+      <div class="scale-canvas" :style="canvasStyle">
+      <ScreenHeader :title="store.title" :active-key="activeMenu" @menu="onMenu" />
       <!-- 编辑工具栏（右上角，仅编辑态；入口按钮在导航栏与登录同区） -->
       <div v-if="editMode" class="edit-toolbar">
         <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小 · 或使用自定义布局精确配置</span>
@@ -800,13 +832,6 @@ let ro: ResizeObserver | null = null;
   display: flex;
   flex-direction: column;
 }
-/* 窄视口（<1280）兜底：大屏按 1920×1080 设计，若直接百分比压缩，左右列只剩 ~125px、
-   header 菜单被裁到窗口外，看起来像"整页向左划走"。此断点内改用最小设计宽度 + 允许滚动，
-   保持 1:1 清晰（不做 transform 缩放，避免文字发糊）；宽屏下规则不生效，布局仍原生自适应。 */
-@media (max-width: 1279px) {
-  .screen-main { overflow: auto; }
-  .screen-content { min-width: 1280px; min-height: 720px; }
-}
 /* 画布层：100%×100% 原生自适应（无 transform 缩放，避免文字发糊） */
 .scale-box {
   flex: 1;
@@ -815,11 +840,10 @@ let ro: ResizeObserver | null = null;
   position: relative;
 }
 .scale-canvas {
-  width: 100%;
-  height: 100%;
-  position: relative;
+  position: absolute;
+  transform-origin: top left;
 }
-.screen-body { display: grid; height: 100%; min-height: 0; }
+.screen-body { display: grid; height: calc(100% - 56px); min-height: 0; }
 /* 自由布局：absolute 容器承载浮动模块（center 铺底 + 模块按 bounds 定位） */
 .free-body { position: relative; }
 .free-panel { position: absolute; }
@@ -884,19 +908,27 @@ let ro: ResizeObserver | null = null;
 /* 面板：模块背景图（默认 le5le 材质，cover 等比缩放不拉伸；可经主题 panelBackgroundImage 全局替换）+ 深蓝渐变叠加 + 发光边框 */
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  background-color: rgba(10, 28, 58, 0.78);
+  background-color: rgba(10, 28, 58, 0.72);
   background-image:
-    linear-gradient(180deg, rgba(14, 36, 74, 0.35) 0%, rgba(8, 22, 48, 0.72) 100%),
+    linear-gradient(180deg, rgba(15, 38, 70, 0.30) 0%, rgba(6, 18, 38, 0.62) 100%),
     var(--panel-bg-image, url('/le5le-panel.png'));
   background-repeat: no-repeat, no-repeat;
   background-size: 100% 100%, var(--panel-bg-size, cover);
   background-position: center, center;
-  border: 1px solid rgba(72, 140, 210, 0.5);
-  border-radius: var(--radius, 8px);
+  border: 1px solid rgba(72, 158, 255, 0.22);
+  border-radius: var(--radius, 10px);
   box-shadow:
-    inset 0 0 22px rgba(57, 214, 246, 0.07),
-    inset 0 1px 0 rgba(160, 220, 255, 0.14);
+    inset 0 1px 0 rgba(160, 220, 255, 0.10),
+    0 8px 22px rgba(0, 0, 0, 0.28);
   overflow: hidden;
+}
+/* 组件自带 PanelHeader 时，内层不再重复画底/描边，避免"双层边框"发闷 */
+.panel :deep(.panel-container) {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  backdrop-filter: none;
 }
 /* 浮层模式：地图铺底，左右/底部面板半透明毛玻璃卡片 + 阴影叠加（背景/阴影优先由 zone.style 内联控制） */
 .panel.overlay-panel {
@@ -913,28 +945,24 @@ let ro: ResizeObserver | null = null;
 }
 /* 标题栏：渐变胶囊 + 发光 + 左装饰条（le5le 风格） */
 .panel-title {
-  flex: none; height: 36px; padding: 0 12px 0 16px;
+  flex: none; height: 40px; padding: 0 12px 0 16px;
   display: flex; align-items: center;
-  font-size: 15px; font-weight: 700; letter-spacing: 1.5px;
-  color: #e8f6ff;
-  text-shadow: 0 0 10px rgba(90, 200, 255, 0.55);
-  background: linear-gradient(90deg, rgba(36, 96, 172, 0.9) 0%, rgba(20, 56, 110, 0.55) 45%, rgba(14, 40, 84, 0.15) 100%);
-  border-bottom: 1px solid rgba(72, 140, 210, 0.35);
+  font-size: 15px; font-weight: 600; letter-spacing: 0.5px;
+  color: #e9f4ff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(180deg, rgba(33, 82, 145, 0.55) 0%, rgba(18, 47, 88, 0.18) 100%);
+  border-bottom: 1px solid rgba(80, 160, 255, 0.16);
   position: relative;
 }
-.panel-title-icon { margin-right: 8px; color: #46d8ff; filter: drop-shadow(0 0 6px rgba(70,216,255,0.8)); flex: none; }
+.panel-title-icon { margin-right: 8px; color: #4fd4ff; flex: none; }
 .panel-title::before {
   content: '';
-  width: 4px; height: 18px; margin-right: 10px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, #46d8ff 0%, #1b7be6 100%);
-  box-shadow: 0 0 8px rgba(70, 216, 255, 0.8);
+  width: 3px; height: 18px; margin-right: 10px;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, #4fd4ff 0%, #2f7dff 100%);
+  box-shadow: 0 0 10px rgba(79, 212, 255, 0.55);
 }
-.panel-title::after {
-  content: '';
-  position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
-  background: linear-gradient(90deg, rgba(70, 216, 255, 0.8), transparent 60%);
-}
+.panel-title::after { display: none; }
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-center::before { display: none; }
 .panel-title.align-right { justify-content: flex-end; }
