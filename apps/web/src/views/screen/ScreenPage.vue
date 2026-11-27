@@ -959,8 +959,8 @@ const canvasStyle = computed(() => {
   content: '';
   width: 3px; height: 18px; margin-right: 10px;
   border-radius: 0 2px 2px 0;
-  background: linear-gradient(180deg, #4fd4ff 0%, #2f7dff 100%);
-  box-shadow: 0 0 10px rgba(79, 212, 255, 0.55);
+  background: linear-gradient(180deg, var(--accent, #4fd4ff) 0%, var(--primary, #2f7dff) 100%);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent, #4fd4ff) 55%, transparent);
 }
 .panel-title::after { display: none; }
 .panel-title.align-center { justify-content: center; }

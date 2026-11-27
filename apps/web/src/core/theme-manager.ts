@@ -1,4 +1,5 @@
 import type { ThemeConfig } from '@ssai/core-schema';
+import { applyChartTheme } from './chart-theme';
 
 /**
  * 主题管理器：Design Token 驱动换肤。
@@ -29,6 +30,12 @@ export class ThemeManager {
     if (t.panelRadius != null) root.style.setProperty('--panel-radius', `${t.panelRadius}px`);
     if (t.glowColor) root.style.setProperty('--glow-color', t.glowColor);
     if (t.chartPalette?.length) root.style.setProperty('--chart-palette', t.chartPalette.join(','));
+    /* 同步 Element Plus 主色，让表单/下拉/日期/对话框跟随主题 */
+    root.style.setProperty('--el-color-primary', t.primary);
+    root.style.setProperty('--el-color-primary-light-3', t.accent);
+    root.style.setProperty('--el-color-primary-dark-2', t.primary);
+    /* 图表主题色板跟随主题（换肤后页面重建，图表 init 时读取新主题） */
+    applyChartTheme(t.chartPalette);
     /* 模块面板背景（统一 le5le 材质，可替换：改 token 或换图 URL 即可全局生效） */
     // 变量值必须是合法 background-image 片段：裸路径自动包 url()，否则 background-image 整条声明会被 CSS 丢弃
     const panelBg = t.panelBackgroundImage;

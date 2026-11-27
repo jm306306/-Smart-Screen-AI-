@@ -1388,3 +1388,32 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - 柱体颜色由橙红/亮蓝改为湖蓝 `#4fd4ff → #2f7dff` 渐变，柱宽 12→16、圆角 4。
 - 去掉 y 轴悬浮的「条     」名称文字（单位已在左上汇总处），轴标签 11px `#8ea9c9`、去斜体；分割线 10% 蓝虚线。
 - 容器补 `height:100%`：此前 `flex:1` 在 PanelHeader 的 block 级 body 内不生效，图表高度为 0，整块面板空着；现在图表撑满面板。
+
+## 25. Element Plus 深色皮肤与主题联动（2026-11-27）
+
+问题：大屏是深色，但 Element Plus 的日期面板、下拉浮层、对话框仍是白底，一块块白斑；同时主题只能换背景，主色/图表/图标不跟随。
+
+### 25.1 深色皮肤
+
+- 入口引入 `element-plus/theme-chalk/dark/css-vars.css`，`main.ts` 给 `html` 打 `dark` 类。
+- 新增 `styles/element-dark.css` 覆盖变量：底色 `#0b1d36 / #0f2646`，文本 `#e6f1ff / #c8dcf2 / #8ea9c9`，描边 `rgba(79,160,255,.24)`，遮罩 `rgba(3,9,20,.72)`。
+- 显式覆盖 `el-picker-panel`、`el-select__popper`、`el-dropdown__popper`、`el-dialog`、`el-drawer`、`el-message`、`el-input__wrapper`：深底 + 淡蓝描边 + 阴影，箭头 `::before` 同步改色。
+- 验证：日期面板背景 `rgb(15,38,70)`、下拉浮层同色；原先白底弹层消失。
+
+### 25.2 主题 → Element / 图表 / 强调色
+
+- `ThemeManager.apply()` 新增：`--el-color-primary(-light-3/-dark-2)` 取主题 `primary`，表单、选中态、按钮随主题变。
+- `applyChartTheme(palette)` 从 `chart-theme.ts` 导出，换肤时按主题 `chartPalette` 重新注册 `ssai-dark`，页面重建后图表取新色板。
+- 关键强调色改为 `var(--accent, 兜底)`：面板标题 3px 光条、顶栏 logo、菜单选中下划线、KPI 主数字、标题光晕。没有主题时仍回落到现在的湖蓝。
+- `SvgIcon` 默认 `color: inherit`，放在任何带 `color` 的容器里即自动继承主题色，无需逐个改 svg。
+
+### 25.3 主题库
+
+已有 13 套预设：`pipeline-blue / tech-blue / emerald-tech / aurora-purple / city-blue / traffic-blue / water-cyan / agri-green / iot-cyan / power-amber / factory-steel / gov-gold / night-black`。深黑对应 `night-black`（深空黑 Pro，圆角 3、7 色板）。切换方式：页面配置 `theme` 字段填预设 key。
+
+> 说明：当前业务组件按深色底设计，浅色（白底）主题会导致白字白底，暂不提供纯浅色预设；需要浅色需同步改组件文字与面板底，属于单独一条工作线。
+
+### 25.4 细节修正
+
+- 图表 `grid`：`top 18 / bottom 22`，柱状图 x 轴标签不再贴面板底边。
+- `AiBriefCard` 内容 `padding: 12px 14px 16px`，底部四个导出按钮不再压边。

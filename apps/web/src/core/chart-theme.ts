@@ -18,8 +18,9 @@ const AXIS_LABEL = '#8ea9c9'
 const AXIS_LINE = 'rgba(120, 160, 220, 0.22)'
 const SPLIT_LINE = 'rgba(120, 160, 220, 0.10)'
 
-echarts.registerTheme(CHART_THEME, {
-  color: CHART_PALETTE,
+export function applyChartTheme(palette?: string[]): void {
+  echarts.registerTheme(CHART_THEME, {
+  color: palette?.length ? palette : CHART_PALETTE,
   backgroundColor: 'transparent',
   textStyle: {
     fontFamily: FONT,
@@ -69,11 +70,14 @@ echarts.registerTheme(CHART_THEME, {
   grid: {
     left: 8,
     right: 12,
-    top: 16,
-    bottom: 8,
+    top: 18,
+    bottom: 22,
     containLabel: true,
   },
-})
+  })
+}
+
+applyChartTheme()
 
 /** 空数据兜底 option：统一「暂无数据」样式，避免灰色空环/空白大坑 */
 export function emptyChartOption(hint = '暂无数据'): echarts.EChartsOption {

@@ -54,7 +54,7 @@ const TYPE_COLOR: Record<string, string> = {
 </template>
 
 <style scoped>
-.brief-card { display: flex; flex-direction: column; height: 100%; gap: 10px; padding: 8px 10px; overflow: auto; }
+.brief-card { display: flex; flex-direction: column; height: 100%; gap: 10px; padding: 12px 14px 16px; overflow: auto; }
 .hd { font-size: 14px; font-weight: 600; color: var(--text-color, #e6f1ff); flex: none; }
 .headline { font-size: 14px; font-weight: 700; color: #bde3ff; line-height: 1.6; }
 .items { display: flex; flex-direction: column; gap: 6px; }

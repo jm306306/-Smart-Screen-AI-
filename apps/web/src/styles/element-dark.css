@@ -1,0 +1,160 @@
+/* Element Plus 深色皮肤覆盖：解决白底下拉、白色日期弹层、白色 dialog 在深色大屏里的割裂。
+   与 element-plus/theme-chalk/dark/css-vars.css 配合使用（html.dark 由 main.ts 打开）。 */
+html.dark {
+  /* 底色：面板内浮层比页面略亮，形成层次 */
+  --el-bg-color: #0b1d36;
+  --el-bg-color-page: #06101f;
+  --el-bg-color-overlay: #0f2646;
+  --el-fill-color-blank: #0f2646;
+  --el-fill-color: rgba(79, 160, 255, 0.08);
+  --el-fill-color-light: rgba(79, 160, 255, 0.06);
+  --el-fill-color-lighter: rgba(79, 160, 255, 0.04);
+  --el-fill-color-dark: rgba(4, 12, 26, 0.55);
+  --el-mask-color: rgba(3, 9, 20, 0.72);
+
+  /* 文本 */
+  --el-text-color-primary: #e6f1ff;
+  --el-text-color-regular: #c8dcf2;
+  --el-text-color-secondary: #8ea9c9;
+  --el-text-color-placeholder: #6f8aab;
+  --el-text-color-disabled: #4f6684;
+
+  /* 描边 */
+  --el-border-color: rgba(79, 160, 255, 0.24);
+  --el-border-color-light: rgba(79, 160, 255, 0.16);
+  --el-border-color-lighter: rgba(79, 160, 255, 0.10);
+  --el-border-color-extra-light: rgba(79, 160, 255, 0.06);
+  --el-border-color-dark: rgba(79, 160, 255, 0.32);
+
+  /* 主色（可被 theme-manager 覆盖为当前主题 primary） */
+  --el-color-primary: #2f7dff;
+  --el-color-primary-light-3: #5a9cff;
+  --el-color-primary-light-5: #7fb3ff;
+  --el-color-primary-light-7: #a9ccff;
+  --el-color-primary-light-8: #c2dbff;
+  --el-color-primary-light-9: #e3efff;
+  --el-color-primary-dark-2: #2463cc;
+
+  --el-box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  --el-box-shadow-light: 0 6px 18px rgba(0, 0, 0, 0.35);
+  --el-box-shadow-lighter: 0 4px 12px rgba(0, 0, 0, 0.28);
+
+  --el-disabled-bg-color: rgba(79, 160, 255, 0.04);
+  --el-disabled-border-color: rgba(79, 160, 255, 0.12);
+}
+
+/* 日期/时间选择器：深底 + 细微描边，去掉默认的白底和强阴影 */
+html.dark .el-picker-panel,
+html.dark .el-date-picker,
+html.dark .el-date-range-picker {
+  background: #0f2646;
+  border-color: rgba(79, 160, 255, 0.22);
+  color: #c8dcf2;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+html.dark .el-picker-panel__body,
+html.dark .el-picker-panel__content,
+html.dark .el-date-picker__header,
+html.dark .el-date-range-picker__header {
+  background: transparent;
+  color: #c8dcf2;
+}
+
+html.dark .el-date-table td.available:hover,
+html.dark .el-month-table td .cell:hover,
+html.dark .el-year-table td .cell:hover {
+  color: #4fd4ff;
+  background: rgba(79, 212, 255, 0.08);
+}
+
+html.dark .el-date-table td.current:not(.disabled) .cell,
+html.dark .el-month-table td.current:not(.disabled) .cell,
+html.dark .el-year-table td.current:not(.disabled) .cell {
+  background: #2f7dff;
+  color: #fff;
+}
+
+html.dark .el-date-table td.in-range .cell {
+  background: rgba(79, 160, 255, 0.14);
+}
+
+html.dark .el-picker-panel__icon-btn,
+html.dark .el-date-picker__header-label {
+  color: #c8dcf2;
+}
+
+html.dark .el-picker-panel__icon-btn:hover,
+html.dark .el-date-picker__header-label:hover {
+  color: #4fd4ff;
+}
+
+/* 下拉 / 选择器浮层 */
+html.dark .el-popper.is-light,
+html.dark .el-select__popper,
+html.dark .el-dropdown__popper {
+  background: #0f2646 !important;
+  border: 1px solid rgba(79, 160, 255, 0.22) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5) !important;
+}
+
+html.dark .el-popper.is-light .el-popper__arrow::before {
+  background: #0f2646 !important;
+  border-color: rgba(79, 160, 255, 0.22) !important;
+}
+
+html.dark .el-select-dropdown__item,
+html.dark .el-dropdown-menu__item {
+  color: #c8dcf2;
+}
+
+html.dark .el-select-dropdown__item.is-hovering,
+html.dark .el-select-dropdown__item:hover,
+html.dark .el-dropdown-menu__item:not(.is-disabled):hover {
+  background: rgba(79, 160, 255, 0.10);
+  color: #4fd4ff;
+}
+
+html.dark .el-select-dropdown__item.is-selected {
+  color: #4fd4ff;
+  font-weight: 500;
+}
+
+/* 输入框 / 选择器触发框 */
+html.dark .el-input__wrapper,
+html.dark .el-select__wrapper,
+html.dark .el-textarea__inner {
+  background: rgba(8, 24, 46, 0.65) !important;
+  box-shadow: 0 0 0 1px rgba(79, 160, 255, 0.22) inset !important;
+}
+
+html.dark .el-input__wrapper:hover,
+html.dark .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px rgba(79, 212, 255, 0.45) inset !important;
+}
+
+html.dark .el-input__wrapper.is-focus,
+html.dark .el-select__wrapper.is-focused {
+  box-shadow: 0 0 0 1px #4fd4ff inset !important;
+}
+
+/* 弹窗 / 抽屉 / 消息 */
+html.dark .el-dialog,
+html.dark .el-drawer {
+  background: #0f2646;
+  border: 1px solid rgba(79, 160, 255, 0.22);
+}
+
+html.dark .el-dialog__header,
+html.dark .el-drawer__header {
+  border-bottom: 1px solid rgba(79, 160, 255, 0.12);
+  color: #e6f1ff;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+
+html.dark .el-message,
+html.dark .el-notification {
+  background: #0f2646;
+  border-color: rgba(79, 160, 255, 0.22);
+}

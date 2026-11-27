@@ -109,7 +109,7 @@ function onLogout() {
   width: 18px;
   height: 18px;
   border-radius: 5px;
-  background: linear-gradient(135deg, #4fd4ff 0%, #2f7dff 100%);
+  background: linear-gradient(135deg, var(--accent, #4fd4ff) 0%, var(--primary, #2f7dff) 100%);
   box-shadow: 0 0 10px rgba(79, 212, 255, 0.35);
 }
 .header-title {
