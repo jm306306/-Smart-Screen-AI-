@@ -138,8 +138,8 @@ const POWER: Scene = {
   texts: [
     { x: 246, y: 34, text: '110kV 进线 I 回', size: 10, tone: 'hint', anchor: 'middle' },
     { x: 334, y: 34, text: 'II 回', size: 10, tone: 'hint', anchor: 'middle' },
-    { x: 356, y: 300, text: '负载 86%', size: 10, tone: 'value' },
-    { x: 616, y: 300, text: '负载 78%', size: 10, tone: 'value' },
+    { x: 308, y: 366, text: '负载 86% · 62.4MVA', size: 10, tone: 'value' },
+    { x: 568, y: 366, text: '负载 78% · 56.8MVA', size: 10, tone: 'value' },
     { x: 700, y: 96, text: '110kV', size: 10, tone: 'hint' },
     { x: 700, y: 376, text: '10kV', size: 10, tone: 'hint' },
     { x: 190, y: 508, text: 'F1', size: 10, tone: 'hint', anchor: 'middle' },
@@ -456,7 +456,7 @@ const AREA_FILL: Record<string, string> = {
           v-if="b.label"
           :x="b.kind === 'bus' ? b.x + b.w : b.kind === 'tank' ? b.x + b.w + 8 : b.kind === 'runway' ? b.x + 12 : b.x + b.w / 2"
           :y="b.kind === 'bus' ? b.y - 8 : b.kind === 'tank' ? b.y + b.h / 2 : b.kind === 'runway' ? b.y - 6 : b.y + b.h / 2"
-          :text-anchor="b.kind === 'bus' || b.kind === 'tank' ? 'end' : b.kind === 'runway' ? 'start' : 'middle'"
+          :text-anchor="b.kind === 'bus' ? 'end' : b.kind === 'tank' || b.kind === 'runway' ? 'start' : 'middle'"
           :dx="b.kind === 'bus' ? 0 : b.kind === 'tank' ? 0 : 0"
           fill="#b9cde5"
           font-size="11"
