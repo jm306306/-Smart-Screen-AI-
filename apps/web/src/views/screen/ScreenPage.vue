@@ -267,7 +267,17 @@ function onMenu(key: string) {
       };
       return (map[key] ?? []).some((k) => t.includes(k));
     });
-  if (match) store.switchPage(match.id);
+  if (match) {
+    store.switchPage(match.id);
+    // URL 跟着走：刷新 / 分享链接仍停在当前页（hash 路由下只能改 location.search，不能塞进 hash）
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set('pageId', match.id);
+      window.history.replaceState({}, '', url.toString());
+    } catch {
+      /* 非标准环境忽略 */
+    }
+  }
 }
 
 /** 演示项目兜底：无 URL 参数（projectId）时用内置示例 */

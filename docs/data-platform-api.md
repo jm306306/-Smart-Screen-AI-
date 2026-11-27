@@ -1670,6 +1670,7 @@ ECharts 只在 `init` 时读主题，切主题不重绘。做法：
 
 - `WorkbenchPage.createFromTpl()` 遍历 `[home, ...subPages]` 逐页 POST，page id 形如 `page-<key>-nav1`，菜单与主题每页一致；全部成功后打开首页。一个机场/电力项目现在一次创建 5 页。
 - `ScreenPage` 用 `watch(store.currentPage)` 把 `menuKey` 同步到头部高亮，这样直接带 `pageId` 打开子页时高亮也是对的。
+- 切页后同步改 `location.search` 的 `pageId`（hash 路由不能把参数塞进 `#` 后面），刷新或分享链接会停在当前子页。
 
 **验证**：
 
