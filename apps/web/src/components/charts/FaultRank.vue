@@ -15,7 +15,7 @@ function resize() { chart?.resize(); }
 
 let ro: ResizeObserver | undefined;
 onMounted(() => {
-  chart = echarts.init(el.value!);
+  chart = echarts.init(el.value!, 'ssai-dark');
   render();
   window.addEventListener('resize', resize);
   ro = new ResizeObserver(() => chart?.resize());

@@ -170,7 +170,7 @@ function render() {
 let ro: ResizeObserver | undefined;
 onMounted(() => {
   if (!el.value) return;
-  chart = echarts.init(el.value);
+  chart = echarts.init(el.value, 'ssai-dark');
   render();
   window.addEventListener('resize', resize);
   // 容器尺寸变化（拖拽/自由布局改宽高）自动重绘，解决模块变宽图表不变问题
