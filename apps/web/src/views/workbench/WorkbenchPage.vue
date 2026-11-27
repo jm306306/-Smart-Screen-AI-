@@ -99,6 +99,7 @@ async function createFromTpl() {
     return;
   }
   creatingTpl.value = true;
+  let lastRes: { id?: string; ok?: boolean; message?: string } | undefined;
   try {
     // 1) 从内置目录取完整模板（含首页 regions）——后端目录接口只返回摘要
     const dir = await api('/api/assets/industry-templates/full');
@@ -106,33 +107,40 @@ async function createFromTpl() {
     const regions = full?.home?.regions ?? [];
     if (!regions.length) throw new Error('模板首页骨架为空');
     const projectId = `proj-${t.key}-${Date.now().toString(36).slice(-6)}`;
-    const page = {
-      id: `page-${t.key}-home`,
-      title: t.projectName + ' · ' + String(full?.home?.title ?? '首页总览'),
-      menuKey: 'home',
-      layout: t.layout || 'screen-main',
-      theme: t.theme || 'pipeline-blue',
-      // 行业模板自带头部菜单（不同行业不应都是「首页/运行监视/视频监视/设备诊断/综合安防」）
-      menu: (full?.menu as Array<{ key: string; label: string }>) ?? [],
-      options: { layoutRatio: t.ratio },
-      regions: regions.map((r: Record<string, unknown>) => ({
-        id: r.id,
-        zone: r.zone,
-        component: r.component,
-        title: r.title,
-        options: r.options ?? {},
-      })),
-    };
-    const r = await api(`/api/configs/pages/${encodeURIComponent(projectId)}`, {
-      method: 'POST',
-      body: JSON.stringify({ tenantId: 'local-bjgd', page }),
-    });
+    const mapRegions = (list: Array<Record<string, unknown>>) =>
+      list.map((r) => ({ id: r.id, zone: r.zone, component: r.component, title: r.title, options: r.options ?? {} }));
+    // 首页 + 二级页（模板给出 subPages 时一并创建，菜单才能真的切页）
+    const subPages = (full?.subPages as Array<{ menuKey: string; title: string; layout?: string; regions?: Array<Record<string, unknown>> }>) ?? [];
+    const pageDefs = [
+      { key: 'home', title: String(full?.home?.title ?? '首页总览'), layout: t.layout || 'screen-main', regions },
+      ...subPages.map((sp) => ({ key: sp.menuKey, title: sp.title, layout: sp.layout || t.layout || 'screen-main', regions: sp.regions ?? [] })),
+    ];
+    let firstPageId = '';
+    for (const def of pageDefs) {
+      if (!def.regions.length) continue;
+      const page = {
+        id: `page-${t.key}-${def.key}`,
+        title: t.projectName + ' · ' + def.title,
+        menuKey: def.key,
+        layout: def.layout,
+        theme: t.theme || 'pipeline-blue',
+        // 行业模板自带头部菜单（不同行业不应都是「首页/运行监视/视频监视/设备诊断/综合安防」）
+        menu: (full?.menu as Array<{ key: string; label: string }>) ?? [],
+        options: { layoutRatio: t.ratio },
+        regions: mapRegions(def.regions),
+      };
+      const r = await api(`/api/configs/pages/${encodeURIComponent(projectId)}`, {
+        method: 'POST',
+        body: JSON.stringify({ tenantId: 'local-bjgd', page }),
+      });
+      if (!firstPageId) firstPageId = page.id;
+      lastRes = r as { id?: string; ok?: boolean; message?: string };
+      if (!lastRes?.id && lastRes?.ok === false) throw new Error(lastRes.message ?? '保存失败');
+    }
     // 后端成功返回 { id: 'projectId:pageId' }，没有 ok 字段；
     // 之前用 !r.ok 判定 → undefined 被当成失败，项目其实已创建，却提示「创建失败：undefined」且不再跳转预览。
-    const detail = r as { id?: string; ok?: boolean; message?: string };
-    if (!detail?.id && detail?.ok === false) throw new Error(detail.message ?? '保存失败');
-    ElMessage.success(`「${t.name}」项目已创建：${projectId}，正在打开大屏预览`);
-    window.open(`/?tenantId=local-bjgd&projectId=${projectId}&pageId=${encodeURIComponent(page.id)}#/`, '_blank');
+    ElMessage.success(`「${t.name}」项目已创建：${projectId}（${pageDefs.length} 页），正在打开大屏预览`);
+    window.open(`/?tenantId=local-bjgd&projectId=${projectId}&pageId=${encodeURIComponent(firstPageId)}#/`, '_blank');
   } catch (e) {
     ElMessage.error('创建失败：' + (e as Error).message);
   } finally {

@@ -241,6 +241,15 @@ window.addEventListener('mouseup', onDragEnd);
 
 /** 头部菜单当前高亮项：默认首页，点击后若项目内有对应页面则切换 */
 const activeMenu = ref('home');
+// 直接带 pageId 打开或切页后，头部高亮要跟随当前页的 menuKey
+watch(
+  () => store.currentPage,
+  (p) => {
+    const mk = (p as (PageConfig & { menuKey?: string }) | null)?.menuKey;
+    if (mk) activeMenu.value = mk;
+  },
+  { immediate: true },
+);
 function onMenu(key: string) {
   activeMenu.value = key;
   // 尝试匹配项目内页面：page.menuKey 或 title 含菜单名

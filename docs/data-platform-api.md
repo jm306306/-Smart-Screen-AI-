@@ -1654,3 +1654,27 @@ ECharts 只在 `init` 时读主题，切主题不重绘。做法：
 - `vue-tsc` 0 报错；测试项目已清理（`configs.json.bak-20261127b` 备份）。
 
 > 注意：主视觉与菜单在**创建时**写入页面配置，已建的旧项目不会自动变更，需要重新一键创建。
+
+### 31.6 二级页面：让菜单真正能切页
+
+主视觉与菜单行业化之后还差一步：菜单只是长得像，点下去仍然停在首页。原因是模板只有 `home` 一页，`ScreenPage.onMenu` 按 `menuKey` 找不到对应页面就只改高亮。
+
+**数据侧**：`IndustryTemplate` 增加 `subPages?: Array<{ menuKey, title, layout, regions }>`，`applySubPages()` 在 `applyIndustryProfiles()` 之后统一落定。
+
+- 机场、电力工厂手写 4 页（内容按行业语义，非同一套模板）：
+  - 机场 `nav1` 航班动态 / `nav2` 机位资源 / `nav3` 行李系统 / `nav4` 场面监视
+  - 电力 `nav1` 机组运行 / `nav2` 电网潮流 / `nav3` 能耗分析 / `nav4` 告警中心
+- 其余 22 个行业由 `buildSubPages()` 生成：统一 8 区骨架（统计卡 / 折线 / 明细表 / 行业平面 / 饼图 / 指标卡 / 状态表 / 柱图），标题与列名取该行业的四个业务对象（`INDUSTRY_NOUNS`，如矿山=采区/巷道/皮带/人员、港口=泊位/岸桥/堆场/集卡）；中心主图用 `SUBPAGE_SCENE` 对应的 2D 行业场景，首页主视觉不受影响。
+
+**前端侧**：
+
+- `WorkbenchPage.createFromTpl()` 遍历 `[home, ...subPages]` 逐页 POST，page id 形如 `page-<key>-nav1`，菜单与主题每页一致；全部成功后打开首页。一个机场/电力项目现在一次创建 5 页。
+- `ScreenPage` 用 `watch(store.currentPage)` 把 `menuKey` 同步到头部高亮，这样直接带 `pageId` 打开子页时高亮也是对的。
+
+**验证**：
+
+- 一键创建「智慧机场」→ `configs.json` 出现 5 条页面（home + nav1..nav4，各 8 区）。
+- 浏览器实测：首页点「航班动态」，页面标题变为「智慧机场运行指挥平台 · 航班动态」，左栏由今日航班统计切换为计划/已执行/延误，内容确实换页。
+- `vue-tsc` 0 报错；后端 `tsc` 仅剩 `src/mcp/mcp-server.ts` 的 19 条历史错误，模板文件无新增错误。
+
+> 存量项目仍旧只有一页，需重新一键创建才会带上二级页。

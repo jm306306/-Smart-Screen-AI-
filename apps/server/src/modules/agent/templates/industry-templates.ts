@@ -51,6 +51,13 @@ export interface IndustryTemplate {
   };
   /** 备注 / 行业特色说明（给 AI 的微调提示） */
   notes?: string;
+  /** 二级页面（菜单点击可切页；缺省时该项目只有首页） */
+  subPages?: Array<{
+    menuKey: string;
+    title: string;
+    layout: string;
+    regions: IndustryPageRegion[];
+  }>;
 }
 
 /** 通用 mock 绑定工具（模拟接口，不依赖真实服务） */
@@ -824,11 +831,11 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     menu: ['燃气总览', '管网运行', '场站监控', '泄漏监测', '巡检工单'],
     scene: 'keep',
   },
-  petroleum: {
+  oil: {
     menu: ['油田总览', '井站运行', '管线输送', '计量交接', '应急指挥'],
     scene: 'keep',
   },
-  naturalgas: {
+  'natural-gas': {
     menu: ['管网总览', '输气运行', '场站监控', '泄漏监测', '调度计划'],
     scene: 'keep',
   },
@@ -861,12 +868,12 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     scene: 'generic',
     sceneTitle: '园区平面',
   },
-  space: {
-    menu: ['任务总览', '测控网', '载荷状态', '发射流程', '安全管控'],
+  aerospace: {
+    menu: ['任务总览', '飞行监视', '测控网', '载荷状态', '安全管控'],
     scene: 'map',
   },
-  home: {
-    menu: ['家居总览', '房间设备', '场景联动', '能耗分析', '家庭安防'],
+  'smart-home': {
+    menu: ['家居总览', '设备监视', '场景联动', '能耗分析', '家庭安防'],
     scene: 'generic',
     sceneTitle: '户型点位平面',
   },
@@ -928,3 +935,221 @@ function applyIndustryProfiles(): void {
 }
 
 applyIndustryProfiles();
+
+
+/* ============================================================
+ * 二级页面（2026-11-27）：菜单能真的切页
+ *
+ * 之前模板只有首页，点「航班动态 / 机位资源 / 电网潮流…」只高亮不跳转
+ * （ScreenPage.onMenu 找不到 menuKey 对应页面）。这里为主要行业补 4 个二级页，
+ * 每页沿用 screen-main 八区骨架 + 通用组件，内容按行业语义各自不同。
+ * ============================================================ */
+function subPage(menuKey: string, title: string, regions: IndustryPageRegion[]) {
+  return { menuKey, title, layout: 'screen-main', regions };
+}
+
+const AIRPORT_PAGES = [
+  subPage('nav1', '航班动态', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:airplane', title: '今日航班', options: { items: [{ label: '计划', value: 486 }, { label: '已执行', value: 412 }, { label: '延误', value: 27 }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '进出港架次', options: { chartType: 'line', series: [{ name: '进港', data: [28, 34, 41, 38, 45, 52, 47] }, { name: '出港', data: [26, 31, 44, 40, 48, 50, 44] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '延误航班', options: { columns: [{ prop: 'flight', label: '航班' }, { prop: 'delay', label: '延误' }, { prop: 'reason', label: '原因' }], data: [{ flight: 'CA1234', delay: '45min', reason: '流量控制' }, { flight: 'MU5678', delay: '32min', reason: '天气' }, { flight: 'HU9012', delay: '28min', reason: '机务' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '机场场面图', options: { industry: 'airport', title: '机场场面图' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '延误原因分布', options: { chartType: 'pie', series: [{ name: '原因', data: [{ name: '流量控制', value: 11 }, { name: '天气', value: 8 }, { name: '机务', value: 5 }, { name: '旅客', value: 3 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '运行品质', options: { items: [{ label: '放行正常率', value: '91%' }, { label: '靠桥率', value: '78%' }, { label: '平均滑出', value: '12min' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '航班动态', options: { columns: [{ prop: 'flight', label: '航班' }, { prop: 'time', label: '计划' }, { prop: 'status', label: '状态' }], data: [{ flight: 'CA1234', time: '10:20', status: '延误' }, { flight: 'MU5678', time: '10:45', status: '登机' }, { flight: 'HU9012', time: '11:05', status: '起飞' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时客流', options: { chartType: 'bar', series: [{ name: '旅客', data: [3200, 4100, 5200, 4800, 5600, 6200, 5400] }] } },
+  ]),
+  subPage('nav2', '机位资源', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:parking', title: '机位利用', options: { items: [{ label: '机位总数', value: 240 }, { label: '占用中', value: 168 }, { label: '靠桥率', value: '78%' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '机位周转', options: { chartType: 'line', series: [{ name: '周转架次', data: [142, 156, 168, 172, 165, 178, 186] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机位占用', options: { columns: [{ prop: 'stand', label: '机位' }, { prop: 'flight', label: '航班' }, { prop: 'status', label: '状态' }], data: [{ stand: 'A12', flight: 'CA1234', status: '占用' }, { stand: 'B07', flight: 'MU5678', status: '即将出港' }, { stand: 'C21', flight: '—', status: '空闲' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '机位分布', options: { industry: 'airport', title: '机位分布' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '机位类型', options: { chartType: 'pie', series: [{ name: '类型', data: [{ name: '近机位', value: 96 }, { name: '远机位', value: 108 }, { name: '货运', value: 36 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '廊桥状态', options: { items: [{ label: '可用廊桥', value: '88/96' }, { label: '对接中', value: 72 }, { label: '维修', value: 8 }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '指廊占用', options: { columns: [{ prop: 'pier', label: '指廊' }, { prop: 'used', label: '占用' }, { prop: 'rate', label: '占用率' }], data: [{ pier: 'A 指廊', used: '28/32', rate: '88%' }, { pier: 'B 指廊', used: '26/32', rate: '81%' }, { pier: 'C 卫星厅', used: '18/24', rate: '75%' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '机位释放', options: { chartType: 'bar', series: [{ name: '释放数', data: [12, 18, 22, 16, 20, 24, 19] }] } },
+  ]),
+  subPage('nav3', '行李系统', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:bag-suitcase', title: '行李处理', options: { items: [{ label: '今日行李', value: '3.2万' }, { label: '分拣成功', value: '99.2%' }, { label: '堵包', value: 2 }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '行李处理量', options: { chartType: 'line', series: [{ name: '件/小时', data: [1800, 2200, 2600, 3100, 2800, 3200, 2900] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '分拣告警', options: { columns: [{ prop: 'line', label: '分拣线' }, { prop: 'alarm', label: '告警' }, { prop: 'status', label: '状态' }], data: [{ line: 'L1', alarm: '堵包', status: '已处理' }, { line: 'L3', alarm: '读码失败', status: '处理中' }, { line: 'L5', alarm: '正常', status: '—' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '行李分拣布局', options: { industry: 'generic', title: '行李分拣布局' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '行李状态', options: { chartType: 'pie', series: [{ name: '状态', data: [{ name: '已装载', value: 62 }, { name: '分拣中', value: 26 }, { name: '待提取', value: 9 }, { name: '异常', value: 3 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '转盘占用', options: { items: [{ label: '转盘', value: '12/14' }, { label: '平均等待', value: '6.4min' }, { label: '超时行李', value: 14 }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '转盘状态', options: { columns: [{ prop: 'carousel', label: '转盘' }, { prop: 'flight', label: '航班' }, { prop: 'status', label: '状态' }], data: [{ carousel: 'B1', flight: 'CA1234', status: '投放中' }, { carousel: 'B3', flight: 'MU5678', status: '等待' }, { carousel: 'B5', flight: '—', status: '空闲' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时行李量', options: { chartType: 'bar', series: [{ name: '件', data: [1200, 1600, 2100, 2400, 2200, 2600, 2300] }] } },
+  ]),
+  subPage('nav4', '场面监视', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:radar', title: '场面态势', options: { items: [{ label: '在場航空器', value: 38 }, { label: '场内车辆', value: 126 }, { label: '机坪事件', value: 2 }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '场面流量', options: { chartType: 'line', series: [{ name: '滑行架次', data: [22, 26, 31, 28, 33, 36, 30] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '车辆动态', options: { columns: [{ prop: 'vehicle', label: '车辆' }, { prop: 'area', label: '区域' }, { prop: 'status', label: '状态' }], data: [{ vehicle: '牵引车 12', area: 'T2 机坪', status: '作业中' }, { vehicle: '摆渡车 03', area: 'A 指廊', status: '运行' }, { vehicle: '加油车 07', area: 'B 机坪', status: '待命' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '场面监视', options: { industry: 'airport', title: '场面监视' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '区域密度', options: { chartType: 'pie', series: [{ name: '区域', data: [{ name: 'T2 机坪', value: 38 }, { name: 'A 指廊', value: 42 }, { name: 'B 指廊', value: 36 }, { name: '货运区', value: 10 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '运行效率', options: { items: [{ label: '平均滑行', value: '8.6min' }, { label: '机坪拥堵', value: '低' }, { label: '车辆准点', value: '96%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机坪事件', options: { columns: [{ prop: 'event', label: '事件' }, { prop: 'area', label: '位置' }, { prop: 'level', label: '等级' }], data: [{ event: '车辆越界', area: 'B 机坪', level: '提示' }, { event: 'FOD 报警', area: '跑道 18L', level: '预警' }, { event: '违规停车', area: 'T2 廊桥', level: '提示' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '滑行时长', options: { chartType: 'bar', series: [{ name: '分钟', data: [7, 9, 8, 11, 8, 7, 9] }] } },
+  ]),
+];
+
+const POWER_PAGES = [
+  subPage('nav1', '机组运行', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:engine', title: '机组状态', options: { items: [{ label: '运行机组', value: 6 }, { label: '总出力', value: '2480MW' }, { label: '平均负荷率', value: '82%' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '机组出力', options: { chartType: 'line', series: [{ name: '1#-3#', data: [820, 860, 880, 870, 890, 900, 880] }, { name: '4#-6#', data: [740, 780, 800, 790, 810, 820, 800] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '出力' }, { prop: 'status', label: '状态' }], data: [{ unit: '1# 机组', load: '298MW', status: '运行' }, { unit: '3# 机组', load: '312MW', status: '运行' }, { unit: '6# 机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '厂区电力主接线', options: { industry: 'power', title: '厂区电力主接线' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '燃料结构', options: { chartType: 'pie', series: [{ name: '燃料', data: [{ name: '燃煤', value: 62 }, { name: '燃气', value: 24 }, { name: '生物质', value: 8 }, { name: '其他', value: 6 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '效率指标', options: { items: [{ label: '供电煤耗', value: '298g/kWh' }, { label: '厂用电率', value: '5.2%' }, { label: '热效率', value: '86%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '辅机状态', options: { columns: [{ prop: 'dev', label: '设备' }, { prop: 'run', label: '运行' }, { prop: 'status', label: '状态' }], data: [{ dev: '给水泵', run: '3/4', status: '正常' }, { dev: '引风机', run: '4/4', status: '正常' }, { dev: '磨煤机', run: '5/6', status: '检修' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时出力', options: { chartType: 'bar', series: [{ name: 'MW', data: [2100, 2300, 2480, 2520, 2400, 2380, 2460] }] } },
+  ]),
+  subPage('nav2', '电网潮流', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:transmission-tower', title: '潮流概况', options: { items: [{ label: '总负荷', value: '3280MW' }, { label: '最高负载率', value: '86%' }, { label: '越限线路', value: 1 }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '全网负荷', options: { chartType: 'line', series: [{ name: '负荷', data: [3100, 3250, 3380, 3420, 3280, 3180, 3320] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '馈线负载', options: { columns: [{ prop: 'feeder', label: '馈线' }, { prop: 'load', label: '负载率' }, { prop: 'status', label: '状态' }], data: [{ feeder: 'F1', load: '72%', status: '正常' }, { feeder: 'F3', load: '86%', status: '重载' }, { feeder: 'F8', load: '98%', status: '越限' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '一次主接线 · 实时潮流', options: { industry: 'power', title: '一次主接线 · 实时潮流' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '电压等级分布', options: { chartType: 'pie', series: [{ name: '电压', data: [{ name: '110kV', value: 42 }, { name: '35kV', value: 26 }, { name: '10kV', value: 32 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '电能质量', options: { items: [{ label: '电压合格率', value: '99.6%' }, { label: '谐波畸变', value: '2.1%' }, { label: '三相不平衡', value: '1.4%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '越限告警', options: { columns: [{ prop: 'line', label: '线路' }, { prop: 'item', label: '越限' }, { prop: 'level', label: '等级' }], data: [{ line: 'F8', item: '负载 98%', level: '紧急' }, { line: 'F3', item: '负载 86%', level: '预警' }, { line: '2# 主变', item: '油温 78℃', level: '提示' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分区负荷', options: { chartType: 'bar', series: [{ name: 'MW', data: [820, 760, 640, 580, 480] }] } },
+  ]),
+  subPage('nav3', '能耗分析', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:flash', title: '能耗概况', options: { items: [{ label: '今日用电', value: '8.6万kWh' }, { label: '同比', value: '-4.2%' }, { label: '单位能耗', value: '0.42t/MWh' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '能耗趋势', options: { chartType: 'line', series: [{ name: '日能耗', data: [82, 86, 84, 88, 92, 90, 86] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '分项能耗', options: { columns: [{ prop: 'item', label: '分项' }, { prop: 'value', label: '今日' }, { prop: 'trend', label: '环比' }], data: [{ item: '生产用电', value: '6.2万kWh', trend: '-3.1%' }, { item: '辅助用电', value: '1.4万kWh', trend: '+1.2%' }, { item: '办公用电', value: '0.9万kWh', trend: '-6.8%' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '厂区能耗分区', options: { industry: 'generic', title: '厂区能耗分区' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '结构', data: [{ name: '动力', value: 48 }, { name: '照明', value: 14 }, { name: '空调', value: 22 }, { name: '其他', value: 16 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '能效指标', options: { items: [{ label: '综合能效', value: '86.4' }, { label: '峰谷差率', value: '28%' }, { label: '绿电占比', value: '12%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '区域能耗排名', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'value', label: '能耗' }, { prop: 'rank', label: '排名' }], data: [{ area: '一号厂房', value: '2.6万kWh', rank: 1 }, { area: '二号厂房', value: '2.1万kWh', rank: 2 }, { area: '动力站', value: '1.6万kWh', rank: 3 }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时能耗', options: { chartType: 'bar', series: [{ name: 'kWh', data: [320, 280, 260, 340, 420, 480, 460] }] } },
+  ]),
+  subPage('nav4', '告警中心', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:bell-alert', title: '告警概况', options: { items: [{ label: '今日告警', value: 42 }, { label: '未处理', value: 6 }, { label: '平均处理时长', value: '18min' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '告警趋势', options: { chartType: 'line', series: [{ name: '告警数', data: [6, 9, 12, 8, 14, 11, 10] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '实时告警', options: { columns: [{ prop: 'dev', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '等级' }], data: [{ dev: 'F8 馈线', alarm: '负载越限', level: '紧急' }, { dev: '2# 主变', alarm: '油温偏高', level: '预警' }, { dev: '断路器 Q3', alarm: '通信中断', level: '提示' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '告警定位 · 主接线', options: { industry: 'power', title: '告警定位 · 主接线' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '告警等级', options: { chartType: 'pie', series: [{ name: '等级', data: [{ name: '紧急', value: 3 }, { name: '预警', value: 9 }, { name: '提示', value: 21 }, { name: '已恢复', value: 9 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '处置效率', options: { items: [{ label: '确认及时率', value: '94%' }, { label: '工单闭环', value: '88%' }, { label: '重复告警', value: 3 }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '处理记录', options: { columns: [{ prop: 'alarm', label: '告警' }, { prop: 'owner', label: '处理人' }, { prop: 'status', label: '状态' }], data: [{ alarm: 'F8 负载越限', owner: '张工', status: '处理中' }, { alarm: '主变油温', owner: '李工', status: '已处理' }, { alarm: 'Q3 通信', owner: '王工', status: '已派单' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时告警', options: { chartType: 'bar', series: [{ name: '条', data: [3, 5, 8, 6, 10, 7, 5] }] } },
+  ]),
+];
+
+const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {
+  airport: AIRPORT_PAGES,
+  'power-factory': POWER_PAGES,
+};
+
+/* ---------- 其余行业的二级页：统一骨架 + 行业名词，避免只有首页能看 ---------- */
+/** 每个行业四个业务对象名词：[对象, 对象, 对象, 对象]，用于生成各页标题与列名 */
+const INDUSTRY_NOUNS: Record<string, [string, string, string, string]> = {
+  traffic: ['路段', '车辆', '事件', '巡检'],
+  water: ['管网', '泵站', '水质测点', '工单'],
+  city: ['网格', '事件', '视频点位', '应急资源'],
+  agri: ['大棚', '灌溉设备', '农机', '地块'],
+  gas: ['管线', '场站', '泄漏点', '巡检'],
+  oil: ['井站', '管线', '计量点', '应急资源'],
+  'natural-gas': ['管线', '场站', '阀室', '泄漏点'],
+  forest: ['林班', '火险点位', '巡护员', '监测站'],
+  safety: ['风险单元', '隐患', '作业票', '演练'],
+  iot: ['设备', '网关', '告警', '联动规则'],
+  'power-energy': ['场站', '逆变器', '储能单元', '并网点'],
+  campus: ['教室', '监控点', '能耗表', '后勤工单'],
+  park: ['企业', '能耗表', '门禁', '招商项目'],
+  aerospace: ['测控站', '载荷', '发射工位', '安全区'],
+  'smart-home': ['房间', '设备', '场景', '安防点'],
+  chemical: ['装置', '罐区', '危化品', '报警'],
+  mine: ['采区', '巷道', '皮带', '人员'],
+  port: ['泊位', '岸桥', '堆场', '集卡'],
+  rail: ['车站', '列车', '信号设备', '客流'],
+  env: ['排口', '污水站', '空气站', '执法单'],
+  'new-energy': ['场站', '逆变器', '储能', '工单'],
+  corridor: ['管廊段', '管线', '泄漏点', '巡检'],
+};
+
+/** 子页中心场景（首页主视觉不变，子页用同风格的 2D 行业平面） */
+const SUBPAGE_SCENE: Record<string, string> = {
+  mine: 'mine',
+  port: 'port',
+  rail: 'rail',
+  'power-factory': 'power',
+  'power-energy': 'energy',
+  airport: 'airport',
+  'new-energy': 'energy',
+};
+
+const D7 = [82, 96, 108, 101, 118, 126, 112];
+const D7B = [22, 28, 34, 31, 38, 42, 36];
+
+function buildSubPages(key: string, menu: Array<{ key: string; label: string }>): ReturnType<typeof subPage>[] {
+  const nouns = INDUSTRY_NOUNS[key];
+  const labels = menu.slice(1, 5).map((m) => m.label);
+  if (!nouns || labels.length < 4) return [];
+  const scene = SUBPAGE_SCENE[key] ?? 'generic';
+  const [n1, n2, n3, n4] = nouns;
+
+  const statCard = (reg: string, title: string, items: Array<{ label: string; value: string | number }>) => ({
+    id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title, options: { items },
+  });
+  const chart = (zone: string, id: string, title: string, chartType: string, series: Array<{ name: string; data: Array<number | { name: string; value: number }> }>) => ({
+    id, zone, component: 'FreeChart', icon: chartType === 'pie' ? 'mdi:chart-donut' : chartType === 'bar' ? 'mdi:chart-bar' : 'mdi:chart-timeline-variant',
+    title, options: { chartType, series },
+  });
+  const table = (zone: string, id: string, title: string, columns: string[], rows: Array<Array<string | number>>) => ({
+    id, zone, component: 'FreeTable', icon: 'mdi:table-large', title,
+    options: { columns: columns.map((c) => ({ prop: c, label: c })), data: rows.map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
+  });
+  const sceneRegion = (title: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: scene, title } });
+
+  return [
+    subPage('nav1', labels[0], [
+      statCard('s1', labels[0], [{ label: `${n1}总数`, value: 186 }, { label: '在线 / 正常', value: 172 }, { label: '异常', value: 14 }]),
+      chart('left-middle', 's2', `${labels[0]}趋势`, 'line', [{ name: n1, data: D7 }]),
+      table('left-bottom', 's3', `${n1}明细`, [n1, '位置', '状态'], [['A-01', '东区', '正常'], ['A-05', '东区', '告警'], ['B-12', '西区', '正常']]),
+      sceneRegion(labels[0]),
+      chart('right-top', 's5', `${n1}类型占比`, 'pie', [{ name: '类型', data: [{ name: '一类', value: 62 }, { name: '二类', value: 74 }, { name: '三类', value: 50 }] }]),
+      statCard('s6', '关键指标', [{ label: '运行率', value: '92.5%' }, { label: `${n2}完好`, value: '96%' }, { label: '平均处置', value: '18min' }]),
+      table('right-bottom', 's7', `${n2}状态`, [n2, '负荷', '状态'], [['01', '68%', '正常'], ['02', '86%', '重载'], ['03', '—', '检修']]),
+      chart('bottom', 's8', '分时变化', 'bar', [{ name: '数量', data: D7B }]),
+    ]),
+    subPage('nav2', labels[1], [
+      statCard('s1', labels[1], [{ label: `${n2}数量`, value: 96 }, { label: '投运', value: 88 }, { label: '停机', value: 8 }]),
+      chart('left-middle', 's2', `${labels[1]}走势`, 'line', [{ name: n2, data: D7 }, { name: '计划', data: D7.map((v) => v - 4) }]),
+      table('left-bottom', 's3', `${n2}清单`, [n2, '投运日期', '状态'], [['01#', '2023-06', '运行'], ['02#', '2024-03', '运行'], ['03#', '2021-11', '停机']]),
+      sceneRegion(labels[1]),
+      chart('right-top', 's5', `${n2}构成`, 'pie', [{ name: '构成', data: [{ name: '主用', value: 56 }, { name: '备用', value: 28 }, { name: '其他', value: 12 }] }]),
+      statCard('s6', '运行质量', [{ label: '可利用率', value: '98.2%' }, { label: '故障率', value: '1.4%' }, { label: '响应时长', value: '22min' }]),
+      table('right-bottom', 's7', `${n2}告警`, [n2, '告警', '等级'], [['01#', '温度偏高', '预警'], ['05#', '通信中断', '提示'], ['08#', '—', '正常']]),
+      chart('bottom', 's8', `${n2}分时`, 'bar', [{ name: '数量', data: D7B }]),
+    ]),
+    subPage('nav3', labels[2], [
+      statCard('s1', labels[2], [{ label: `${n3}今日`, value: 1280 }, { label: '完成', value: 1206 }, { label: '超时', value: 12 }]),
+      chart('left-middle', 's2', `${labels[2]}趋势`, 'bar', [{ name: '今日', data: D7 }, { name: '昨日', data: D7.map((v) => v - 9) }]),
+      table('left-bottom', 's3', `${n3}记录`, [n3, '计划', '实际'], [['T-01', '08:00', '07:56'], ['T-02', '10:30', '10:34'], ['T-03', '14:00', '14:02']]),
+      sceneRegion(labels[2]),
+      chart('right-top', 's5', `${n3}分布`, 'pie', [{ name: '分布', data: [{ name: '班次一', value: 42 }, { name: '班次二', value: 38 }, { name: '班次三', value: 24 }] }]),
+      statCard('s6', '效率指标', [{ label: '准点率', value: '96.4%' }, { label: '平均耗时', value: '6.2min' }, { label: '环比', value: '+3.1%' }]),
+      table('right-bottom', 's7', `${n3}异常`, [n3, '异常', '处理'], [['T-04', '延迟 8min', '已处理'], ['T-05', '缺料', '处理中'], ['T-06', '—', '—']]),
+      chart('bottom', 's8', '分时完成量', 'bar', [{ name: '完成', data: D7B }]),
+    ]),
+    subPage('nav4', labels[3], [
+      statCard('s1', labels[3], [{ label: '今日告警', value: 36 }, { label: '未处理', value: 5 }, { label: '平均处置', value: '15min' }]),
+      chart('left-middle', 's2', '告警趋势', 'line', [{ name: '告警', data: D7B }]),
+      table('left-bottom', 's3', '实时告警', [n4, '告警', '等级'], [['A-01', '超限', '紧急'], ['B-03', '波动', '预警'], ['C-07', '离线', '提示']]),
+      sceneRegion(labels[3]),
+      chart('right-top', 's5', '告警等级', 'pie', [{ name: '等级', data: [{ name: '紧急', value: 3 }, { name: '预警', value: 9 }, { name: '提示', value: 18 }, { name: '已恢复', value: 6 }] }]),
+      statCard('s6', '处置效率', [{ label: '确认及时率', value: '93%' }, { label: '闭环率', value: '87%' }, { label: '重复告警', value: 4 }]),
+      table('right-bottom', 's7', '处置记录', [n4, '处理人', '状态'], [['A-01', '张工', '处理中'], ['B-03', '李工', '已处理'], ['C-07', '王工', '已派单']]),
+      chart('bottom', 's8', '分时告警', 'bar', [{ name: '条', data: [3, 5, 7, 4, 9, 6, 4] }]),
+    ]),
+  ];
+}
+
+function applySubPages(): void {
+  for (const t of INDUSTRY_TEMPLATES) {
+    const subs = SUB_PAGES[t.key] ?? buildSubPages(t.key, t.menu ?? []);
+    if (!subs.length) continue;
+    t.subPages = subs;
+  }
+}
+
+applySubPages();
