@@ -115,7 +115,7 @@ onMounted(refreshPage);
   gap: 10px;
   padding: 10px 12px;
   box-sizing: border-box;
-  background: #eef2f7;
+  background: var(--bg, #0a1a33);
 }
 .left {
   flex: 1 1 auto;
@@ -135,21 +135,21 @@ onMounted(refreshPage);
   font-size: 12px;
   font-weight: 700;
   color: #1b7be6;
-  background: #e8f0fd;
+  background: rgba(79, 160, 255, 0.16);
   padding: 2px 8px;
   border-radius: 4px;
 }
 .key {
   font-size: 11px;
   color: #5b8a3c;
-  background: #eef7e6;
+  background: rgba(46, 229, 160, 0.14);
   padding: 2px 6px;
   border-radius: 4px;
 }
 .preview-wrap {
   flex: 1;
   min-height: 0;
-  background: #0a1a33;
+  background: var(--bg, #0a1a33);
   border-radius: 10px;
   border: 1px solid #1c3a5f;
   padding: 8px;

@@ -754,8 +754,9 @@ function openDragEditor() {
   height: calc(100% - 44px);
   overflow: auto;
   box-sizing: border-box;
-  background: radial-gradient(1200px 620px at 18% -10%, #0c2a4d 0%, #071527 52%, #040c17 100%);
-  color: #dbe8f7;
+  background: var(--bg, #06101f);
+  background-image: var(--bg-image-base, radial-gradient(1200px 620px at 18% -10%, #0c2a4d 0%, #071527 52%, #040c17 100%));
+  color: var(--text-color, #dbe8f7);
 }
 .wb-tabs { height: 100%; }
 .wb-tabs :deep(.el-tabs__header) { margin-bottom: 10px; }
@@ -800,7 +801,7 @@ function openDragEditor() {
 
 /* 卡片/列表：统一深色面板 */
 .panel-card {
-  background: linear-gradient(180deg, rgba(17, 42, 76, 0.9), rgba(8, 22, 42, 0.86));
+  background: linear-gradient(180deg, var(--panel-surface-top, rgba(17, 42, 76, 0.9)), var(--panel-surface-bottom, rgba(8, 22, 42, 0.86)));
   border: 1px solid rgba(72, 158, 255, 0.18);
   border-radius: 10px;
 }
@@ -808,7 +809,7 @@ function openDragEditor() {
 /* 版本管理 */
 .version-list { display: flex; flex-direction: column; gap: 10px; }
 .version-item {
-  background: linear-gradient(180deg, rgba(17, 42, 76, 0.9), rgba(8, 22, 42, 0.86));
+  background: linear-gradient(180deg, var(--panel-surface-top, rgba(17, 42, 76, 0.9)), var(--panel-surface-bottom, rgba(8, 22, 42, 0.86)));
   border: 1px solid rgba(72, 158, 255, 0.18); border-radius: 10px; padding: 10px 14px;
 }
 .version-head { display: flex; align-items: center; gap: 10px; }
@@ -823,7 +824,7 @@ function openDragEditor() {
 /* 多模型对比 */
 .compare-results { display: flex; flex-direction: column; gap: 10px; }
 .compare-card {
-  background: linear-gradient(180deg, rgba(17, 42, 76, 0.9), rgba(8, 22, 42, 0.86));
+  background: linear-gradient(180deg, var(--panel-surface-top, rgba(17, 42, 76, 0.9)), var(--panel-surface-bottom, rgba(8, 22, 42, 0.86)));
   border: 1px solid rgba(72, 158, 255, 0.18); border-radius: 10px; padding: 10px 14px;
 }
 .compare-card.best { border-color: rgba(46, 229, 160, 0.65); box-shadow: 0 0 0 1px rgba(46, 229, 160, 0.35); }
@@ -840,7 +841,7 @@ function openDragEditor() {
 .tpl-cols { display: flex; gap: 14px; align-items: flex-start; }
 .tpl-list { flex: 1 1 420px; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; max-height: 560px; overflow: auto; padding: 2px; }
 .tpl-card {
-  background: linear-gradient(180deg, rgba(17, 42, 76, 0.92), rgba(8, 22, 42, 0.88));
+  background: linear-gradient(180deg, var(--panel-surface-top, rgba(17, 42, 76, 0.92)), var(--panel-surface-bottom, rgba(8, 22, 42, 0.88)));
   border: 1px solid rgba(72, 158, 255, 0.16); border-radius: 10px; padding: 12px 14px;
   cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s;
 }
@@ -862,7 +863,7 @@ function openDragEditor() {
 }
 .menu-chip.big { font-size: 12px; padding: 2px 10px; }
 .tpl-detail {
-  flex: 1 1 300px; background: linear-gradient(180deg, rgba(17, 42, 76, 0.92), rgba(8, 22, 42, 0.88));
+  flex: 1 1 300px; background: linear-gradient(180deg, var(--panel-surface-top, rgba(17, 42, 76, 0.92)), var(--panel-surface-bottom, rgba(8, 22, 42, 0.88)));
   border: 1px solid rgba(72, 158, 255, 0.18); border-radius: 10px; padding: 16px; min-width: 280px;
 }
 .detail-title { font-size: 16px; font-weight: 600; color: #e6f1ff; margin-bottom: 12px; }

@@ -1551,3 +1551,36 @@ ECharts 只在 `init` 时读主题，切主题不重绘。做法：
 - 深空黑：页面底 `#02060F`、头部近黑、面板更黑、柱色转浅蓝 `#9EE8FF`、Element 主色 `#6FA8FF`。
 - 切回科技蓝恢复原色，图表无残留旧色。
 - `vue-tsc` 0 报错。
+
+
+## 30. 平台自身页面接入主题（对话装配页 / 工作台）
+
+目标：大屏之外，平台自己的页面也不能是"浅色孤岛"。装配页外壳、右侧对话面板、工作台背景与卡片统一改读主题 token。
+
+### 30.1 对话装配页（AssemblePage + AgentChatPanel）
+
+`AgentChatPanel.vue` 原本是白底浅色一套（`#fff` 面板、`#f7f9fc` 头部、`#fbfcfe` 消息区、`#1b7be6` 蓝色气泡），放在深色大屏旁边明显割裂。重写 `<style scoped>` 为深色工业风：
+
+| 元素 | 原值 | 现值 |
+|---|---|---|
+| 面板底 / 描边 | `#fff` / `#e4e9f0` | `var(--panel-surface-top)` / `var(--panel-border)` |
+| 头部底 / 文字 | `#f7f9fc` / `#1f2d3d` | `rgba(8,24,46,.72)` / `var(--text-color)` |
+| 消息区底 | `#fbfcfe` | `rgba(6,16,32,.55)` |
+| 用户气泡 | `#1b7be6` | `var(--primary)` |
+| 机器人气泡 | `#fff` + 描边 | `rgba(15,38,70,.92)` + `rgba(79,160,255,.18)` |
+| 轨迹块 / 名称标签 | `#f4f8ff` / `#e8f0fd` | `rgba(79,160,255,.06)` / `rgba(79,160,255,.14)` |
+| 布局按钮 | `#f7f9fc` / `#2f6db5` | `rgba(79,160,255,.08)` / `#9fc0ec` |
+| active 按钮 / 在线点 | `#1b7be6` / `#3ad6f6` | `var(--primary)` / `var(--accent)` |
+
+`AssemblePage.vue` 外壳：`.assemble` 由 `#eef2f7` → `var(--bg)`，`.preview-wrap` / `.is-fullscreen` 的 `#0a1a33` → `var(--bg)`，`.badge` / `.key` 浅色底改半透明主题色。
+
+### 30.2 工作台（WorkbenchPage）
+
+- `.workbench` 背景由写死 `radial-gradient(#0c2a4d…)` 改为 `background: var(--bg)` + `background-image: var(--bg-image-base)`，保留一层主题推导的底色图像。
+- 5 处卡片渐变（`.panel-card` / `.tpl-card` 等）由固定 `rgba(17,42,76,.9)` → `var(--panel-surface-top)`、`rgba(8,22,42,.86)` → `var(--panel-surface-bottom)`，切到深空黑时卡片同步转黑，切到翡翠绿时同步转墨绿。
+
+### 30.3 实测
+
+- 装配页：默认科技蓝（跟随页面）为深蓝壳 + 深色对话面板；切翡翠绿外壳与气泡转绿；切深空黑整屏近黑，白色标题对比正常。
+- 工作台：翡翠绿下页签/按钮/模板卡全部转绿；深空黑下背景 `#060F1D` 附近、卡片近黑。
+- `vue-tsc` 0 报错。

@@ -265,14 +265,15 @@ function onKey(e: KeyboardEvent) {
 </template>
 
 <style scoped>
+/* 对话装配右侧面板：与大屏/工作台同一套深色主题，切肤时跟随 --panel-surface / --accent */
 .chat-panel {
   height: 100%;
   display: flex;
   flex-direction: column;
-  background: #fff;
+  background: var(--panel-surface-top, #0f2646);
   border-radius: 10px;
   overflow: hidden;
-  border: 1px solid #e4e9f0;
+  border: 1px solid var(--panel-border, rgba(72, 158, 255, 0.18));
 }
 .chat-head {
   flex: none;
@@ -283,16 +284,13 @@ function onKey(e: KeyboardEvent) {
   padding: 0 14px;
   font-weight: 700;
   font-size: 14px;
-  color: #1f2d3d;
-  border-bottom: 1px solid #e4e9f0;
-  background: #f7f9fc;
+  color: var(--text-color, #e6f1ff);
+  border-bottom: 1px solid rgba(79, 160, 255, 0.16);
+  background: rgba(8, 24, 46, 0.72);
 }
-.chat-head .sub { font-weight: 400; font-size: 12px; color: #8a94a0; }
-.dot {
-  width: 8px; height: 8px; border-radius: 50%;
-  background: #c0c8d4;
-}
-.dot.live { background: #3ad6f6; box-shadow: 0 0 6px #3ad6f6; animation: pulse 1.2s infinite; }
+.chat-head .sub { font-weight: 400; font-size: 12px; color: #7e94ad; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #40536b; }
+.dot.live { background: var(--accent, #3ad6f6); box-shadow: 0 0 6px var(--accent, #3ad6f6); animation: pulse 1.2s infinite; }
 @keyframes pulse { 50% { opacity: 0.4; } }
 
 .chat-body {
@@ -302,29 +300,26 @@ function onKey(e: KeyboardEvent) {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  background: #fbfcfe;
+  background: rgba(6, 16, 32, 0.55);
 }
 .trace-block {
-  border: 1px dashed #c7d6ea;
+  border: 1px dashed rgba(79, 160, 255, 0.26);
   border-radius: 8px;
   padding: 8px 10px;
-  background: #f4f8ff;
+  background: rgba(79, 160, 255, 0.06);
 }
-.trace-title { font-size: 12px; font-weight: 700; color: #2f6db5; margin-bottom: 6px; }
+.trace-title { font-size: 12px; font-weight: 700; color: var(--accent, #4fd4ff); margin-bottom: 6px; }
 .trace-item {
   display: flex; align-items: center; gap: 8px;
-  font-size: 12px; color: #46505c; padding: 2px 0;
+  font-size: 12px; color: #a9c0d8; padding: 2px 0;
 }
-.trace-item.fail .trace-name { color: #d9534f; }
+.trace-item.fail .trace-name { color: #ff7b88; }
 .trace-name {
-  flex: none; font-weight: 600; color: #2f6db5;
-  background: #e8f0fd; border-radius: 4px; padding: 1px 6px;
+  flex: none; font-weight: 600; color: var(--accent, #4fd4ff);
+  background: rgba(79, 160, 255, 0.14); border-radius: 4px; padding: 1px 6px;
 }
-.trace-summary {
-  flex: 1; min-width: 0;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.trace-time { flex: none; color: #a0a8b4; font-size: 11px; }
+.trace-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-time { flex: none; color: #66798f; font-size: 11px; }
 
 .msg { display: flex; flex-direction: column; }
 .msg.user { align-items: flex-end; }
@@ -338,37 +333,31 @@ function onKey(e: KeyboardEvent) {
   white-space: pre-wrap;
   word-break: break-word;
 }
-.msg.user .bubble {
-  background: #1b7be6; color: #fff;
-  border-bottom-right-radius: 2px;
-}
+.msg.user .bubble { background: var(--primary, #1b7be6); color: #fff; border-bottom-right-radius: 2px; }
 .msg.assistant .bubble {
-  background: #fff; color: #1f2d3d;
-  border: 1px solid #e4e9f0;
+  background: rgba(15, 38, 70, 0.92); color: var(--text-color, #e6f1ff);
+  border: 1px solid rgba(79, 160, 255, 0.18);
   border-bottom-left-radius: 2px;
 }
-.msg-time { font-size: 11px; color: #a0a8b4; margin-top: 3px; }
-.typing { font-size: 12px; color: #8a94a0; }
+.msg-time { font-size: 11px; color: #66798f; margin-top: 3px; }
+.typing { font-size: 12px; color: #7e94ad; }
 
 .chat-foot {
   flex: none;
-  border-top: 1px solid #e4e9f0;
+  border-top: 1px solid rgba(79, 160, 255, 0.16);
   padding: 8px 12px 10px;
-  background: #fff;
+  background: rgba(8, 24, 46, 0.72);
 }
-.tips { font-size: 11px; color: #8a94a0; margin-bottom: 6px; line-height: 1.5; }
-.layout-row {
-  display: flex; align-items: center; gap: 6px;
-  margin-bottom: 6px; flex-wrap: wrap;
-}
-.layout-label { font-size: 12px; color: #46505c; font-weight: 600; }
+.tips { font-size: 11px; color: #7e94ad; margin-bottom: 6px; line-height: 1.5; }
+.layout-row { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap; }
+.layout-label { font-size: 12px; color: #a9c0d8; font-weight: 600; }
 .layout-btn {
-  border: 1px solid #c7d6ea; background: #f7f9fc; color: #2f6db5;
+  border: 1px solid rgba(79, 160, 255, 0.22); background: rgba(79, 160, 255, 0.08); color: #9fc0ec;
   font-size: 12px; padding: 2px 10px; border-radius: 12px; cursor: pointer;
   transition: all 0.15s;
 }
-.layout-btn.active { background: #1b7be6; border-color: #1b7be6; color: #fff; }
-.layout-hint { font-size: 11px; color: #a0a8b4; }
+.layout-btn.active { background: var(--primary, #1b7be6); border-color: var(--primary, #1b7be6); color: #fff; }
+.layout-hint { font-size: 11px; color: #66798f; }
 .input-row { display: flex; gap: 8px; align-items: flex-end; }
 .input-row .el-input { flex: 1; }
 .send-btn { width: 72px; }
