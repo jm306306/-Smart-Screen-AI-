@@ -110,7 +110,7 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
       </thead>
       <tbody>
         <tr v-for="(row, i) in rows" :key="i">
-          <td v-for="c in cols" :key="c.prop" :class="cellClass(c)">
+          <td v-for="(c, ci) in cols" :key="c.prop" :class="[cellClass(c), ci === 0 ? 'col-key' : '']">
             <span v-if="c.type === 'tag'" class="ft-tag" :style="tagStyle(row, c)">{{ cellValue(row, c) }}</span>
             <template v-else-if="c.type === 'progress'">
               <div class="ft-progress"><i :style="{ width: Math.min(100, Number(row[c.prop]) || 0) + '%' }" /></div>
@@ -168,7 +168,14 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
   overflow: hidden;
   text-overflow: ellipsis;
   border-bottom: 1px solid rgba(110, 166, 255, 0.10);
+  font-variant-numeric: tabular-nums;
 }
+.free-table .col-key {
+  font-weight: 600;
+  color: var(--sx-text-1, #e8f3ff);
+}
+.free-table .col-key.align-right,
+.free-table .col-key.align-center { text-align: inherit; }
 .free-table tbody tr:nth-child(even) td {
   background: rgba(28, 74, 150, 0.14);
 }

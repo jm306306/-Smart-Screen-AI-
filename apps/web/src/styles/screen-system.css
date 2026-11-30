@@ -1,0 +1,273 @@
+/**
+ * 工业大屏视觉规范 v1 —— 设计 token 与通用组件类
+ * 规范样张：docs/screen-ui-spec.md；所有大屏组件以本文件为唯一数值来源，
+ * 行业差异只允许调整 --sx-brand 系（主色倾向），不得自造字阶/间距/状态色。
+ */
+
+:root {
+  /* ---------- 表面 ---------- */
+  --sx-bg-deep: #040a16;
+  --sx-bg-mid: #071a33;
+  --sx-panel: rgba(8, 24, 48, 0.72);
+  --sx-panel-top: rgba(20, 46, 86, 0.55);
+  --sx-panel-border: rgba(72, 158, 244, 0.30);
+  --sx-panel-line: rgba(110, 166, 255, 0.10);
+  --sx-panel-radius: 3px;
+
+  /* ---------- 品牌 ---------- */
+  --sx-brand: #2e7cf6;
+  --sx-accent: #4fd4ff;
+
+  /* ---------- 文字 ---------- */
+  --sx-text-1: #e8f3ff;
+  --sx-text-2: #a9c6e4;
+  --sx-text-3: #8fa6be;
+  --sx-text-4: #6e8aa8;
+
+  /* ---------- 语义（全站唯一，不得挪作他用） ---------- */
+  --sx-ok: #2ee5a0;
+  --sx-warn: #ffb020;
+  --sx-danger: #ff5a6e;
+  --sx-idle: #8fa6be;
+
+  /* ---------- 图表序列（冷色为主，暖色仅作对比项） ---------- */
+  --sx-chart-1: #4fd4ff;
+  --sx-chart-2: #56a8ff;
+  --sx-chart-3: #2ee5a0;
+  --sx-chart-4: #ffb020;
+  --sx-chart-5: #7a6bff;
+  --sx-chart-6: #ff6b8a;
+  --sx-chart-7: #38d6c4;
+  --sx-chart-8: #ffd166;
+
+  /* ---------- 字阶（一屏最多 3 级层次） ---------- */
+  --sx-fs-page-title: 20px;
+  --sx-fs-panel-title: 14.5px;
+  --sx-fs-body: 12.5px;
+  --sx-fs-table: 12px;
+  --sx-fs-label: 11.5px;
+  --sx-fs-mini: 11px;
+  --sx-fs-kpi: 32px;
+
+  /* ---------- 间距（8px 基准，禁止小于 8） ---------- */
+  --sx-space-1: 8px;
+  --sx-space-2: 12px;
+  --sx-space-3: 16px;
+  --sx-space-4: 24px;
+  --sx-space-5: 32px;
+
+  /* ---------- 关键高度 ---------- */
+  --sx-header-h: 62px;
+  --sx-panel-head-h: 38px;
+  --sx-row-h: 34px;
+  --sx-kpi-h: 108px;
+  --sx-btn-h: 28px;
+  --sx-btn-h-sm: 22px;
+}
+
+/* ============================================================
+   1. 面板
+   ============================================================ */
+.sx-panel {
+  position: relative;
+  background: var(--sx-panel);
+  border: 1px solid var(--sx-panel-border);
+  border-radius: var(--sx-panel-radius);
+  box-shadow: inset 0 1px 0 rgba(130, 190, 255, 0.10), 0 6px 18px rgba(0, 8, 24, 0.45);
+}
+.sx-panel::before,
+.sx-panel::after {
+  content: '';
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+.sx-panel::before {
+  left: -1px; top: -1px;
+  border-left: 2px solid rgba(118, 224, 255, 0.9);
+  border-top: 2px solid rgba(118, 224, 255, 0.9);
+}
+.sx-panel::after {
+  right: -1px; bottom: -1px;
+  border-right: 2px solid rgba(118, 224, 255, 0.55);
+  border-bottom: 2px solid rgba(118, 224, 255, 0.55);
+}
+.sx-panel-head {
+  height: var(--sx-panel-head-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--sx-space-2);
+  background: linear-gradient(90deg, rgba(44, 108, 188, 0.42), rgba(24, 66, 130, 0.20) 42%, rgba(10, 30, 64, 0.03));
+  border-bottom: 1px solid rgba(72, 158, 244, 0.16);
+}
+.sx-panel-head .sx-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sx-space-1);
+  font-size: var(--sx-fs-panel-title);
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  color: var(--sx-text-1);
+}
+.sx-panel-head .sx-title::before {
+  content: '';
+  width: 3px;
+  height: 14px;
+  background: linear-gradient(180deg, var(--sx-accent), var(--sx-brand));
+  box-shadow: 0 0 8px rgba(79, 212, 255, 0.7);
+}
+.sx-panel-body { padding: var(--sx-space-2); }
+
+/* ============================================================
+   2. 状态标签 / 状态点
+   ============================================================ */
+.sx-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--sx-fs-mini);
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 2px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.sx-tag.is-ok { color: var(--sx-ok); border-color: rgba(46, 229, 160, 0.35); background: rgba(46, 229, 160, 0.08); }
+.sx-tag.is-warn { color: var(--sx-warn); border-color: rgba(255, 176, 32, 0.35); background: rgba(255, 176, 32, 0.08); }
+.sx-tag.is-danger { color: var(--sx-danger); border-color: rgba(255, 90, 110, 0.38); background: rgba(255, 90, 110, 0.08); }
+.sx-tag.is-idle { color: var(--sx-idle); border-color: rgba(143, 166, 190, 0.30); background: rgba(143, 166, 190, 0.08); }
+
+.sx-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--sx-fs-label);
+  color: var(--sx-text-2);
+}
+.sx-dot::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 7px currentColor;
+}
+.sx-dot.is-ok { color: var(--sx-ok); }
+.sx-dot.is-warn { color: var(--sx-warn); }
+.sx-dot.is-danger { color: var(--sx-danger); }
+.sx-dot.is-idle { color: var(--sx-idle); }
+
+/* 业务状态 → 语义色映射（统一在规范里定，组件不得各自判断） */
+.sx-state--normal,
+.sx-state--handled,
+.sx-state--recovered { color: var(--sx-ok); }
+.sx-state--pending,
+.sx-state--unhandled,
+.sx-state--unconfirmed { color: var(--sx-warn); }
+.sx-state--alarm,
+.sx-state--fault,
+.sx-state--unrecovered { color: var(--sx-danger); }
+.sx-state--acked,
+.sx-state--ignored,
+.sx-state--offline { color: var(--sx-idle); }
+
+/* ============================================================
+   3. 按钮（一屏只允许 1 个主按钮）
+   ============================================================ */
+.sx-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--sx-btn-h);
+  padding: 0 14px;
+  font-size: var(--sx-fs-table);
+  border-radius: 2px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: filter 0.15s, box-shadow 0.15s;
+  white-space: nowrap;
+}
+.sx-btn--primary {
+  background: linear-gradient(180deg, #2e7cf6, #1c56bd);
+  color: #fff;
+  box-shadow: 0 0 12px rgba(46, 124, 246, 0.35);
+}
+.sx-btn--secondary {
+  background: rgba(20, 52, 96, 0.5);
+  border-color: rgba(92, 168, 240, 0.5);
+  color: #9cc7ee;
+}
+.sx-btn--danger {
+  background: rgba(255, 90, 110, 0.06);
+  border-color: rgba(255, 90, 110, 0.5);
+  color: #ff8a99;
+}
+.sx-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: #7fa6cc;
+}
+.sx-btn--sm {
+  height: var(--sx-btn-h-sm);
+  padding: 0 9px;
+  font-size: var(--sx-fs-mini);
+}
+.sx-btn:hover { filter: brightness(1.15); }
+
+/* ============================================================
+   4. 表格（主字段加粗、数值右对齐等宽、状态点）
+   ============================================================ */
+.sx-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--sx-fs-table);
+}
+.sx-table thead th {
+  height: var(--sx-row-h);
+  padding: 0 10px;
+  text-align: left;
+  font-weight: 500;
+  font-size: var(--sx-fs-label);
+  letter-spacing: 1px;
+  color: #a9d4f5;
+  background: linear-gradient(180deg, rgba(32, 78, 138, 0.9), rgba(13, 38, 78, 0.9));
+  border-bottom: 1px solid rgba(92, 168, 240, 0.45);
+}
+.sx-table tbody td {
+  height: var(--sx-row-h);
+  padding: 0 10px;
+  color: #c9ddf2;
+  border-bottom: 1px solid var(--sx-panel-line);
+  font-variant-numeric: tabular-nums;
+}
+.sx-table tbody tr:nth-child(even) td { background: rgba(28, 74, 150, 0.12); }
+.sx-table .is-key { font-weight: 600; color: var(--sx-text-1); }
+.sx-table .is-num {
+  text-align: right;
+  font-family: 'DIN Alternate', 'Bebas Neue', monospace;
+  font-size: 13px;
+  color: var(--sx-text-1);
+}
+.sx-table .is-num.is-warn { color: var(--sx-warn); }
+.sx-table .is-num.is-danger { color: var(--sx-danger); }
+.sx-table .is-act { text-align: right; }
+
+/* ============================================================
+   5. 图表配色（ECharts 直接 `color: [...].slice()`）
+   ============================================================ */
+.sx-chart-palette {
+  --sx-chart-palette: var(--sx-chart-1), var(--sx-chart-2), var(--sx-chart-3),
+    var(--sx-chart-4), var(--sx-chart-5), var(--sx-chart-6), var(--sx-chart-7), var(--sx-chart-8);
+}
+
+/* ============================================================
+   6. 间距工具类（只允许这套，禁止随手写 margin）
+   ============================================================ */
+.sx-gap-1 { gap: var(--sx-space-1); }
+.sx-gap-2 { gap: var(--sx-space-2); }
+.sx-gap-3 { gap: var(--sx-space-3); }
+.sx-mt-2 { margin-top: var(--sx-space-2); }
+.sx-mt-3 { margin-top: var(--sx-space-3); }
