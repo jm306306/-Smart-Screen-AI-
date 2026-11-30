@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { resolveLayoutSpec, toGridTemplate, zoneToGridArea } from '@/core/layout-presets';
+import { LAYOUT_PRESETS } from '@/core/layout-presets';
 
 const projectId = ref('proj-demo-a');
 const envs = ref<Array<{ id: string; name: string; description?: string }>>([]);
@@ -317,68 +317,172 @@ async function savePage() {
 }
 
 // ---- 布局预览 ----
-const layoutSpec = computed(() => {
+/**
+ * 预览按「画布坐标」直接算位置，不再交给 CSS Grid。
+ * 之前的问题：resolveLayoutSpec 会把列宽锁成大屏预设的 1fr（overlay 模板本来没有列），
+ * 而页面自己的 360px/1fr/360px 被覆盖，col=2/3 的 zone 落到隐式列上，left 与 left-top 叠成一团。
+ * 现在：列行取页面自己的 grid，zone 取页面自己的 zones（没写才回退模板骨架），
+ * 用 canvas 像素算出 left/top/width/height 再折算百分比，区域大小与配置一一对应。
+ */
+type Rect = { left: number; top: number; width: number; height: number };
+
+function parseUnit(u: string | number): { px: number; fr: number } {
+  if (typeof u === 'number') return { px: u, fr: 0 };
+  const m = /^\s*(\d+(?:\.\d+)?)(px|fr)?\s*$/.exec(String(u));
+  if (!m) return { px: 0, fr: 0 };
+  const v = Number(m[1]);
+  return m[2] === 'px' ? { px: v, fr: 0 } : { px: 0, fr: v || 1 };
+}
+
+/** 列/行定义 → 像素宽度；超过定义数量的 zone 自动按 1fr 均分补齐 */
+function trackPx(list: Array<string | number>, total: number, gap: number, padding: number, need: number): number[] {
+  const arr = [...list];
+  while (arr.length < need) arr.push('1fr');
+  const units = arr.map(parseUnit);
+  const pxSum = units.reduce((a, u) => a + u.px, 0);
+  const frSum = units.reduce((a, u) => a + u.fr, 0) || 1;
+  const inner = Math.max(0, total - padding * 2 - gap * (arr.length - 1));
+  const rest = Math.max(0, inner - pxSum);
+  return units.map((u) => (u.px ? u.px : (rest / frSum) * u.fr));
+}
+
+type ZoneRaw = {
+  col?: number;
+  row?: number;
+  colSpan?: number;
+  rowSpan?: number;
+  position?: string;
+  overlay?: { anchor?: string; width?: string; left?: string; top?: string; right?: string; bottom?: string; height?: string };
+  style?: { background?: string };
+};
+
+const previewModel = computed(() => {
+  let page: { layout?: string; layoutSpec?: Record<string, unknown> } | null = null;
   try {
-    const page = JSON.parse(pageJson.value);
-    // 传参修正：第一参是布局模板 key，第二参才是 layoutSpec 覆盖；之前只传了 spec → 落到默认单列预设
-    return resolveLayoutSpec(page.layout, page.layoutSpec);
+    page = JSON.parse(pageJson.value);
   } catch {
-    return resolveLayoutSpec(undefined);
+    page = null;
   }
-});
-const containerStyle = computed(() => ({
-  display: 'grid',
-  gridTemplateColumns: toGridTemplate(layoutSpec.value.grid.columns),
-  gridTemplateRows: toGridTemplate(layoutSpec.value.grid.rows),
-  gap: `${layoutSpec.value.grid.gap}px`,
-  padding: `${layoutSpec.value.grid.padding}px`,
-}));
-const zoneKeys = computed(() => Object.keys(layoutSpec.value.zones ?? {}));
-
-/** 布局预览定位：overlay 浮层预设（地图铺底）按 anchor 还原左右下浮层比例，
- *  容器型预设（整页内容/抽屉）才走 grid-area。之前一律用 gridArea → 四个 zone 全叠在 1/1。 */
-function zonePreviewStyle(z: unknown): Record<string, string> {
-  const zone = z as {
-    col: number;
-    row: number;
-    rowSpan?: number;
-    colSpan?: number;
-    position?: string;
-    overlay?: { anchor?: string; width?: string; left?: string; top?: string; right?: string; bottom?: string; height?: string };
+  const base = (page?.layout ? LAYOUT_PRESETS[page.layout] : undefined) ?? LAYOUT_PRESETS['screen-main'];
+  const spec = (page?.layoutSpec ?? {}) as {
+    canvas?: { width?: number; height?: number };
+    grid?: { columns?: Array<string | number>; rows?: Array<string | number>; gap?: number; padding?: number };
+    zones?: Record<string, ZoneRaw>;
   };
-  if (zone.position === 'overlay') {
-    const o = zone.overlay ?? {};
-    const st: Record<string, string> = { position: 'absolute', zIndex: o.anchor === 'full' ? '0' : '1' };
-    if (o.anchor === 'full') {
-      st.inset = '0';
-    } else if (o.anchor === 'left') {
-      st.left = '0';
-      st.top = '0';
-      st.bottom = '0';
-      st.width = o.width ?? '27.6%';
-    } else if (o.anchor === 'right') {
-      st.right = '0';
-      st.top = '0';
-      st.bottom = '0';
-      st.width = o.width ?? '27.6%';
-    } else if (o.anchor === 'bottom') {
-      st.bottom = '0';
-      st.left = o.left ?? '27.6%';
-      st.width = o.width ?? '44.8%';
+  const grid = spec.grid ?? base?.grid ?? { columns: ['1fr'], rows: ['1fr'], gap: 0, padding: 0 };
+  const rawZones = spec.zones && Object.keys(spec.zones).length ? spec.zones : ((base?.zones ?? {}) as Record<string, ZoneRaw>);
+  const cw = spec.canvas?.width ?? base?.canvas?.width ?? 1920;
+  const ch = spec.canvas?.height ?? base?.canvas?.height ?? 1080;
+  const gap = grid.gap ?? 0;
+  const pad = grid.padding ?? 0;
+  const colsSrc = grid.columns ?? ['1fr'];
+  const rowsSrc = grid.rows ?? ['1fr'];
+
+  const zoneList = Object.entries(rawZones);
+  const needC = Math.max(colsSrc.length, ...zoneList.map(([, z]) => (z.position === 'overlay' ? 1 : (z.col ?? 1) + (z.colSpan ?? 1) - 1)));
+  const needR = Math.max(rowsSrc.length, ...zoneList.map(([, z]) => (z.position === 'overlay' ? 1 : (z.row ?? 1) + (z.rowSpan ?? 1) - 1)));
+  const cols = trackPx(colsSrc, cw, gap, pad, needC);
+  const rows = trackPx(rowsSrc, ch, gap, pad, needR);
+
+  const pct2px = (v: string | undefined, fallback: number, axis: number) =>
+    v && v.trim().endsWith('%') ? (Number(v.trim().slice(0, -1)) / 100) * axis : fallback;
+
+  const items: Array<{ key: string; label: string; sub: string; pos: string; compact: boolean; rect: Rect; overlay: boolean; bg?: string }> = [];
+  for (const [key, z] of zoneList) {
+    let rect: Rect;
+    if (z.position === 'overlay') {
+      const o = z.overlay ?? {};
+      const w = pct2px(o.width, cw * 0.276, cw);
+      const h = pct2px(o.height, ch * 0.255, ch);
+      const l = pct2px(o.left, cw * 0.276, cw);
+      const anchor = o.anchor ?? 'full';
+      if (anchor === 'left') rect = { left: 0, top: 0, width: w, height: ch };
+      else if (anchor === 'right') rect = { left: cw - w, top: 0, width: w, height: ch };
+      else if (anchor === 'bottom') rect = { left: l, top: ch - h, width: w, height: h };
+      else if (anchor === 'top') rect = { left: l, top: 0, width: w, height: h };
+      else rect = { left: 0, top: 0, width: cw, height: ch };
+      const labelText = { full: '满屏', left: '左浮层', right: '右浮层', bottom: '底浮层', top: '顶浮层' }[anchor] ?? anchor;
+      items.push({
+        key, label: labelText, sub: `浮层 · ${Math.round((w / cw) * 1000) / 10}% 宽`, pos: '',
+        compact: false, rect, overlay: true, bg: z.style?.background,
+      });
+    } else {
+      const c = z.col ?? 1;
+      const r = z.row ?? 1;
+      const cs = z.colSpan ?? 1;
+      const rs = z.rowSpan ?? 1;
+      const x = pad + cols.slice(0, c - 1).reduce((a, b) => a + b, 0) + gap * (c - 1);
+      const y = pad + rows.slice(0, r - 1).reduce((a, b) => a + b, 0) + gap * (r - 1);
+      const w = cols.slice(c - 1, c - 1 + cs).reduce((a, b) => a + b, 0) + gap * (cs - 1);
+      const h = rows.slice(r - 1, r - 1 + rs).reduce((a, b) => a + b, 0) + gap * (rs - 1);
+      rect = { left: x, top: y, width: w, height: h };
+      const span = cs > 1 ? ` 跨${cs}列` : rs > 1 ? ` 跨${rs}行` : '';
+      const compact = w / cw < 0.22;
+      items.push({
+        key,
+        label: key,
+        sub: `(${c},${r})${span} · ${Math.round(w)}×${Math.round(h)}`,
+        pos: `(${c},${r})${span}`,
+        compact,
+        rect,
+        overlay: false,
+        bg: z.style?.background,
+      });
     }
-    if (o.top) st.top = o.top;
-    if (o.bottom) st.bottom = o.bottom;
-    if (o.height) st.height = o.height;
-    return st;
   }
-  return { gridArea: zoneToGridArea(zone) };
-}
 
-function zoneLabel(z: { col: number; row: number; rowSpan?: number; colSpan?: number }): string {
-  const span = z.colSpan && z.colSpan > 1 ? ` 跨${z.colSpan}列` : z.rowSpan && z.rowSpan > 1 ? ` 跨${z.rowSpan}行` : '';
-  return `(${z.col},${z.row})${span}`;
-}
+  // 重叠检测：同一格被多个非浮层 zone 占用时提示（配置写错时能一眼看出）
+  const cellMap = new Map<string, string[]>();
+  for (const [key, z] of zoneList) {
+    if (z.position === 'overlay') continue;
+    const c = z.col ?? 1;
+    const r = z.row ?? 1;
+    for (let ri = r; ri < r + (z.rowSpan ?? 1); ri++) {
+      for (let ci = c; ci < c + (z.colSpan ?? 1); ci++) {
+        const k = `${ci},${ri}`;
+        cellMap.set(k, [...(cellMap.get(k) ?? []), key]);
+      }
+    }
+  }
+  const overlapCells = [...cellMap.entries()].filter(([, v]) => v.length > 1);
+  const overlaps = overlapCells.map(([cell, v]) => `(${cell}) ${v.join(' / ')}`);
+  const overlapKeys = [...new Set(overlapCells.flatMap(([, v]) => v))];
+  // 空格检测：所有行列铺满后仍没被任何（非浮层）zone 占用的格子。
+  // 纯浮层布局（地图铺底）没有网格概念，不参与该检查，否则会误报 (1,1) 未分配。
+  const hasGridZone = zoneList.some(([, z]) => z.position !== 'overlay');
+  const emptyCells: string[] = [];
+  if (hasGridZone) {
+    for (let r = 1; r <= rows.length; r++) {
+      for (let c = 1; c <= cols.length; c++) {
+        if (!cellMap.has(`${c},${r}`)) emptyCells.push(`(${c},${r})`);
+      }
+    }
+  }
 
+  return {
+    cw, ch, gap, pad, cols, rows, items, overlaps, overlapKeys, emptyCells, hasGridZone,
+    colText: colsSrc.join(' | '),
+    rowText: rowsSrc.join(' | '),
+  };
+});
+
+const containerStyle = computed(() => ({
+  display: 'block',
+  position: 'relative' as const,
+  aspectRatio: `${previewModel.value.cw} / ${previewModel.value.ch}`,
+}));
+
+function rectStyle(rect: Rect): Record<string, string> {
+  const { cw, ch } = previewModel.value;
+  const p = (v: number, base: number) => `${Math.round((v / base) * 100000) / 1000}%`;
+  return {
+    position: 'absolute',
+    left: p(rect.left, cw),
+    top: p(rect.top, ch),
+    width: p(rect.width, cw),
+    height: p(rect.height, ch),
+  };
+}
 onMounted(() => {
   buildJson.value = JSON.stringify(defaultBuild, null, 2);
   loadEnvs();
@@ -565,20 +669,28 @@ function openDragEditor() {
             <div class="sec-title">布局预览（由 layoutSpec 驱动）</div>
             <div class="grid-canvas" :style="containerStyle">
               <div
-                v-for="k in zoneKeys"
-                :key="k"
+                v-for="it in previewModel.items"
+                :key="it.key"
                 class="zone-box"
-                :style="[{ background: layoutSpec.zones![k].style?.background ?? 'rgba(15,34,64,0.85)' }, zonePreviewStyle(layoutSpec.zones![k])]"
+                :class="{ 'is-overlay': it.overlay, 'is-overlap': previewModel.overlapKeys.includes(it.key) }"
+                :style="[{ background: it.bg ?? 'rgba(15,34,64,0.85)' }, rectStyle(it.rect)]"
               >
-                <div class="zone-name">{{ k }} <span class="zone-pos">{{ zoneLabel(layoutSpec.zones![k]) }}</span></div>
+                <div class="zone-name">{{ it.label }}</div>
+                <div class="zone-pos">{{ it.compact ? it.pos : it.sub }}</div>
               </div>
             </div>
             <div class="legend">
-              <div><b>画布：</b>{{ layoutSpec.canvas.width }} × {{ layoutSpec.canvas.height }}（{{ layoutSpec.canvas.scaleMode }}）</div>
-              <div><b>列：</b>{{ layoutSpec.grid.columns.join(' | ') }}</div>
-              <div><b>行：</b>{{ layoutSpec.grid.rows.join(' | ') }}</div>
-              <div><b>间距：</b>{{ layoutSpec.grid.gap }}px · 内边距 {{ layoutSpec.grid.padding }}px</div>
-              <div class="tip">左右下区域的位置(col,row)、跨行列、宽度高度、背景边框标题栏都由 layoutSpec.zones 定义——改配置即改版式，AI 生成页面时一并产出。</div>
+              <div><b>画布：</b>{{ previewModel.cw }} × {{ previewModel.ch }}（scale-fit）</div>
+              <div v-if="previewModel.hasGridZone"><b>列：</b>{{ previewModel.colText }}　<b>行：</b>{{ previewModel.rowText }}</div>
+              <div v-else><b>定位：</b>浮层叠加（不参与网格）</div>
+              <div><b>间距：</b>{{ previewModel.gap }}px · 内边距 {{ previewModel.pad }}px</div>
+              <div v-if="previewModel.overlaps.length" class="warn">
+                ⚠ 区域重叠：{{ previewModel.overlaps.join('；') }}
+              </div>
+              <div v-else-if="previewModel.emptyCells.length" class="hint-line">
+                ○ 未分配格子：{{ previewModel.emptyCells.join(' ') }}
+              </div>
+              <div class="tip">区域框的位置(col,row)、跨行列、宽高由 layoutSpec 直接换算：改配置即改版式，AI 生成页面时一并产出。</div>
             </div>
           </div>
         </div>
@@ -800,12 +912,25 @@ function openDragEditor() {
 }
 .delivery-result code { background: rgba(79, 160, 255, 0.14); color: #9ee8ff; padding: 1px 6px; border-radius: 4px; font-size: 12px; }
 .grid-canvas {
-  background: #0a1a33; border-radius: 10px; min-height: 260px; border: 1px solid rgba(72, 158, 255, 0.18);
+  background: #0a1a33; border-radius: 10px; min-height: 180px; max-width: 100%;
+  border: 1px solid rgba(72, 158, 255, 0.18);
   position: relative; overflow: hidden;
 }
-.zone-box { border-radius: 8px; border: 1px solid rgba(79, 160, 255, 0.55); display: flex; align-items: center; justify-content: center; padding: 8px; min-width: 60px; background: rgba(15, 38, 70, 0.6); }
-.zone-name { color: #e6f1ff; font-size: 13px; text-align: center; }
-.zone-pos { display: block; font-size: 11px; color: #8fb6e0; margin-top: 2px; }
+.zone-box {
+  border-radius: 6px; border: 1px solid rgba(79, 160, 255, 0.55);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 4px 6px; overflow: hidden; text-align: center;
+  box-sizing: border-box;
+}
+.zone-box.is-overlay { border-style: dashed; border-color: rgba(240, 180, 41, 0.6); }
+.zone-box.is-overlap { border-color: #ff6b6b; box-shadow: 0 0 0 1px rgba(255, 107, 107, 0.5) inset; }
+.zone-name {
+  color: #e6f1ff; font-size: 10.5px; line-height: 1.3; max-width: 100%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.zone-pos { font-size: 9.5px; color: #8fb6e0; line-height: 1.35; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.warn { color: #ffb3b3; font-size: 12px; }
+.hint-line { color: #8fa9c8; font-size: 12px; }
 .legend { margin-top: 10px; font-size: 12px; color: #a9c0d8; line-height: 1.8; }
 .tip { color: #7e94ad; margin-top: 6px; }
 

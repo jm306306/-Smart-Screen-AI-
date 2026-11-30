@@ -1778,3 +1778,23 @@ intake ──> skeleton ──> validate ──(通过)────────�
 - 文案口径：页面在 `preview` 节点已写入项目，`publish` 只是停下等人确认后结束运行，不要写成「确认前不落库」。
 
 浮层没有用 `el-dialog`：Element 的弹窗过渡依赖 rAF 推进，在内嵌浏览器（后台/非激活 tab）里会停在 opacity:0 的起始帧，看着像没弹出来。自绘 `Teleport` + 固定定位浮层（`.pipe-mask` / `.pipe-panel`）不依赖动画，深色也更贴合大屏主题。
+
+#### 31.10 布局预览（工作台 Tab ②）按画布坐标重写（2026-11-30）
+
+现象：预览里 7 个区域框叠成一团，`left` 与 `left-top`、`center` 与 `right` 文字互相压住，图例还把列显示成 `1fr`。
+
+根因两层：
+
+1. `resolveLayoutSpec` 会把 `grid.columns/rows` 锁成模板预设的值——`screen-main` 是地图铺底（overlay）布局，预设本身只有 `1fr` 一列一行的占位，于是页面自己写的 `360px / 1fr / 360px` 被覆盖。
+2. `zones` 是「预设 + 页面」合并后的结果，预设的 `left/right/bottom`（浮层）与页面的 `left-top/center/right-top/right-bottom`（网格）被同时画出来；而网格只有一列，`col=2/3` 的 zone 落到 CSS 隐式列上，尺寸全靠自动分配。
+
+改法：预览不再交给 CSS Grid，改为按画布像素算位置再折百分比。
+
+- 列行取页面自己的 `layoutSpec.grid`（没写才回退模板 grid）；zone 取页面自己的 `zones`（没写才回退模板骨架），不再混合两套。
+- 解析列宽：`px` 直接取值，`fr` 分掉扣除内边距与间距后的剩余空间；zone 的 `col/row/colSpan/rowSpan` 换算成 `left/top/width/height`，输出百分比绝对定位。
+- zone 超出已定义列数时按 `1fr` 均分补齐，不再产生隐式列。
+- 浮层 zone 按 `anchor` 还原：左/右 27.6%、底 44.8% 居中、满屏整幅，直接用虚线边框区分。
+- 标签排版：框宽小于画布 22% 时只显示 `(col,row)`，名称单行省略，避免压字。
+- 新增两种体检提示：同格多 zone 标红并列出「区域重叠」，未被任何网格 zone 占用的格子列「未分配格子」；纯浮层布局不参与网格检查。
+
+实测 `page-device-diagnosis`：7 个叠框恢复为三列 360 / 1156 / 360、两行 788 / 260，`center` 跨两行显示 1156×1060。图例同时报出「未分配格子 (1,2)」——左列第二行在配置里确实空着，属于页面本身的问题，现在能一眼看出来。
