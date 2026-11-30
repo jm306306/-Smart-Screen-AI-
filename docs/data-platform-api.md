@@ -1730,3 +1730,40 @@ ECharts 只在 `init` 时读主题，切主题不重绘。做法：
 - `ChartBase` 柱宽上限原为 18px，在 1920 基准下只有 4 个缩略像素，整页宽容器里像"细针"；改为 `barMaxWidth: 46` + `barMinWidth: 8` + `barCategoryGap: 28%`。
 
 **验证**：24 模板 × 4 页 = 96 页，布局分布 `screen-main` 52 / `screen-bottom` 22 / `screen-drawer` 22；矿山、油气、管廊、燃气、新能源、电力能源六行业各 5 页实建并截图，柱、折线、饼全部出图；`vue-tsc` 0 报错。
+
+### 31.9 装配流水线：状态图 + 检查点 + 人审（2026-11-30）
+
+需求侧提出引入 LangGraph / CrewAI。评估结论是**只借思路、不引框架**：整条链只有一条装配流水线，节点就是现有工具，真正需要的只是「按节点推进 + 落盘检查点 + 停下等人确认 + 校验失败回边」。这几件事自研 300 行即可做对，零依赖、可离线部署；将来若要做跨天长任务，handler 签名与 node id 可平移成 LangGraph 的 graph node。
+
+CrewAI 未采用：Python 双栈、角色扮演式协作不可复现，与工业客户的审计要求冲突，仅适合旁路内容生成。
+
+**节点图**
+
+```
+intake ──> skeleton ──> validate ──(通过)──────────────> preview ──> publish ──> END
+                ▲            │                                         │
+                │        (不过，attempts<2)                            │
+                └──── repair <┘                          (confirmed=false 则 interrupt)
+```
+
+| 节点 | 做什么 | 是否用 LLM |
+|---|---|---|
+| `intake` | 匹配行业模板，决定走模板还是 LLM 路径 | 否 |
+| `skeleton` | 模板路径直接铺 home + 4 个子页；LLM 路径生成一页 | 仅 LLM 路径 |
+| `validate` | `safeValidatePage` + `auditPage`，逐页记录 ok/errors/评分 | 否 |
+| `repair` | 一次只修一页，回 `validate` 重判，最多 2 轮 | 是 |
+| `preview` | 写 configs（同 id 覆盖，重跑幂等） | 否 |
+| `publish` | 首次进来必定 `interrupt`，人工确认后才 `done` | 否 |
+
+**状态与接口**
+
+- 运行状态落盘：`apps/server/.data/runs/<runId>.json`，保留最近 200 次；进程重启后 `GET /api/pipeline/runs/:runId` 仍可读，`resume` 可继续。
+- `POST /api/pipeline/assemble` SSE：`node-start / node-end / waiting / done / error` 六类事件。
+- `POST /api/pipeline/runs/:runId/resume`：人审确认后继续（`confirmed` 置真）。
+- 修复回边有上限（2 轮）和节点跳转上限（30 次），避免死循环烧 token。
+
+**实测（智慧矿山，模板路径）**：intake 命中模板 → 5 页骨架 → Schema 全通过 → 写入 → 停等人审 → resume 结束；全程 0 token。UI 评分均值 86（首页 85、井下人员 97）。
+
+**顺带修的审计 bug**：`ui-audit` 的合法 zone 白名单缺 `left-middle` / `right-middle`，而渲染引擎 `zoneGroup` 本来就把它们归到左右列，导致 24 个行业模板被批量误判为“非法布局区”、评分被压到 55~67。补齐后同一批页面升到 82~97。
+
+**已知限制**：LLM 路径依赖 `DOUBAO_API_KEY` / `KIMI_API_KEY`；当前开发机未配 key，走 mock，因此该路径会明确报「LLM 未能产出合法 JSON」而不是静默写坏页面。模板路径不受影响。

@@ -25,6 +25,9 @@ import type { ViteConfigPort } from './tools/vite-config.tool';
 import { DoubaoProvider, KimiProvider } from './query-engine/providers';
 import { LlmProviderRegistry } from './query-engine/providers/registry';
 import { createPreDeployHook } from './hook/hooks/pre-deploy.hook';
+import { AssemblePipeline } from './pipeline/assemble.pipeline';
+import { PipelineRunner } from './pipeline/pipeline-runner';
+import { PipelineController } from './pipeline/pipeline.controller';
 import type { LlmProvider } from './query-engine/query-engine.interface';
 import { MockLlmProvider } from './query-engine/query-engine';
 import type { EnvRepoPort } from './tools/env-query.tool';
@@ -34,7 +37,7 @@ import type { TemplateRepo } from './tools/industry-template.tool';
 @Module({
   // 复用 AssetsModule/ConfigsModule 导出的单例，避免 Agent 侧另起实例导致数据不同步
   imports: [SecurityModule, AssetsModule, ConfigsModule],
-  controllers: [AgentController],
+  controllers: [AgentController, PipelineController],
   providers: [
     ToolRegistry,
     SkillLoader,
@@ -47,6 +50,12 @@ import type { TemplateRepo } from './tools/industry-template.tool';
     CommandService,
     McpServer,
     AgentService,
+    AssemblePipeline,
+    {
+      provide: PipelineRunner,
+      useFactory: (a: AssemblePipeline) => new PipelineRunner(a.handlers()),
+      inject: [AssemblePipeline],
+    },
     {
       provide: 'ASSET_REPO',
       useFactory: (a: AssetsService) => ({

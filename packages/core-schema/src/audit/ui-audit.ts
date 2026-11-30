@@ -28,7 +28,7 @@ export interface AuditReport {
 
 /** 大屏骨架合法布局区 */
 // 合法布局区：容器 zone（left/right/bottom/center 等，渲染引擎 zoneGroup 归一）与旧细粒度 zone 均合法
-const VALID_ZONES = ['left', 'right', 'bottom', 'center', 'main', 'drawer', 'left-top', 'left-bottom', 'right-top', 'right-bottom'] as const;
+const VALID_ZONES = ['left', 'right', 'bottom', 'center', 'main', 'drawer', 'left-top', 'left-middle', 'left-bottom', 'right-top', 'right-middle', 'right-bottom'] as const;
 
 /** AI 味反模式色（紫粉系黑名单，命中即 error） */
 const AI_COLORS = ['#8B5CF6', '#8B5CF5', '#7C3AED', '#6D28D9', '#EC4899', '#D946EF', '#C084FC', '#A78BFA', '#A855F7', '#F472B6', '#E879F9'];
