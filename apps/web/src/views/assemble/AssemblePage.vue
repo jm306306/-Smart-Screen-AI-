@@ -3,6 +3,7 @@ import { onMounted, ref } from 'vue';
 import type { PageConfig } from '@ssai/core-schema';
 import PreviewScreen from './PreviewScreen.vue';
 import AgentChatPanel from '@/components/chat/AgentChatPanel.vue';
+import PipelinePanel from '@/components/pipeline/PipelinePanel.vue';
 
 /**
  * 对话装配工作台：右侧对话生成大屏，左侧实时预览
@@ -18,6 +19,16 @@ const selectedId = ref('');
 const page = ref<PageConfig | null>(null);
 const savedKeys = ref<string[]>([]);
 const fullscreen = ref(false);
+const pipelineOpen = ref(false);
+/** 流水线跑完：刷新页面列表，并把预览切到刚生成的第一页 */
+async function onPipelineDone() {
+  await refreshPage();
+  const hit = pages.value.find((p) => p.id.includes('-home')) ?? pages.value[pages.value.length - 1];
+  if (hit) {
+    selectedId.value = hit.id;
+    applySelected();
+  }
+}
 
 /** 全屏切换：全屏时只显示大屏预览（占满整个视口），退出恢复左右布局 */
 function toggleFullscreen() {
@@ -82,6 +93,9 @@ onMounted(refreshPage);
         </el-select>
         <span class="key" v-for="k in savedKeys.slice(-2)" :key="k">✓ {{ k }}</span>
         <el-button link size="small" @click="refreshPage" v-show="!fullscreen">刷新</el-button>
+        <el-button size="small" type="primary" plain v-show="!fullscreen" @click="pipelineOpen = true">
+          流水线装配
+        </el-button>
         <el-button
           size="small"
           :type="fullscreen ? 'primary' : 'default'"
@@ -95,6 +109,13 @@ onMounted(refreshPage);
         <PreviewScreen :page="page" :native="fullscreen" />
       </div>
     </div>
+
+    <PipelinePanel
+      v-model:visible="pipelineOpen"
+      :tenant-id="tenantId"
+      :project-id="projectId"
+      @refreshed="onPipelineDone"
+    />
 
     <!-- 右：AI 对话窗口（全屏时隐藏） -->
     <div class="right" v-show="!fullscreen">

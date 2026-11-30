@@ -1767,3 +1767,14 @@ intake ──> skeleton ──> validate ──(通过)────────�
 **顺带修的审计 bug**：`ui-audit` 的合法 zone 白名单缺 `left-middle` / `right-middle`，而渲染引擎 `zoneGroup` 本来就把它们归到左右列，导致 24 个行业模板被批量误判为“非法布局区”、评分被压到 55~67。补齐后同一批页面升到 82~97。
 
 **已知限制**：LLM 路径依赖 `DOUBAO_API_KEY` / `KIMI_API_KEY`；当前开发机未配 key，走 mock，因此该路径会明确报「LLM 未能产出合法 JSON」而不是静默写坏页面。模板路径不受影响。
+
+#### 31.9.1 前端入口（对话装配页）
+
+`AssemblePage.vue` 顶栏新增「流水线装配」按钮，打开 `components/pipeline/PipelinePanel.vue`：
+
+- 一句话输入 → `POST /api/pipeline/assemble`，用 `fetch` 读响应体（EventSource 不支持 POST，必须手写 `getReader()` + `\n\n` 分帧）。
+- 六个节点实时着色：灰（未到）/ 蓝（执行中）/ 绿（通过）/ 黄（等人审）/ 红（失败），底部滚动事件日志。
+- 收到 `waiting` 时显示产出页面清单（id / 标题 / 评分）与「确认发布」按钮，点击后 `POST /api/pipeline/runs/:runId/resume`；收到 `done` 才刷新左侧预览并切到刚生成的首页。
+- 文案口径：页面在 `preview` 节点已写入项目，`publish` 只是停下等人确认后结束运行，不要写成「确认前不落库」。
+
+浮层没有用 `el-dialog`：Element 的弹窗过渡依赖 rAF 推进，在内嵌浏览器（后台/非激活 tab）里会停在 opacity:0 的起始帧，看着像没弹出来。自绘 `Teleport` + 固定定位浮层（`.pipe-mask` / `.pipe-panel`）不依赖动画，深色也更贴合大屏主题。
