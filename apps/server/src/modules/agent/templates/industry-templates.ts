@@ -1159,9 +1159,26 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     id, zone, component: 'FreeChart', icon: chartType === 'pie' ? 'mdi:chart-donut' : chartType === 'bar' ? 'mdi:chart-bar' : 'mdi:chart-timeline-variant',
     title, options: { chartType, series },
   });
+  // 表格只给 3 行会在整页布局里显得空，补齐到 6 行（编号递推、状态轮换，保持可信）
+  const fillRows = (rows: Array<Array<string | number>>, total = 6) => {
+    const pool = ['正常', '正常', '告警', '正常', '检修', '预警', '正常', '正常'];
+    const out: Array<Array<string | number>> = [];
+    for (let i = 0; i < total; i += 1) {
+      const src = rows[i % rows.length];
+      const row = [...src];
+      if (i >= rows.length) {
+        const first = String(row[0]);
+        const m = first.match(/^(.*?)(\d+)$/);
+        if (m) row[0] = m[1] + String(Number(m[2]) + i).padStart(m[2].length, '0');
+        if (row.length > 2) row[row.length - 1] = pool[i % pool.length];
+      }
+      out.push(row);
+    }
+    return out;
+  };
   const table = (zone: string, id: string, title: string, columns: string[], rows: Array<Array<string | number>>) => ({
     id, zone, component: 'FreeTable', icon: 'mdi:table-large', title,
-    options: { columns: columns.map((c) => ({ prop: c, label: c })), data: rows.map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
+    options: { columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
   });
   const sceneRegion = (title: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: scene, title } });
 
@@ -1210,12 +1227,38 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
 }
 
 /**
- * 通用八区骨架 → 少数页改成别的骨架（整页 / 抽屉），
- * 让「轨道」「化工」也不是四页一个样。
+ * 每个行业的四页骨架（nav1..nav4）：
+ *   M = 八区标准屏（左三 / 中场景 / 右三 / 底图）
+ *   T = 三栏无底（去掉底部图，中区更高）
+ *   B = 整页（全宽大表 + 趋势图，screen-bottom）
+ *   D = 抽屉（左侧队列 + 右侧场景与柱图，screen-drawer）
+ *   L = 左整列（左侧一张通高大表 + 中场景 + 右侧两块）
+ * 手写页（airport / power-factory / port）不走这张表。
  */
-const RESHAPE: Record<string, { bottom?: string[]; drawer?: string[] }> = {
-  rail: { bottom: ['nav2'], drawer: ['nav4'] },
-  chemical: { bottom: ['nav3'], drawer: ['nav4'] },
+type PagePattern = 'M' | 'T' | 'B' | 'D' | 'L';
+
+const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PagePattern]> = {
+  traffic: ['M', 'B', 'T', 'D'],
+  water: ['T', 'B', 'D', 'M'],
+  city: ['B', 'D', 'M', 'T'],
+  agri: ['M', 'L', 'B', 'D'],
+  gas: ['M', 'B', 'L', 'D'],
+  oil: ['B', 'M', 'D', 'T'],
+  'natural-gas': ['M', 'T', 'B', 'D'],
+  forest: ['B', 'M', 'T', 'D'],
+  safety: ['D', 'M', 'B', 'T'],
+  iot: ['M', 'B', 'T', 'D'],
+  'power-energy': ['L', 'M', 'B', 'D'],
+  campus: ['B', 'M', 'T', 'D'],
+  park: ['M', 'B', 'D', 'T'],
+  aerospace: ['T', 'B', 'M', 'D'],
+  'smart-home': ['B', 'T', 'M', 'D'],
+  chemical: ['M', 'T', 'B', 'D'],
+  mine: ['B', 'M', 'T', 'D'],
+  rail: ['M', 'B', 'T', 'D'],
+  env: ['B', 'M', 'D', 'T'],
+  'new-energy': ['M', 'B', 'T', 'D'],
+  corridor: ['M', 'B', 'D', 'T'],
 };
 
 function pickRegion(page: ReturnType<typeof subPage>, ids: string[], zone: string) {
@@ -1224,25 +1267,43 @@ function pickRegion(page: ReturnType<typeof subPage>, ids: string[], zone: strin
 }
 
 function reshapeSubPages(key: string, subs: ReturnType<typeof subPage>[]): ReturnType<typeof subPage>[] {
-  const rule = RESHAPE[key];
-  if (!rule) return subs;
-  return subs.map((p) => {
-    if (rule.bottom?.includes(p.menuKey)) {
-      // 整页：全宽大表 + 趋势图，去掉左右浮层
-      const regions = ([pickRegion(p, ['s3'], 'main'), pickRegion(p, ['s2'], 'main')] as Array<IndustryPageRegion | undefined>)
-        .filter((r): r is IndustryPageRegion => Boolean(r));
+  const pattern = PAGE_PATTERN[key];
+  if (!pattern) return subs;
+  const pick = (p: ReturnType<typeof subPage>, ids: string[], zone: string) =>
+    pickRegion(p, ids, zone) as IndustryPageRegion | undefined;
+
+  return subs.map((p, i) => {
+    const pat = pattern[i] ?? 'M';
+    if (pat === 'M') return p;
+    if (pat === 'T') {
+      // 三栏无底：保留左中右，去掉底部图，中区自动变高
+      return { ...p, regions: p.regions.filter((r) => r.zone !== 'bottom') };
+    }
+    if (pat === 'B') {
+      // 整页：全宽明细表占大头 + 趋势图
+      const table = pick(p, ['s3'], 'main');
+      const trend = pick(p, ['s2'], 'main');
+      const regions = ([
+        table ? { ...table, options: { ...table.options, height: '40%' } } : undefined,
+        trend ? { ...trend, options: { ...trend.options, height: '54%' } } : undefined,
+      ] as Array<IndustryPageRegion | undefined>).filter((r): r is IndustryPageRegion => Boolean(r));
       return { ...p, layout: 'screen-bottom', regions };
     }
-    if (rule.drawer?.includes(p.menuKey)) {
-      // 抽屉：左侧明细队列 + 右侧场景（+ 底部量的柱图）
+    if (pat === 'D') {
+      // 抽屉：左侧逐条队列 + 右侧场景（占大头）+ 量柱图
+      const scene = pick(p, ['s4'], 'main');
+      const chartR = pick(p, ['s8'], 'main');
       const regions = ([
-        pickRegion(p, ['s3'], 'drawer'),
-        pickRegion(p, ['s4'], 'main'),
-        pickRegion(p, ['s8'], 'main'),
+        pick(p, ['s3'], 'drawer'),
+        scene ? { ...scene, options: { ...scene.options, height: '56%' } } : undefined,
+        chartR ? { ...chartR, options: { ...chartR.options, height: '36%' } } : undefined,
       ] as Array<IndustryPageRegion | undefined>).filter((r): r is IndustryPageRegion => Boolean(r));
       return { ...p, layout: 'screen-drawer', regions };
     }
-    return p;
+    // L：左整列通高大表 + 中场景 + 右侧饼与指标卡
+    const regions = [pick(p, ['s3'], 'left'), pick(p, ['s4'], 'center'), pick(p, ['s5'], 'right-top'), pick(p, ['s6'], 'right-bottom')]
+      .filter((r): r is IndustryPageRegion => Boolean(r));
+    return { ...p, regions };
   });
 }
 
