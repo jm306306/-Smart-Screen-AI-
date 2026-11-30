@@ -14,7 +14,7 @@
  *
  * 全部用一套渲染器 + 场景数据配置，风格统一、可换肤（读 --accent / --primary）。
  */
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 
 type Tone = 'ok' | 'warn' | 'fault' | 'idle';
 interface SNode { x: number; y: number; label?: string; status?: Tone; r?: number }
@@ -23,6 +23,8 @@ interface SBlock { x: number; y: number; w: number; h: number; label?: string; k
 interface SPath { d: string; label?: string; dashed?: boolean; tone?: 'road' | 'flow' | 'track' | 'align' }
 interface SText { x: number; y: number; text: string; size?: number; tone?: 'label' | 'hint' | 'value'; anchor?: 'start' | 'middle' | 'end' }
 interface Scene {
+  /** 自定义画布（默认 0 0 1000 600）；竖向区域用 0 0 1000 1250 之类避免拉伸 */
+  vb?: string;
   areas?: SArea[];
   blocks?: SBlock[];
   paths?: SPath[];
@@ -203,31 +205,52 @@ const PORT: Scene = {
 
 /* ---------- 矿山：台阶采场 / 运输道路 / 破碎站 ---------- */
 const MINE: Scene = {
+  // 竖向画布：与中部区域（约 0.8 宽高比）比例一致，避免横向拉伸变形
+  vb: '0 0 1000 1250',
   areas: [
-    { d: 'M 120 120 L 640 120 L 700 480 L 90 480 Z', tone: 'pit' },
-    { d: 'M 200 185 L 570 185 L 610 430 L 175 430 Z', tone: 'pit' },
-    { d: 'M 268 245 L 500 245 L 530 380 L 250 380 Z', tone: 'pit' },
+    // 五级台阶坡面：同心不等距环，evenodd 掏空内圈
+    { d: 'M 80 300 L 660 268 L 716 1000 L 660 1080 L 120 1060 Z M 92 358 L 620 331 L 667 954 L 620 1022 L 160 1004 Z', tone: 'pit' },
+    { d: 'M 92 358 L 620 331 L 667 954 L 620 1022 L 160 1004 Z M 174 409 L 584 386 L 625 913 L 584 971 L 196 956 Z', tone: 'apron' },
+    { d: 'M 174 409 L 584 386 L 625 913 L 584 971 L 196 956 Z M 199 464 L 547 445 L 579 870 L 547 916 L 233 905 Z', tone: 'pit' },
+    { d: 'M 199 464 L 547 445 L 579 870 L 547 916 L 233 905 Z M 245 518 L 509 504 L 533 826 L 509 862 L 271 853 Z', tone: 'apron' },
+    { d: 'M 245 518 L 509 504 L 533 826 L 509 862 L 271 853 Z', tone: 'pit' },
+    // 排土场（右上）
+    { d: 'M 720 320 L 950 336 L 944 560 L 716 540 Z', tone: 'yard' },
+    // 沉淀池（右下）
+    { d: 'M 720 1000 L 950 1010 L 940 1120 L 714 1108 Z', tone: 'water' },
   ],
   blocks: [
-    { x: 760, y: 150, w: 130, h: 90, kind: 'bld', label: '破碎站' },
-    { x: 760, y: 300, w: 130, h: 70, kind: 'bld', label: '储料仓' },
-    { x: 760, y: 410, w: 96, h: 46, kind: 'cab', label: '调度室' },
+    { x: 720, y: 612, w: 150, h: 64, kind: 'bld', label: '破碎站' },
+    { x: 720, y: 700, w: 150, h: 64, kind: 'bld', label: '储料仓' },
+    { x: 720, y: 800, w: 46, h: 120, kind: 'cab', label: '主井' },
+    { x: 782, y: 800, w: 128, h: 56, kind: 'bld', label: '调度室' },
+    { x: 782, y: 866, w: 128, h: 50, kind: 'cab', label: '变电站' },
   ],
   paths: [
-    { d: 'M 120 470 C 300 520 520 500 700 470 L 760 400', tone: 'road' },
-    { d: 'M 300 150 C 380 250 480 280 560 300', tone: 'road' },
-    { d: 'M 560 300 C 660 320 720 340 760 340', tone: 'flow' },
+    // 螺旋运输公路（坑底盘旋出坑）
+    { d: 'M 140 1030 C 240 1080 380 1070 500 1040 L 590 940 L 560 800 L 460 640 L 340 520', tone: 'road' },
+    // 皮带运输：采场 -> 破碎站 -> 储料仓
+    { d: 'M 620 640 L 720 646', tone: 'flow' },
+    { d: 'M 870 684 L 870 700', tone: 'flow' },
   ],
   nodes: [
-    { x: 340, y: 320, label: '1301', status: 'ok' },
-    { x: 470, y: 300, label: '2305', status: 'warn' },
-    { x: 620, y: 470, label: '卡车', status: 'ok' },
-    { x: 300, y: 470, label: '卡车', status: 'idle' },
-    { x: 800, y: 120, label: '主井', status: 'ok' },
+    { x: 300, y: 560, label: 'E-01', status: 'ok' },
+    { x: 420, y: 500, label: 'E-02', status: 'ok' },
+    { x: 520, y: 700, label: 'E-03', status: 'warn' },
+    { x: 280, y: 760, label: 'E-04', status: 'ok' },
+    { x: 250, y: 940, label: 'T-01', status: 'ok' },
+    { x: 560, y: 900, label: 'T-02', status: 'ok' },
+    { x: 600, y: 620, label: 'D-01', status: 'idle' },
+    { x: 830, y: 560, label: '排土场', status: 'idle' },
   ],
   texts: [
-    { x: 140, y: 104, text: '露天采场 · 台阶标高 +540 ~ +420', size: 11, tone: 'label' },
-    { x: 900, y: 60, text: '矿区平面', size: 12, tone: 'label', anchor: 'end' },
+    { x: 100, y: 276, text: '露天采场 · 台阶 +540 ~ +480', size: 12, tone: 'label' },
+    { x: 214, y: 404, text: '+525', size: 10, tone: 'hint' },
+    { x: 274, y: 462, text: '+510', size: 10, tone: 'hint' },
+    { x: 334, y: 552, text: '+495', size: 10, tone: 'hint' },
+    { x: 394, y: 632, text: '+480', size: 10, tone: 'hint' },
+    { x: 726, y: 312, text: '排土场', size: 10, tone: 'hint' },
+    { x: 726, y: 994, text: '沉淀池', size: 10, tone: 'hint' },
   ],
 };
 
@@ -340,21 +363,58 @@ const SCENES: Record<string, Scene> = {
 
 const industry = computed(() => props.options?.industry ?? props.industry ?? 'generic');
 const scene = computed<Scene>(() => SCENES[industry.value] ?? GENERIC);
+
+/** 解析 scene.vb（'0 0 w h'）：让背景、网格与刻度跟随画布尺寸 */
+const vbBox = computed(() => {
+  const parts = (scene.value.vb ?? '0 0 1000 600').trim().split(/\s+/).map(Number);
+  return { w: parts[2] || 1000, h: parts[3] || 600 };
+});
+
+/** 容器实测尺寸：按画布比例做 contain 缩放，避免 SVG 被拉伸或被容器裁切 */
+const sceneEl = ref<HTMLElement>();
+const box = ref({ w: 0, h: 0 });
+const frameStyle = computed(() => {
+  const cw = box.value.w;
+  const ch = box.value.h;
+  if (!cw || !ch) return { width: '100%', height: '100%' };
+  const ar = vbBox.value.w / vbBox.value.h;
+  let w = cw;
+  let h = cw / ar;
+  if (h > ch) {
+    h = ch;
+    w = ch * ar;
+  }
+  return { width: `${w}px`, height: `${h}px` };
+});
+
+let ro: ResizeObserver | undefined;
+onMounted(() => {
+  if (!sceneEl.value) return;
+  const sync = () => {
+    const r = sceneEl.value!.getBoundingClientRect();
+    box.value = { w: r.width, h: r.height };
+  };
+  sync();
+  ro = new ResizeObserver(sync);
+  ro.observe(sceneEl.value);
+});
+onBeforeUnmount(() => ro?.disconnect());
 const caption = computed(() => props.options?.title ?? props.title ?? '');
 
 const AREA_FILL: Record<string, string> = {
   water: 'rgba(40, 120, 190, 0.18)',
   yard: 'rgba(79, 160, 255, 0.06)',
   field: 'rgba(79, 160, 255, 0.05)',
-  pit: 'rgba(120, 130, 150, 0.10)',
-  apron: 'rgba(90, 110, 135, 0.12)',
+  pit: 'rgba(84, 122, 172, 0.17)',
+  apron: 'rgba(104, 146, 196, 0.09)',
   green: 'rgba(46, 229, 160, 0.08)',
 };
 </script>
 
 <template>
-  <div class="scene">
-    <svg viewBox="0 0 1000 600" preserveAspectRatio="xMidYMid meet">
+  <div ref="sceneEl" class="scene">
+    <div class="scene-frame" :style="frameStyle">
+      <svg width="100%" height="100%" :viewBox="scene.vb ?? '0 0 1000 600'" preserveAspectRatio="none">
       <defs>
         <radialGradient id="scene-bg" cx="50%" cy="45%" r="72%">
           <stop offset="0%" stop-color="rgba(18, 46, 82, 0.55)" />
@@ -369,10 +429,15 @@ const AREA_FILL: Record<string, string> = {
         </filter>
       </defs>
 
-      <rect x="0" y="0" width="1000" height="600" fill="url(#scene-bg)" />
-      <rect x="0" y="0" width="1000" height="600" fill="url(#scene-grid)" />
+      <rect x="0" y="0" :width="vbBox.w" :height="vbBox.h" fill="url(#scene-bg)" />
+      <rect x="0" y="0" :width="vbBox.w" :height="vbBox.h" fill="url(#scene-grid)" />
+      <!-- 坐标刻度：上/左边缘的短刻度，给平面图一层"工程图纸/地图"的底子 -->
+      <g stroke="rgba(96, 170, 240, 0.22)" stroke-width="1">
+        <line v-for="i in 9" :key="'tx' + i" :x1="vbBox.w * i / 10" y1="16" :x2="vbBox.w * i / 10" y2="28" />
+        <line v-for="i in 5" :key="'ty' + i" x1="16" :y1="vbBox.h * i / 6" x2="28" :y2="vbBox.h * i / 6" />
+      </g>
       <!-- 四角取景框：工业大屏常见的取景角标 -->
-      <g stroke="rgba(79, 212, 255, 0.35)" stroke-width="1.5">
+      <g fill="none" stroke="rgba(79, 212, 255, 0.35)" stroke-width="1.5">
         <path d="M 18 40 L 18 18 L 40 18" /><path d="M 960 18 L 982 18 L 982 40" />
         <path d="M 18 528 L 18 540 L 40 540" /><path d="M 960 540 L 982 540 L 982 528" />
       </g>
@@ -383,7 +448,8 @@ const AREA_FILL: Record<string, string> = {
         :key="'a' + i"
         :d="a.d"
         :fill="AREA_FILL[a.tone ?? 'yard']"
-        stroke="rgba(79, 160, 255, 0.22)"
+        fill-rule="evenodd"
+        stroke="rgba(96, 170, 240, 0.38)"
         stroke-width="1"
       />
 
@@ -417,14 +483,14 @@ const AREA_FILL: Record<string, string> = {
                   ? 'rgba(79, 160, 255, 0.14)'
                   : b.kind === 'gate'
                     ? 'rgba(255, 176, 32, 0.16)'
-                    : 'rgba(79, 160, 255, 0.10)'
+                    : 'rgba(79, 160, 255, 0.17)'
           "
           :stroke="
             b.kind === 'runway'
               ? 'rgba(160, 190, 225, 0.35)'
               : b.kind === 'bus'
                 ? 'var(--primary, #2f7dff)'
-                : 'rgba(79, 160, 255, 0.30)'
+                : 'rgba(104, 186, 255, 0.55)'
           "
           stroke-width="1"
         />
@@ -497,20 +563,37 @@ const AREA_FILL: Record<string, string> = {
         :font-weight="t.tone === 'label' ? 600 : 400"
       >{{ t.text }}</text>
 
-      <!-- 底部图例：状态语义固定（正常/预警/故障/空闲），不随主题改含义 -->
-      <line x1="24" y1="552" x2="976" y2="552" stroke="rgba(79, 160, 255, 0.18)" stroke-width="1" />
-      <g font-size="10" fill="#8ea9c9">
-        <circle cx="30" cy="572" r="4" fill="var(--success, #2ee5a0)" /><text x="40" y="576">正常</text>
-        <circle cx="88" cy="572" r="4" fill="var(--warning, #ffb020)" /><text x="98" y="576">预警</text>
-        <circle cx="146" cy="572" r="4" fill="var(--danger, #ff5a6e)" /><text x="156" y="576">故障</text>
-        <circle cx="204" cy="572" r="4" fill="var(--accent, #4fd4ff)" /><text x="214" y="576">空闲 / 待作业</text>
+      <!-- 图面装饰：随画布尺寸定位（指北针 / 比例尺 / 图例 / 说明） -->
+      <g class="scene-chrome" stroke-width="1">
+      <g :transform="`translate(${vbBox.w - 46}, ${vbBox.h * 0.09})`">
+        <circle cx="0" cy="-34" r="15" fill="none" stroke="rgba(96, 170, 240, 0.28)" />
+        <path d="M 0 -48 L 4.5 -32 L 0 -36.5 L -4.5 -32 Z" fill="rgba(126, 212, 255, 0.75)" />
+        <text x="0" y="-52" text-anchor="middle" font-size="9" fill="#8fb0d8">N</text>
       </g>
-      <text v-if="caption" x="976" y="576" text-anchor="end" fill="#7e94ad" font-size="10">{{ caption }}</text>
-    </svg>
+      <g :transform="`translate(38, ${vbBox.h * 0.66})`">
+        <line x1="0" y1="0" x2="110" y2="0" stroke="rgba(150, 200, 240, 0.55)" />
+        <line x1="0" y1="-4" x2="0" y2="4" stroke="rgba(150, 200, 240, 0.55)" />
+        <line x1="55" y1="-3" x2="55" y2="3" stroke="rgba(150, 200, 240, 0.4)" />
+        <line x1="110" y1="-4" x2="110" y2="4" stroke="rgba(150, 200, 240, 0.55)" />
+        <text x="0" y="15" font-size="9" fill="#7e94ad">0</text>
+        <text x="110" y="15" font-size="9" fill="#7e94ad" text-anchor="end">500m</text>
+      </g>
+      <g :transform="`translate(${vbBox.w * 0.60}, ${vbBox.h * 0.66})`" font-size="9" fill="#9fb8d2">
+        <circle cx="0" cy="-11" r="3" fill="var(--success, #2ee5a0)" /><text x="8" y="-8">正常</text>
+        <circle cx="0" cy="5" r="3" fill="var(--warning, #ffb020)" /><text x="8" y="8">预警</text>
+        <circle cx="56" cy="-11" r="3" fill="var(--danger, #ff5a6e)" /><text x="64" y="-8">故障</text>
+        <circle cx="56" cy="5" r="3" fill="var(--accent, #4fd4ff)" /><text x="64" y="8">空闲</text>
+      </g>
+      <text v-if="caption" :x="vbBox.w / 2" :y="vbBox.h * 0.06" text-anchor="middle" font-size="10" fill="#7e94ad" letter-spacing="1">{{ caption }}</text>
+      </g>
+      </svg>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.scene { width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
-.scene svg { width: 100%; height: 100%; display: block; }
+.scene { position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+ .scene-frame { position: relative; }
+.scene-frame svg { display: block; width: 100%; height: 100%; }
+
 </style>

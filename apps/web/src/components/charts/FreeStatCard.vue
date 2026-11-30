@@ -85,45 +85,72 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
   display: flex;
   flex-direction: column;
   justify-content: center;
-  align-items: center;
-  text-align: center;
-  padding: 8px 12px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 6px 14px;
   min-height: 0;
-  border-radius: 6px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01));
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 0;
+  background: transparent;
+  border: 0;
   overflow: hidden;
+  position: relative;
 }
+/* 指标之间的竖向分隔线，替代"小卡片套小卡片"的观感 */
+.fsc-item::after {
+  content: '';
+  position: absolute;
+  right: 0; top: 20%;
+  height: 60%;
+  width: 1px;
+  background: linear-gradient(180deg, transparent, rgba(96, 170, 240, 0.32), transparent);
+}
+.fsc-item:last-child::after { display: none; }
 .fsc-label {
   font-size: 12px;
+  letter-spacing: 0.5px;
   color: var(--text-secondary, #8fb0d8);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fsc-label::before {
+  content: '';
+  width: 4px;
+  height: 4px;
+  flex: none;
+  transform: rotate(45deg);
+  background: var(--card-accent, #39d6f6);
+  box-shadow: 0 0 6px var(--card-accent, #39d6f6);
 }
 .fsc-label .fsc-icon {
-  margin-right: 4px;
-  vertical-align: -2px;
+  margin-right: 2px;
   color: var(--card-accent, #39d6f6);
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--card-accent, #39d6f6) 60%, transparent));
 }
 .fsc-value {
-  margin-top: 4px;
-  font-size: 22px;
+  margin-top: 5px;
+  font-size: clamp(22px, 1.55vw, 34px);
+  line-height: 1.1;
   font-weight: 700;
-  font-family: 'DIN Alternate', 'Bahnschrift', sans-serif;
+  font-family: 'DIN Alternate', 'Bahnschrift', 'Arial Narrow', sans-serif;
+  letter-spacing: 0.5px;
   color: var(--card-accent, #39d6f6);
-  text-shadow: 0 0 12px color-mix(in srgb, var(--card-accent, #39d6f6) 55%, transparent);
+  text-shadow: 0 0 16px color-mix(in srgb, var(--card-accent, #39d6f6) 50%, transparent);
   white-space: nowrap;
 }
 .fsc-unit {
   margin-left: 4px;
   font-size: 12px;
   font-weight: 400;
+  letter-spacing: 0;
   color: var(--text-secondary, #8fb0d8);
+  text-shadow: none;
 }
 .fsc-trend {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: 11px;
   color: var(--text-secondary, #8fb0d8);
 }

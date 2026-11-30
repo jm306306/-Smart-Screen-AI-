@@ -146,39 +146,51 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 32px;
-  padding: 0 8px;
+  height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
   font-weight: 600;
-  color: #bfe6ff;
+  letter-spacing: 1px;
+  color: #a9d4f5;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  background: linear-gradient(180deg, rgba(24, 62, 116, 0.96), rgba(13, 40, 82, 0.96));
-  border-bottom: 1px solid rgba(90, 160, 230, 0.5);
+  background: linear-gradient(180deg, rgba(32, 78, 138, 0.88), rgba(13, 38, 78, 0.88));
+  border-bottom: 1px solid rgba(92, 168, 240, 0.45);
 }
 .free-table tbody td {
-  height: 34px;
-  padding: 0 8px;
+  height: 36px;
+  padding: 0 10px;
   font-size: inherit;
-  color: var(--text-color, #e6f1ff);
+  color: #d6e9ff;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-bottom: 1px solid rgba(110, 166, 255, 0.14);
+  border-bottom: 1px solid rgba(110, 166, 255, 0.10);
 }
 .free-table tbody tr:nth-child(even) td {
-  background: rgba(13, 78, 189, 0.22);
+  background: rgba(28, 74, 150, 0.14);
 }
 .free-table .align-center { text-align: center; }
 .free-table .align-right { text-align: right; }
 .free-table .ft-tag {
-  display: inline-block;
-  padding: 1px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
   font-size: 12px;
-  border-radius: 3px;
-  border: 1px solid currentColor;
-  background: rgba(57, 214, 246, 0.08);
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+}
+.free-table .ft-tag::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 7px currentColor;
 }
 .free-table .ft-progress {
   height: 6px;

@@ -564,8 +564,11 @@ const groups = computed(() => {
 });
 
 /** 面板样式：options.height 指定固定高度（flex 不拉伸），未指定则均分容器；
- * 浮层模式合并 zone.style 的半透明背景/边框/阴影，让地图透出。 */
-function panelStyle(r: ResolvedModule): Record<string, string> {
+ * 浮层模式合并 zone.style 的半透明背景/边框/阴影，让地图透出。
+ * 指标卡在纵向堆叠时按"窄条"处理（真实大屏左列是 KPI 条 + 图表 + 表格），
+ * 否则均分会把 3 个数字撑成一整块 300px 高的空面板——这是页面"不真实"的主因之一。 */
+const STATCARD_HEIGHT = 108;
+function panelStyle(r: ResolvedModule, stack?: string): Record<string, string> {
   const opts = (r.options as { height?: number | string } | undefined) ?? {};
   const st: Record<string, string> = {};
   const h = opts.height;
@@ -573,6 +576,9 @@ function panelStyle(r: ResolvedModule): Record<string, string> {
     const v = typeof h === 'number' ? `${h}px` : h;
     st.flex = '0 0 auto';
     st.height = v;
+  } else if (stack === 'column' && r.module?.component === 'FreeStatCard') {
+    st.flex = '0 0 auto';
+    st.height = `${STATCARD_HEIGHT}px`;
   }
   if (isOverlay.value && r.zoneSpec?.style) {
     const s = r.zoneSpec.style;
@@ -729,7 +735,7 @@ const canvasStyle = computed(() => {
           class="panel"
           :data-module="r.module.id"
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
-          :style="panelStyle(r)"
+          :style="panelStyle(r, g.stack)"
         >
           <!-- 地图区（center）恒不显示标题栏；其余区域按配置 -->
           <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
@@ -840,11 +846,13 @@ const canvasStyle = computed(() => {
   width: 100%; flex: 1; min-height: 0;
   background: var(--bg, #0a1a33);
   background-image:
-    linear-gradient(rgba(57, 214, 246, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(57, 214, 246, 0.04) 1px, transparent 1px),
-    radial-gradient(ellipse at 50% 0%, rgba(38, 120, 220, 0.28), transparent 60%),
+    linear-gradient(rgba(57, 214, 246, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(57, 214, 246, 0.035) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% -10%, rgba(38, 120, 220, 0.30), transparent 62%),
+    radial-gradient(ellipse at 50% 115%, rgba(20, 92, 190, 0.22), transparent 58%),
+    radial-gradient(ellipse at 50% 50%, transparent 52%, rgba(0, 0, 0, 0.38) 100%),
     var(--bg-image-base, linear-gradient(180deg, #0a1a33 0%, #06122a 55%, #040c1e 100%));
-  background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%;
+  background-size: 44px 44px, 44px 44px, 100% 100%, 100% 100%, 100% 100%, 100% 100%;
   color: var(--text-color, #e6f1ff);
   display: flex; flex-direction: column;
   overflow: hidden;
@@ -867,7 +875,7 @@ const canvasStyle = computed(() => {
   position: absolute;
   transform-origin: top left;
 }
-.screen-body { display: grid; height: calc(100% - 56px); min-height: 0; }
+.screen-body { display: grid; height: calc(100% - 62px); min-height: 0; }
 /* 自由布局：absolute 容器承载浮动模块（center 铺底 + 模块按 bounds 定位） */
 .free-body { position: relative; }
 .free-panel { position: absolute; }
@@ -929,22 +937,44 @@ const canvasStyle = computed(() => {
 .panel-group.stack-row { flex-direction: row; }
 .panel-group.stack-column .panel { flex: 1 1 0; min-height: 0; max-height: 100%; }
 .panel-group.stack-row .panel { flex: 1 1 0; min-width: 0; max-width: 100%; }
-/* 面板：模块背景图（默认 le5le 材质，cover 等比缩放不拉伸；可经主题 panelBackgroundImage 全局替换）+ 深蓝渐变叠加 + 发光边框 */
+/* 面板：浅一层的玻璃底 + 细描边 + 四角 HUD 角标（参考国家管网/风光储真实系统，
+   不再用大圆角+重阴影，那会像"卡片式后台"而不是工业大屏） */
 .panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0;
-  background-color: rgba(10, 28, 58, 0.72);
+  position: relative;
+  background-color: rgba(9, 24, 48, 0.66);
   background-image:
-    linear-gradient(180deg, rgba(15, 38, 70, 0.30) 0%, rgba(6, 18, 38, 0.62) 100%),
+    linear-gradient(180deg, rgba(20, 48, 92, 0.30) 0%, rgba(5, 14, 30, 0.62) 100%),
     var(--panel-bg-image, url('/le5le-panel.png'));
   background-repeat: no-repeat, no-repeat;
   background-size: 100% 100%, var(--panel-bg-size, cover);
   background-position: center, center;
-  border: 1px solid rgba(72, 158, 255, 0.22);
-  border-radius: var(--radius, 10px);
+  border: 1px solid rgba(72, 158, 244, 0.36);
+  border-radius: var(--radius, 3px);
   box-shadow:
-    inset 0 1px 0 rgba(160, 220, 255, 0.10),
-    0 8px 22px rgba(0, 0, 0, 0.28);
+    inset 0 0 26px rgba(40, 130, 240, 0.10),
+    inset 0 1px 0 rgba(160, 220, 255, 0.08),
+    0 6px 18px rgba(0, 0, 0, 0.30);
   overflow: hidden;
+}
+/* 四角角标：左上亮、右下弱，工业 HUD 的惯用手法 */
+.panel::before,
+.panel::after {
+  content: '';
+  position: absolute;
+  width: 16px; height: 16px;
+  pointer-events: none;
+  z-index: 3;
+}
+.panel::before {
+  left: -1px; top: -1px;
+  border-left: 2px solid rgba(118, 224, 255, 0.92);
+  border-top: 2px solid rgba(118, 224, 255, 0.92);
+}
+.panel::after {
+  right: -1px; bottom: -1px;
+  border-right: 2px solid rgba(118, 224, 255, 0.62);
+  border-bottom: 2px solid rgba(118, 224, 255, 0.62);
 }
 /* 组件自带 PanelHeader 时，内层不再重复画底/描边，避免"双层边框"发闷 */
 .panel :deep(.panel-container) {
@@ -967,30 +997,43 @@ const canvasStyle = computed(() => {
   box-shadow: inset 0 0 28px rgba(57, 214, 246, 0.06);
   backdrop-filter: blur(3px);
 }
-/* 标题栏：渐变胶囊 + 发光 + 左装饰条（le5le 风格） */
+/* 标题栏：左侧亮条 + 左亮右隐渐变 + 右端「详情 ›」，对齐参考系统的模块头 */
 .panel-title {
-  flex: none; height: 40px; padding: 0 12px 0 16px;
+  flex: none; height: 38px; padding: 0 66px 0 14px;
   display: flex; align-items: center;
-  font-size: 15px; font-weight: 600; letter-spacing: 0.5px;
-  color: #e9f4ff;
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
-  background: linear-gradient(180deg, rgba(33, 82, 145, 0.55) 0%, rgba(18, 47, 88, 0.18) 100%);
-  border-bottom: 1px solid rgba(80, 160, 255, 0.16);
+  font-size: 15px; font-weight: 600; letter-spacing: 1.2px;
+  color: #e4f4ff;
+  text-shadow: 0 0 12px rgba(70, 170, 255, 0.45);
+  background: linear-gradient(90deg, rgba(44, 108, 188, 0.42) 0%, rgba(24, 66, 130, 0.20) 42%, rgba(10, 30, 64, 0.03) 100%);
+  border-bottom: 1px solid rgba(84, 172, 255, 0.20);
   position: relative;
 }
-.panel-title-icon { margin-right: 8px; color: #4fd4ff; flex: none; }
+.panel-title-icon { margin-right: 8px; color: #4fd4ff; flex: none; filter: drop-shadow(0 0 5px rgba(79, 212, 255, 0.6)); }
 .panel-title::before {
   content: '';
-  width: 3px; height: 18px; margin-right: 10px;
-  border-radius: 0 2px 2px 0;
-  background: linear-gradient(180deg, var(--accent, #4fd4ff) 0%, var(--primary, #2f7dff) 100%);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--accent, #4fd4ff) 55%, transparent);
+  flex: none;
+  width: 4px; height: 15px; margin-right: 10px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, #7ce9ff 0%, var(--primary, #2f7dff) 100%);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent, #4fd4ff) 70%, transparent);
 }
-.panel-title::after { display: none; }
+.panel-title::after {
+  content: '详情 ›';
+  position: absolute;
+  right: 14px; top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.5px;
+  color: rgba(150, 196, 240, 0.60);
+  text-shadow: none;
+}
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-center::before { display: none; }
+.panel-title.align-center::after { display: none; }
 .panel-title.align-right { justify-content: flex-end; }
-.panel-title.align-right::before { display: none; }
+.panel-title.align-right::before { order: 2; margin: 0 0 0 10px; }
+.panel-title.align-right::after { display: none; }
 /* 双标题去重：组件自带 PanelHeader / 标记了 data-self-title 时，外层统一标题隐藏 */
 .panel.has-own-title > .panel-title { display: none; }
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }

@@ -96,13 +96,57 @@ function timeAxis(len: number): string[] {
   return out;
 }
 
+/** #rgb/#rrggbb → rgba，用于生成系列渐变（顶部实色、底部透色） */
+function hexA(hex: string, a: number): string {
+  const h = String(hex).replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full, 16);
+  if (Number.isNaN(n)) return `rgba(79,212,255,${a})`;
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+/** 系列样式：折线带发光+渐变面积，柱状用竖向渐变（参考真实工业大屏的图表观感） */
+function seriesStyle(type: 'line' | 'bar', c: string): Record<string, unknown> {
+  if (type === 'line') {
+    return {
+      smooth: true,
+      symbol: 'circle',
+      symbolSize: 4,
+      lineStyle: { width: 2, color: c, shadowBlur: 10, shadowColor: hexA(c, 0.45) },
+      itemStyle: { color: c },
+      areaStyle: {
+        color: {
+          type: 'linear',
+          x: 0, y: 0, x2: 0, y2: 1,
+          colorStops: [{ offset: 0, color: hexA(c, 0.32) }, { offset: 1, color: hexA(c, 0.02) }],
+        },
+      },
+    };
+  }
+  return {
+    barMaxWidth: 30,
+    barMinWidth: 6,
+    barCategoryGap: '38%',
+    itemStyle: {
+      borderRadius: [3, 3, 0, 0],
+      color: {
+        type: 'linear',
+        x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: c }, { offset: 1, color: hexA(c, 0.16) }],
+      },
+    },
+  };
+}
+
 /** 兼容页面通用的 series 形态（模板里 81 处都是这种） */
 function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
   const textColor = '#cfe3ff';
   const axis = {
-    axisLabel: { color: textColor, fontSize: 11 },
-    axisLine: { lineStyle: { color: 'rgba(140,180,230,0.35)' } },
+    axisLabel: { color: 'rgba(180, 210, 240, 0.78)', fontSize: 11 },
+    axisLine: { lineStyle: { color: 'rgba(96, 158, 226, 0.26)' } },
+    axisTick: { show: false },
+    splitLine: { show: true, lineStyle: { color: 'rgba(96, 158, 226, 0.09)', type: 'dashed' } },
   };
   if (props.chartType === 'pie' || props.chartType === 'ring') {
     const items = (users[0]?.data ?? []) as Array<{ name?: string; value?: number } | number>;
@@ -114,11 +158,23 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
     return {
       color: colors,
       tooltip: { trigger: 'item' },
-      legend: { show: props.showLegend, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+      // 图例竖排在右侧、饼体左移：比底部横排图例更接近工业大屏的比例观感
+      legend: {
+        show: props.showLegend,
+        orient: 'vertical',
+        right: 4,
+        top: 'middle',
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 8,
+        icon: 'circle',
+        textStyle: { color: textColor, fontSize: 11 },
+      },
       series: [{
         type: 'pie',
-        radius: props.chartType === 'ring' ? ['36%', '54%'] : '44%',
-        center: ['50%', '46%'],
+        radius: props.chartType === 'ring' ? ['32%', '46%'] : '42%',
+        center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
+        itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
         data: pieData,
       }],
@@ -126,23 +182,19 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
   }
   const cats = props.categories?.length ? props.categories : users[0]?.categories?.length ? users[0].categories : timeAxis(users[0]?.data?.length ?? 7);
   const showLegend = Boolean(props.showLegend && users.length > 1);
+  const type: 'line' | 'bar' = props.chartType === 'line' ? 'line' : 'bar';
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
     // 图例放顶部：底部留给 x 轴刻度，避免两者叠在一起
     legend: { show: showLegend, top: 0, textStyle: { color: textColor, fontSize: 11 } },
     grid: { left: 44, right: 18, top: showLegend ? 34 : 28, bottom: 26, containLabel: true },
-    xAxis: { type: 'category', data: cats, ...axis },
+    xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
     yAxis: { type: 'value', name: props.unit ?? '', ...axis },
-    series: users.map((u) => ({
+    series: users.map((u, i) => ({
       name: u.name ?? '',
-      type: props.chartType === 'line' ? 'line' : 'bar',
-      smooth: props.chartType === 'line',
-      barMaxWidth: 46,
-      barMinWidth: 8,
-      barCategoryGap: '28%',
-      itemStyle: { borderRadius: props.chartType === 'line' ? 0 : [4, 4, 0, 0] },
-      areaStyle: props.chartType === 'line' ? { opacity: 0.12 } : undefined,
+      type,
+      ...seriesStyle(type, colors[i % colors.length]),
       data: (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value)),
     })),
   };
@@ -156,8 +208,10 @@ function buildOption(): Record<string, unknown> {
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
   const textColor = '#cfe3ff';
   const axis = {
-    axisLabel: { color: textColor, fontSize: 11 },
-    axisLine: { lineStyle: { color: 'rgba(140,180,230,0.35)' } },
+    axisLabel: { color: 'rgba(180, 210, 240, 0.78)', fontSize: 11 },
+    axisLine: { lineStyle: { color: 'rgba(96, 158, 226, 0.26)' } },
+    axisTick: { show: false },
+    splitLine: { show: true, lineStyle: { color: 'rgba(96, 158, 226, 0.09)', type: 'dashed' } },
   };
 
   if (props.chartType === 'pie' || props.chartType === 'ring') {
@@ -167,11 +221,23 @@ function buildOption(): Record<string, unknown> {
     return {
       color: colors,
       tooltip: { trigger: 'item' },
-      legend: { show: props.showLegend, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+      // 图例竖排在右侧、饼体左移：比底部横排图例更接近工业大屏的比例观感
+      legend: {
+        show: props.showLegend,
+        orient: 'vertical',
+        right: 4,
+        top: 'middle',
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 8,
+        icon: 'circle',
+        textStyle: { color: textColor, fontSize: 11 },
+      },
       series: [{
         type: 'pie',
-        radius: props.chartType === 'ring' ? ['36%', '54%'] : '44%',
-        center: ['50%', '46%'],
+        radius: props.chartType === 'ring' ? ['32%', '46%'] : '42%',
+        center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
+        itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
         data: pieData,
       }],
@@ -205,22 +271,18 @@ function buildOption(): Record<string, unknown> {
 
   // bar / line
   const yFields = (props.yField ?? 'value').split(',').map((s) => s.trim());
+  const type: 'line' | 'bar' = props.chartType === 'line' ? 'line' : 'bar';
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
     legend: { show: props.showLegend && yFields.length > 1, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
     grid: { left: 44, right: 18, top: 28, bottom: 30, containLabel: true },
-    xAxis: { type: 'category', data: categories, ...axis },
+    xAxis: { type: 'category', data: categories, ...axis, splitLine: { show: false } },
     yAxis: { type: 'value', name: props.unit ?? '', ...axis },
     series: series.map((s, i) => ({
       name: s.name,
-      type: props.chartType === 'line' ? 'line' : 'bar',
-      smooth: props.chartType === 'line',
-      barMaxWidth: 46,
-      barMinWidth: 8,
-      barCategoryGap: '28%',
-      itemStyle: { borderRadius: props.chartType === 'line' ? 0 : [4, 4, 0, 0] },
-      areaStyle: props.chartType === 'line' ? { opacity: 0.12 } : undefined,
+      type,
+      ...seriesStyle(type, colors[i % colors.length]),
       data: s.data,
     })),
   };
