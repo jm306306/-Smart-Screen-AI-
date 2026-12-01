@@ -166,7 +166,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
       col: 2,
       row: 1,
       position: 'overlay',
-      overlay: { anchor: 'bottom', left: 'calc(200px + 27.6%)', width: 'calc(44.8% - 200px)' },
+      overlay: { anchor: 'bottom', left: 'calc(200px + 27.6%)', width: 'calc(44.8% - 200px)', height: '25.5%' },
       stack: 'row',
       style: {
         titlebar: true,

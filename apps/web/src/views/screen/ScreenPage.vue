@@ -568,7 +568,7 @@ const groups = computed(() => {
  * 指标卡在纵向堆叠时按"窄条"处理（真实大屏左列是 KPI 条 + 图表 + 表格），
  * 否则均分会把 3 个数字撑成一整块 300px 高的空面板——这是页面"不真实"的主因之一。 */
 const STATCARD_HEIGHT = 108;
-function panelStyle(r: ResolvedModule, stack?: string): Record<string, string> {
+function panelStyle(r: ResolvedModule, stack?: string, siblings?: ResolvedModule[]): Record<string, string> {
   const opts = (r.options as { height?: number | string } | undefined) ?? {};
   const st: Record<string, string> = {};
   const h = opts.height;
@@ -579,6 +579,14 @@ function panelStyle(r: ResolvedModule, stack?: string): Record<string, string> {
   } else if (stack === 'column' && r.module?.component === 'FreeStatCard') {
     st.flex = '0 0 auto';
     st.height = `${STATCARD_HEIGHT}px`;
+  } else if (
+    stack === 'column' &&
+    r.module?.component === 'FreeChart' &&
+    // 同列有表格时：图表定高（约四成），把剩余高度留给表格，避免折线图被拉成 600px 高的大空图
+    (siblings ?? []).some((m) => m.module?.component === 'FreeTable' && m.module?.id !== r.module?.id)
+  ) {
+    st.flex = '0 0 auto';
+    st.height = '40%';
   }
   if (isOverlay.value && r.zoneSpec?.style) {
     const s = r.zoneSpec.style;
@@ -735,7 +743,7 @@ const canvasStyle = computed(() => {
           class="panel"
           :data-module="r.module.id"
           :class="{ 'overlay-panel': isOverlay && g.group !== 'center' }"
-          :style="panelStyle(r, g.stack)"
+          :style="panelStyle(r, g.stack, g.modules)"
         >
           <!-- 地图区（center）恒不显示标题栏；其余区域按配置 -->
           <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">

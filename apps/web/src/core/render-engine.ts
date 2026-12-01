@@ -3,6 +3,7 @@ import type { PageConfig, Module, ZoneSpec } from '@ssai/core-schema';
 import { registry } from './component-registry';
 import { createSource, type DataSource } from './data-bridge';
 import { resolveLayoutSpec, toGridTemplate, zoneToGridArea, LAYOUT_PRESETS } from './layout-presets';
+import { isWebGLUsable, THREE_D_COMPONENTS, FALLBACK_2D_COMPONENT } from './webgl';
 
 /** 未知组件兜底渲染器：AI 偶尔生成未注册组件名，绝不白屏，改为通用文本面板展示模块名与原始配置 */
 const FALLBACK_COMPONENT = 'FreeText';
@@ -99,6 +100,9 @@ export class RenderEngine {
 
   resolve(page: PageConfig): ResolvedModule[] {
     const spec = resolveLayoutSpec(page.layout, page.layoutSpec);
+    // 无 WebGL（无 GPU 容器/无头浏览器/老旧终端）时，三维场景整块降级为二维组态，
+    // 否则只会被 ErrorBoundary 隔离成"模块渲染异常"，中区直接开天窗
+    const webglOk = isWebGLUsable();
     return page.regions.map((m) => {
       const group = zoneGroup(m.zone);
       // 用容器 zone（left/right/bottom/center）确定网格占位；旧页面 zones 无容器 zone 时回退布局预设
@@ -126,19 +130,20 @@ export class RenderEngine {
               zoneStyle.left = '0';
               zoneStyle.zIndex = '0';
             } else if (o.anchor === 'left') {
+              // 统一 12px 画布内边距：左右浮层不再贴死画布上下边（贴边会裁掉模块底部 HUD 角标）
               zoneStyle.left = '0';
-              zoneStyle.top = '0';
-              zoneStyle.bottom = '0';
+              zoneStyle.top = '12px';
+              zoneStyle.bottom = '12px';
               if (o.width) zoneStyle.width = o.width;
               zoneStyle.zIndex = '1';
             } else if (o.anchor === 'right') {
               zoneStyle.right = '0';
-              zoneStyle.top = '0';
-              zoneStyle.bottom = '0';
+              zoneStyle.top = '12px';
+              zoneStyle.bottom = '12px';
               if (o.width) zoneStyle.width = o.width;
               zoneStyle.zIndex = '1';
             } else if (o.anchor === 'bottom') {
-              zoneStyle.bottom = '0';
+              zoneStyle.bottom = '12px';
               if (o.left) zoneStyle.left = o.left;
               if (o.width) zoneStyle.width = o.width;
               zoneStyle.zIndex = '1';
@@ -173,13 +178,17 @@ export class RenderEngine {
         zoneStyle.height = '100%';
         zoneStyle.zIndex = '0';
       }
+      const degraded = !webglOk && THREE_D_COMPONENTS.has(m.component);
+      const useComponent = degraded ? FALLBACK_2D_COMPONENT : m.component;
       return {
         module: m,
-        component: registry.get(m.component) ?? registry.get(FALLBACK_COMPONENT) ?? ({} as Component),
+        component: registry.get(useComponent) ?? registry.get(FALLBACK_COMPONENT) ?? ({} as Component),
         title: m.title ?? m.component,
         icon: m.icon,
         options: {
           ...(m.options ?? {}),
+          // 降级时把三维场景的行业号透给二维组态，保证换成"同一场站"的平面图
+          ...(degraded ? { __fallback2d: true, title: '', industry: (m.options as { industry?: string } | undefined)?.industry ?? 'oilgas' } : {}),
           // 透传模块交互动作（查看详情弹窗等）
           interactions: m.interactions,
         },

@@ -1992,3 +1992,57 @@ intake ──> skeleton ──> validate ──(通过)────────�
 - 子页模块数与区域高度不匹配：`井下人员` 这类子页只有 2 个模块，表格 3 行撑满 400px 高，形成大片空白。应在 `reshapeSubPages` 阶段按区域高度补足模块数（每 300px 一块），或改为"表格高度自适应 + 中部场景"。
 - 三维场景（`GisFactory3D` oilgas）仍是写实浅色：白色硬化地面、红砖围墙、灰罐红顶，与深色 HUD 冲突；需按 tech 色板重做材质与围墙（几何不变，改色/改贴图/去卡通树）。
 - WebGL 不可用时（无 GPU/远程桌面）中区只显示"模块渲染异常"，应降级 S2 或给出场景缩略图。
+
+## §36 落地 §35.5 三项：子页密度 / 三维科技板 / WebGL 降级
+
+### 36.1 子页模块密度与区域高度匹配
+
+`reshapeSubPages()`（`industry-templates.ts`）的 B / D / L 三种骨架重写，原则是"每个区域按高度放 2~3 块，整页 6~8 块"，不再让一块表或一个场景撑满整屏。
+
+| 骨架 | 改前 | 改后 | 实测块数 |
+| --- | --- | --- | --- |
+| B 整页明细 | 底条 2 块（表 40% + 趋势 54%） | 三栏骨架：左 KPI/趋势/明细、中场景、右环图/指标、底柱图 | 7 |
+| D 抽屉 | 抽屉 + 场景 + 柱图（3 块，场景被撑到 600px） | 抽屉 + 左 KPI/趋势/处置记录 + 中场景 + 右环图/指标 + 底柱图 | 8 |
+| L 列表通栏 | 4 块 | 左表+趋势、中场景、右环图/指标/明细 | 6 |
+| T 三栏 | — | 去掉底条，中区自动长高 | 5~6 |
+
+配套修了三处隐性 bug：
+
+1. `buildSubPages` 里的 `statCard` 辅助函数把 `id` / `zone` 硬编码成 `s1` / `left-top`，导致 `s6` 生成后与 `s1` 撞 id，页面出现两个同名模块、位置错位。改为透传 `id`，`s6` 固定映射 `right-middle`；复测 24 个模板无重复 id。
+2. 表行补齐 `fillRows(rows, total = 6)` → `8`，且编号不再按原值递推（会产生 `01,02,03,04,06,08,07,09` 的乱序），改为按行序 `i + 1`；带尾缀的编号（`01#`）改用 `^(.*?)(\d+)([^\d]*)$` 回填尾缀。
+3. `SCREEN_DRAWER_MAIN_PRESET` 的 bottom zone 缺 `height`，抽屉版底图被挤到画布外，补 `25.5%`。
+
+### 36.2 列内高度规则（图表不再被拉成大空图）
+
+`ScreenPage.panelStyle(r, stack, siblings)` 新增一条：同列存在 `FreeTable` 时，`FreeChart` 定为 `flex: 0 0 auto; height: 40%`，剩余高度留给表格；`FreeStatCard` 恒 108px。改前两三个模块 `flex: 1 1 0` 均分，折线图会被拉成 600px 高的空图。
+
+画布统一内边距：`render-engine` 的 overlay 左右锚点由 `top/bottom: 0` 改为 `12px`，底条 `bottom: 12px`，避免模块贴死画布边缘、底部 HUD 角标被裁。
+
+### 36.3 三维场景科技板（GisFactory3D）
+
+- `const tech = opt.tech ?? true`：工业大屏默认科技板，写实浅色需显式 `tech: false`。
+- 色板扩展 7 个字段：`wallBody / wallCap / wallTop / wallFoot / gateCol / pipeMetal / flange`，围墙、压顶、勒脚、门柱、管架、阀门、罐体、球罐、过滤器、调压、计量、放空全部走 `devMat(real, techColor, rough, metal)` 双轨（共 24 处）。
+- 地面层：硬化区改深蓝、基础地面铺 `GridHelper(S*3.2, 48, 0x2f7bd6, 0x143a66)`，opacity 0.32，给 HUD 一个"基准面"。
+- 建筑：实心体块 `visible = false`，只留 `EdgesGeometry` 青色轮廓线（实心顶面正对低机位时会变成一块突兀亮梯形）；体块压低后移（26 → 16 高）。
+- 绿化：`hillCount = tech ? 0 : 46`（锥体投影会在中区上沿留深色梯形块）；树 `tech ? 18 : 34` 且锥体缩小到 3.2×9。
+- 新增 `.scene-vignette` 远景渐隐层：顶部/底部压暗 + 径向暗角，把远处不参与表达的体块收进暗部，同时给出"监控摄像机"观感。
+
+### 36.4 WebGL 不可用降级 S2
+
+新增 `core/webgl.ts`：
+
+```ts
+export const THREE_D_COMPONENTS = new Set(['GisFactory3D', 'GisStation3D', 'Station3D', 'PipeStation3D']);
+export const FALLBACK_2D_COMPONENT = 'IndustryScene';
+export function isWebGLUsable(): boolean  // 结果缓存，创建临时 canvas 试取 webgl/webgl2 上下文
+```
+
+`render-engine.resolve()` 在渲染前判定：命中三维组件且 `!isWebGLUsable()` 时，把组件换成 `IndustryScene`，并透传 `{ __fallback2d: true, title: '', industry }`，保证降级后画的是"同一个场站"的平面组态，而不是空白或"模块渲染异常"。
+
+`IndustryScene` 新增竖版 `OILGAS` 场景（`vb: '0 0 1000 1250'`）：进站阀组 → 过滤分离 → 计量橇 → 调压橇 → 分输出站 → 储罐区（4 罐）→ 计量间/压缩机房 → 综合调度楼 → 放空火炬。中区在 `screen-main` overlay 下是竖长区域，横版 viewBox 会被 contain 后铺到左右面板底部，必须用竖版。
+
+### 36.5 覆盖率与残留
+
+- 已重建：`proj-pipe-ui` / `proj-pipeline-mine` 的 `page-mine-home` + `nav1~4`（实测 7 / 8 / 7 / 8 块）。
+- 未重建：`proj-demo-*` 13 个项目的旧子页仍是旧骨架，需要按同一模板重跑一次装配（脚本可复用）。
+- 三维残留：远景中央仍有一块未定位的深色体块（已排除围墙、厂房、硬化地面、环山、站名牌）；程序化建模的写实上限也低于二维组态。若以"真实工业大屏"为准，建议中区默认走 S2 组态、三维作为有模型资产时的可选项。

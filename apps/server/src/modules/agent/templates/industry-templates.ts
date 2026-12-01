@@ -1152,15 +1152,16 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   const scene = SUBPAGE_SCENE[key] ?? 'generic';
   const [n1, n2, n3, n4] = nouns;
 
-  const statCard = (reg: string, title: string, items: Array<{ label: string; value: string | number }>) => ({
-    id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title, options: { items },
+  // id 必须透传：早前硬编码 id='s1'/zone='left-top'，导致 s6 也变成 s1，页面出现重复 region 与错位叠加
+  const statCard = (id: string, title: string, items: Array<{ label: string; value: string | number }>) => ({
+    id, zone: id === 's6' ? 'right-middle' : 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title, options: { items },
   });
   const chart = (zone: string, id: string, title: string, chartType: string, series: Array<{ name: string; data: Array<number | { name: string; value: number }> }>) => ({
     id, zone, component: 'FreeChart', icon: chartType === 'pie' ? 'mdi:chart-donut' : chartType === 'bar' ? 'mdi:chart-bar' : 'mdi:chart-timeline-variant',
     title, options: { chartType, series },
   });
   // 表格只给 3 行会在整页布局里显得空，补齐到 6 行（编号递推、状态轮换，保持可信）
-  const fillRows = (rows: Array<Array<string | number>>, total = 6) => {
+  const fillRows = (rows: Array<Array<string | number>>, total = 8) => {
     const pool = ['正常', '正常', '告警', '正常', '检修', '预警', '正常', '正常'];
     const out: Array<Array<string | number>> = [];
     for (let i = 0; i < total; i += 1) {
@@ -1168,8 +1169,10 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
       const row = [...src];
       if (i >= rows.length) {
         const first = String(row[0]);
-        const m = first.match(/^(.*?)(\d+)$/);
-        if (m) row[0] = m[1] + String(Number(m[2]) + i).padStart(m[2].length, '0');
+        // 允许尾缀（如 "01#"），否则编号列完全不变、多行撞成同一个值
+        const m = first.match(/^(.*?)(\d+)([^\d]*)$/);
+        // 序号按行序递增（旧写法 Number(原编号)+i 会得到 04/06/08/07/09 这类乱序）
+        if (m) row[0] = m[1] + String(i + 1).padStart(m[2].length, '0') + m[3];
         if (row.length > 2) row[row.length - 1] = pool[i % pool.length];
       }
       out.push(row);
@@ -1280,29 +1283,36 @@ function reshapeSubPages(key: string, subs: ReturnType<typeof subPage>[]): Retur
       return { ...p, regions: p.regions.filter((r) => r.zone !== 'bottom') };
     }
     if (pat === 'B') {
-      // 整页：全宽明细表占大头 + 趋势图
-      const table = pick(p, ['s3'], 'main');
-      const trend = pick(p, ['s2'], 'main');
-      const regions = ([
-        table ? { ...table, options: { ...table.options, height: '40%' } } : undefined,
-        trend ? { ...trend, options: { ...trend.options, height: '54%' } } : undefined,
-      ] as Array<IndustryPageRegion | undefined>).filter((r): r is IndustryPageRegion => Boolean(r));
-      return { ...p, layout: 'screen-bottom', regions };
+      // 整页明细：不再砍成"一张表 + 一条曲线"（2 块撑满整屏会空得发假），
+      // 改为保留三栏骨架、去掉右下重复表，形成 6 块：左 KPI+趋势+明细 / 中场景 / 右环图+指标 / 底柱图
+      const keep = ['s1', 's2', 's3', 's4', 's5', 's7', 's8'];
+      const regions = keep
+        .map((id) => p.regions.find((r) => r.id === id))
+        .filter((r): r is IndustryPageRegion => Boolean(r));
+      return { ...p, layout: 'screen-main', regions };
     }
     if (pat === 'D') {
-      // 抽屉：左侧逐条队列 + 右侧场景（占大头）+ 量柱图
-      const scene = pick(p, ['s4'], 'main');
-      const chartR = pick(p, ['s8'], 'main');
-      const regions = ([
-        pick(p, ['s3'], 'drawer'),
-        scene ? { ...scene, options: { ...scene.options, height: '56%' } } : undefined,
-        chartR ? { ...chartR, options: { ...chartR.options, height: '36%' } } : undefined,
-      ] as Array<IndustryPageRegion | undefined>).filter((r): r is IndustryPageRegion => Boolean(r));
-      return { ...p, layout: 'screen-drawer', regions };
+      // 抽屉 + 大屏：抽屉放逐条队列，主区仍保留左/中/右/底完整骨架（6 块）
+      // 旧版只给"队列 + 场景 + 柱图"3 块，场景被撑到 600px 高、四周大片空白
+      const keep: Array<[string, string]> = [
+        ['s1', 'left'], ['s2', 'left'], ['s7', 'left'],
+        ['s3', 'drawer'],
+        ['s4', 'center'], ['s5', 'right'], ['s6', 'right'], ['s8', 'bottom'],
+      ];
+      const regions = keep
+        .map(([id, zone]) => {
+          const r = p.regions.find((x) => x.id === id);
+          return r ? ({ ...r, zone } as IndustryPageRegion) : undefined;
+        })
+        .filter((r): r is IndustryPageRegion => Boolean(r));
+      return { ...p, layout: 'screen-drawer-main', regions };
     }
-    // L：左整列通高大表 + 中场景 + 右侧饼与指标卡
-    const regions = [pick(p, ['s3'], 'left'), pick(p, ['s4'], 'center'), pick(p, ['s5'], 'right-top'), pick(p, ['s6'], 'right-bottom')]
-      .filter((r): r is IndustryPageRegion => Boolean(r));
+    // L：左列通高大表 + 趋势，中场景，右列环图 + 指标 + 明细（6 块）
+    const regions = [
+      pick(p, ['s3'], 'left'), pick(p, ['s2'], 'left'),
+      pick(p, ['s4'], 'center'),
+      pick(p, ['s5'], 'right'), pick(p, ['s6'], 'right'), pick(p, ['s7'], 'right'),
+    ].filter((r): r is IndustryPageRegion => Boolean(r));
     return { ...p, regions };
   });
 }

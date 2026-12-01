@@ -161,7 +161,8 @@ function init(): void {
   // v-bind 展开传参时字段在 attrs 上；props.options 方式时字段在 options 内——合并两者，props.options 优先级更高
   const opt: GisFactory3DOptions = { ...(attrs as GisFactory3DOptions), ...(props.options ?? {}) };
   if (props.title) opt.title = props.title;
-  const tech = opt.tech ?? false;
+  // 工业大屏默认科技板：写实浅色会与深蓝面板脱节（白地面、红砖墙、灰红罐）
+  const tech = opt.tech ?? true;
   const industry = opt.industry ?? 'oilgas';
   const S = SCENE_SCALE; // 场景尺度
 
@@ -181,7 +182,18 @@ function init(): void {
     tree: tech ? 0x0f5c8a : 0x3f7d46,
     trunk: tech ? 0x1b3a6b : 0x6b4a2f,
     fog: tech ? 0x050b1c : 0xaebfb4,
+    // 场站围墙/大门/管道：tech 板下统一深蓝 + 青色亮边（写实板保留砖红）
+    wallBody: tech ? 0x14365f : 0xa83228,
+    wallCap: tech ? 0x39d6f6 : 0x6e362c,
+    wallTop: tech ? 0x2bd0f0 : 0xd84a35,
+    wallFoot: tech ? 0x0a1c33 : 0x4a3028,
+    gateCol: tech ? 0x123253 : 0x5e3128,
+    pipeMetal: tech ? 0x3d7fd0 : 0xc7ccd4,
+    flange: tech ? 0x21558f : 0x9aa1a8,
   };
+  // 设备材质双轨：写实板用原色，科技板统一深蓝金属 + 少量语义色点缀（红=故障点/黄=预警）
+  const devMat = (real: number, techColor: number, rough = 0.8, metal = 0.3) => stdPbr(tech ? techColor : real, rough, metal);
+
 
   scene = new THREE.Scene();
   scene.background = new THREE.Color(tech ? 0x050b1c : 0x9fb8c8);
@@ -253,6 +265,21 @@ function init(): void {
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -2;
   scene.add(ground);
+
+  // 科技板铺一层地面网格：工业 HUD 的"基准面"感，避免整片纯色地块显得像贴图缺失
+  if (tech) {
+    const grid = new THREE.GridHelper(S * 3.2, 48, 0x2f7bd6, 0x143a66);
+    const gridMats = Array.isArray(grid.material) ? grid.material : [grid.material];
+    for (const m of gridMats) {
+      m.transparent = true;
+      m.opacity = 0.32;
+    }
+    grid.position.y = -1.82;
+    scene.add(grid);
+    disposables.push(() => {
+      for (const m of gridMats) m.dispose();
+    });
+  }
 
   if (industry === 'traffic') {
     /* ========== 交通 · 高真实感路口（沥青路面/车道线/悬臂红绿灯/精细车辆/带窗建筑） ========== */
@@ -713,8 +740,8 @@ function init(): void {
 
   // 硬化作业区（白水泥大方格，参考图：白色硬化地面）
   const hard = new THREE.Mesh(
-    geo(new THREE.PlaneGeometry(S * 0.78, S * 0.66)),
-    stdMat(0xd6d9dc),
+    geo(new THREE.PlaneGeometry(S * 0.76, S * 0.56)),
+    stdMat(C.hard),
   );
   hard.rotation.x = -Math.PI / 2;
   hard.position.y = -0.6;
@@ -742,22 +769,22 @@ function init(): void {
   };
   // 围墙（红砖实体墙：勒脚 + 墙身 + 宽檐压顶，四面围合）
   const wallTex = makeTexOil((ctx, s) => {
-    ctx.fillStyle = '#a34a3b'; ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = 'rgba(122,54,42,0.45)';
+    ctx.fillStyle = tech ? '#0d2340' : '#a34a3b'; ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = tech ? 'rgba(57,214,246,0.35)' : 'rgba(122,54,42,0.45)';
     for (let i = 0; i < 120; i++) {
       ctx.fillRect(Math.random() * s, Math.random() * s, 3, 3);
     }
-    ctx.strokeStyle = 'rgba(90,40,32,0.6)'; ctx.lineWidth = 2;
+    ctx.strokeStyle = tech ? 'rgba(57,214,246,0.22)' : 'rgba(90,40,32,0.6)'; ctx.lineWidth = 2;
     const bh = 34;
     for (let y = 0; y < s; y += bh) {
       ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(s, y); ctx.stroke();
     }
   });
   wallTex.repeat.set(3, 1);
-  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: 0xa83228 });
+  const brickMat = new THREE.MeshPhongMaterial({ map: wallTex, color: C.wallBody });
   disposables.push(() => brickMat.dispose());
-  const wallTopMat = stdMat(0x6e362c);
-  const wallFootMat = stdMat(0x4a3028);
+  const wallTopMat = stdMat(C.wallCap);
+  const wallFootMat = stdMat(C.wallFoot);
   const WX = S * 0.4, WZ = S * 0.30; // 围墙半宽/半深(侧墙在画面左右边缘内)
   const WALL_H = 4, WALL_EW_H = 1, WALL_T = 2.6, GATE_W = 40; // 前后红砖墙高4(+压顶1), 真实场站围墙高度
   // 北墙（整段）
@@ -769,7 +796,7 @@ function init(): void {
     w.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
     scene!.add(w);
     // 顶部亮红压顶
-    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2.6 : len + t + 2.6, 1, dz === 0 ? t + 2.6 : len + t + 2.6)), stdMat(0xd84a35));
+    const cap = new THREE.Mesh(geo(new THREE.BoxGeometry(dx === 0 ? t + 2.6 : len + t + 2.6, 1, dz === 0 ? t + 2.6 : len + t + 2.6)), stdMat(C.wallTop));
     cap.position.set((x1 + x2) / 2, y + h / 2 + 0.5, (z1 + z2) / 2);
     scene!.add(cap);
   };
@@ -779,12 +806,12 @@ function init(): void {
   mkWall(-WX, -WZ, -WX, WZ, WALL_H / 2, WALL_H, WALL_T);                   // 西墙（左右边缘围合）
   mkWall(WX, -WZ, WX, WZ, WALL_H / 2, WALL_H, WALL_T);                     // 东墙（左右边缘围合）
   // 大门：双门柱 + 门楣 + 站名牌 + 双开实心门板（红砖体系，门板与墙齐高保证围合闭合）
-  const gateColMat = stdMat(0x5e3128);
+  const gateColMat = stdMat(C.gateCol);
   for (const gx of [-GATE_W / 2, GATE_W / 2]) {
     const col = new THREE.Mesh(geo(new THREE.BoxGeometry(3.6, 7.5, 4)), gateColMat);
     col.position.set(gx, 3.75, -WZ);
     scene.add(col);
-    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(0x6e362c));
+    const colTop = new THREE.Mesh(geo(new THREE.BoxGeometry(4.6, 1.8, 5)), stdMat(C.wallCap));
     colTop.position.set(gx, 7.8, -WZ);
     scene.add(colTop);
   }
@@ -834,8 +861,8 @@ function init(): void {
 
   // 立式储罐区（左侧）
   const tanks = opt.tanks ?? 4;
-  const tankMat = stdPbr(0xd8dde2, 0.62, 0.34);
-  const ringMat = stdPbr(0xc0392b, 0.35, 0.42);
+  const tankMat = devMat(0xd8dde2, 0x1b3f6e, 0.42, 0.55); // 罐体：科技板深蓝钢面
+  const ringMat = devMat(0xc0392b, 0x39d6f6, 0.3, 0.6); // 罐体环：科技板青色描边
   const tankG = geo(new THREE.CylinderGeometry(13, 13, 46, 20));
   const tankTopG = geo(new THREE.CylinderGeometry(13.6, 13.6, 3, 20));
   const liqMat = stdMat(tech ? 0x1e7fb0 : 0x3f7d46, { transparent: true, opacity: 0.65 });
@@ -874,9 +901,9 @@ function init(): void {
 
   // 球罐（左侧，对照参考图）
   const spheres = opt.spheres ?? 2;
-  const sphMat = stdPbr(0xe8edf2, 0.55, 0.3);
+  const sphMat = devMat(0xe8edf2, 0x1a3c6b, 0.4, 0.55); // 球罐：科技板深蓝
   const sphG = geo(new THREE.SphereGeometry(14, 24, 18));
-  const legMat = stdPbr(0x7a7f88, 0.7, 0.4);
+  const legMat = devMat(0x7a7f88, 0x24446f, 0.6, 0.4);
   const legG = geo(new THREE.CylinderGeometry(1.2, 1.2, 8, 6));
   for (let i = 0; i < spheres; i++) {
     const s = new THREE.Mesh(sphG, sphMat);
@@ -905,22 +932,49 @@ function init(): void {
   // 红顶厂房 + 办公楼（设备区后方 z=64 一排，围墙内侧，不压管道）
   const wallMat = stdMat(C.wall);
   const roofMat = stdMat(C.roof);
-  const factory = new THREE.Mesh(geo(new THREE.BoxGeometry(64, 26, 38)), wallMat);
-  factory.position.set(0, 13, S * 0.16);
+  // 体块压低并后移：原 26 高的厂房在低机位下会顶出画面、像一块无字墙贴在场景上沿
+  const factory = new THREE.Mesh(geo(new THREE.BoxGeometry(64, 16, 34)), wallMat);
+  factory.position.set(0, 8, S * 0.2);
   scene.add(factory);
-  const roof = new THREE.Mesh(geo(new THREE.BoxGeometry(68, 6, 42)), roofMat);
-  roof.position.set(0, 30, S * 0.16);
+  const roof = new THREE.Mesh(geo(new THREE.BoxGeometry(68, 3, 38)), roofMat);
+  roof.position.set(0, 18.5, S * 0.2);
   scene.add(roof);
-  const office = new THREE.Mesh(geo(new THREE.BoxGeometry(30, 22, 24)), wallMat);
-  office.position.set(-S * 0.14, 11, S * 0.16);
+  const office = new THREE.Mesh(geo(new THREE.BoxGeometry(30, 14, 22)), wallMat);
+  office.position.set(-S * 0.14, 7, S * 0.2);
   scene.add(office);
-  const officeRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(33, 4, 27)), roofMat);
-  officeRoof.position.set(-S * 0.14, 24, S * 0.16);
+  const officeRoof = new THREE.Mesh(geo(new THREE.BoxGeometry(33, 3, 25)), roofMat);
+  officeRoof.position.set(-S * 0.14, 15.5, S * 0.2);
   scene.add(officeRoof);
 
+  // 科技板给建筑/罐区加青色轮廓线：深蓝体块在深蓝背景里没有边界，读不出体积
+  if (tech) {
+    const outline = (mesh: THREE.Mesh, op = 0.5) => {
+      const eg = new THREE.EdgesGeometry(mesh.geometry, 30);
+      const mat = new THREE.LineBasicMaterial({ color: 0x39d6f6, transparent: true, opacity: op });
+      const ln = new THREE.LineSegments(eg, mat);
+      ln.position.copy(mesh.position);
+      ln.rotation.copy(mesh.rotation);
+      ln.scale.copy(mesh.scale).multiplyScalar(1.005);
+      scene!.add(ln);
+      disposables.push(() => {
+        eg.dispose();
+        mat.dispose();
+      });
+    };
+    // 科技板建筑只留线框体：实心体块顶面正对相机时会变成一块突兀的亮色梯形
+    factory.visible = false;
+    roof.visible = false;
+    office.visible = false;
+    officeRoof.visible = false;
+    outline(factory, 0.68);
+    outline(roof, 0.55);
+    outline(office, 0.68);
+    outline(officeRoof, 0.55);
+  }
+
   // 黄色管线（连接罐区-厂房-球罐）
-  const pipeMat = stdPbr(0xc7ccd4, 0.92, 0.28); // 写实银色主管道（环境反射金属质感）
-  const flangeMat = stdPbr(0x9aa1a8, 0.95, 0.3);
+  const pipeMat = stdPbr(C.pipeMetal, 0.92, 0.28); // 主管道金属质感（tech 板为钢青蓝）
+  const flangeMat = stdPbr(C.flange, 0.95, 0.3);
   const mkPipe = (x1: number, z1: number, x2: number, z2: number, y: number) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
@@ -1018,10 +1072,10 @@ function init(): void {
   alarmPoints.push({ mesh: alarm, phase: 0 });
 
   // ===== 工艺装置区（对照参考图：前景黄色大管道横排 + 密布阀门手轮 + 红色管架） =====
-  const yellowPipeMat = stdPbr(0xe8b93b, 0.85, 0.3); // 黄色主管
-  const valveBodyMatP = stdPbr(0x2f343c, 0.85, 0.35);
-  const valveWheelMatP = stdPbr(0xc23a3a, 0.3, 0.55);
-  const rackMatP = stdPbr(0xb83a2e, 0.8, 0.4); // 红色管架
+  const yellowPipeMat = devMat(0xe8b93b, 0x39d6f6, 0.85, 0.3); // 主管：科技板青蓝（写实板黄）
+  const valveBodyMatP = devMat(0x2f343c, 0x10203c, 0.85, 0.35);
+  const valveWheelMatP = devMat(0xc23a3a, 0xff5a6e, 0.3, 0.55); // 手轮保留语义红
+  const rackMatP = devMat(0xb83a2e, 0x1b3f6e, 0.8, 0.4); // 管架：科技板钢蓝
   const rowZsP = [-46, -30]; // 前景两排平行工艺大管道
   for (const rz of rowZsP) {
     // 黄色主管（横向贯穿）
@@ -1054,9 +1108,9 @@ function init(): void {
   const trunkMat = stdMat(C.trunk);
   const leafMat = stdMat(C.tree);
   const trunkG = geo(new THREE.CylinderGeometry(1.2, 1.8, 8, 6));
-  const leafG = geo(new THREE.ConeGeometry(5.5, 10, 8));
+  const leafG = geo(tech ? new THREE.ConeGeometry(3.2, 9, 6) : new THREE.ConeGeometry(5.5, 10, 8));
   const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-  for (let i = 0; i < 34; i++) {
+  for (let i = 0; i < (tech ? 18 : 34); i++) {
     let tx = rnd(-S * 0.55, S * 0.55);
     let tz = rnd(-S * 0.42, S * 0.42);
     // 避开硬化区/道路/围墙内（树全部推到矩形围墙外）
@@ -1100,8 +1154,8 @@ function init(): void {
   }
 
   // ===== 工艺设备区：过滤分离 → 调压阀组 → 计量 → 出站（写实工艺链） =====
-  const filterMat = stdPbr(0xb8bfc7, 0.85, 0.3);
-  const filterBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(5, 5.6, 3, 12)), stdPbr(0x7a808a, 0.7, 0.4));
+  const filterMat = devMat(0xb8bfc7, 0x1b3f6e, 0.7, 0.4);
+  const filterBase = new THREE.Mesh(geo(new THREE.CylinderGeometry(5, 5.6, 3, 12)), devMat(0x7a808a, 0x162c4d, 0.7, 0.4));
   filterBase.position.set(S * 0.05, 1.5, S * 0.08);
   scene.add(filterBase);
   const filter = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.6, 4.2, 15, 16)), filterMat);
@@ -1128,9 +1182,9 @@ function init(): void {
     },
   });
   // 调压阀组（三路调压器：立式阀体 + 顶部手轮 + 短接管道 + 法兰）
-  const regMat = stdPbr(0xdde1e6, 0.8, 0.3);
-  const regBaseMat = stdPbr(0x6f767d, 0.7, 0.4);
-  const regHandMat = stdPbr(0xc23a3a, 0.3, 0.55);
+  const regMat = devMat(0xdde1e6, 0x1d4470, 0.8, 0.3);
+  const regBaseMat = devMat(0x6f767d, 0x162c4d, 0.7, 0.4);
+  const regHandMat = devMat(0xc23a3a, 0xff5a6e, 0.3, 0.55);
   const regPos: Array<[number, number, string]> = [
     [S * 0.05 + 14, S * 0.08 - 10, 'PCV-301 调压器'],
     [S * 0.05 + 14, S * 0.08 + 0, 'PCV-302 调压器'],
@@ -1181,11 +1235,11 @@ function init(): void {
   }
   // 汇管 + 计量撬 + 出站管（银色主管 + 黄色支管）
   mkPipe(S * 0.05 + 14 - 10, S * 0.08 - 10, S * 0.05 + 14 - 10, S * 0.08 + 10, 8); // 调压前汇管
-  const meterMat = stdPbr(0xcfd4da, 0.85, 0.3);
+  const meterMat = devMat(0xcfd4da, 0x1d4470, 0.85, 0.3);
   const meter = new THREE.Mesh(geo(new THREE.BoxGeometry(10, 7, 14)), meterMat);
   meter.position.set(S * 0.05 + 34, 3.5, S * 0.08);
   scene.add(meter);
-  const meterFace = new THREE.Mesh(geo(new THREE.CircleGeometry(2.2, 16)), stdPbr(0x2f343c, 0.2, 0.5));
+  const meterFace = new THREE.Mesh(geo(new THREE.CircleGeometry(2.2, 16)), devMat(0x2f343c, 0x08182f, 0.2, 0.5));
   meterFace.position.set(S * 0.05 + 34 + 5.1, 4.2, S * 0.08 - 2);
   meterFace.rotation.y = Math.PI / 2;
   scene.add(meterFace);
@@ -1203,7 +1257,7 @@ function init(): void {
   // 出站管（向右延伸 + 黄支管去厂房）
   mkPipe(S * 0.05 + 34 + 5, S * 0.08, S * 0.05 + 34 + 26, S * 0.08, 6);
   mkPipe(S * 0.05 + 34 + 26, S * 0.08, S * 0.05 + 34 + 26, S * 0.14, 6);
-  const goldMat = stdPbr(0xd9a520, 0.85, 0.35);
+  const goldMat = devMat(0xd9a520, 0xffb020, 0.85, 0.35);
   const goldBranch = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.4, 1.4, 24, 12)), goldMat);
   goldBranch.position.set(S * 0.05 + 34 + 5, 6, S * 0.08 + 12);
   goldBranch.rotation.x = Math.PI / 2;
@@ -1212,8 +1266,8 @@ function init(): void {
   goldUp.position.set(S * 0.05 + 34 + 5, 11, S * 0.08 + 12);
   scene.add(goldUp);
   // 电动阀（工艺横管上，管线上红色手轮）
-  const valveBodyMat = stdPbr(0x2f343c, 0.85, 0.35);
-  const valveWheelMat = stdPbr(0xc23a3a, 0.3, 0.55);
+  const valveBodyMat = devMat(0x2f343c, 0x10203c, 0.85, 0.35);
+  const valveWheelMat = devMat(0xc23a3a, 0xff5a6e, 0.3, 0.55);
   for (const [vx, vz, vname] of [[S * 0.05 + 10, S * 0.03, 'XV-201 过滤后调节阀'], [S * 0.05 + 34 + 8, S * 0.03, 'XV-202 调压后调节阀']] as const) {
     const vBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(2.1, 2.1, 4.2, 12)), valveBodyMat);
     vBody.rotation.x = Math.PI / 2;
@@ -1237,12 +1291,12 @@ function init(): void {
 
   // ===== 放散口 + 电磁阀（黄色阀体）+ 红色管道支架（对照调压站参考图） =====
   // 放散口：立管 + 顶部放散帽 + 黄色放散阀
-  const ventMat = stdPbr(0xc7ccd4, 0.92, 0.28);
-  const ventValveMat = stdPbr(0xd9a520, 0.85, 0.35);
+  const ventMat = devMat(0xc7ccd4, 0x2f7bd6, 0.92, 0.28);
+  const ventValveMat = devMat(0xd9a520, 0xffb020, 0.85, 0.35);
   const ventPipe = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.3, 1.5, 18, 14)), ventMat);
   ventPipe.position.set(S * 0.2, 9, S * 0.16);
   scene.add(ventPipe);
-  const ventCap = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.2, 2.6, 2.2, 14)), stdPbr(0x9aa1a8, 0.9, 0.3));
+  const ventCap = new THREE.Mesh(geo(new THREE.CylinderGeometry(3.2, 2.6, 2.2, 14)), devMat(0x9aa1a8, 0x24446f, 0.9, 0.3));
   ventCap.position.set(S * 0.2, 19.2, S * 0.16);
   scene.add(ventCap);
   const ventValve = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.8, 1.8, 2.6, 12)), ventValveMat);
@@ -1260,13 +1314,13 @@ function init(): void {
     },
   });
   // 电磁阀（黄色阀体，接在出站管线上）
-  const solMat = stdPbr(0xd9a520, 0.85, 0.35);
+  const solMat = devMat(0xd9a520, 0xffb020, 0.85, 0.35);
   for (const [sx, sz, sname] of [[S * 0.05 + 34 + 22, S * 0.08, 'ESV-602 电磁阀']] as const) {
     const sBody = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.7, 1.7, 3.4, 12)), solMat);
     sBody.rotation.x = Math.PI / 2;
     sBody.position.set(sx, 5, sz);
     scene.add(sBody);
-    const sTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.1, 1.3, 2.6, 10)), stdPbr(0x4a5158, 0.85, 0.4));
+    const sTop = new THREE.Mesh(geo(new THREE.CylinderGeometry(1.1, 1.3, 2.6, 10)), devMat(0x4a5158, 0x162c4d, 0.85, 0.4));
     sTop.position.set(sx, 7.8, sz);
     scene.add(sTop);
     pickTargets.push({
@@ -1279,7 +1333,7 @@ function init(): void {
     });
   }
   // 红色管道支架（支撑工艺横管/出站管）
-  const braceMat = stdPbr(0xb03a2e, 0.35, 0.5);
+  const braceMat = devMat(0xb03a2e, 0x1b3f6e, 0.35, 0.5);
   for (const [bx, bz, by] of [[S * 0.05 + 34 + 8, S * 0.08, 6], [S * 0.05 + 34 + 20, S * 0.08, 6]] as const) {
     const leg1 = new THREE.Mesh(geo(new THREE.CylinderGeometry(0.7, 0.9, by, 8)), braceMat);
     leg1.position.set(bx - 2, by / 2, bz);
@@ -1298,10 +1352,17 @@ function init(): void {
   // 周边地形扩展：环山 + 地平线光带（缩放可看到"周边环境"延伸）
   const hillMat = stdMat(tech ? 0x0d1c3a : 0x6f8f6f);
   const hillFarMat = stdMat(tech ? 0x081326 : 0x5a7a5e);
-  for (let hi = 0; hi < 46; hi++) {
-    const ang = (hi / 46) * Math.PI * 2 + Math.random() * 0.15;
-    const dist = S * (1.0 + Math.random() * 0.9);
-    const hs = 30 + Math.random() * 70;
+  // 科技板：环山退到远景当天际线（近处大山块会压住画面、显脏）
+  // 科技板不再铺环山：锥体投影会变成悬在画面上方的深色梯形块，只保留地平光带
+  const hillCount = tech ? 0 : 46;
+  const hillNear = tech ? 1.65 : 1.0;
+  const hillSpan = tech ? 0.55 : 0.9;
+  const hillHBase = tech ? 18 : 30;
+  const hillHRange = tech ? 34 : 70;
+  for (let hi = 0; hi < hillCount; hi++) {
+    const ang = (hi / Math.max(hillCount, 1)) * Math.PI * 2 + Math.random() * 0.15;
+    const dist = S * (hillNear + Math.random() * hillSpan);
+    const hs = hillHBase + Math.random() * hillHRange;
     const hill = new THREE.Mesh(
       geo(new THREE.ConeGeometry(30 + Math.random() * 40, hs, 7)),
       hi % 2 === 0 ? hillMat : hillFarMat,
@@ -1524,6 +1585,8 @@ watch(
 <template>
   <div class="gis-factory3d" :style="{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }">
     <div ref="host" style="width: 100%; height: 100%;" />
+    <!-- 远景渐隐：工业大屏惯用的顶部/底部压暗，把远处不参与表达的体块收进暗部 -->
+    <div class="scene-vignette" />
     <div
       v-if="titleText"
       class="factory3d-title"
@@ -1582,3 +1645,13 @@ watch(
     </div>
   </div>
 </template>
+
+<style scoped>
+.scene-vignette {
+  position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background:
+    linear-gradient(180deg, rgba(3, 10, 24, 0.92) 0%, rgba(3, 10, 24, 0.5) 12%, rgba(3, 10, 24, 0) 30%),
+    linear-gradient(0deg, rgba(3, 10, 24, 0.5) 0%, rgba(3, 10, 24, 0) 16%),
+    radial-gradient(120% 85% at 50% 46%, rgba(0, 0, 0, 0) 54%, rgba(2, 8, 20, 0.7) 100%);
+}
+</style>

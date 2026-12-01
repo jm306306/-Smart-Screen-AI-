@@ -345,6 +345,51 @@ const GENERIC: Scene = {
   ],
 };
 
+/** 油气场站二维组态（S2）：三维场景无 WebGL 时的降级主视觉 —— 进站→分离→计量→调压→分输 + 罐区 */
+const OILGAS: Scene = {
+  // 竖向画布：中区可视区是"竖长条"（宽 660 / 高 790），横版会把图撑到两侧面板底下
+  vb: '0 0 1000 1250',
+  areas: [
+    { d: 'M 70 90 L 930 90 L 930 1180 L 70 1180 Z', tone: 'yard' },
+    { d: 'M 120 690 L 880 690 L 880 1050 L 120 1050 Z', tone: 'field', label: '储罐区' },
+  ],
+  blocks: [
+    { x: 190, y: 150, w: 220, h: 68, kind: 'cab', label: '进站阀组', status: 'ok' },
+    { x: 190, y: 260, w: 220, h: 78, kind: 'tank', label: '过滤分离器' },
+    { x: 190, y: 378, w: 220, h: 64, kind: 'cab', label: '计量橇', status: 'ok' },
+    { x: 190, y: 482, w: 220, h: 64, kind: 'cab', label: '调压橇', status: 'warn' },
+    { x: 190, y: 586, w: 220, h: 64, kind: 'cab', label: '分输出站', status: 'ok' },
+    { x: 170, y: 730, w: 120, h: 140, kind: 'tank', label: 'T-101' },
+    { x: 320, y: 730, w: 120, h: 140, kind: 'tank', label: 'T-102' },
+    { x: 470, y: 730, w: 120, h: 140, kind: 'tank', label: 'T-103' },
+    { x: 620, y: 730, w: 120, h: 140, kind: 'tank', label: 'T-104' },
+    { x: 170, y: 900, w: 200, h: 90, kind: 'bld', label: '计量间' },
+    { x: 470, y: 900, w: 270, h: 90, kind: 'bld', label: '压缩机房' },
+    { x: 640, y: 150, w: 230, h: 150, kind: 'bld', label: '综合调度楼' },
+  ],
+  paths: [
+    { d: 'M 300 140 L 300 690', tone: 'flow', label: '天然气主管道' },
+    { d: 'M 300 690 L 300 700', tone: 'flow' },
+    { d: 'M 130 1120 L 870 1120', tone: 'road', label: '进站道路' },
+    { d: 'M 640 300 L 880 300', tone: 'flow', dashed: true },
+  ],
+  nodes: [
+    { x: 300, y: 184, status: 'ok', r: 6 },
+    { x: 300, y: 410, status: 'ok', r: 6 },
+    { x: 300, y: 514, status: 'warn', r: 6 },
+    { x: 300, y: 618, status: 'ok', r: 6 },
+    { x: 880, y: 120, label: '放空火炬', status: 'idle', r: 7 },
+    { x: 100, y: 1120, label: '门禁', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 82, y: 78, text: '场站工艺组态', size: 11, tone: 'label' },
+    { x: 918, y: 78, text: 'SCADA 实时', size: 11, tone: 'hint', anchor: 'end' },
+    { x: 420, y: 184, text: '2.65 MPa', size: 10, tone: 'value', anchor: 'start' },
+    { x: 420, y: 514, text: '0.33 MPa', size: 10, tone: 'value', anchor: 'start' },
+    { x: 500, y: 1078, text: '罐容 4 × 5000 m³', size: 10, tone: 'hint', anchor: 'middle' },
+  ],
+};
+
 const SCENES: Record<string, Scene> = {
   airport: AIRPORT,
   power: POWER,
@@ -355,6 +400,12 @@ const SCENES: Record<string, Scene> = {
   energy: ENERGY,
   newenergy: ENERGY,
   generic: GENERIC,
+  // 油气场站：三维无 WebGL 时的二维降级（见 core/webgl.ts）
+  oilgas: OILGAS,
+  oil: OILGAS,
+  gas: OILGAS,
+  'natural-gas': OILGAS,
+  chemical: OILGAS,
   campus: GENERIC,
   park: GENERIC,
   home: GENERIC,

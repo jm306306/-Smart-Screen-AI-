@@ -237,6 +237,8 @@ function pctOf(row: Record<string, unknown>): string {
 
 <style scoped>
 .free-table {
+  height: 100%;
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
