@@ -19,7 +19,11 @@ interface Col {
   type?: 'text' | 'tag' | 'progress';
   tagMap?: Record<string, { text?: string; color?: string }>;
 }
+type ListVariant = 'table' | 'kv' | 'card' | 'progress' | 'rank' | 'timeline';
+
 interface Opts {
+  /** 列表样式（见 style-catalog.ts：L1 table / L2 kv / L3 card / L4 progress / L5 rank / L6 timeline） */
+  variant?: ListVariant;
   columns?: Col[];
   data?: Array<Record<string, unknown>>;
   /** 兼容别名：AI 可能生成 rows 而非 data */
@@ -33,6 +37,7 @@ interface Opts {
   source?: DataSource | null;
 }
 const props = withDefaults(defineProps<Opts>(), {
+  variant: 'table',
   columns: () => [],
   data: () => [],
   fontSize: 13,
@@ -94,13 +99,58 @@ function cellValue(row: Record<string, unknown>, c: Col): unknown {
 }
 function tagStyle(row: Record<string, unknown>, c: Col) {
   const t = c.tagMap?.[String(row[c.prop])];
-  return { color: t?.color ?? 'var(--accent, #39d6f6)' };
+  const color = t?.color ?? 'var(--accent, #39d6f6)';
+  return { color };
+}
+
+/* ---------- 列表变体：列角色推断 ---------- */
+const keyCol = computed<Col | undefined>(() => cols.value[0]);
+const valCol = computed<Col | undefined>(() => cols.value[1]);
+const tagCol = computed<Col | undefined>(
+  () => cols.value.find((c) => c.type === 'tag') ?? (cols.value.length >= 3 ? cols.value[cols.value.length - 1] : undefined),
+);
+const subCol = computed<Col | undefined>(() => cols.value[2] && cols.value[2] !== tagCol.value ? cols.value[2] : undefined);
+
+/** 语义色：按状态文字归一，命中即着色，不依赖数据源配色 */
+function stateClass(v: unknown): string {
+  const t = String(v ?? '');
+  if (/未处理|未确认|预警|待派|待检|偏高|超限|告警|异常|拥堵/.test(t)) return 'is-warn';
+  if (/未恢复|故障|严重|重大|停机|泄漏|停运|越界|脱岗|断链|闯入/.test(t)) return 'is-danger';
+  if (/已处理|已确认|已恢复|正常|运行|已办结|完成|良好/.test(t)) return 'is-ok';
+  return 'is-idle';
+}
+
+function text(row: Record<string, unknown>, c?: Col): string {
+  if (!c) return '';
+  const v = cellValue(row, c);
+  return String(v ?? '');
+}
+
+/** 数值：去掉单位后取数字，用于进度条/排名条宽度 */
+function numOf(row: Record<string, unknown>, c?: Col): number {
+  if (!c) return 0;
+  const m = String(row[c.prop] ?? '').match(/-?\d+(\.\d+)?/);
+  return m ? Number(m[0]) : 0;
+}
+const maxNum = computed<number>(() => {
+  const arr = rows.value.map((r) => numOf(r, valCol.value));
+  return Math.max(1, ...arr);
+});
+function barWidth(row: Record<string, unknown>): string {
+  const n = numOf(row, valCol.value);
+  const v = maxNum.value > 0 ? (n / maxNum.value) * 100 : 0;
+  return `${Math.max(2, Math.min(100, v))}%`;
+}
+function pctOf(row: Record<string, unknown>): string {
+  const n = numOf(row, valCol.value);
+  return `${Math.max(0, Math.min(100, n))}%`;
 }
 </script>
 
 <template>
   <div class="free-table" :style="bodyStyle">
-    <table :style="{ fontSize: `${fontSize}px` }">
+    <!-- L1 标准数据表 -->
+    <table v-if="variant === 'table'" :style="{ fontSize: `${fontSize}px` }">
       <thead>
         <tr>
           <th v-for="c in cols" :key="c.prop" :style="{ width: c.width ? (typeof c.width === 'number' ? c.width + 'px' : c.width) : undefined }" :class="cellClass(c)">
@@ -123,6 +173,65 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
         </tr>
       </tbody>
     </table>
+
+    <!-- L2 紧凑键值列表 -->
+    <div v-else-if="variant === 'kv'" class="fv-kv">
+      <div v-for="(row, i) in rows" :key="i" class="fv-kv-row">
+        <span class="fv-kv-k">{{ text(row, keyCol) }}</span>
+        <span class="fv-kv-v">{{ text(row, valCol) }}<em v-if="subCol">{{ text(row, subCol) }}</em></span>
+      </div>
+      <div v-if="!rows.length" class="ft-empty">{{ emptyText }}</div>
+    </div>
+
+    <!-- L3 卡片事项列表 -->
+    <div v-else-if="variant === 'card'" class="fv-card">
+      <div v-for="(row, i) in rows" :key="i" class="fv-card-item">
+        <div class="fv-card-h">
+          <b>{{ text(row, keyCol) }}</b>
+          <span v-if="tagCol" class="fv-st" :class="stateClass(row[tagCol.prop])">{{ text(row, tagCol) }}</span>
+        </div>
+        <div v-if="subCol || valCol" class="fv-card-s">
+          <span v-if="subCol">{{ text(row, subCol) }}</span>
+          <span v-else>{{ text(row, valCol) }}</span>
+        </div>
+      </div>
+      <div v-if="!rows.length" class="ft-empty">{{ emptyText }}</div>
+    </div>
+
+    <!-- L4 进度达成列表 -->
+    <div v-else-if="variant === 'progress'" class="fv-prog">
+      <div v-for="(row, i) in rows" :key="i" class="fv-prog-row">
+        <span class="fv-prog-k">{{ text(row, keyCol) }}</span>
+        <span class="fv-prog-bar"><i :style="{ width: pctOf(row) }" /></span>
+        <span class="fv-prog-v" :class="stateClass(row[valCol?.prop ?? ''])">{{ pctOf(row) }}</span>
+      </div>
+      <div v-if="!rows.length" class="ft-empty">{{ emptyText }}</div>
+    </div>
+
+    <!-- L5 排名列表 -->
+    <div v-else-if="variant === 'rank'" class="fv-rank">
+      <div v-for="(row, i) in rows" :key="i" class="fv-rank-row">
+        <span class="fv-rank-n" :class="{ top: i < 3 }">{{ i + 1 }}</span>
+        <span class="fv-rank-k">{{ text(row, keyCol) }}</span>
+        <span class="fv-rank-bar"><i :style="{ width: barWidth(row) }" /></span>
+        <span class="fv-rank-v">{{ text(row, valCol) }}</span>
+      </div>
+      <div v-if="!rows.length" class="ft-empty">{{ emptyText }}</div>
+    </div>
+
+    <!-- L6 事件时间轴 -->
+    <div v-else class="fv-tl">
+      <div v-for="(row, i) in rows" :key="i" class="fv-tl-row">
+        <span class="fv-tl-t">{{ text(row, keyCol) }}</span>
+        <span class="fv-tl-rail"><u /></span>
+        <span class="fv-tl-c">
+          <b>{{ text(row, valCol) }}</b>
+          <em v-if="subCol">{{ text(row, subCol) }}</em>
+        </span>
+        <span v-if="tagCol" class="fv-st" :class="stateClass(row[tagCol.prop])">{{ text(row, tagCol) }}</span>
+      </div>
+      <div v-if="!rows.length" class="ft-empty">{{ emptyText }}</div>
+    </div>
   </div>
 </template>
 
@@ -216,4 +325,101 @@ function tagStyle(row: Record<string, unknown>, c: Col) {
   text-align: center;
   color: var(--text-secondary, #8fb0d8);
 }
+
+/* ---------- 列表变体（L2~L6） ---------- */
+.fv-kv, .fv-card, .fv-prog, .fv-rank, .fv-tl { display: flex; flex-direction: column; }
+.fv-kv-row {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 30px; font-size: 12.5px; color: #c9ddf2;
+  border-bottom: 1px solid rgba(110, 166, 255, 0.09);
+}
+.fv-kv-row:last-child { border-bottom: 0; }
+.fv-kv-k { color: #a9c6e4; }
+.fv-kv-v {
+  font-family: 'DIN Alternate', 'Bebas Neue', monospace; font-size: 14px; color: var(--sx-text-1, #e8f3ff);
+  display: inline-flex; align-items: baseline; gap: 4px;
+}
+.fv-kv-v em { font-style: normal; font-family: system-ui; font-size: 10.5px; color: var(--sx-text-3, #8fa6be); }
+
+.fv-card { gap: 3px; }
+.fv-card-item {
+  border: 1px solid rgba(72, 158, 244, 0.22);
+  background: rgba(14, 36, 68, 0.45);
+  padding: 6px 10px; display: flex; flex-direction: column; gap: 4px;
+  height: 50px; box-sizing: border-box;
+}
+.fv-card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.fv-card-h b {
+  font-size: 12px; line-height: 16px; font-weight: 600; color: var(--sx-text-1, #e8f3ff); letter-spacing: 0.3px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fv-card-s { font-size: 10.5px; line-height: 15px; color: var(--sx-text-3, #8fa6be); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-st {
+  flex-shrink: 0; font-size: 10.5px; line-height: 1; padding: 3px 7px; border-radius: 2px;
+  border: 1px solid currentColor; white-space: nowrap;
+}
+.fv-st.is-ok { color: var(--sx-ok, #2ee5a0); background: rgba(46, 229, 160, 0.08); border-color: rgba(46, 229, 160, 0.35); }
+.fv-st.is-warn { color: var(--sx-warn, #ffb020); background: rgba(255, 176, 32, 0.08); border-color: rgba(255, 176, 32, 0.35); }
+.fv-st.is-danger { color: var(--sx-danger, #ff5a6e); background: rgba(255, 90, 110, 0.08); border-color: rgba(255, 90, 110, 0.38); }
+.fv-st.is-idle { color: var(--sx-idle, #8fa6be); background: rgba(143, 166, 190, 0.08); border-color: rgba(143, 166, 190, 0.30); }
+
+.fv-prog-row {
+  display: flex; align-items: center; gap: 10px;
+  height: 32px; border-bottom: 1px solid rgba(110, 166, 255, 0.09);
+}
+.fv-prog-row:last-child { border-bottom: 0; }
+.fv-prog-k {
+  font-size: 12px; font-weight: 600; color: var(--sx-text-1, #e8f3ff);
+  width: 96px; flex-shrink: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fv-prog-bar { flex: 1; height: 4px; background: rgba(79, 160, 255, 0.14); position: relative; }
+.fv-prog-bar i {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: linear-gradient(90deg, #2e7cf6, #4fd4ff);
+  box-shadow: 0 0 8px rgba(79, 212, 255, 0.45);
+}
+.fv-prog-v {
+  width: 52px; text-align: right; flex-shrink: 0;
+  font-family: 'DIN Alternate', 'Bebas Neue', monospace; font-size: 13px; color: var(--sx-text-1, #e8f3ff);
+}
+.fv-prog-v.is-warn { color: var(--sx-warn, #ffb020); }
+.fv-prog-v.is-danger { color: var(--sx-danger, #ff5a6e); }
+.fv-prog-v.is-ok { color: var(--sx-accent, #4fd4ff); }
+
+.fv-rank-row {
+  display: flex; align-items: center; gap: 8px;
+  height: 32px; border-bottom: 1px solid rgba(110, 166, 255, 0.09);
+}
+.fv-rank-row:last-child { border-bottom: 0; }
+.fv-rank-n {
+  width: 17px; height: 17px; flex-shrink: 0; text-align: center;
+  font: 700 10px/17px 'DIN Alternate', monospace; color: var(--sx-text-3, #8fa6be);
+  background: rgba(79, 160, 255, 0.12); border-radius: 2px;
+}
+.fv-rank-n.top { color: #0b1a2e; background: linear-gradient(180deg, #4fd4ff, #2e7cf6); }
+.fv-rank-k {
+  width: 92px; flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--sx-text-1, #e8f3ff);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.fv-rank-bar { flex: 1; height: 3px; background: rgba(79, 160, 255, 0.14); position: relative; }
+.fv-rank-bar i {
+  position: absolute; left: 0; top: 0; bottom: 0;
+  background: linear-gradient(90deg, #2e7cf6, #4fd4ff);
+}
+.fv-rank-v {
+  width: 54px; text-align: right; flex-shrink: 0;
+  font-family: 'DIN Alternate', 'Bebas Neue', monospace; font-size: 13px; color: var(--sx-text-1, #e8f3ff);
+}
+
+.fv-tl-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; }
+.fv-tl-t {
+  width: 42px; flex-shrink: 0; font-family: 'DIN Alternate', monospace;
+  font-size: 11.5px; color: var(--sx-text-4, #6e8aa8); padding-top: 2px;
+}
+.fv-tl-rail { width: 2px; align-self: stretch; background: linear-gradient(180deg, rgba(79, 212, 255, 0.6), transparent); }
+.fv-tl-rail u { display: block; width: 4px; height: 4px; margin-left: -1px; margin-top: 3px; border-radius: 50%; background: var(--sx-accent, #4fd4ff); }
+.fv-tl-c { flex: 1; min-width: 0; font-size: 11.5px; color: #c9ddf2; line-height: 1.5; }
+.fv-tl-c b { display: block; font-weight: 600; color: var(--sx-text-1, #e8f3ff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-tl-c em { font-style: normal; font-size: 10.5px; color: var(--sx-text-3, #8fa6be); }
+
 </style>

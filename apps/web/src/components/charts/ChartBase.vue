@@ -138,6 +138,15 @@ function seriesStyle(type: 'line' | 'bar', c: string): Record<string, unknown> {
   };
 }
 
+/** 状态词的语义色：状态类数据（运行/待机/检修/故障）必须用语义色，不能占用系列色板 */
+function stateColorOf(name: string): string | undefined {
+  if (/(运行|正常|在线|已恢复|已处理|完成|投产|已办结)/.test(name)) return '#2EE5A0';
+  if (/(待机|离线|停用|已确认|忽略|闲置|未启用)/.test(name)) return '#8FA6BE';
+  if (/(检修|维护|预警|待派|超时|逾期|偏高|待验收)/.test(name)) return '#FFB020';
+  if (/(故障|停机|告警|异常|泄漏|停运|严重|越界|断链)/.test(name)) return '#FF5A6E';
+  return undefined;
+}
+
 /** 兼容页面通用的 series 形态（模板里 81 处都是这种） */
 function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
@@ -148,6 +157,96 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
     axisTick: { show: false },
     splitLine: { show: true, lineStyle: { color: 'rgba(96, 158, 226, 0.09)', type: 'dashed' } },
   };
+  const cats = props.categories?.length ? props.categories : users[0]?.categories?.length ? users[0].categories : timeAxis(users[0]?.data?.length ?? 7);
+  const nums = (u: ChartSeries) => (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value));
+  const vals = users.flatMap(nums);
+  const peak = Math.max(1, ...vals);
+
+  // C4 堆叠柱（总量构成横向堆叠，看结构不看单值）
+  if (props.chartType === 'stack') {
+    return {
+      color: colors,
+      tooltip: { trigger: 'axis', confine: true },
+      legend: { show: users.length > 1, top: 0, textStyle: { color: textColor, fontSize: 11 }, itemWidth: 8, itemHeight: 8, icon: 'circle' },
+      grid: { left: 44, right: 18, top: users.length > 1 ? 34 : 24, bottom: 24, containLabel: true },
+      xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
+      yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+      series: users.map((u, i) => ({
+        name: u.name ?? '', type: 'bar', stack: 'total',
+        ...seriesStyle('bar', colors[i % colors.length]),
+        barMaxWidth: 26,
+        data: nums(u),
+      })),
+    };
+  }
+
+  // C5 横向条形（长标签 + 排序对比）
+  if (props.chartType === 'hbar') {
+    return {
+      color: colors,
+      tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
+      legend: { show: false },
+      grid: { left: 8, right: 30, top: 12, bottom: 8, containLabel: true },
+      xAxis: { type: 'value', ...axis },
+      yAxis: { type: 'category', data: cats, inverse: true, ...axis, splitLine: { show: false },
+        axisLabel: { color: 'rgba(180, 210, 240, 0.78)', fontSize: 11 } },
+      series: users.map((u, i) => ({
+        name: u.name ?? '', type: 'bar',
+        ...seriesStyle('bar', colors[i % colors.length]),
+        barMaxWidth: 12,
+        data: nums(u),
+      })),
+    };
+  }
+
+  // C8 雷达（多维评分/健康度）
+  if (props.chartType === 'radar') {
+    return {
+      color: colors,
+      tooltip: { trigger: 'item' },
+      legend: { show: users.length > 1, bottom: 0, textStyle: { color: textColor, fontSize: 11 }, itemWidth: 8, itemHeight: 8, icon: 'circle' },
+      radar: {
+        indicator: cats.map((c) => ({ name: c, max: Math.round(peak * 1.15) || 100 })),
+        radius: '60%', center: ['50%', users.length > 1 ? '46%' : '52%'], splitNumber: 4,
+        axisName: { color: 'rgba(180, 210, 240, 0.82)', fontSize: 10.5 },
+        splitLine: { lineStyle: { color: 'rgba(96, 158, 226, 0.18)' } },
+        splitArea: { areaStyle: { color: ['rgba(20, 50, 95, 0.26)', 'rgba(14, 36, 68, 0.16)'] } },
+        axisLine: { lineStyle: { color: 'rgba(96, 158, 226, 0.2)' } },
+      },
+      series: [{
+        type: 'radar', symbolSize: 4,
+        data: users.map((u, i) => ({
+          name: u.name ?? '', value: nums(u),
+          lineStyle: { width: 1.6, color: colors[i % colors.length] },
+          itemStyle: { color: colors[i % colors.length] },
+          areaStyle: { color: hexA(colors[i % colors.length], 0.16) },
+        })),
+      }],
+    };
+  }
+
+  // C9 双轴柱线（趋势对量级，左线右柱）
+  if (props.chartType === 'dual') {
+    return {
+      color: colors,
+      tooltip: { trigger: 'axis', confine: true },
+      legend: { show: true, top: 0, textStyle: { color: textColor, fontSize: 11 }, itemWidth: 8, itemHeight: 8, icon: 'circle' },
+      grid: { left: 44, right: 44, top: 34, bottom: 24, containLabel: true },
+      xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
+      yAxis: [
+        { type: 'value', name: '', ...axis },
+        { type: 'value', name: '', ...axis, splitLine: { show: false } },
+      ],
+      series: users.map((u, i) => ({
+        name: u.name ?? '',
+        type: i === 0 ? 'line' : 'bar',
+        yAxisIndex: i === 0 ? 0 : 1,
+        ...seriesStyle(i === 0 ? 'line' : 'bar', colors[i % colors.length]),
+        data: nums(u),
+      })),
+    };
+  }
+
   if (props.chartType === 'pie' || props.chartType === 'ring') {
     const items = (users[0]?.data ?? []) as Array<{ name?: string; value?: number } | number>;
     const pieData = items.map((it, i) =>
@@ -158,6 +257,21 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
     return {
       color: colors,
       tooltip: { trigger: 'item' },
+      // 环形中心放总数（只有环图有中心留白，实心饼不能用）
+      ...(props.chartType === 'ring'
+        ? {
+            title: {
+              text: String(pieData.reduce((a, b) => a + b.value, 0)),
+              subtext: '总数',
+              left: props.showLegend ? '38%' : '50%',
+              top: '50%',
+              textAlign: 'center',
+              textVerticalAlign: 'middle',
+              textStyle: { color: '#e8f3ff', fontSize: 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
+              subtextStyle: { color: 'rgba(180, 210, 240, 0.62)', fontSize: 10.5, lineHeight: 16 },
+            },
+          }
+        : {}),
       // 图例竖排在右侧、饼体左移：比底部横排图例更接近工业大屏的比例观感
       legend: {
         show: props.showLegend,
@@ -176,13 +290,17 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
-        data: pieData,
+        // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
+        color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
+        data: pieData.every((d) => stateColorOf(d.name))
+          ? pieData.map((d) => ({ ...d, itemStyle: { color: stateColorOf(d.name) } }))
+          : pieData,
       }],
     };
   }
-  const cats = props.categories?.length ? props.categories : users[0]?.categories?.length ? users[0].categories : timeAxis(users[0]?.data?.length ?? 7);
   const showLegend = Boolean(props.showLegend && users.length > 1);
-  const type: 'line' | 'bar' = props.chartType === 'line' ? 'line' : 'bar';
+  const isArea = props.chartType === 'area';
+  const type: 'line' | 'bar' = props.chartType === 'line' || isArea ? 'line' : 'bar';
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
@@ -195,6 +313,9 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
       name: u.name ?? '',
       type,
       ...seriesStyle(type, colors[i % colors.length]),
+      ...(isArea ? { areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: hexA(colors[i % colors.length], 0.42) },
+                     { offset: 1, color: hexA(colors[i % colors.length], 0.04) }] } } } : {}),
       data: (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value)),
     })),
   };
@@ -221,6 +342,21 @@ function buildOption(): Record<string, unknown> {
     return {
       color: colors,
       tooltip: { trigger: 'item' },
+      // 环形中心放总数（只有环图有中心留白，实心饼不能用）
+      ...(props.chartType === 'ring'
+        ? {
+            title: {
+              text: String(pieData.reduce((a, b) => a + b.value, 0)),
+              subtext: '总数',
+              left: props.showLegend ? '38%' : '50%',
+              top: '50%',
+              textAlign: 'center',
+              textVerticalAlign: 'middle',
+              textStyle: { color: '#e8f3ff', fontSize: 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
+              subtextStyle: { color: 'rgba(180, 210, 240, 0.62)', fontSize: 10.5, lineHeight: 16 },
+            },
+          }
+        : {}),
       // 图例竖排在右侧、饼体左移：比底部横排图例更接近工业大屏的比例观感
       legend: {
         show: props.showLegend,
@@ -239,7 +375,11 @@ function buildOption(): Record<string, unknown> {
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
-        data: pieData,
+        // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
+        color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
+        data: pieData.every((d) => stateColorOf(d.name))
+          ? pieData.map((d) => ({ ...d, itemStyle: { color: stateColorOf(d.name) } }))
+          : pieData,
       }],
     };
   }
@@ -269,9 +409,15 @@ function buildOption(): Record<string, unknown> {
     };
   }
 
+  // 多序列扩展：堆叠/横向/雷达/双轴统一走 series 分支，避免两套 option 逻辑分叉
+  if (['stack', 'hbar', 'radar', 'dual'].includes(props.chartType ?? '')) {
+    return optionFromSeries(series.map((it) => ({ name: it.name, data: it.data, categories })));
+  }
+
   // bar / line
   const yFields = (props.yField ?? 'value').split(',').map((s) => s.trim());
-  const type: 'line' | 'bar' = props.chartType === 'line' ? 'line' : 'bar';
+  const isArea2 = props.chartType === 'area';
+  const type: 'line' | 'bar' = props.chartType === 'line' || isArea2 ? 'line' : 'bar';
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
@@ -283,6 +429,9 @@ function buildOption(): Record<string, unknown> {
       name: s.name,
       type,
       ...seriesStyle(type, colors[i % colors.length]),
+      ...(isArea2 ? { areaStyle: { color: { type: 'linear', x: 0, y: 0, x2: 0, y2: 1,
+        colorStops: [{ offset: 0, color: hexA(colors[i % colors.length], 0.42) },
+                     { offset: 1, color: hexA(colors[i % colors.length], 0.04) }] } } } : {}),
       data: s.data,
     })),
   };

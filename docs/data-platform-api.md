@@ -1944,7 +1944,51 @@ intake ──> skeleton ──> validate ──(通过)────────�
 - 少量核心 KPI → `FreeStatCard` 横排条（≤4 项），不做卡片墙。
 - 空间/流向主体 → `IndustryScene`，按 34.3 判定 S1~S4。
 
-### 34.5 待接入
+### 34.5 落地实现（2026-12-01，已接入）
 
-- 后端行业模板生成 region 时应调用 `pickListStyle/pickChartStyle/pickSceneStyle` 决定样式，而不是由 LLM 随手选组件。
-- 组件层需新增 L3/L4/L5/L6 的渲染变体（当前 `FreeTable` 只实现 L1/L2 能力）。
+- `FreeTable` 已实现 L1~L6 六种渲染变体（`options.variant`）：`table / kv / card / progress / rank / timeline`；首列 `is-key` 加粗、全表 `tabular-nums`。
+- `ChartBase` 已实现 C1~C9 对应形态：`line / area / bar / stack / hbar / ring / gauge / radar / dual`；环图中心显示总数。
+- 后端 `industry-templates.ts` 新增 `inferListVariant()` / `inferChartType()`，装配时按标题语义 + 列结构写 `options.variant` 与 `options.chartType`，见 §35。
+
+
+
+## 35. 样式库落地记录（2026-12-01）
+
+### 35.1 列表变体 L1~L6
+
+| 变体 | 形态 | 判定条件（`inferListVariant`） | 关键实现 |
+| --- | --- | --- | --- |
+| `table` | 标准数据表 | 其余情况 | 表头 36 / 行 36 / 斑马纹 / 首列 600 |
+| `kv` | 键值短列 | 列数 ≤ 2 | 行 30，键左值右，值 DIN |
+| `card` | 卡片事项 | 标题含 告警/预警/报警/隐患/事件/故障/工单 | 卡高 50，标题 + 状态标签 + 副信息，整可滚动 |
+| `progress` | 进度达成 | 标题含 达成/完成率/进度/计划完成/负荷率，或三列且含"率/完成/达成" | 名称 96 + 4px 发光条 + 百分比 |
+| `rank` | 排名 | 标题含 TOP/排名/排行/榜单 | 序号方块（前三高亮）+ 名称 + 条 + 数值 |
+| `timeline` | 事件时间轴 | 标题含 时间轴/处置/记录（后续接入） | 时间 42 + 竖轨 + 内容 + 状态 |
+
+约束：`rank` / `progress` 要求第二列存在可比较数值（`hasNum`），纯文本数据自动降级 `table`，避免出现无意义的空进度条。
+
+### 35.2 图表形态 C1~C9
+
+`ChartBase` 支持的 `chartType`：`line`（C1）、`area`（C2）、`bar`（C3）、`stack`（C4）、`hbar`（C5）、`ring` / `pie`（C6）、`gauge`（C7）、`radar`（C8）、`dual`（C9）。
+
+装配只做"同一份数据换形态"的安全映射：
+
+- `pie → ring`：实心饼在大屏上占比观感弱，环图中心留白放合计（`60` 总数这类）。
+- `bar` + 标题含 TOP/排名/榜单/最高/前 N → `hbar`：长名称不挤压。
+- `stack / dual / radar` 需要多列数据，由页面显式指定，装配不自动改写（避免数据结构不匹配）。
+
+### 35.3 语义状态色（强制）
+
+- 列表状态标签：未处理/预警/超时 → 橙 `--sx-warn`；故障/停机/泄漏/严重/越界 → 红 `--sx-danger`；正常/运行/已处理/已恢复 → 绿 `--sx-ok`；离线/待机/已确认 → 灰 `--sx-idle`。
+- 图表状态数据（运行/待机/检修/故障）整组改用语义色，图例与扇区同色，禁止占用系列色板。
+- `theme-presets.ts` 的 `power-amber` / `gov-gold` 色板首色由黄改为青蓝，暖色后移到第 4 位（§33 的"冷色为主"）。
+
+### 35.4 存量页面归一化
+
+已装配的历史页面不会自动获得新样式，需按同一规则回填：对 `proj-demo-*`、`proj-pipe-ui`、`proj-pipeline-mine` 的既有 region 执行 `inferListVariant` / `inferChartType`，本次共归一化 104 个列表区、42 个图表区（备份 `configs.json` 于 `/tmp`）。
+
+### 35.5 仍未解决（下一轮）
+
+- 子页模块数与区域高度不匹配：`井下人员` 这类子页只有 2 个模块，表格 3 行撑满 400px 高，形成大片空白。应在 `reshapeSubPages` 阶段按区域高度补足模块数（每 300px 一块），或改为"表格高度自适应 + 中部场景"。
+- 三维场景（`GisFactory3D` oilgas）仍是写实浅色：白色硬化地面、红砖围墙、灰罐红顶，与深色 HUD 冲突；需按 tech 色板重做材质与围墙（几何不变，改色/改贴图/去卡通树）。
+- WebGL 不可用时（无 GPU/远程桌面）中区只显示"模块渲染异常"，应降级 S2 或给出场景缩略图。

@@ -222,7 +222,7 @@ export const THEME_PRESETS: Record<string, ThemeConfig> = {
       panelShadow: '0 12px 36px rgba(0,0,0,0.55)',
       panelRadius: 10,
       glowColor: '#FFC94D',
-      chartPalette: ['#FFC94D', '#F59E0B', '#2F7BFF', '#F24B6A', '#4AD991', '#B28BFF', '#7FD1FF'],
+      chartPalette: ['#4FD8FF', '#2F7BFF', '#4AD991', '#FFC94D', '#F59E0B', '#F24B6A', '#B28BFF'],
     },
   },
   'factory-steel': {
@@ -266,7 +266,7 @@ export const THEME_PRESETS: Record<string, ThemeConfig> = {
       panelShadow: '0 12px 36px rgba(0,0,0,0.5)',
       panelRadius: 6,
       glowColor: '#E8B84B',
-      chartPalette: ['#E8B84B', '#4F9DF8', '#3DDC97', '#F5B042', '#FF5D5D', '#B48EFF', '#7FD1FF', '#FFD47A'],
+      chartPalette: ['#4F9DF8', '#3DDC97', '#B48EFF', '#E8B84B', '#F5B042', '#FF5D5D', '#7FD1FF', '#FFD47A'],
     },
   },
   'night-black': {

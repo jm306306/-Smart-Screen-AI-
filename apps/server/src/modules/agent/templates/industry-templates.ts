@@ -1307,6 +1307,80 @@ function reshapeSubPages(key: string, subs: ReturnType<typeof subPage>[]): Retur
   });
 }
 
+/**
+ * 列表样式归一（样式库 v1，见 docs §34）：
+ * 按标题语义 + 列结构给 FreeTable 指定 variant，避免“什么都用同一张表”。
+ */
+function inferListVariant(r: IndustryPageRegion): string | undefined {
+  if (r.component !== 'FreeTable') return undefined;
+  const opts = (r.options ?? {}) as { columns?: Array<{ label?: string; prop?: string; type?: string }>; variant?: string };
+  if (opts.variant) return opts.variant;
+  const cols = opts.columns ?? [];
+  const title = r.title ?? '';
+  const labels = cols.map((c) => c.label ?? '').join(' ');
+
+  // 只有 2 个字段：键值列表，不要表头
+  if (cols.length <= 2) return 'kv';
+  // 排名 / 进度要有可比数值，否则柱条无意义（列里全文本时降级为表）
+  const rows = (opts as { data?: Array<Record<string, unknown>> }).data ?? [];
+  const numOf = (row: Record<string, unknown>, c: { label?: string; prop?: string } | undefined) => {
+    if (!c) return NaN;
+    const raw = row[c.prop ?? c.label ?? ''];
+    return Number(String(raw ?? '').replace(/[^0-9.\-]/g, ''));
+  };
+  const hasNum = cols.length >= 2 && rows.some((row) => Number.isFinite(numOf(row, cols[1])) && numOf(row, cols[1]) > 0);
+  // 排名 / TOP
+  if (/(TOP|top|排名|排行|榜单)/.test(title) && hasNum) return 'rank';
+  // 目标达成 / 进度
+  if ((/(达成|完成率|进度|计划完成|负荷率)/.test(title) || /(率|完成|达成)/.test(labels) && cols.length === 3) && hasNum) return 'progress';
+  // 告警 / 预警 / 隐患 / 事件：一条一状态，用卡片
+  if (/(告警|预警|报警|隐患|事件|故障|工单)/.test(title)) return 'card';
+  // 三列短表在窄列里用键值更清爽
+  return 'table';
+}
+
+function applyListVariants(): void {
+  const apply = (regions?: IndustryPageRegion[]) => {
+    for (const r of regions ?? []) {
+      const v = inferListVariant(r);
+      if (v) r.options = { ...(r.options ?? {}), variant: v };
+    }
+  };
+  for (const t of INDUSTRY_TEMPLATES) {
+    apply(t.home?.regions);
+    for (const p of t.subPages ?? []) apply(p.regions);
+  }
+}
+
+/**
+ * 图表样式归一（样式库 v1，见 docs §34）：
+ * 只做“同一份数据换形态”的安全映射，避免改坏数据结构。
+ */
+function inferChartType(r: IndustryPageRegion): string | undefined {
+  if (r.component !== 'FreeChart') return undefined;
+  const o = (r.options ?? {}) as { chartType?: string; series?: Array<{ data?: unknown[] }> };
+  const title = r.title ?? '';
+  const ct = o.chartType ?? 'bar';
+  // 构成类：环形比实心饼更符合工业大屏（中间可留白/放总数）
+  if (ct === 'pie') return 'ring';
+  // 排行类竖柱改横条，长名称不挤在一起
+  if (ct === 'bar' && /(TOP|top|排名|排行|榜单|最高|前\s*\d+)/.test(title)) return 'hbar';
+  return undefined;
+}
+
+function applyChartVariants(): void {
+  const apply = (regions?: IndustryPageRegion[]) => {
+    for (const r of regions ?? []) {
+      const v = inferChartType(r);
+      if (v) r.options = { ...(r.options ?? {}), chartType: v };
+    }
+  };
+  for (const t of INDUSTRY_TEMPLATES) {
+    apply(t.home?.regions);
+    for (const p of t.subPages ?? []) apply(p.regions);
+  }
+}
+
 function applySubPages(): void {
   for (const t of INDUSTRY_TEMPLATES) {
     const raw = SUB_PAGES[t.key] ?? buildSubPages(t.key, t.menu ?? []);
@@ -1316,3 +1390,5 @@ function applySubPages(): void {
 }
 
 applySubPages();
+applyListVariants();
+applyChartVariants();
