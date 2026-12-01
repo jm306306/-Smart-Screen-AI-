@@ -1423,6 +1423,23 @@ function applyRegionIcons(): void {
   }
 }
 
+/**
+ * 单值主卡：子页第一个指标区若有多项指标，改 layout=hero。
+ * 主卡承担"大数字 + 光晕/刻度弧"，其余指标降为右侧小行；
+ * 首页/横向 KPI 条保持 row，避免整屏都是巨型数字。
+ */
+function applyHeroCards(): void {
+  for (const t of INDUSTRY_TEMPLATES) {
+    for (const p of t.subPages ?? []) {
+      const sc = (p.regions ?? []).find((r) => r.component === 'FreeStatCard');
+      const o = sc?.options as { cards?: unknown[]; items?: unknown[] } | undefined;
+      const cards = o?.cards ?? o?.items;
+      if (!sc || !Array.isArray(cards) || cards.length < 2) continue;
+      sc.options = { ...(sc.options ?? {}), layout: 'hero' };
+    }
+  }
+}
+
 function applyChartVariants(): void {
   const apply = (regions?: IndustryPageRegion[]) => {
     for (const r of regions ?? []) {
@@ -1448,3 +1465,4 @@ applySubPages();
 applyListVariants();
 applyChartVariants();
 applyRegionIcons();
+applyHeroCards();

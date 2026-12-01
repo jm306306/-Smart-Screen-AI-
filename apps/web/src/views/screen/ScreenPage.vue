@@ -579,7 +579,8 @@ function panelStyle(r: ResolvedModule, stack?: string, siblings?: ResolvedModule
     st.height = v;
   } else if (stack === 'column' && r.module?.component === 'FreeStatCard') {
     st.flex = '0 0 auto';
-    st.height = `${STATCARD_HEIGHT}px`;
+    // 单值主卡要撑起大数字与装饰，给更高一档；横排指标条维持 108
+    st.height = `${(r.options as { layout?: string } | undefined)?.layout === 'hero' ? 176 : STATCARD_HEIGHT}px`;
   } else if (
     stack === 'column' &&
     r.module?.component === 'FreeChart' &&

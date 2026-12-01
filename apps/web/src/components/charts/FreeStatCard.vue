@@ -2,8 +2,12 @@
 /**
  * 自由设计 - 指标卡组（AI 自由设计模式）
  * 不依赖业务组件，由 options 全量驱动：
- *   cards: [{ label, value, unit?, icon?, trend?, color? }]
+ *   cards: [{ label, value, unit?, icon?, trend?, color?, decor? }]
  *   columns: 每行列数（默认 3），gap 间距
+ *   layout: 'row'（默认，横向 N 列）/ 'hero'（单值主卡：首项放大，其余降为右侧小行）
+ *
+ * layout=hero 是"大数字 + 光晕/刻度弧"的落点：参考线上真实大屏那种
+ * 「96 / 万方」「100 分」式主卡，只有这个尺寸才撑得住 HudDecor 的装饰。
  */
 import { computed } from 'vue';
 import type { DataSource } from '@/core/data-bridge';
@@ -27,6 +31,8 @@ interface Opts {
   columns?: number;
   gap?: number;
   accent?: string;
+  /** 布局：row 横排指标条 / hero 单值主卡 */
+  layout?: 'row' | 'hero';
   /** 接口绑定数据源：返回 { items|cards|list } 自动归一化 */
   source?: DataSource | null;
   /**
@@ -35,7 +41,15 @@ interface Opts {
    */
   decor?: 'auto' | 'glow' | 'arc' | 'grid' | 'none';
 }
-const props = withDefaults(defineProps<Opts>(), { cards: () => [], items: () => [], columns: 3, gap: 10, source: null, decor: 'auto' });
+const props = withDefaults(defineProps<Opts>(), {
+  cards: () => [],
+  items: () => [],
+  columns: 3,
+  gap: 10,
+  source: null,
+  layout: 'row',
+  decor: 'auto',
+});
 
 /** 数据归一化：内联 cards/items 优先，其次 source（接口）返回的 items/cards/list */
 const statItems = computed<StatCardItem[]>(() => {
@@ -64,6 +78,17 @@ const gridStyle = computed(() => ({
 
 const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
 
+/** 主卡：首项为主指标，其余为右侧副指标 */
+const heroMain = computed<StatCardItem | undefined>(() => statItems.value[0]);
+const heroSide = computed<StatCardItem[]>(() => statItems.value.slice(1));
+
+/** 主卡装饰：数值含百分比/达成语义给刻度弧，否则给光晕底座 */
+const heroDecor = computed<'arc' | 'glow'>(() => {
+  if (heroMain.value?.decor && heroMain.value.decor !== 'none') return heroMain.value.decor as 'arc' | 'glow';
+  const text = `${heroMain.value?.value ?? ''}${heroMain.value?.unit ?? ''}`;
+  return /%|率|分$|达成|完成|可用|质量|指数|评分/.test(text) ? 'arc' : 'glow';
+});
+
 /** 按数值语义挑装饰形态：比例类给刻度弧，绝对量给光晕底座，避免"每个卡都挂同一个装饰" */
 function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   if (item.decor) return item.decor;
@@ -79,7 +104,36 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
 </script>
 
 <template>
-  <div class="free-stat-card" :style="gridStyle">
+  <!-- 单值主卡：大数字落地 + 右侧副指标；装饰只在这里才撑得开 -->
+  <div v-if="layout === 'hero'" class="free-stat-hero">
+    <div class="hero-main" :style="{ '--card-accent': heroMain?.color ?? accent }">
+      <div class="hero-decor" :class="`d-${heroDecor}`">
+        <HudDecor :variant="heroDecor" :strength="0.85" />
+      </div>
+      <div class="hero-label">
+        <HudIcon v-if="heroMain?.icon?.startsWith('hud:')" :name="heroMain.icon" :size="13" class="fsc-icon" />
+        <SvgIcon v-else-if="heroMain?.icon" :icon="heroMain.icon" :size="14" class="fsc-icon" />
+        {{ heroMain?.label }}
+      </div>
+      <div class="hero-value">
+        {{ heroMain?.value }}<span v-if="heroMain?.unit" class="hero-unit">{{ heroMain.unit }}</span>
+      </div>
+      <div v-if="heroMain?.trend" class="hero-trend">{{ heroMain.trend }}</div>
+    </div>
+    <div v-if="heroSide.length" class="hero-side">
+      <div
+        v-for="(c, i) in heroSide"
+        :key="i"
+        class="side-item"
+        :style="{ '--card-accent': c.color ?? accent }"
+      >
+        <div class="side-label">{{ c.label }}</div>
+        <div class="side-value">{{ c.value }}<span v-if="c.unit" class="side-unit">{{ c.unit }}</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div v-else class="free-stat-card" :style="gridStyle">
     <div
       v-for="(c, i) in statItems"
       :key="i"
@@ -190,5 +244,111 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   margin-top: 3px;
   font-size: 11px;
   color: var(--text-secondary, #8fb0d8);
+}
+
+/* ---------- hero：单值主卡 ---------- */
+.free-stat-hero {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.hero-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 4px 0 8px;
+}
+.hero-decor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 0;
+  mix-blend-mode: screen;
+}
+.hero-decor.d-glow { left: 0; bottom: -4%; width: 78%; height: 62%; opacity: 0.95; }
+.hero-decor.d-arc { left: 2%; top: 16%; width: 74%; height: 96%; opacity: 0.75; }
+.hero-main > :not(.hero-decor) { position: relative; z-index: 1; }
+.hero-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+  color: var(--text-secondary, #8fb0d8);
+}
+.hero-label .fsc-icon {
+  color: var(--card-accent, #39d6f6);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--card-accent, #39d6f6) 60%, transparent));
+}
+.hero-value {
+  margin-top: 4px;
+  font-size: clamp(38px, 3.1vw, 56px);
+  line-height: 1;
+  font-weight: 700;
+  font-family: 'DIN Alternate', 'Bahnschrift', 'Arial Narrow', sans-serif;
+  letter-spacing: 1px;
+  color: var(--card-accent, #39d6f6);
+  text-shadow: 0 0 26px color-mix(in srgb, var(--card-accent, #39d6f6) 55%, transparent);
+  white-space: nowrap;
+}
+.hero-unit {
+  margin-left: 5px;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+  color: var(--text-secondary, #8fb0d8);
+  text-shadow: none;
+}
+.hero-trend {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--text-secondary, #8fb0d8);
+}
+.hero-side {
+  flex: 0 0 38%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  padding-left: 14px;
+  border-left: 1px solid rgba(96, 170, 240, 0.18);
+}
+.side-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.side-label {
+  font-size: 11.5px;
+  color: var(--text-secondary, #8fb0d8);
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+.side-label::before {
+  content: '';
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 5px;
+  vertical-align: middle;
+  transform: rotate(45deg);
+  background: var(--card-accent, #39d6f6);
+}
+.side-value {
+  font-size: clamp(18px, 1.35vw, 26px);
+  line-height: 1.1;
+  font-weight: 700;
+  font-family: 'DIN Alternate', 'Bahnschrift', 'Arial Narrow', sans-serif;
+  color: var(--card-accent, #39d6f6);
+  text-shadow: 0 0 14px color-mix(in srgb, var(--card-accent, #39d6f6) 45%, transparent);
+}
+.side-unit {
+  margin-left: 3px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-secondary, #8fb0d8);
+  text-shadow: none;
 }
 </style>

@@ -25,7 +25,7 @@ const props = withDefaults(
 );
 
 const uid = `hd${Math.random().toString(36).slice(2, 8)}`;
-const color = computed(() => props.tone || 'var(--accent, #39d6f6)');
+const color = computed(() => props.tone || 'var(--decor-color, var(--accent, #39d6f6))');
 const op = computed(() => Math.max(0, Math.min(1, props.strength)));
 const tickList = computed(() =>
   Array.from({ length: Math.max(8, props.ticks) }, (_, i) => (i / Math.max(8, props.ticks)) * Math.PI),

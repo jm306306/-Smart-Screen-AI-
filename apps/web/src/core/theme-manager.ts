@@ -5,6 +5,30 @@ import { applyChartTheme, rethemeExistingCharts } from './chart-theme';
  * 主题管理器：Design Token 驱动换肤。
  * 将主题 tokens 写入 CSS 变量，实现运行时换肤（vue3-colorpicker 可调色覆盖）。
  */
+function hueOf(hex: string): number | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const r = parseInt(m[1].slice(0, 2), 16) / 255;
+  const g = parseInt(m[1].slice(2, 4), 16) / 255;
+  const b = parseInt(m[1].slice(4, 6), 16) / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return 0;
+  const d = max - min;
+  let h = 0;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return (h * 60 + 360) % 360;
+}
+
+/** 暖色（橙/黄/红）→ 统一回落品牌冷蓝；冷色原样使用 */
+function decorColorOf(base: string): string {
+  const h = hueOf(base);
+  if (h === null) return '#39D6F6';
+  return h >= 15 && h <= 200 ? '#39D6F6' : base;
+}
+
 export class ThemeManager {
   private current: ThemeConfig | null = null;
 
@@ -29,6 +53,9 @@ export class ThemeManager {
     if (t.panelShadow) root.style.setProperty('--panel-shadow', t.panelShadow);
     if (t.panelRadius != null) root.style.setProperty('--panel-radius', `${t.panelRadius}px`);
     if (t.glowColor) root.style.setProperty('--glow-color', t.glowColor);
+    /* 装饰色：数字用暖色（如电力橙）、装饰必须冷色，否则半透明暖色叠在深蓝上会发土黄，
+       看着像脏污而不是光。暖色主题自动回落成品牌冷蓝。 */
+    root.style.setProperty('--decor-color', decorColorOf(t.glowColor ?? t.accent));
     if (t.chartPalette?.length) root.style.setProperty('--chart-palette', t.chartPalette.join(','));
     /* 面板材质跟随主题：顶部/底部渐变 + 描边（业务组件改读这两个变量即可换肤） */
     root.style.setProperty('--panel-surface-top', t.panelBg);

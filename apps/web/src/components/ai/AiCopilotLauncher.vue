@@ -8,7 +8,7 @@ const emit = defineEmits<{ (e: 'toggle'): void }>();
 
 <template>
   <button class="launcher" title="监视报警数智员工" @click="emit('toggle')">
-    <AiAvatar :size="46" />
+    <AiAvatar :size="42" />
     <span v-if="badge > 0" class="badge">{{ badge > 99 ? '99+' : badge }}</span>
     <span class="launcher-label">数智员工</span>
   </button>
@@ -17,8 +17,10 @@ const emit = defineEmits<{ (e: 'toggle'): void }>();
 <style scoped>
 .launcher {
   position: absolute;
-  right: 20px;
-  bottom: 24px;
+  /* 贴右侧留白放：大屏面板右边界到视口有约 70px 空隙，原先 right:20 会把 KPI 数字盖住 */
+  right: 10px;
+  bottom: 12px;
+  width: 44px;
   z-index: 190;
   display: flex;
   flex-direction: column;
@@ -44,7 +46,10 @@ const emit = defineEmits<{ (e: 'toggle'): void }>();
   border: 1px solid rgba(255, 255, 255, 0.6);
 }
 .launcher-label {
-  font-size: 11px;
+  width: 44px;
+  text-align: center;
+  font-size: 10px;
+  line-height: 1.25;
   color: #cfe6ff;
   background: rgba(20, 56, 110, 0.7);
   border: 1px solid rgba(112, 176, 230, 0.35);
