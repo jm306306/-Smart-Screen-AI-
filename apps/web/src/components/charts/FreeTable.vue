@@ -346,14 +346,14 @@ function pctOf(row: Record<string, unknown>): string {
   border: 1px solid rgba(72, 158, 244, 0.22);
   background: rgba(14, 36, 68, 0.45);
   padding: 6px 10px; display: flex; flex-direction: column; gap: 4px;
-  height: 50px; box-sizing: border-box;
+  height: 47px; box-sizing: border-box;
 }
 .fv-card-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .fv-card-h b {
   font-size: 12px; line-height: 16px; font-weight: 600; color: var(--sx-text-1, #e8f3ff); letter-spacing: 0.3px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.fv-card-s { font-size: 10.5px; line-height: 15px; color: var(--sx-text-3, #8fa6be); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fv-card-s { font-size: 10.5px; line-height: 13px; color: var(--sx-text-3, #8fa6be); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fv-st {
   flex-shrink: 0; font-size: 10.5px; line-height: 1; padding: 3px 7px; border-radius: 2px;
   border: 1px solid currentColor; white-space: nowrap;
