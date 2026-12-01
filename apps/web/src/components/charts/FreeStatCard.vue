@@ -7,6 +7,8 @@
  */
 import { computed } from 'vue';
 import type { DataSource } from '@/core/data-bridge';
+import HudDecor from './HudDecor.vue';
+import HudIcon from './HudIcon.vue';
 
 interface StatCardItem {
   label: string;
@@ -15,6 +17,8 @@ interface StatCardItem {
   icon?: string;
   trend?: string;
   color?: string;
+  /** 单卡装饰：glow 光晕底座 / arc 刻度弧 / grid 刻线 / none */
+  decor?: 'glow' | 'arc' | 'grid' | 'none';
 }
 interface Opts {
   cards?: StatCardItem[];
@@ -25,8 +29,13 @@ interface Opts {
   accent?: string;
   /** 接口绑定数据源：返回 { items|cards|list } 自动归一化 */
   source?: DataSource | null;
+  /**
+   * 装饰策略：auto（默认）按数值语义选形态——百分比/评分用刻度弧，绝对量用光晕底座；
+   * none 关闭（密集数据区用）。
+   */
+  decor?: 'auto' | 'glow' | 'arc' | 'grid' | 'none';
 }
-const props = withDefaults(defineProps<Opts>(), { cards: () => [], items: () => [], columns: 3, gap: 10, source: null });
+const props = withDefaults(defineProps<Opts>(), { cards: () => [], items: () => [], columns: 3, gap: 10, source: null, decor: 'auto' });
 
 /** 数据归一化：内联 cards/items 优先，其次 source（接口）返回的 items/cards/list */
 const statItems = computed<StatCardItem[]>(() => {
@@ -54,6 +63,19 @@ const gridStyle = computed(() => ({
 }));
 
 const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
+
+/** 按数值语义挑装饰形态：比例类给刻度弧，绝对量给光晕底座，避免"每个卡都挂同一个装饰" */
+function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
+  if (item.decor) return item.decor;
+  const mode = props.decor;
+  if (mode === 'none') return 'none';
+  if (mode !== 'auto') return mode;
+  // 三列以上的横排 KPI 条很矮（约 70px），塞装饰会变成碎片：交给面板级装饰，cell 内不画
+  if (props.columns >= 3) return 'none';
+  const text = `${item.value ?? ''}${item.unit ?? ''}`;
+  if (/%|率|分$|分\b|达成|完成|可用|质量|指数|评分/.test(text)) return 'arc';
+  return 'glow';
+}
 </script>
 
 <template>
@@ -64,8 +86,12 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
       class="fsc-item"
       :style="{ '--card-accent': c.color ?? accent }"
     >
+      <div v-if="decorOf(c) !== 'none'" class="fsc-decor" :class="`d-${decorOf(c)}`">
+        <HudDecor :variant="(decorOf(c) as 'glow' | 'arc' | 'grid')" :strength="0.5" />
+      </div>
       <div class="fsc-label">
-        <SvgIcon v-if="c.icon" :icon="c.icon" :size="14" class="fsc-icon" />
+        <HudIcon v-if="c.icon?.startsWith('hud:')" :name="c.icon" :size="13" class="fsc-icon" />
+        <SvgIcon v-else-if="c.icon" :icon="c.icon" :size="14" class="fsc-icon" />
         {{ c.label }}
       </div>
       <div class="fsc-value">
@@ -92,9 +118,20 @@ const accent = computed(() => props.accent ?? 'var(--accent, #39d6f6)');
   border-radius: 0;
   background: transparent;
   border: 0;
-  overflow: hidden;
   position: relative;
 }
+.fsc-decor {
+  position: absolute; z-index: 0; pointer-events: none;
+  opacity: 0.55;
+  /* 只保留暖/冷两端的一个色相，避免装饰比数据更抢眼 */
+  mix-blend-mode: screen;
+}
+/* 光晕底座压在数值右下方，不抢数字可读性 */
+.fsc-decor.d-glow { right: -14px; bottom: -12px; width: 136px; height: 78px; opacity: 0.62; }
+/* 刻度弧铺在卡片右上，半环开口朝下 */
+.fsc-decor.d-arc { right: -30px; top: -30px; width: 176px; height: 126px; opacity: 0.5; }
+.fsc-decor.d-grid { right: -4px; bottom: -6px; width: 96px; height: 56px; opacity: 0.3; }
+.fsc-item > :not(.fsc-decor) { position: relative; z-index: 1; }
 /* 指标之间的竖向分隔线，替代"小卡片套小卡片"的观感 */
 .fsc-item::after {
   content: '';

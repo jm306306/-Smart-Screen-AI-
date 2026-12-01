@@ -1378,6 +1378,51 @@ function inferChartType(r: IndustryPageRegion): string | undefined {
   return undefined;
 }
 
+/**
+ * 面板图标归一（自绘 HUD 图标集，见 docs §37）：
+ * 按标题语义映射到 `hud:*`，前端 ScreenPage 用 HudIcon 渲染，离线可用、线宽统一。
+ */
+function inferIcon(title: string | undefined, fallback = 'chart'): string {
+  const t = title ?? '';
+  const rules: Array<[RegExp, string]> = [
+    // 走势/变化类标题含实体词（如"人员趋势"），必须先判，否则会被实体词抢先
+    [/(趋势|走势|变化|曲线|增长)/, 'trend'],
+    // 效率类先于告警：'处置效率'应是时钟而不是告警
+    [/(效率|时长|响应|平均|耗时|时效|计划)/, 'clock'],
+    [/(告警|报警|预警|隐患|事件|故障|异常|处置|工单)/, 'alarm'],
+    [/(人员|人数|在岗|班组|考勤|队伍)/, 'people'],
+    // 形态类（构成/占比/分布/类型）先于实体词：'巷道构成'应是环形图而不是地图
+    [/(构成|结构|占比|分布|分时|统计|类型)/, 'chart'],
+    [/(设备|机组|泵|压缩机|风机|电机|仪表)/, 'device'],
+    [/(阀|阀组|调压|计量|撬)/, 'valve'],
+    [/(管道|管线|管廊|输送|输气|输油|水击)/, 'pipe'],
+    [/(罐|储罐|库存|液位|储量)/, 'tank'],
+    [/(能耗|用电|电量|能源|功率|发电|负荷)/, 'energy'],
+    [/(质量|合格|缺陷|达标|完好)/, 'quality'],
+    [/(产量|生产|采掘|开采|出煤|进尺|运量)/, 'factory'],
+    [/(压力|压差|压降)/, 'gauge'],
+    [/(温度|气温|水温|温升)/, 'temp'],
+    [/(巡检|巡查|监控|视频|现场)/, 'eye'],
+    [/(安全|风险|防护|隔离|消防)/, 'shield'],
+    [/(地图|位置|区域|点位|采区|巷道|场站)/, 'map'],
+  ];
+  for (const [re, name] of rules) if (re.test(t)) return `hud:${name}`;
+  return `hud:${fallback}`;
+}
+
+function applyRegionIcons(): void {
+  const apply = (regions?: IndustryPageRegion[]) => {
+    for (const r of regions ?? []) {
+      if (r.zone === 'center') continue; // 中区不出标题栏，不需要图标
+      r.icon = inferIcon(r.title);
+    }
+  };
+  for (const t of INDUSTRY_TEMPLATES) {
+    apply(t.home?.regions);
+    for (const p of t.subPages ?? []) apply(p.regions);
+  }
+}
+
 function applyChartVariants(): void {
   const apply = (regions?: IndustryPageRegion[]) => {
     for (const r of regions ?? []) {
@@ -1402,3 +1447,4 @@ function applySubPages(): void {
 applySubPages();
 applyListVariants();
 applyChartVariants();
+applyRegionIcons();

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import HudIcon from '@/components/charts/HudIcon.vue';
 import type { CSSProperties } from 'vue';
 import { ElMessage } from 'element-plus';
 import { useRoute } from 'vue-router';
@@ -707,7 +708,8 @@ const canvasStyle = computed(() => {
           @mousedown="editMode && r.group !== 'center' ? onDragStart(r, 'move', $event) : null"
         >
           <div v-if="r.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
-            <SvgIcon v-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
+            <HudIcon v-if="r.icon?.startsWith('hud:')" :name="r.icon" :size="15" class="panel-title-icon" />
+            <SvgIcon v-else-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
@@ -747,7 +749,8 @@ const canvasStyle = computed(() => {
         >
           <!-- 地图区（center）恒不显示标题栏；其余区域按配置 -->
           <div v-if="g.group !== 'center' && r.zoneSpec?.style?.titlebar !== false" class="panel-title" :class="`align-${r.zoneSpec?.style?.titleAlign ?? 'left'}`">
-            <SvgIcon v-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
+            <HudIcon v-if="r.icon?.startsWith('hud:')" :name="r.icon" :size="15" class="panel-title-icon" />
+            <SvgIcon v-else-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
           </div>
           <div class="panel-body">
