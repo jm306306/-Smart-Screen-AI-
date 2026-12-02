@@ -1431,11 +1431,35 @@ function applyRegionIcons(): void {
 function applyHeroCards(): void {
   for (const t of INDUSTRY_TEMPLATES) {
     for (const p of t.subPages ?? []) {
-      const sc = (p.regions ?? []).find((r) => r.component === 'FreeStatCard');
+      const regions = p.regions ?? [];
+      const sc = regions.find((r) => r.component === 'FreeStatCard');
       const o = sc?.options as { cards?: unknown[]; items?: unknown[] } | undefined;
       const cards = o?.cards ?? o?.items;
       if (!sc || !Array.isArray(cards) || cards.length < 2) continue;
       sc.options = { ...(sc.options ?? {}), layout: 'hero' };
+
+      // 主卡迷你趋势线：只认同页真实序列，且序列名与主指标同义（互相包含、至少 2 字）
+      const hero = cards[0] as { label?: string; spark?: number[] };
+      // 去掉括号注释与"今日/总数/数量"这类通用词，只留指标本体（采区/巷道/告警/皮带…），
+      // 否则"皮带今日"会被"今日"串到无关序列上
+      const label = `${hero?.label ?? ''}`
+        .replace(/[（(].*?[)）]/g, '')
+        .replace(/(今日|当日|本月|累计|合计|总数|总量|数量|个数|次数|占比|构成|总)$/g, '');
+      if (label.length < 2) continue;
+      for (const r of regions) {
+        if (r.component !== 'FreeChart') continue;
+        const series = ((r.options ?? {}) as { series?: { name?: string; data?: unknown[] }[] }).series;
+        const hit = (series ?? []).find((x) => {
+          const n = `${x?.name ?? ''}`.replace(/[（(].*?[)）]/g, '').replace(/(今日|当日|本月|累计|合计|总数|总量|数量|个数|次数|占比|构成|总)$/g, '');
+          if (n.length < 2) return false;
+          return label === n || label.includes(n) || n.includes(label);
+        });
+        const nums = (hit?.data ?? []).filter((v): v is number => typeof v === 'number' && !Number.isNaN(v));
+        if (nums.length >= 2) {
+          hero.spark = nums.slice(-8);
+          break;
+        }
+      }
     }
   }
 }

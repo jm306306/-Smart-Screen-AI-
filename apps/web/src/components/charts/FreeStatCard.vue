@@ -23,6 +23,8 @@ interface StatCardItem {
   color?: string;
   /** 单卡装饰：glow 光晕底座 / arc 刻度弧 / grid 刻线 / none */
   decor?: 'glow' | 'arc' | 'grid' | 'none';
+  /** 主卡迷你趋势线：真实序列（同列趋势图尾部），没有就不画，不做随机生成 */
+  spark?: number[];
 }
 interface Opts {
   cards?: StatCardItem[];
@@ -89,6 +91,31 @@ const heroDecor = computed<'arc' | 'glow'>(() => {
   return /%|率|分$|达成|完成|可用|质量|指数|评分/.test(text) ? 'arc' : 'glow';
 });
 
+/** 主卡进度：仅当主指标是百分比时给出 0~1，让刻度弧按真实比例填充 */
+const heroProgress = computed<number | null>(() => {
+  const v = `${heroMain.value?.value ?? ''}`;
+  const u = `${heroMain.value?.unit ?? ''}`;
+  if (!/%|％/.test(v + u)) return null;
+  const n = Number.parseFloat(v.replace(/[^\d.\-]/g, ''));
+  if (Number.isNaN(n)) return null;
+  return Math.max(0, Math.min(1, n / 100));
+});
+
+/** 迷你趋势线路径：按序列极值归一到 24px 高、宽度自适应，末尾带光点 */
+const heroSpark = computed(() => {
+  const arr = (heroMain.value?.spark ?? []).filter((n) => typeof n === 'number' && !Number.isNaN(n));
+  if (arr.length < 2) return null;
+  const w = 100;
+  const h = 22;
+  const min = Math.min(...arr);
+  const max = Math.max(...arr);
+  const span = max - min || 1;
+  const pts = arr.map((v, i) => [ (i / (arr.length - 1)) * w, h - ((v - min) / span) * h ]);
+  const d = pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)} ${y.toFixed(2)}`).join(' ');
+  const area = `${d} L${w} ${h} L0 ${h} Z`;
+  return { d, area, last: pts[pts.length - 1] };
+});
+
 /** 按数值语义挑装饰形态：比例类给刻度弧，绝对量给光晕底座，避免"每个卡都挂同一个装饰" */
 function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   if (item.decor) return item.decor;
@@ -105,10 +132,10 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
 
 <template>
   <!-- 单值主卡：大数字落地 + 右侧副指标；装饰只在这里才撑得开 -->
-  <div v-if="layout === 'hero'" class="free-stat-hero">
+  <div v-if="layout === 'hero'" class="free-stat-hero" :class="`is-${heroDecor}`">
     <div class="hero-main" :style="{ '--card-accent': heroMain?.color ?? accent }">
       <div class="hero-decor" :class="`d-${heroDecor}`">
-        <HudDecor :variant="heroDecor" :strength="0.85" />
+        <HudDecor :variant="heroDecor" :strength="0.85" :progress="heroProgress" />
       </div>
       <div class="hero-label">
         <HudIcon v-if="heroMain?.icon?.startsWith('hud:')" :name="heroMain.icon" :size="13" class="fsc-icon" />
@@ -119,6 +146,10 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
         {{ heroMain?.value }}<span v-if="heroMain?.unit" class="hero-unit">{{ heroMain.unit }}</span>
       </div>
       <div v-if="heroMain?.trend" class="hero-trend">{{ heroMain.trend }}</div>
+      <svg v-if="heroSpark && heroDecor !== 'arc'" class="hero-spark" viewBox="0 0 100 22" preserveAspectRatio="none">
+        <path :d="heroSpark.d" stroke="var(--decor-color, #39d6f6)" stroke-width="1.1" fill="none" stroke-linejoin="round" />
+        <circle :cx="heroSpark.last[0]" :cy="heroSpark.last[1]" r="1.7" fill="var(--decor-color, #39d6f6)" />
+      </svg>
     </div>
     <div v-if="heroSide.length" class="hero-side">
       <div
@@ -268,7 +299,7 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   mix-blend-mode: screen;
 }
 .hero-decor.d-glow { left: 0; bottom: -4%; width: 78%; height: 62%; opacity: 0.95; }
-.hero-decor.d-arc { left: 2%; top: 16%; width: 74%; height: 96%; opacity: 0.75; }
+.hero-decor.d-arc { left: 0; top: 0; width: 100%; height: 76%; opacity: 0.9; }
 .hero-main > :not(.hero-decor) { position: relative; z-index: 1; }
 .hero-label {
   display: flex;
@@ -293,6 +324,10 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   text-shadow: 0 0 26px color-mix(in srgb, var(--card-accent, #39d6f6) 55%, transparent);
   white-space: nowrap;
 }
+.free-stat-hero.is-arc .hero-main { justify-content: flex-end; align-items: center; padding-bottom: 6px; }
+.free-stat-hero.is-arc .hero-value { font-size: clamp(30px, 2.35vw, 43px); letter-spacing: 0.5px; }
+.free-stat-hero.is-arc .hero-label { margin-bottom: 2px; justify-content: center; }
+.free-stat-hero.is-arc .hero-value { text-align: center; }
 .hero-unit {
   margin-left: 5px;
   font-size: 13px;
@@ -300,6 +335,16 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   letter-spacing: 0;
   color: var(--text-secondary, #8fb0d8);
   text-shadow: none;
+}
+.hero-spark {
+  position: absolute;
+  left: 8px;
+  right: 10px;
+  bottom: 6px;
+  width: auto;
+  height: 30px;
+  opacity: 0.55;
+  pointer-events: none;
 }
 .hero-trend {
   margin-top: 6px;

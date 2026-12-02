@@ -20,8 +20,10 @@ const props = withDefaults(
     /** 覆盖色（默认跟随 --accent） */
     tone?: string;
     ticks?: number;
+    /** arc 专用：0~1 的填充比例（按真实数值给，不给则只画刻度不填充） */
+    progress?: number | null;
   }>(),
-  { variant: 'glow', strength: 0.6, tone: '', ticks: 26 },
+  { variant: 'glow', strength: 0.6, tone: '', ticks: 26, progress: null },
 );
 
 const uid = `hd${Math.random().toString(36).slice(2, 8)}`;
@@ -30,6 +32,23 @@ const op = computed(() => Math.max(0, Math.min(1, props.strength)));
 const tickList = computed(() =>
   Array.from({ length: Math.max(8, props.ticks) }, (_, i) => (i / Math.max(8, props.ticks)) * Math.PI),
 );
+
+/** 半环几何：圆心 (120,78)，半径 60；0 在左、1 在右，顺时针过半环 */
+const ARC = { cx: 120, cy: 78, r: 60 };
+const clamped = computed(() => {
+  if (props.progress === null || props.progress === undefined || Number.isNaN(props.progress)) return null;
+  return Math.max(0, Math.min(1, props.progress));
+});
+const arcFill = computed(() => {
+  const p = clamped.value;
+  if (p === null || p <= 0) return null;
+  const a = Math.PI - Math.PI * p;
+  return {
+    d: `M${ARC.cx - ARC.r} ${ARC.cy} A${ARC.r} ${ARC.r} 0 0 1 ${ARC.cx + ARC.r * Math.cos(a)} ${ARC.cy - ARC.r * Math.sin(a)}`,
+    cx: ARC.cx + ARC.r * Math.cos(a),
+    cy: ARC.cy - ARC.r * Math.sin(a),
+  };
+});
 </script>
 
 <template>
@@ -59,7 +78,14 @@ const tickList = computed(() =>
 
     <g v-else-if="variant === 'arc'" :opacity="op">
       <path d="M48 78a72 72 0 0 1 144 0" :stroke="color" stroke-opacity="0.35" stroke-width="1" />
-      <path d="M60 78a60 60 0 0 1 120 0" :stroke="color" stroke-opacity="0.7" stroke-width="1.8" stroke-dasharray="4 5" />
+      <path d="M60 78a60 60 0 0 1 120 0" :stroke="color" stroke-opacity="0.45" stroke-width="1.6" stroke-dasharray="4 5" />
+      <!-- 真实进度弧：按数值比例填充，末端带光点（参考图的"刻度弧 + 端点"） -->
+      <template v-if="arcFill">
+        <path :d="arcFill.d" :stroke="color" stroke-opacity="0.95" stroke-width="3.4" stroke-linecap="butt" />
+        <path :d="arcFill.d" :stroke="color" stroke-opacity="0.35" stroke-width="9" />
+        <circle :cx="arcFill.cx" :cy="arcFill.cy" r="4.4" :fill="color" fill-opacity="0.95" />
+        <circle :cx="arcFill.cx" :cy="arcFill.cy" r="9" :fill="color" fill-opacity="0.22" />
+      </template>
       <line v-for="(t, i) in tickList" :key="i"
         :x1="120 - Math.cos(t) * 82" :y1="78 - Math.sin(t) * 82"
         :x2="120 - Math.cos(t) * 74" :y2="78 - Math.sin(t) * 74"
