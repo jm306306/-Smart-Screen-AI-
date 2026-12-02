@@ -132,6 +132,11 @@ const total = computed(() => `${duration.value}s`);
           <path v-else d="M4 3h3v10H4zM9 3h3v10H9z" fill="currentColor" />
         </svg>
       </button>
+      <div class="tr-meta">
+        <span class="name">{{ opts.track?.name ?? '车辆轨迹' }}</span>
+        <span class="sep">·</span>
+        <span>{{ pointCount }} 点</span>
+      </div>
       <div class="tr-progress" @click="seek">
         <div class="tr-fill" :style="{ width: `${progress * 100}%` }" />
         <div class="tr-knob" :style="{ left: `${progress * 100}%` }" />
@@ -140,12 +145,6 @@ const total = computed(() => `${duration.value}s`);
       <div class="tr-speed">
         <button v-for="s in [1, 2, 4]" :key="s" :class="{ on: speed === s }" @click="speed = s">{{ s }}×</button>
       </div>
-    </div>
-
-    <div class="tr-meta">
-      <span class="name">{{ opts.track?.name ?? '车辆轨迹' }}</span>
-      <span class="sep">·</span>
-      <span>{{ pointCount }} 个轨迹点</span>
     </div>
   </div>
 </template>
@@ -235,7 +234,8 @@ const total = computed(() => `${duration.value}s`);
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 10px 6px;
+  flex: 0 0 auto;
+  padding: 0 2px;
   font-size: 10.5px;
   color: var(--text-secondary, #8fb0d8);
   background: rgba(9, 20, 36, 0.85);
