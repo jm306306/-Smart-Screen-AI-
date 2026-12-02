@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { AdminService } from './admin.service';
 
 /** 管理端统一契约：响应直接给数据体（前端 fetch 后取 json） */
@@ -31,13 +31,67 @@ export class AdminController {
   suppress() { return this.admin.suppressList(); }
 
   @Get('users')
-  users() { return this.admin.users(); }
+  users(@Query('q') q?: string) { return this.admin.users(q); }
+
+  @Post('users')
+  createUser(@Body() body: { account: string; name: string; org?: string; phone?: string; roleIds: string[]; status?: string; password: string; actor?: string }) {
+    return this.admin.createUser(body);
+  }
+
+  @Patch('users/:id')
+  updateUser(@Param('id') id: string, @Body() body: { name?: string; org?: string; phone?: string; roleIds?: string[]; status?: string; actor?: string }) {
+    return this.admin.updateUser(id, body);
+  }
+
+  @Delete('users/:id')
+  deleteUser(@Param('id') id: string, @Query('actor') actor?: string) {
+    return this.admin.deleteUser(id, actor);
+  }
+
+  @Post('users/:id/reset-password')
+  @HttpCode(200)
+  resetPassword(@Param('id') id: string, @Body() body: { password: string; actor?: string }) {
+    return this.admin.resetPassword(id, body.password, body.actor);
+  }
+
+  @Get('permissions')
+  permissions() { return this.admin.permissions(); }
 
   @Get('roles')
   roles() { return this.admin.roles(); }
 
+  @Post('roles')
+  createRole(@Body() body: { code: string; name: string; perms: string[]; status?: string; actor?: string }) {
+    return this.admin.createRole(body);
+  }
+
+  @Patch('roles/:id')
+  updateRole(@Param('id') id: string, @Body() body: { name?: string; perms?: string[]; status?: string; actor?: string }) {
+    return this.admin.updateRole(id, body);
+  }
+
+  @Delete('roles/:id')
+  deleteRole(@Param('id') id: string, @Query('actor') actor?: string) {
+    return this.admin.deleteRole(id, actor);
+  }
+
   @Get('dicts')
-  dicts() { return this.admin.dicts(); }
+  dicts(@Query('q') q?: string) { return this.admin.dicts(q); }
+
+  @Post('dicts')
+  createDict(@Body() body: { dictType: string; label: string; value: string; color?: string; sortNo?: number; actor?: string }) {
+    return this.admin.createDict(body);
+  }
+
+  @Patch('dicts/:id')
+  updateDict(@Param('id') id: string, @Body() body: { label?: string; value?: string; color?: string; sortNo?: number; actor?: string }) {
+    return this.admin.updateDict(id, body);
+  }
+
+  @Delete('dicts/:id')
+  deleteDict(@Param('id') id: string, @Query('actor') actor?: string) {
+    return this.admin.deleteDict(id, actor);
+  }
 
   @Get('configs')
   configs() { return this.admin.configs(); }

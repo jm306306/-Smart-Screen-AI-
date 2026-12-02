@@ -68,16 +68,37 @@ export const adminApi = {
   act: (id: string, body: Record<string, unknown>) =>
     req<{ ok: boolean; message: string; from: string; to: string }>(`/api/admin/alarms/${id}/action`, { method: 'POST', body: JSON.stringify(body) }),
   suppress: () => req<any[]>('/api/admin/alarm-suppress'),
-  users: () => req<any[]>('/api/admin/users'),
+  users: (q = '') => req<any[]>(`/api/admin/users?q=${encodeURIComponent(q)}`),
+  createUser: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUser: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteUser: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  resetPassword: (id: string, password: string) =>
+    req<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(id)}/reset-password`, { method: 'POST', body: JSON.stringify({ password, actor: 'admin' }) }),
+  permissions: () => req<Array<{ key: string; name: string; items: Array<{ value: string; label: string }> }>>('/api/admin/permissions'),
   roles: () => req<any[]>('/api/admin/roles'),
-  dicts: () => req<any[]>('/api/admin/dicts'),
+  createRole: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/roles', { method: 'POST', body: JSON.stringify(body) }),
+  updateRole: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/roles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteRole: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/roles/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  dicts: (q = '') => req<any[]>(`/api/admin/dicts?q=${encodeURIComponent(q)}`),
+  createDict: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/dicts', { method: 'POST', body: JSON.stringify(body) }),
+  updateDict: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/dicts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteDict: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/dicts/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   configs: () => req<any[]>('/api/admin/configs'),
   saveConfig: (key: string, value: string) =>
     req<{ ok: boolean }>(`/api/admin/configs/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify({ value, actor: 'admin' }) }),
-  audit: (params: Record<string, string | undefined> = {}) => {
+  audit: (params: Record<string, string | number | undefined> = {}) => {
     const q = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, String(v)); });
-    return req<any[]>(`/api/admin/audit?${q}`);
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return req<{ items: any[]; total: number; page: number; pageSize: number }>(`/api/admin/audit?${q}`);
   },
   cameras: () => req<any[]>('/api/admin/video/cameras'),
   updateStreams: (id: string, body: { webrtc?: string; hls?: string; flv?: string; mp4?: string; preferred?: string }) =>

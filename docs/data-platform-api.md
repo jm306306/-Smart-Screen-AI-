@@ -2391,3 +2391,76 @@ interface DomainDef {
 4. 自动降级：未配 WebRTC 时直接从 HLS 开始；把 HLS 置空、FLV 置错，应降级到 MP4 并在失败汇总里列出各协议错误。
 5. 配置接口：非法 `rtsp://` 返回 400；保存后操作日志出现 `video.stream.update`。
 6. WebRTC 代码路径已实现但本轮未接真实信令服务器，现场联调时以 WHEP 或 ZLM 地址验证。
+
+## 44. 系统管理：从「只读列表」补齐为完整操作闭环（2026-12-02）
+
+### 44.1 结论
+
+系统管理不再只是展示页。用户、角色、字典均支持新增 / 编辑 / 删除，用户额外支持重置密码、启停、角色分配；所有页面带关键词搜索与分页；配置项可改；操作日志只读但可按人、动作、对象、结果检索。所有写操作先做服务端校验，再落库、写 `admin_audit`，前端只做展示与二次确认。
+
+| 对象 | 新增 | 编辑 | 删除 | 其他 | 搜索 |
+|---|---|---|---|---|---|
+| 用户 | 账号/姓名/组织/手机/角色/初始密码 | 姓名/组织/手机/角色/状态 | 有，内置管理员与最后一名管理员受保护 | 重置密码、启用/停用 | 账号、姓名、组织、手机、角色 |
+| 角色 | 编码/名称/权限点/状态 | 名称/权限点/状态 | 有，仍有成员时拒绝 | 分组全选、权限码展示 | 名称、编码、权限码 |
+| 字典 | 类型/标签/值/状态色/排序 | 标签/值/状态色/排序 | 有 | 按类型分组、组内新增 | 类型、标签、值 |
+| 配置 | 预置 key，不开放随意新增 | 值 | 不开放删除，避免误删运行参数 | 保存即审计 | key、说明 |
+| 日志 | — | — | — | 只读，分页 | 操作人、动作、对象、结果、参数 |
+
+### 44.2 存储与口令
+
+- `admin_user` 增列 `password_hash`；启动时用 `ALTER TABLE` 做幂等迁移，旧库无需重建。
+- 口令使用 Node 内置 `scrypt`，按 `salt:hash` 存储，salt 为 16 字节随机值；接口与日志均不回传、不记录明文。
+- 密码策略：6~64 位，必须同时包含字母和数字；重置密码写入 `system.user.reset_password` 审计，参数只记 `{reset:true}`。
+- 演示库首次初始化会为 `admin/duty01/hse01` 写入初始口令；已有非空 hash 不会被覆盖，避免重启重置用户改过的密码。
+
+### 44.3 权限点
+
+`SYSTEM_PERMS` 在 Domain Manifest 中登记细粒度权限，`allPerms()` 一并纳入：
+
+- `system:user` / `system:user:create` / `update` / `delete` / `reset`
+- `system:role` / `system:role:create` / `update` / `delete`
+- `system:dict` / `system:dict:create` / `update` / `delete`
+- `system:audit`、`system:config`、`system:config:update`
+
+`GET /api/admin/permissions` 返回「报警中心 / 视频中心 / 系统管理」三组权限树，角色弹窗直接按组渲染。内置 `admin` 角色每次启动自动补齐全部权限，且禁止改权限、停用、删除；普通角色可自由勾选。
+
+### 44.4 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/users?q=` | 用户列表，含 `roleIds/roleNames/hasPassword` |
+| POST | `/api/admin/users` | 新增用户；账号唯一（忽略大小写）、角色必须存在、手机号校验 |
+| PATCH | `/api/admin/users/:id` | 编辑资料/角色/状态；账号不可改；内置管理员不可停用 |
+| DELETE | `/api/admin/users/:id` | 删除；内置管理员、最后一名启用管理员拒绝 |
+| POST | `/api/admin/users/:id/reset-password` | 重置密码，校验强度 |
+| GET | `/api/admin/permissions` | 权限树 |
+| GET/POST | `/api/admin/roles` | 角色列表（含成员数）/新增 |
+| PATCH/DELETE | `/api/admin/roles/:id` | 编辑/删除；内置 admin 保护，有成员拒绝删除 |
+| GET/POST | `/api/admin/dicts` | 字典列表/新增 |
+| PATCH/DELETE | `/api/admin/dicts/:id` | 编辑/删除；同类型 value 唯一 |
+| GET/PATCH | `/api/admin/configs`、`/configs/:key` | 配置查询/修改 |
+| GET | `/api/admin/audit?keyword=&actor=&action=&targetType=&result=&page=&pageSize=` | 日志分页检索 |
+
+### 44.5 前端
+
+- `AdminSystemPage.vue` 统一页头：搜索框、刷新、按资源动态显示「新增用户 / 新增角色 / 新增字典项」。
+- 列表操作列：编辑、重置密码、启停、删除；删除走自绘确认弹层，说明影响范围，不使用浏览器原生 `confirm`。
+- 用户弹窗：账号/姓名/组织/手机/状态/角色卡片多选/初始密码；编辑态账号只读、不显示密码字段。
+- 角色弹窗：编码/名称/状态 + 权限组树，支持组全选与逐项勾选；保存后提示「下次进入后台按新权限渲染菜单」。
+- 字典弹窗：类型/值/标签/排序/状态色，带实时徽标预览；新增可从组头直接进入并预填类型。
+- 日志页：结果筛选、关键词搜索、30 条/页分页；空结果与加载态均有明确提示。
+
+### 44.6 验收
+
+1. 新增用户返回 `{ok,id}`，重复账号返回 400；编辑角色、启停、重置弱口令均按预期拒绝或成功。
+2. 删除内置 `u-admin` 返回 400；删除仍有成员的角色返回 400；删除普通用户成功。
+3. 新增/编辑/删除角色与字典项均成功，审计出现 `system.role.*`、`system.dict.*`。
+4. 日志接口返回 `{items,total,page,pageSize}`，关键词「赵云」能定位到新增用户记录。
+5. 前端 UI 实际走通「新增用户 → 列表出现 → 删除确认 → 列表消失」，搜索「赵云」只留 1 行。
+6. `vue-tsc --noEmit` EXIT 0；`pnpm --filter @ssai/web build` 成功；四页 1600×913 截图无空白、无溢出。
+
+### 44.7 当前边界
+
+- 后台仍是演示态鉴权：`bootstrap?role=` 按角色过滤菜单，接口未做 token 校验；密码已按生产可用方式存储，但登录拦截尚未接入。接入真实登录时，只需在 bootstrap/接口前加 Guard，并把当前用户角色替换为会话角色。
+- 系统配置不允许任意新增/删除，避免误删 `alarm.*`、`video.*` 运行参数；确有扩展需求时应在 Manifest/启动项登记后再开放。
+- 操作日志只读是刻意设计，不提供删除入口；需要归档时走数据库备份或外部日志平台。

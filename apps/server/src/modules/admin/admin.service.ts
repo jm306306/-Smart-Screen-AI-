@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
-import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, VIDEO_DOMAIN } from './domains';
+import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
 
 const TENANT = 'local-bjgd';
 const HOUR = 3600_000;
@@ -10,10 +10,37 @@ function nowDb(offsetMs = 0): string {
   return new Date(Date.now() + offsetMs).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** 口令只落 salt:hash，不落明文；演示环境默认口令在首次初始化时写入 */
+function hashPassword(password: string, salt = randomBytes(16).toString('hex')): string {
+  return `${salt}:${scryptSync(password, salt, 32).toString('hex')}`;
+}
+
+function parseIds(raw: unknown): string[] {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
+  const text = String(raw).trim();
+  if (!text) return [];
+  try {
+    const v = JSON.parse(text);
+    return Array.isArray(v) ? v.map(String).filter(Boolean) : [String(v)];
+  } catch {
+    return text.split(',').map((x) => x.trim()).filter(Boolean);
+  }
+}
+
+const DEMO_PASSWORDS: Array<[string, string]> = [
+  ['u-admin', 'Admin@123'],
+  ['u-duty', 'Duty@123'],
+  ['u-hse', 'Hse@123'],
+  ['u-zhaoyun', 'Zhao@1234'],
+];
+
+const DICT_COLORS = ['ok', 'warn', 'alarm', 'offline', 'idle'];
+
 const ADMIN_SCHEMA = `
 CREATE TABLE IF NOT EXISTS admin_user (
   id TEXT PRIMARY KEY, account TEXT NOT NULL, name TEXT NOT NULL, org TEXT,
-  phone TEXT, role_ids TEXT, status TEXT DEFAULT 'enabled', created_at TEXT NOT NULL
+  phone TEXT, role_ids TEXT, status TEXT DEFAULT 'enabled', password_hash TEXT, created_at TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_admin_user_account ON admin_user(account);
 CREATE TABLE IF NOT EXISTS admin_role (
@@ -90,10 +117,37 @@ export class AdminService implements OnModuleInit {
 
   onModuleInit(): void {
     this.db.exec(ADMIN_SCHEMA);
+    this.ensureColumn('admin_user', 'password_hash', 'TEXT');
     this.normalizeAlarmStatus();
     this.seedAdmin();
+    this.seedPasswords();
+    this.ensureAdminPerms();
     this.seedChemical();
     this.seedVideoCameras();
+  }
+
+  private ensureColumn(table: string, column: string, ddl: string) {
+    try { this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`); } catch { /* 已存在 */ }
+  }
+
+  private seedPasswords() {
+    for (const [id, password] of DEMO_PASSWORDS) {
+      const row = this.db.get<{ password_hash: string | null }>('SELECT password_hash FROM admin_user WHERE id = ?', id);
+      if (row && !row.password_hash) {
+        this.db.run('UPDATE admin_user SET password_hash = ? WHERE id = ?', hashPassword(password), id);
+      }
+    }
+  }
+
+  /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
+  private ensureAdminPerms() {
+    const row = this.db.get<{ perms: string }>("SELECT perms FROM admin_role WHERE code = 'admin'");
+    if (!row) return;
+    const current = parseIds(row.perms);
+    const merged = [...new Set([...current, ...allPerms()])];
+    if (merged.length !== current.length) {
+      this.db.run('UPDATE admin_role SET perms = ? WHERE code = ?', JSON.stringify(merged), 'admin');
+    }
   }
 
   private normalizeAlarmStatus() {
@@ -133,6 +187,10 @@ export class AdminService implements OnModuleInit {
       'INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
       'u-hse', 'hse01', '李安环', 'HSE 部', '13800000003', 'r-hse', 'enabled', nowDb(),
     );
+    this.db.run(
+      'INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, created_at) VALUES (?,?,?,?,?,?,?,?)',
+      'u-zhaoyun', 'zhaoyun', '赵云', '生产调度', '13800000004', 'r-shift', 'enabled', nowDb(),
+    );
 
     this.db.run('INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
       'r-admin', 'admin', '系统管理员', perms, 'enabled', nowDb());
@@ -140,6 +198,8 @@ export class AdminService implements OnModuleInit {
       'r-duty', 'duty', '值班员', JSON.stringify(['alarm:list', 'alarm:ack', 'alarm:dispatch', 'alarm:record', 'alarm:export', 'video:list', 'video:preview']), 'enabled', nowDb());
     this.db.run('INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
       'r-hse', 'hse', 'HSE 安全员', JSON.stringify(['alarm:list', 'alarm:ack', 'alarm:close', 'alarm:suppress', 'alarm:record', 'alarm:rule', 'system:audit']), 'enabled', nowDb());
+    this.db.run('INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
+      'r-shift', 'shift-leader', '值班长', JSON.stringify(['alarm:list', 'alarm:ack', 'alarm:dispatch', 'alarm:close', 'alarm:record', 'alarm:export', 'video:list', 'video:preview']), 'enabled', nowDb());
 
     for (const d of DOMAINS) {
       for (const dict of d.dictionaries) {
@@ -359,18 +419,247 @@ export class AdminService implements OnModuleInit {
     );
   }
 
-  users() {
-    return this.db.all(`SELECT id, account, name, org, phone, status, created_at AS createdAt FROM admin_user ORDER BY created_at`);
+  private roleRows() {
+    return this.db.all<{ id: string; code: string; name: string; perms: string; status: string; created_at: string }>(
+      'SELECT id, code, name, perms, status, created_at FROM admin_role ORDER BY created_at',
+    );
+  }
+
+  private roleMemberCount(roleId: string) {
+    return this.db.all<{ role_ids: string }>('SELECT role_ids FROM admin_user')
+      .filter((u) => parseIds(u.role_ids).includes(roleId)).length;
+  }
+
+  users(q = '') {
+    const roles = this.roleRows();
+    const roleMap = new Map(roles.map((r) => [r.id, r.name]));
+    const rows = this.db.all<Record<string, any>>(
+      `SELECT id, account, name, org, phone, role_ids, status, created_at AS createdAt FROM admin_user ORDER BY created_at`,
+    ).map((u): Record<string, any> => {
+      const roleIds = parseIds(u.role_ids);
+      return {
+        ...u, role_ids: undefined, roleIds,
+        roleNames: roleIds.map((id) => roleMap.get(id)).filter(Boolean),
+        hasPassword: !!this.db.get('SELECT password_hash FROM admin_user WHERE id = ?', u.id)?.password_hash,
+      };
+    });
+    const kw = q.trim().toLowerCase();
+    if (!kw) return rows;
+    return rows.filter((u) => [u.account, u.name, u.org, u.phone, u.status, u.roleNames.join(' ')]
+      .some((v) => String(v ?? '').toLowerCase().includes(kw)));
+  }
+
+  private assertRoleIds(input: unknown): string[] {
+    const ids = [...new Set(parseIds(input))];
+    if (!ids.length) throw new BadRequestException('至少为用户分配一个角色');
+    const existing = new Set(this.roleRows().map((r) => r.id));
+    const missing = ids.filter((id) => !existing.has(id));
+    if (missing.length) throw new BadRequestException(`角色不存在：${missing.join('、')}`);
+    return ids;
+  }
+
+  private validatePassword(password: unknown) {
+    const value = String(password ?? '').trim();
+    if (value.length < 6 || value.length > 64) throw new BadRequestException('密码长度需为 6~64 位');
+    if (!/[A-Za-z]/.test(value) || !/\d/.test(value)) throw new BadRequestException('密码需同时包含字母和数字');
+    return value;
+  }
+
+  private validatePhone(phone: unknown) {
+    const value = String(phone ?? '').trim();
+    if (value && !/^1[3-9]\d{9}$/.test(value)) throw new BadRequestException('手机号格式不正确');
+    return value;
+  }
+
+  createUser(body: { account?: string; name?: string; org?: string; phone?: string; roleIds?: string[]; status?: string; password?: string; actor?: string }) {
+    const account = String(body.account ?? '').trim();
+    const name = String(body.name ?? '').trim();
+    if (!/^[A-Za-z][A-Za-z0-9_.-]{2,31}$/.test(account)) throw new BadRequestException('账号需以字母开头，3~32 位字母/数字/._-');
+    if (name.length < 2 || name.length > 32) throw new BadRequestException('姓名长度需为 2~32 位');
+    if (this.db.get('SELECT id FROM admin_user WHERE LOWER(account) = LOWER(?)', account)) throw new BadRequestException(`账号已存在：${account}`);
+    const roleIds = this.assertRoleIds(body.roleIds);
+    const status = body.status === 'disabled' ? 'disabled' : 'enabled';
+    const password = this.validatePassword(body.password);
+    const id = `u-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      'INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+      id, account, name, String(body.org ?? '').trim(), this.validatePhone(body.phone), JSON.stringify(roleIds), status, hashPassword(password), nowDb(),
+    );
+    this.audit(body.actor || 'admin', 'system.user.create', 'user', id, { account, name, roleIds, status }, 'ok');
+    return { ok: true, id, account };
+  }
+
+  updateUser(id: string, body: { name?: string; org?: string; phone?: string; roleIds?: string[]; status?: string; actor?: string }) {
+    const row = this.db.get<{ id: string; name: string; status: string }>('SELECT id, name, status FROM admin_user WHERE id = ?', id);
+    if (!row) throw new NotFoundException(`用户不存在：${id}`);
+    const name = body.name === undefined ? row.name : String(body.name).trim();
+    if (name.length < 2 || name.length > 32) throw new BadRequestException('姓名长度需为 2~32 位');
+    const status = body.status === undefined ? row.status : (body.status === 'disabled' ? 'disabled' : 'enabled');
+    if (id === 'u-admin' && status === 'disabled') throw new BadRequestException('内置管理员不可停用');
+    const roleIds = body.roleIds === undefined ? undefined : this.assertRoleIds(body.roleIds);
+    const currentRoleIds = parseIds(this.db.get<{ role_ids: string }>('SELECT role_ids FROM admin_user WHERE id = ?', id)?.role_ids);
+    this.db.run(
+      'UPDATE admin_user SET name = ?, org = ?, phone = ?, role_ids = ?, status = ? WHERE id = ?',
+      name, String(body.org ?? '').trim(), this.validatePhone(body.phone), JSON.stringify(roleIds ?? currentRoleIds), status, id,
+    );
+    this.audit(body.actor || 'admin', 'system.user.update', 'user', id, { name, roleIds: roleIds ?? currentRoleIds, status }, 'ok');
+    return { ok: true, id };
+  }
+
+  deleteUser(id: string, actor = 'admin') {
+    if (id === 'u-admin') throw new BadRequestException('内置管理员不可删除');
+    const row = this.db.get<{ role_ids: string; status: string }>('SELECT role_ids, status FROM admin_user WHERE id = ?', id);
+    if (!row) throw new NotFoundException(`用户不存在：${id}`);
+    const isAdmin = parseIds(row.role_ids).includes('r-admin');
+    const adminCount = this.db.all<{ id: string; role_ids: string; status: string }>("SELECT id, role_ids, status FROM admin_user WHERE status = 'enabled'")
+      .filter((u) => parseIds(u.role_ids).includes('r-admin')).length;
+    if (isAdmin && adminCount <= 1) throw new BadRequestException('不能删除最后一个启用中的管理员');
+    this.db.run('DELETE FROM admin_user WHERE id = ?', id);
+    this.audit(actor, 'system.user.delete', 'user', id, {}, 'ok');
+    return { ok: true, id };
+  }
+
+  resetPassword(id: string, password: string, actor = 'admin') {
+    if (!this.db.get('SELECT id FROM admin_user WHERE id = ?', id)) throw new NotFoundException(`用户不存在：${id}`);
+    const value = this.validatePassword(password);
+    this.db.run('UPDATE admin_user SET password_hash = ? WHERE id = ?', hashPassword(value), id);
+    // 审计只记“已重置”，不记录口令本身
+    this.audit(actor, 'system.user.reset_password', 'user', id, { reset: true }, 'ok');
+    return { ok: true, id };
   }
 
   roles() {
-    return this.db.all<{ id: string; code: string; name: string; perms: string; status: string }>(
-      'SELECT id, code, name, perms, status FROM admin_role ORDER BY created_at',
-    ).map((r) => ({ ...r, perms: JSON.parse(r.perms || '[]') as string[] }));
+    return this.roleRows().map((r) => ({
+      id: r.id, code: r.code, name: r.name, status: r.status,
+      perms: parseIds(r.perms),
+      memberCount: this.roleMemberCount(r.id),
+    }));
   }
 
-  dicts() {
-    return this.db.all('SELECT id, dict_type AS dictType, label, value, color, sort_no AS sortNo FROM sys_dict ORDER BY dict_type, sort_no');
+  createRole(body: { code?: string; name?: string; perms?: string[]; status?: string; actor?: string }) {
+    const code = String(body.code ?? '').trim();
+    const name = String(body.name ?? '').trim();
+    if (!/^[a-z][a-z0-9_-]{1,31}$/.test(code)) throw new BadRequestException('角色编码需为小写字母开头，2~32 位小写字母/数字/_-');
+    if (name.length < 2 || name.length > 32) throw new BadRequestException('角色名称长度需为 2~32 位');
+    if (this.db.get('SELECT id FROM admin_role WHERE code = ?', code)) throw new BadRequestException(`角色编码已存在：${code}`);
+    const perms = this.validatePerms(body.perms);
+    const id = `r-${randomUUID().slice(0, 8)}`;
+    this.db.run('INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
+      id, code, name, JSON.stringify(perms), body.status === 'disabled' ? 'disabled' : 'enabled', nowDb());
+    this.audit(body.actor || 'admin', 'system.role.create', 'role', id, { code, name, perms }, 'ok');
+    return { ok: true, id, code };
+  }
+
+  private validatePerms(input: unknown): string[] {
+    const known = new Set(allPerms());
+    const perms = [...new Set(parseIds(input))];
+    const invalid = perms.filter((p) => !known.has(p));
+    if (invalid.length) throw new BadRequestException(`未知权限码：${invalid.join('、')}`);
+    if (!perms.length) throw new BadRequestException('至少勾选一个权限');
+    return perms;
+  }
+
+  updateRole(id: string, body: { name?: string; perms?: string[]; status?: string; actor?: string }) {
+    const row = this.db.get<{ code: string; name: string; perms: string; status: string }>(
+      'SELECT code, name, perms, status FROM admin_role WHERE id = ?', id,
+    );
+    if (!row) throw new NotFoundException(`角色不存在：${id}`);
+    if (row.code === 'admin') throw new BadRequestException('内置管理员角色不可修改，始终拥有全部权限');
+    const name = body.name === undefined ? row.name : String(body.name).trim();
+    if (name.length < 2 || name.length > 32) throw new BadRequestException('角色名称长度需为 2~32 位');
+    const perms = body.perms === undefined ? parseIds(row.perms) : this.validatePerms(body.perms);
+    const status = body.status === undefined ? row.status : (body.status === 'disabled' ? 'disabled' : 'enabled');
+    this.db.run('UPDATE admin_role SET name = ?, perms = ?, status = ? WHERE id = ?', name, JSON.stringify(perms), status, id);
+    this.audit(body.actor || 'admin', 'system.role.update', 'role', id, { name, perms, status }, 'ok');
+    return { ok: true, id };
+  }
+
+  deleteRole(id: string, actor = 'admin') {
+    const row = this.db.get<{ code: string; name: string }>('SELECT code, name FROM admin_role WHERE id = ?', id);
+    if (!row) throw new NotFoundException(`角色不存在：${id}`);
+    if (row.code === 'admin') throw new BadRequestException('内置管理员角色不可删除');
+    const members = this.roleMemberCount(id);
+    if (members > 0) throw new BadRequestException(`该角色仍有 ${members} 个用户在使用，请先调整用户角色`);
+    this.db.run('DELETE FROM admin_role WHERE id = ?', id);
+    this.audit(actor, 'system.role.delete', 'role', id, {}, 'ok');
+    return { ok: true, id };
+  }
+
+  permissions() {
+    const collect = (defs: Array<{ value: string; label: string }>) => {
+      const map = new Map<string, string>();
+      defs.forEach((d) => { if (!map.has(d.value)) map.set(d.value, d.label); });
+      return [...map].map(([value, label]) => ({ value, label }));
+    };
+    const alarm = collect([
+      ...ALARM_DOMAIN.menus.map((m) => ({ value: m.perm, label: m.title })),
+      ...ALARM_DOMAIN.actions.map((a) => ({ value: a.perm, label: a.label })),
+    ]);
+    const video = collect([
+      ...VIDEO_DOMAIN.menus.map((m) => ({ value: m.perm, label: m.title })),
+      ...VIDEO_DOMAIN.actions.map((a) => ({ value: a.perm, label: a.label })),
+    ]);
+    const system = collect([
+      ...DOMAINS.find((d) => d.key === 'system')!.menus.map((m) => ({ value: m.perm, label: `${m.title}（查看）` })),
+      ...SYSTEM_PERMS.map(([value, label]) => ({ value, label })),
+    ]);
+    return [
+      { key: 'alarm', name: '报警中心', items: alarm },
+      { key: 'video', name: '视频中心', items: video },
+      { key: 'system', name: '系统管理', items: system },
+    ];
+  }
+
+  dicts(q = '') {
+    const rows = this.db.all<Record<string, any>>(
+      'SELECT id, dict_type AS dictType, label, value, color, sort_no AS sortNo FROM sys_dict ORDER BY dict_type, sort_no',
+    );
+    const kw = q.trim().toLowerCase();
+    if (!kw) return rows;
+    return rows.filter((d) => [d.dictType, d.label, d.value, d.color].some((v) => String(v ?? '').toLowerCase().includes(kw)));
+  }
+
+  createDict(body: { dictType?: string; label?: string; value?: string; color?: string; sortNo?: number; actor?: string }) {
+    const dictType = String(body.dictType ?? '').trim();
+    const label = String(body.label ?? '').trim();
+    const value = String(body.value ?? '').trim();
+    if (!/^[a-z][a-z0-9_]{1,31}$/.test(dictType)) throw new BadRequestException('字典类型需为小写字母开头，2~32 位小写字母/数字/_');
+    if (!label || label.length > 24) throw new BadRequestException('字典标签需为 1~24 位');
+    if (!/^[A-Za-z0-9_.:-]{1,32}$/.test(value)) throw new BadRequestException('字典值需为 1~32 位字母/数字/_.:-');
+    if (this.db.get('SELECT id FROM sys_dict WHERE dict_type = ? AND value = ?', dictType, value)) throw new BadRequestException('同一字典类型下值不能重复');
+    const color = DICT_COLORS.includes(String(body.color)) ? String(body.color) : '';
+    const id = `d-${randomUUID().slice(0, 8)}`;
+    this.db.run('INSERT INTO sys_dict (id, dict_type, label, value, color, sort_no) VALUES (?,?,?,?,?,?)',
+      id, dictType, label, value, color || null, Number(body.sortNo ?? 99));
+    this.audit(body.actor || 'admin', 'system.dict.create', 'dict', id, { dictType, label, value }, 'ok');
+    return { ok: true, id };
+  }
+
+  updateDict(id: string, body: { label?: string; value?: string; color?: string; sortNo?: number; actor?: string }) {
+    const row = this.db.get<{ id: string; dict_type: string; label: string; value: string; color: string | null; sort_no: number }>(
+      'SELECT id, dict_type, label, value, color, sort_no FROM sys_dict WHERE id = ?', id,
+    );
+    if (!row) throw new NotFoundException(`字典项不存在：${id}`);
+    const label = body.label === undefined ? row.label : String(body.label).trim();
+    const value = body.value === undefined ? row.value : String(body.value).trim();
+    if (!label || label.length > 24) throw new BadRequestException('字典标签需为 1~24 位');
+    if (!/^[A-Za-z0-9_.:-]{1,32}$/.test(value)) throw new BadRequestException('字典值需为 1~32 位字母/数字/_.:-');
+    if (value !== row.value && this.db.get('SELECT id FROM sys_dict WHERE dict_type = ? AND value = ?', row.dict_type, value)) {
+      throw new BadRequestException('同一字典类型下值不能重复');
+    }
+    const color = body.color === undefined ? (row.color ?? '') : (DICT_COLORS.includes(body.color) ? body.color : '');
+    this.db.run('UPDATE sys_dict SET label = ?, value = ?, color = ?, sort_no = ? WHERE id = ?',
+      label, value, color || null, Number(body.sortNo ?? row.sort_no ?? 0), id);
+    this.audit(body.actor || 'admin', 'system.dict.update', 'dict', id, { dictType: row.dict_type, label, value }, 'ok');
+    return { ok: true, id };
+  }
+
+  deleteDict(id: string, actor = 'admin') {
+    const row = this.db.get<{ dict_type: string; value: string }>('SELECT dict_type, value FROM sys_dict WHERE id = ?', id);
+    if (!row) throw new NotFoundException(`字典项不存在：${id}`);
+    this.db.run('DELETE FROM sys_dict WHERE id = ?', id);
+    this.audit(actor, 'system.dict.delete', 'dict', id, { dictType: row.dict_type, value: row.value }, 'ok');
+    return { ok: true, id };
   }
 
   configs() {
@@ -380,20 +669,35 @@ export class AdminService implements OnModuleInit {
   saveConfig(key: string, value: string, actor = 'admin') {
     const row = this.db.get(`SELECT config_key FROM sys_config WHERE config_key = ?`, key);
     if (!row) throw new NotFoundException(`配置不存在：${key}`);
+    if (String(value).length > 200) throw new BadRequestException('配置值不能超过 200 字符');
     this.db.run('UPDATE sys_config SET config_value = ?, updated_at = ? WHERE config_key = ?', value, nowDb(), key);
     this.audit(actor, 'system.config.update', 'config', key, { value }, 'ok');
     return { ok: true };
   }
 
   auditList(q: Record<string, string | undefined>) {
+    const page = Math.max(1, Number(q.page ?? 1) || 1);
+    const pageSize = Math.min(200, Math.max(10, Number(q.pageSize ?? 30) || 30));
     const where: string[] = [];
     const params: unknown[] = [];
     if (q.actor) { where.push('actor LIKE ?'); params.push(`%${q.actor}%`); }
     if (q.action) { where.push('action LIKE ?'); params.push(`%${q.action}%`); }
     if (q.targetType) { where.push('target_type = ?'); params.push(q.targetType); }
-    const sql = `SELECT id, actor, action, target_type AS targetType, target_id AS targetId, params, result, ip, created_at AS createdAt
-                 FROM admin_audit ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC LIMIT 200`;
-    return this.db.all(sql, ...params);
+    if (q.result) { where.push('result = ?'); params.push(q.result); }
+    if (q.from) { where.push('created_at >= ?'); params.push(q.from); }
+    if (q.to) { where.push('created_at <= ?'); params.push(q.to); }
+    if (q.keyword) {
+      where.push('(actor LIKE ? OR action LIKE ? OR target_id LIKE ? OR params LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k, k);
+    }
+    const sqlWhere = where.length ? `WHERE ${where.join(' AND ')}` : '';
+    const total = this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM admin_audit ${sqlWhere}`, ...params)?.c ?? 0;
+    const items = this.db.all(
+      `SELECT id, actor, action, target_type AS targetType, target_id AS targetId, params, result, ip, created_at AS createdAt
+       FROM admin_audit ${sqlWhere} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+      ...params, pageSize, (page - 1) * pageSize,
+    );
+    return { items, total, page, pageSize };
   }
 
   cameras() {

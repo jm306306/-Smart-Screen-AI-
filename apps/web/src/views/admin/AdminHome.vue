@@ -7,7 +7,7 @@ const audit = ref<any[]>([]);
 
 onMounted(async () => {
   boot.value = await getBootstrap();
-  audit.value = (await adminApi.audit()).slice(0, 6);
+  audit.value = (await adminApi.audit({ pageSize: 6 })).items;
 });
 
 const domains = () => boot.value?.domains ?? [];

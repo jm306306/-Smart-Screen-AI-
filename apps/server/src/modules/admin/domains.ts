@@ -314,6 +314,26 @@ export const SYSTEM_DOMAIN: DomainDef = {
   sources: [],
 };
 
+/** 系统管理细粒度权限：菜单权限负责“能进页面”，动作权限负责“能改数据” */
+export const SYSTEM_PERMS: Array<[string, string]> = [
+  ['system:user', '用户管理（查看）'],
+  ['system:user:create', '新增用户'],
+  ['system:user:update', '编辑用户 / 分配角色'],
+  ['system:user:delete', '删除用户'],
+  ['system:user:reset', '重置密码'],
+  ['system:role', '角色权限（查看）'],
+  ['system:role:create', '新增角色'],
+  ['system:role:update', '编辑角色 / 分配权限'],
+  ['system:role:delete', '删除角色'],
+  ['system:dict', '数据字典（查看）'],
+  ['system:dict:create', '新增字典项'],
+  ['system:dict:update', '编辑字典项'],
+  ['system:dict:delete', '删除字典项'],
+  ['system:audit', '操作日志（查看）'],
+  ['system:config', '系统配置（查看）'],
+  ['system:config:update', '修改系统配置'],
+];
+
 export const DOMAINS: DomainDef[] = [ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
 
 export function allMenus() {
@@ -326,5 +346,6 @@ export function allPerms() {
     d.menus.forEach((m) => perms.add(m.perm));
     d.actions.forEach((a) => perms.add(a.perm));
   }
+  SYSTEM_PERMS.forEach(([value]) => perms.add(value));
   return [...perms];
 }
