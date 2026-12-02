@@ -7,6 +7,7 @@
  */
 import { onMounted, onBeforeUnmount, ref, watch, useAttrs } from 'vue';
 import * as THREE from 'three';
+import { perfGuard } from '@/core/perf-guard';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
@@ -205,7 +206,16 @@ function init(): void {
   camera.lookAt(0, 0, 0);
 
   renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  // 性能守护：现场机降帧时按级别压像素比，别把 GPU 拖死
+  const ratioFor = (lv: number) => (lv >= 3 ? 0.75 : lv >= 2 ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(ratioFor(perfGuard.level.value));
+  const onPerf = (e: Event) => {
+    const lv = (e as CustomEvent<{ level: number }>).detail?.level ?? 0;
+    renderer?.setPixelRatio(ratioFor(lv));
+    if (controls) controls.autoRotate = lv < 2 && (opt.autoRotate ?? true);
+  };
+  window.addEventListener('ssai:perf', onPerf);
+  disposables.push(() => window.removeEventListener('ssai:perf', onPerf));
   renderer.setSize(w, h);
   renderer.shadowMap.enabled = false;
   host.value.appendChild(renderer.domElement);

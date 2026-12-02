@@ -2,6 +2,7 @@ import { reactive, type UnwrapNestedRefs } from 'vue';
 import type { DataBinding } from '@ssai/core-schema';
 import { http } from './http';
 import { mqttBridge } from './mqtt';
+import { poll, type PollHandle } from '@/core/poll-scheduler';
 
 export interface DataSource {
   data: UnwrapNestedRefs<{ value: unknown; loading: boolean; error?: string }>;
@@ -46,7 +47,7 @@ export function createSource(binding: DataBinding): DataSource {
     error: undefined,
   });
   const cleanups: Array<() => void> = [];
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let poller: PollHandle | undefined;
 
   const map = (raw: unknown) => (binding.mapper ? (mappers[binding.mapper]?.(raw) ?? raw) : raw);
 
@@ -63,7 +64,11 @@ export function createSource(binding: DataBinding): DataSource {
       }
     };
     void load();
-    if (binding.poll) timer = setInterval(load, binding.poll);
+    // 统一交给公共调度器：多面板同 URL 去重、隐藏暂停、失败退避
+    if (binding.poll) {
+      const key = `${binding.method ?? 'GET'} ${binding.url} ${JSON.stringify(binding.params ?? {})}`;
+      poller = poll(load, binding.poll, key);
+    }
   } else if (binding.type === 'mqtt') {
     cleanups.push(mqttBridge.subscribe(binding.topic, (payload) => (state.value = map(payload))));
   }
@@ -72,7 +77,7 @@ export function createSource(binding: DataBinding): DataSource {
     data: state,
     subscribe: () => undefined,
     dispose: () => {
-      if (timer) clearInterval(timer);
+      poller?.dispose();
       cleanups.forEach((fn) => fn());
     },
   };

@@ -2161,3 +2161,54 @@ export function isWebGLUsable(): boolean  // 结果缓存，创建临时 canvas 
 ### 39.4 顺带修掉的两个存量缺陷
 - **同页重复 zone**：气体项目 `page-natural-gas-nav1/nav2` 的第二张 `FreeStatCard`（关键指标 / 运行质量）此前硬编码 `id=s1 + zone=left-top`，与首卡完全重叠，表现为左列面板错位、表格被压。已改为 `id=s6 / zone=right-middle`，右列变为 图表 + KPI 条 + 表格 三块。
 - **中区组态走错场景**：气体项目子页 `industry` 被写成 `generic`（渲染出大块厂房板），改为 `gas`，走 `OILGAS` 竖向工艺链（进站阀组 → 过滤分离器 → 计量橇 → 调压橇 → 分输出站 → T-101~104 罐区）。
+
+## 40. 公共工业级能力层（与具体项目解耦）
+
+这一层不为某个客户/某张屏服务：它只依赖 `PageConfig`/`DataBinding` 这类通用契约，任何行业模板、任何被 AI 装配出来的页面都自动获得。判断标准是——**换一个项目、换一个行业，代码一行不改仍然成立**。
+
+### 40.1 统一数据通道 `core/poll-scheduler.ts`
+
+所有 `binding.poll` 的 REST 轮询不再各自 `setInterval`，统一注册到调度器：
+
+| 问题（现场常见） | 处理 |
+|---|---|
+| 同一 URL 被多个面板轮询 | `method+url+params` 作去重键，上一轮未返回则本次跳过，共享同一个 in-flight promise |
+| N 个定时器抖动、相位错乱 | 单一时序源 500ms tick，任务各自记 `nextAt` |
+| 页面隐藏后回来数据是旧的 | `visibilitychange` 暂停；恢复可见时把过期任务的 `nextAt` 拨到当下，下一拍统一补拉 |
+| 接口挂了仍按原频率重试 | 连续失败按 2/4/8/16 倍退避，封顶 6 倍；一次成功立即复位 |
+| 定时器泄漏 | `dispose()` 从集合里摘掉，`data-bridge` 卸载时调用 |
+
+`pollStats()` 暴露 `{total, running, backoff}`，可接到运维面板看"哪块屏在重试"。
+
+### 40.2 大屏性能守护 `core/perf-guard.ts`
+
+按**实测帧率**降级，而不是猜设备型号。2.5s 一个窗口，`fps<40` 连续两窗降一级，`fps>52` 连续三窗升一级（回升更保守，避免抖动）。
+
+| 级别 | `<html data-perf>` | 关掉什么 |
+|---|---|---|
+| 0 | high | 全效果 |
+| 1 | mid | CSS 动画/过渡（`animation-duration:0s`） |
+| 2 | low | 混合模式、辉光文字阴影；3D `pixelRatio→1`、停自动旋转 |
+| 3 | min | 再关面板阴影；3D `pixelRatio→0.75`；装饰层 `display:none` |
+
+- 3D 侧监听 `ssai:perf` 事件按级别调 `setPixelRatio` 与 `controls.autoRotate`，不重建场景。
+- 图表本来首帧就 `animation:false`（内嵌视口 rAF 被节流会停在首帧），这里不重复处理。
+- 现场验收可 `?perf=0..3` 强制锁定级别同屏对比；`perfGuard.lock(n)` 亦可。
+
+### 40.3 已沉淀的公共资产（换项目直接复用）
+
+| 资产 | 位置 | 作用 |
+|---|---|---|
+| 设计 token 与通用类 | `styles/screen-system.css`（`--sx-*`） | 面板/标签/按钮/表格/图表色板，主题无关 |
+| 布局预设 | `core/layout-presets.ts` | 三栏 overlay / 抽屉版，1920×1080 绝对定位 |
+| 列表/图表/场景选型 | `core/style-catalog.ts` | 内容形态 → 组件变体，装配端统一判定 |
+| 图标与装饰 | `components/charts/HudIcon.vue`、`HudDecor.vue` | 18 枚离线图标 + glow/arc/grid 装饰（含真实进度弧） |
+| 数据通道 / 性能守护 | `core/poll-scheduler.ts`、`core/perf-guard.ts` | 见上文 |
+
+### 40.4 边界口径（低代码配置 vs 前端定制 vs 厂商支持）
+
+给需求评审用的判定顺序，已作为装配与验收的默认口径：
+
+1. **配置可实现**：只动 `PageConfig`（region/component/options/binding/layout/theme），不改代码 —— 换列、换图表类型、换列表变体、调 KPI、换场景、接已有接口都属于这一档。
+2. **需前端定制**：新增组件形态、新的交互（钻取/联动/图层控制）、新图元或着色逻辑、跨组件编排 —— 进组件库，一次开发全项目复用。
+3. **需厂商/数据侧支持**：缺模型资产（glTF/3DTiles）、缺实时点位、缺权限或第三方 SDK 授权 —— 交付前必须落到接口/资产清单，不能用前端写死兜底。

@@ -271,3 +271,23 @@
 .sx-gap-3 { gap: var(--sx-space-3); }
 .sx-mt-2 { margin-top: var(--sx-space-2); }
 .sx-mt-3 { margin-top: var(--sx-space-3); }
+
+
+/* ---- 性能降级（由 core/perf-guard 写入 <html data-perf>） ----
+   现场机帧率掉下来时，先砍"贵但不影响读信息"的东西：混合模式、辉光、装饰层。
+   层级语义：mid 停动画、low 关混合与辉光、min 隐藏装饰。 */
+[data-perf="mid"] *,
+[data-perf="low"] *,
+[data-perf="min"] * { animation-duration: 0s !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; }
+
+[data-perf="low"] .hero-decor,
+[data-perf="low"] .scene-vignette,
+[data-perf="min"] .hero-decor,
+[data-perf="min"] .scene-vignette { mix-blend-mode: normal; }
+
+[data-perf="low"] .hero-value,
+[data-perf="min"] .hero-value,
+[data-perf="min"] .fsc-value { text-shadow: none; }
+
+[data-perf="min"] .hero-decor { display: none; }
+[data-perf="min"] .panel { box-shadow: none; }

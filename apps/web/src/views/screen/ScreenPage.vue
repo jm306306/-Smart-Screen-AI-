@@ -8,6 +8,7 @@ import { useScreenStore } from '@/stores/screen';
 import { renderEngine } from '@/core/render-engine';
 import { hideDuplicatePanelTitle } from '@/core/panel-title';
 import { themeManager } from '@/core/theme-manager';
+import { perfGuard } from '@/core/perf-guard';
 import { resolveEffectiveTheme } from '@/core/theme-presets';
 import ScreenHeader from '@/components/layout/ScreenHeader.vue';
 import ErrorBoundary from '@/components/ErrorBoundary.vue';
@@ -616,6 +617,7 @@ function onMountedModule(r: ResolvedModule) {
   hideDuplicatePanelTitle(r.module.id);
 }
 onMounted(() => {
+  perfGuard.start();
   measureViewport();
   nextTick(measureViewport);
   const el = scaleBoxRef.value;
@@ -627,6 +629,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  perfGuard.stop();
   ro?.disconnect();
   ro = null;
   window.removeEventListener('resize', measureViewport);
