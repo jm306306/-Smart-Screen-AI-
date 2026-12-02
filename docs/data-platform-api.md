@@ -2212,3 +2212,59 @@ export function isWebGLUsable(): boolean  // 结果缓存，创建临时 canvas 
 1. **配置可实现**：只动 `PageConfig`（region/component/options/binding/layout/theme），不改代码 —— 换列、换图表类型、换列表变体、调 KPI、换场景、接已有接口都属于这一档。
 2. **需前端定制**：新增组件形态、新的交互（钻取/联动/图层控制）、新图元或着色逻辑、跨组件编排 —— 进组件库，一次开发全项目复用。
 3. **需厂商/数据侧支持**：缺模型资产（glTF/3DTiles）、缺实时点位、缺权限或第三方 SDK 授权 —— 交付前必须落到接口/资产清单，不能用前端写死兜底。
+
+## 41. 公共 GIS / 轨迹 / 契约能力层（跨项目复用）
+
+这一层不绑行业、不绑某一个项目：化工园区、矿山、管网、农业、园区安防都只是换 `layers / points / track` 数据，不改组件与适配器。
+
+### 41.1 分层结构
+
+| 层 | 文件 | 职责 |
+|---|---|---|
+| 数据契约 | `core/gis/types.ts` | `GisPoint / GisPolygon / GisTrack / GisLayer / GisState / GisAdapter`，状态色统一 `STATUS_COLOR` |
+| 二维适配器 | `core/gis/adapter-2d.ts` | 纯 SVG，零依赖、零外网瓦片：网格底图 + 多边形面 + 折线道路 + 测点 + 轨迹双描边 + 回放光点 + 图例 + 指北针/比例尺/HUD 角标 |
+| 三维适配器 | `core/gis/adapter-3d.ts` | `import('three')` 按需加载：地面网格、拉伸体块 + 青色边线、管线 Tube、轨迹 Tube + 回放球、测点光柱 + 光环、Raycaster 拾取 |
+| 工厂 | `core/gis/index.ts` | `createGisAdapter('2d'|'3d'|'auto')`：先探测 WebGL，不可用或加载失败自动回落二维，并回传实际类型 |
+| 组件 | `components/gis/GisCanvas.vue` | `options` 既可整体传入，也兼容渲染引擎把 options 平铺成 props；deep watch 重绘、切适配器重挂、`pick` 事件、降级角标 |
+| 组件 | `components/gis/TrackReplay.vue` | 轨迹回放：rAF 播放/暂停、1×/2×/4×、进度条 seek、时间标签、`duration` 独立于采样点时间 |
+
+坐标口径：**不做地理投影**，坐标系由 `viewBox` 决定（米/像素皆可）。需要真实经纬度时只换适配器的 `paintBase`，上层接口不变。
+
+### 41.2 中区安全区（overlay 布局的必修项）
+
+三栏 overlay 布局里 center 面板实际覆盖整屏，地图如果直接铺满会被左右面板和底条压住。`GisCanvas` 新增 `options.safe`：
+
+```json
+"safe": { "top": "64px", "left": "27.6%", "right": "27.6%", "bottom": "25.5%" }
+```
+
+- `safe` 把整个图面（含回放工具条）收进可见中区；`viewBox` 比例应与安全区比例接近（约 1.16:1），否则会留黑边或压扁。
+- 安全区数值不是组件写死的：左右 27.6%、底条 25.5% 来自 `layout-presets.ts`，换布局时同步改配置即可。
+
+### 41.3 渲染引擎的 props 下发口径（踩坑记录）
+
+`ScreenPage` 用 `v-bind="r.options"` 平铺下发，不是 `:options="r.options"`。所以组件既可能收到 `options` 对象，也可能收到 `layers/points/track/...` 一堆平铺 props。公共组件必须两种都认：
+
+```ts
+const attrs = useAttrs();
+const DATA_KEYS = ['viewBox', 'layers', 'points', 'legend', 'caption', 'hint', 'adapter', 'track', 'duration', 'safe'];
+const opts = computed(() => ({ ...(props.options ?? {}), ...pick(attrs, DATA_KEYS) }));
+```
+
+只声明 `options` 而不读 `attrs`，会出现「DOM 有 svg、画面空白」——数据根本没进 state。
+
+### 41.4 组件契约文档自动生成
+
+单一事实源是代码：注册表 `components/registry.ts`（注册名/分类/绑定/依赖/状态）+ 组件内 `defineProps`（真实参数）。
+
+```bash
+pnpm docs:components        # node scripts/gen-component-docs.mjs
+```
+
+产物 `docs/component-contracts.md`：总表（21 个注册组件）+ 每个组件的参数表。脚本会做两项阻断：`status: ready` 但找不到实现文件、或声明了 props 却解析不出来。文档随代码走，避免「文档写一套、组件是另一套」。
+
+### 41.5 验收口径
+
+1. 二维：`page-mine-track` 中区轨迹、测点、图例、指北针、比例尺全部落在安全区内，回放工具条不被底条遮挡。
+2. 三维：同一份 `layers/points/track` 把 `adapter` 改 `3d` 即切换，无需改数据结构；无 GPU 环境自动降级并显示角标。
+3. 契约：改任一组件 props 后重跑 `pnpm docs:components`，文档 diff 必须只反映真实变更。

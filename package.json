@@ -9,6 +9,7 @@
     "dev:server": "pnpm --filter @ssai/server start:dev",
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
-    "typecheck": "pnpm -r typecheck"
+    "typecheck": "pnpm -r typecheck",
+    "docs:components": "node scripts/gen-component-docs.mjs"
   }
 }
