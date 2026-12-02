@@ -554,7 +554,12 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: copy.mix,
       icon: 'mdi:chart-donut-variant',
       binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 },
-      options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter },
+      options: {
+        chartType: 'ring',
+        showLegend: true,
+        centerText: copy.mixCenter,
+        ...(page.key === 'ecology' ? { height: 320 } : {}),
+      },
       dataset: 'mix',
     },
     ...(page.key === 'ecology'
@@ -588,7 +593,11 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: '分场对比',
       icon: 'mdi:chart-bar',
       binding: { type: 'rest', url: url('rank'), method: 'GET', poll: 30000 },
-      options: { chartType: 'bar', showLegend: false },
+      options: {
+        chartType: 'bar',
+        showLegend: false,
+        ...(page.key === 'ecology' ? { height: 300 } : {}),
+      },
       dataset: 'rank',
     },
     {
