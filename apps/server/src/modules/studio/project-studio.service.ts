@@ -9,6 +9,12 @@ import {
   StudioBusinessCollection,
 } from './forest-template';
 import {
+  buildChemBusinessCollections,
+  buildChemDatasets,
+  buildChemManifestPages,
+  buildChemPages,
+} from './chem-template';
+import {
   buildGasBusinessCollections,
   buildGasDatasets,
   buildGasManifestPages,
@@ -29,10 +35,17 @@ const TEMPLATES: Record<string, { name: string; industry: string; pages: number;
     pages: 5,
     description: '场站、管网、负荷、安全、能效五页面 + 页面级数据源后台',
   },
+  chem: {
+    name: '智慧化工园区',
+    industry: '化工',
+    pages: 5,
+    description: '园区、危险源、管廊、环保、能耗五页面 + 页面级数据源后台',
+  },
 };
 
 function businessCollections(template: string): StudioBusinessCollection[] {
   if (template === 'gas') return buildGasBusinessCollections();
+  if (template === 'chem') return buildChemBusinessCollections();
   if (template === 'forest') return buildForestBusinessCollections();
   return [];
 }
@@ -40,6 +53,9 @@ function businessCollections(template: string): StudioBusinessCollection[] {
 function templateBuilders(template: string) {
   if (template === 'gas') {
     return { manifest: buildGasManifestPages, datasets: buildGasDatasets, pages: buildGasPages };
+  }
+  if (template === 'chem') {
+    return { manifest: buildChemManifestPages, datasets: buildChemDatasets, pages: buildChemPages };
   }
   return { manifest: buildForestManifestPages, datasets: buildForestDatasets, pages: buildForestPages };
 }
@@ -52,6 +68,9 @@ export interface StudioModuleBinding {
   poll?: number;
   topic?: string;
   qos?: number;
+  headers?: Record<string, string>;
+  /** 现场接口真实地址；前台仍走本地 /api 代理，避免浏览器跨域 */
+  fieldUrl?: string;
 }
 
 export interface StudioModule {
@@ -147,7 +166,18 @@ function normalizeBinding(input: unknown): StudioModuleBinding {
     if (poll != null && (!Number.isFinite(poll) || poll < 1000 || poll > 3_600_000)) {
       throw new BadRequestException('轮询间隔需在 1 秒 ~ 60 分钟之间');
     }
-    return { type: 'rest', url, method, ...(poll != null ? { poll } : {}) };
+    const fieldUrl = String((b as Record<string, unknown>).fieldUrl ?? '').trim();
+    if (fieldUrl && !/^https?:\/\//i.test(fieldUrl)) throw new BadRequestException('现场接口地址需为 http(s) 绝对地址');
+    return {
+      type: 'rest',
+      url,
+      method,
+      ...(poll != null ? { poll } : {}),
+      ...(fieldUrl ? { fieldUrl } : {}),
+      ...((b as Record<string, unknown>).headers && typeof (b as Record<string, unknown>).headers === 'object'
+        ? { headers: (b as Record<string, unknown>).headers as Record<string, string> }
+        : {}),
+    };
   }
 
   const topic = String(b.topic ?? '').trim();
@@ -231,15 +261,23 @@ export class ProjectStudioService implements OnModuleInit {
   }
 
   /** 项目数据接口：页面模块的真实数据来源（管理后台可改绑定地址） */
-  data(projectId: string, pageId: string, dataset: string): unknown {
-    const row = this.db.get<{ datasets_json: string }>(
-      'SELECT datasets_json FROM studio_project WHERE id = ?',
+  async data(projectId: string, pageId: string, dataset: string, options: { seedOnly?: boolean } = {}): Promise<unknown> {
+    const row = this.db.get<{ datasets_json: string; pages_json: string }>(
+      'SELECT datasets_json, pages_json FROM studio_project WHERE id = ?',
       projectId,
     );
     if (!row) throw new NotFoundException(`项目不存在：${projectId}`);
     const datasets = parseJson<Record<string, unknown>>(row.datasets_json, {});
     const key = `${pageId}:${dataset}`;
     if (!(key in datasets)) throw new NotFoundException(`数据源不存在：${pageId}/${dataset}`);
+    const pages = parseJson<StudioPage[]>(row.pages_json, []);
+    const binding = pages
+      .find((p) => p.pageId === pageId)
+      ?.modules.find((m) => m.dataset === dataset)?.binding;
+    if (!options.seedOnly && binding) {
+      const live = await this.resolveLiveData(projectId, pageId, dataset, binding);
+      if (live !== undefined) return live;
+    }
     // 列表数据以后台业务记录为准：后台增删改后前台刷新即可看到
     if (dataset === 'list') {
       const records = this.db.all<{ payload_json: string }>(
@@ -250,6 +288,201 @@ export class ProjectStudioService implements OnModuleInit {
       if (records.length) return { list: records.map((r) => parseJson<Record<string, unknown>>(r.payload_json, {})) };
     }
     return datasets[key];
+  }
+
+  private liveCache = new Map<string, { at: number; data: unknown }>();
+  private liveStatus = new Map<
+    string,
+    { at: number; ok: boolean; latency: number; source: 'rest' | 'mqtt'; error?: string }
+  >();
+
+  /**
+   * 现场数据解析：
+   * - rest：服务端代理请求现场接口，避免浏览器跨域；轮询周期内复用缓存。
+   * - mqtt：由物联平台/网关通过 /ingest 推送最近值，无推送时回退演示数据。
+   * 任何异常都不阻塞页面，回退到种子数据并在数据源状态里给出原因。
+   */
+  private async resolveLiveData(
+    projectId: string,
+    pageId: string,
+    dataset: string,
+    binding: StudioModuleBinding,
+  ): Promise<unknown | undefined> {
+    const key = `${projectId}:${pageId}:${dataset}`;
+    const cached = this.liveCache.get(key);
+    const ttl = binding.type === 'rest' ? Math.max(1000, Number(binding.poll ?? 15000)) : 3_600_000;
+    if (cached && Date.now() - cached.at < ttl) {
+      this.liveStatus.set(key, {
+        at: cached.at,
+        ok: true,
+        latency: 0,
+        source: binding.type,
+      });
+      return cached.data;
+    }
+    if (binding.type === 'mqtt') {
+      if (cached) return cached.data;
+      return undefined;
+    }
+    const url = String(binding.fieldUrl ?? binding.url ?? '');
+    if (!/^https?:\/\//i.test(url)) return undefined;
+    const started = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    try {
+      const method = String(binding.method ?? 'GET').toUpperCase();
+      const res = await fetch(url, {
+        method,
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/json',
+          ...(binding.headers ?? {}),
+        },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const raw = (await res.json()) as unknown;
+      const data =
+        raw && typeof raw === 'object' && 'data' in (raw as Record<string, unknown>)
+          ? (raw as Record<string, unknown>).data
+          : raw;
+      const at = Date.now();
+      this.liveCache.set(key, { at, data });
+      this.liveStatus.set(key, { at, ok: true, latency: at - started, source: 'rest' });
+      return data;
+    } catch (e: unknown) {
+      const at = Date.now();
+      this.liveStatus.set(key, {
+        at,
+        ok: false,
+        latency: at - started,
+        source: 'rest',
+        error: e instanceof Error ? e.message : '现场接口请求失败',
+      });
+      this.logger.warn(`field fetch failed ${key}: ${e instanceof Error ? e.message : e}`);
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** 批量把当前项目的全部模块接到现场网关：同一条基地址 + 页面/数据集路径 */
+  applyFieldBindings(
+    projectId: string,
+    input: { baseUrl?: string; type?: 'rest' | 'mqtt'; topicPrefix?: string; token?: string; tenantId?: string },
+  ) {
+    const tenantId = input.tenantId ?? DEFAULT_TENANT;
+    const project = this.get(projectId, tenantId);
+    const type = input.type ?? 'rest';
+    if (type === 'rest') {
+      const baseUrl = String(input.baseUrl ?? '').trim().replace(/\/+$/, '');
+      if (!/^https?:\/\//i.test(baseUrl)) throw new BadRequestException('现场网关地址需为 http(s) 绝对地址');
+    } else if (!String(input.topicPrefix ?? '').trim()) {
+      throw new BadRequestException('MQTT 接入需填写 Topic 前缀');
+    }
+    const headers = input.token ? { Authorization: `Bearer ${input.token}` } : undefined;
+    let count = 0;
+    for (const page of project.pages) {
+      for (const m of page.modules) {
+        const path = `${encodeURIComponent(projectId)}/${encodeURIComponent(page.pageId)}/${encodeURIComponent(m.dataset)}`;
+        const localUrl = `/api/studio/projects/${encodeURIComponent(projectId)}/data/${encodeURIComponent(page.pageId)}/${encodeURIComponent(m.dataset)}`;
+        const binding: StudioModuleBinding =
+          type === 'rest'
+            ? {
+                type: 'rest',
+                url: localUrl,
+                fieldUrl: `${input.baseUrl!.trim().replace(/\/+$/, '')}/${path}`,
+                method: 'GET',
+                poll: 5000,
+                ...(headers ? { headers } : {}),
+              }
+            : { type: 'mqtt', topic: `${String(input.topicPrefix).trim().replace(/\/+$/, '')}/${path}`, qos: 1 };
+        m.binding = binding;
+        count += 1;
+      }
+    }
+    const ts = nowDb();
+    this.db.run('UPDATE studio_project SET pages_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(project.pages), ts, projectId);
+    for (const page of project.pages) {
+      const pageItem = this.configs.listPages(tenantId, projectId).find((p) => ((p.page as { id?: string }).id ?? '') === page.pageId);
+      if (!pageItem) continue;
+      const current = pageItem.page as Record<string, unknown> & { regions?: Array<Record<string, unknown>> };
+      const regions = (current.regions ?? []).map((r) => {
+        const mod = page.modules.find((m) => m.moduleId === String(r.id));
+        return mod ? { ...r, binding: mod.binding } : r;
+      });
+      this.configs.savePage(tenantId, projectId, { ...current, regions });
+    }
+    this.liveCache.clear();
+    this.liveStatus.clear();
+    this.logger.log(`field bindings applied: ${projectId} ${count} modules → ${type}`);
+    return { projectId, count, type, baseUrl: input.baseUrl, topicPrefix: input.topicPrefix };
+  }
+
+  /** 现场接入状态：逐模块列出绑定与最近一次取数结果，供后台“现场接入”面板展示 */
+  dataSourceStatus(projectId: string, tenantId = DEFAULT_TENANT) {
+    const project = this.get(projectId, tenantId);
+    const items = project.pages.flatMap((p) =>
+      p.modules.map((m) => {
+        const key = `${projectId}:${p.pageId}:${m.dataset}`;
+        const status = this.liveStatus.get(key);
+        const cached = this.liveCache.get(key);
+        return {
+          pageId: p.pageId,
+          pageTitle: p.title,
+          moduleId: m.moduleId,
+          title: m.title,
+          dataset: m.dataset,
+          binding: m.binding,
+          connected: Boolean(status?.ok),
+          lastAt: status?.at ? new Date(status.at).toISOString() : '',
+          latency: status?.latency ?? null,
+          error: status?.error ?? '',
+          hasValue: Boolean(cached),
+        };
+      }),
+    );
+    return {
+      items,
+      total: items.length,
+      rest: items.filter((x) => x.binding.type === 'rest').length,
+      mqtt: items.filter((x) => x.binding.type === 'mqtt').length,
+      live: items.filter((x) => x.connected).length,
+      error: items.filter((x) => x.error).length,
+    };
+  }
+
+  /** 单模块联调：立即请求一次现场接口并返回结果摘要 */
+  async testBinding(projectId: string, pageId: string, moduleId: string, tenantId = DEFAULT_TENANT) {
+    const project = this.get(projectId, tenantId);
+    const page = project.pages.find((p) => p.pageId === pageId);
+    const module = page?.modules.find((m) => m.moduleId === moduleId);
+    if (!page || !module) throw new NotFoundException(`模块不存在：${pageId}/${moduleId}`);
+    this.liveCache.delete(`${projectId}:${pageId}:${module.dataset}`);
+    const started = Date.now();
+    const value = await this.resolveLiveData(projectId, pageId, module.dataset, module.binding);
+    const status = this.liveStatus.get(`${projectId}:${pageId}:${module.dataset}`);
+    return {
+      ok: value !== undefined && Boolean(status?.ok),
+      pageId,
+      moduleId,
+      dataset: module.dataset,
+      binding: module.binding,
+      latency: Date.now() - started,
+      error: status?.error ?? '',
+      sample: value,
+    };
+  }
+
+  /** MQTT/网关推送入口：写最近值，data() 优先返回推送数据 */
+  ingest(projectId: string, pageId: string, dataset: string, payload: unknown, tenantId = DEFAULT_TENANT) {
+    const project = this.get(projectId, tenantId);
+    const exists = project.pages.some((p) => p.pageId === pageId && p.modules.some((m) => m.dataset === dataset));
+    if (!exists) throw new NotFoundException(`数据源不存在：${pageId}/${dataset}`);
+    if (payload === undefined || payload === null) throw new BadRequestException('推送数据不能为空');
+    const key = `${projectId}:${pageId}:${dataset}`;
+    this.liveCache.set(key, { at: Date.now(), data: payload });
+    this.liveStatus.set(key, { at: Date.now(), ok: true, latency: 0, source: 'mqtt' });
+    return { ok: true, key, at: new Date().toISOString() };
   }
 
   createProject(input: {

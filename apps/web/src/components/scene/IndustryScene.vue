@@ -718,6 +718,106 @@ const FOREST_VIDEO: Scene = {
   ],
 };
 
+/** 化工园区：围栏厂区、罐区、反应装置、管廊、火炬与环保监测点 */
+const CHEM_PARK: Scene = {
+  vb: '0 0 1000 1250',
+  areas: [
+    { d: 'M 60 82 L 940 82 L 940 1160 L 60 1160 Z', tone: 'yard' },
+    { d: 'M 110 120 L 360 120 L 360 520 L 110 520 Z', tone: 'field', label: '东片区' },
+    { d: 'M 390 120 L 640 120 L 640 520 L 390 520 Z', tone: 'pit', label: '罐区' },
+    { d: 'M 670 120 L 890 120 L 890 520 L 670 520 Z', tone: 'apron', label: '公用工程' },
+    { d: 'M 110 560 L 620 560 L 620 860 L 110 860 Z', tone: 'pit', label: '西片区' },
+    { d: 'M 650 560 L 890 560 L 890 860 L 650 860 Z', tone: 'field', label: '污水处理' },
+  ],
+  blocks: [
+    { x: 140, y: 170, w: 180, h: 64, kind: 'bld', label: '乙烯装置', status: 'ok' },
+    { x: 150, y: 300, w: 130, h: 52, kind: 'bld', label: '控制室', status: 'ok' },
+    { x: 420, y: 170, w: 88, h: 88, kind: 'tank', label: '液氨球罐', status: 'warn' },
+    { x: 540, y: 170, w: 78, h: 78, kind: 'tank', label: '甲醇罐', status: 'ok' },
+    { x: 420, y: 330, w: 78, h: 78, kind: 'tank', label: '汽油罐', status: 'ok' },
+    { x: 540, y: 330, w: 78, h: 78, kind: 'tank', label: '丙酮罐', status: 'ok' },
+    { x: 700, y: 170, w: 130, h: 54, kind: 'bld', label: '35kV 变电站', status: 'ok' },
+    { x: 700, y: 310, w: 130, h: 54, kind: 'cab', label: '蒸汽计量间', status: 'ok' },
+    { x: 170, y: 610, w: 170, h: 58, kind: 'bld', label: '精细化工车间', status: 'ok' },
+    { x: 380, y: 610, w: 190, h: 50, kind: 'bld', label: '污水处理厂', status: 'ok' },
+    { x: 170, y: 740, w: 150, h: 50, kind: 'cab', label: '废气排口 CEMS', status: 'ok' },
+    { x: 700, y: 620, w: 90, h: 50, kind: 'bld', label: '危废库', status: 'warn' },
+  ],
+  paths: [
+    { d: 'M 330 205 L 420 205 L 420 300 L 390 300', tone: 'flow', label: '工艺管廊' },
+    { d: 'M 620 205 L 700 205', tone: 'flow' },
+    { d: 'M 330 356 L 420 356', tone: 'flow' },
+    { d: 'M 500 418 L 500 560', tone: 'flow', dashed: true, label: '公共管廊' },
+    { d: 'M 340 640 L 650 640 L 650 820', tone: 'flow' },
+    { d: 'M 760 360 L 760 620', tone: 'align', dashed: true, label: '巡检通道' },
+  ],
+  nodes: [
+    { x: 500, y: 205, status: 'warn', r: 6 },
+    { x: 500, y: 610, status: 'ok', r: 5 },
+    { x: 760, y: 620, status: 'ok', r: 5 },
+    { x: 230, y: 320, status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 80, y: 66, text: '化工园区平面与危险源', size: 11, tone: 'label' },
+    { x: 920, y: 66, text: 'DCS / SIS 实时', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 424, y: 158, text: '1.48 MPa', size: 10, tone: 'value' },
+    { x: 652, y: 590, text: 'COD 56 mg/L', size: 10, tone: 'hint' },
+    { x: 300, y: 1140, text: '占地 6.8 km² · 38 家企业', size: 10, tone: 'hint', anchor: 'middle' },
+  ],
+};
+
+/** 化工公共管廊：五个管段、阀室、支吊架与介质流向 */
+const CHEM_CORRIDOR: Scene = {
+  vb: '0 0 1000 1250',
+  areas: [
+    { d: 'M 70 90 L 930 90 L 930 1080 L 70 1080 Z', tone: 'yard' },
+    { d: 'M 110 120 L 330 120 L 330 470 L 110 470 Z', tone: 'field', label: '北段' },
+    { d: 'M 370 120 L 900 120 L 900 470 L 370 470 Z', tone: 'pit', label: '中段' },
+    { d: 'M 110 510 L 620 510 L 620 860 L 110 860 Z', tone: 'pit', label: '南段' },
+    { d: 'M 660 510 L 900 510 L 900 860 L 660 860 Z', tone: 'field', label: '东段' },
+  ],
+  blocks: [
+    { x: 150, y: 180, w: 160, h: 54, kind: 'cab', label: '北段阀室', status: 'ok' },
+    { x: 500, y: 180, w: 180, h: 54, kind: 'cab', label: '中段阀室', status: 'warn' },
+    { x: 720, y: 330, w: 150, h: 54, kind: 'bld', label: '支吊架监测', status: 'ok' },
+    { x: 150, y: 600, w: 160, h: 54, kind: 'cab', label: '南段阀室', status: 'ok' },
+    { x: 390, y: 600, w: 170, h: 54, kind: 'bld', label: '蒸汽计量', status: 'ok' },
+    { x: 690, y: 700, w: 160, h: 54, kind: 'bld', label: '污水提升站', status: 'warn' },
+  ],
+  paths: [
+    { d: 'M 110 248 L 900 248', tone: 'flow', label: '蒸汽 DN300' },
+    { d: 'M 110 388 L 900 388', tone: 'flow', label: '工艺物料 DN200' },
+    { d: 'M 110 528 L 900 528', tone: 'flow', label: '工业气体 DN150' },
+    { d: 'M 110 668 L 900 668', tone: 'track', label: '污水 DN250' },
+    { d: 'M 110 808 L 900 808', tone: 'align', dashed: true, label: '巡检通道' },
+    { d: 'M 270 248 L 270 868', tone: 'align', dashed: true },
+    { d: 'M 500 248 L 500 868', tone: 'align', dashed: true },
+    { d: 'M 730 248 L 730 868', tone: 'align', dashed: true },
+  ],
+  nodes: [
+    { x: 270, y: 248, status: 'ok', r: 5 },
+    { x: 500, y: 388, status: 'warn', r: 6 },
+    { x: 730, y: 528, status: 'ok', r: 5 },
+    { x: 500, y: 668, status: 'warn', r: 5 },
+    { x: 730, y: 808, status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 82, y: 76, text: '公共管廊与介质流向', size: 11, tone: 'label' },
+    { x: 918, y: 76, text: '18.6 km · 246 段', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 118, y: 238, text: '蒸汽 1.2 MPa', size: 9, tone: 'value' },
+    { x: 118, y: 658, text: '污水 0.4 MPa', size: 9, tone: 'hint' },
+    { x: 300, y: 1050, text: '中段 B-03 温度偏高', size: 10, tone: 'hint', anchor: 'middle' },
+  ],
+};
+
+function chemScene(title: string, sub: string): Scene {
+  const copy = structuredClone(CHEM_PARK);
+  copy.texts = copy.texts?.map((t, i) =>
+    i === 0 ? { ...t, text: title } : i === 1 ? { ...t, text: sub } : t,
+  );
+  return copy;
+}
+
 const SCENES: Record<string, Scene> = {
   'forest-overview': FOREST,
   forest: FOREST,
@@ -744,10 +844,14 @@ const SCENES: Record<string, Scene> = {
   'gas-load': GAS_LOAD,
   'gas-safety': OILGAS,
   'gas-efficiency': OILGAS,
-  oil: OILGAS,
+  'chem-overview': chemScene('化工园区平面与危险源', 'DCS / SIS 实时'),
+  'chem-hazard': chemScene('重大危险源分布与分级', '液氨 / 甲醇 / 氯气'),
+  'chem-corridor': CHEM_CORRIDOR,
+  'chem-env': chemScene('环保监测点位与排口', 'CEMS / COD / VOC'),
+  'chem-energy': chemScene('公用工程与能耗计量', '电 / 蒸汽 / 水 / 氮气'),
+  chemical: CHEM_PARK,
   gas: OILGAS,
   'natural-gas': OILGAS,
-  chemical: OILGAS,
   campus: GENERIC,
   park: GENERIC,
   home: GENERIC,

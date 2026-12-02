@@ -92,15 +92,53 @@ export class ProjectStudioController {
     return this.studio.publish(id, body?.tenantId || 'local-bjgd');
   }
 
-  /** 项目数据接口：给前台页面绑定，也供后台"数据预览"用 */
+  /** 项目数据接口：给前台页面绑定，也供后台"数据预览"用；source=seed 可强制读演示数据 */
   @Get('projects/:id/data/:pageId/:dataset')
-  data(
+  async data(
     @Param('id') id: string,
     @Param('pageId') pageId: string,
     @Param('dataset') dataset: string,
+    @Query('source') source: string | undefined,
     @Res() res: { setHeader(name: string, value: string): void; json(value: unknown): void },
   ) {
     res.setHeader('Cache-Control', 'no-store');
-    res.json(this.studio.data(id, pageId, dataset));
+    res.json(await this.studio.data(id, pageId, dataset, { seedOnly: source === 'seed' }));
+  }
+
+  /** 现场接入：把项目全部模块批量绑到现场网关（REST 基地址 / MQTT Topic 前缀） */
+  @Post('projects/:id/field-bindings')
+  applyFieldBindings(
+    @Param('id') id: string,
+    @Body() body: { baseUrl?: string; type?: 'rest' | 'mqtt'; topicPrefix?: string; token?: string; tenantId?: string },
+  ) {
+    return this.studio.applyFieldBindings(id, body ?? {});
+  }
+
+  /** 现场接入状态：逐模块返回是否连通、最近取数时间、错误原因 */
+  @Get('projects/:id/data-sources/status')
+  dataSourceStatus(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
+    return this.studio.dataSourceStatus(id, tenantId || 'local-bjgd');
+  }
+
+  /** 单模块联调：立即请求现场接口 */
+  @Post('projects/:id/pages/:pageId/modules/:moduleId/test')
+  testBinding(
+    @Param('id') id: string,
+    @Param('pageId') pageId: string,
+    @Param('moduleId') moduleId: string,
+    @Body() body: { tenantId?: string },
+  ) {
+    return this.studio.testBinding(id, pageId, moduleId, body?.tenantId || 'local-bjgd');
+  }
+
+  /** MQTT 桥接 / 现场网关推送最近值 */
+  @Post('projects/:id/ingest/:pageId/:dataset')
+  ingest(
+    @Param('id') id: string,
+    @Param('pageId') pageId: string,
+    @Param('dataset') dataset: string,
+    @Body() body: { data?: unknown; tenantId?: string },
+  ) {
+    return this.studio.ingest(id, pageId, dataset, body?.data, body?.tenantId || 'local-bjgd');
   }
 }

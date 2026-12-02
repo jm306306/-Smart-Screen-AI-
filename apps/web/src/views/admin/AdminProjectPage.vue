@@ -6,19 +6,23 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  applyFieldBindings,
   buildPreviewUrl,
   createProject,
   createRecord,
   deleteRecord,
+  getDataSourceStatus,
   getProject,
   listCollections,
   listProjectTemplates,
   listProjects,
   previewDataset,
   publishProject,
+  testModuleBinding,
   updateModuleBinding,
   updateRecord,
   type BusinessCollection,
+  type DataSourceStatus,
   type ProjectTemplate,
   type ProjectSummary,
   type StudioBinding,
@@ -53,6 +57,17 @@ let noticeTimer: number | undefined;
 const createOpen = ref(false);
 const createForm = reactive({ name: '智慧林牧业', template: 'forest' });
 const creating = ref(false);
+
+const fieldOpen = ref(false);
+const fieldBusy = ref(false);
+const fieldStatus = ref<DataSourceStatus | null>(null);
+const fieldForm = reactive({
+  type: 'rest' as 'rest' | 'mqtt',
+  baseUrl: 'http://127.0.0.1:4010/field',
+  topicPrefix: 'field',
+  token: '',
+});
+const testingId = ref('');
 
 const editor = reactive({
   open: false,
@@ -258,9 +273,70 @@ function onPublish() {
     .catch((e: unknown) => (error.value = e instanceof Error ? e.message : '发布失败'));
 }
 
+async function openField() {
+  if (!project.value) return;
+  fieldOpen.value = true;
+  fieldStatus.value = null;
+  await refreshFieldStatus();
+}
+
+async function refreshFieldStatus() {
+  if (!project.value) return;
+  try {
+    fieldStatus.value = await getDataSourceStatus(project.value.id);
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '现场接入状态读取失败';
+  }
+}
+
+async function submitFieldBindings() {
+  if (!project.value) return;
+  if (fieldForm.type === 'rest' && !/^https?:\/\//i.test(fieldForm.baseUrl.trim())) {
+    error.value = '请填写现场网关的 http(s) 地址';
+    return;
+  }
+  if (fieldForm.type === 'mqtt' && !fieldForm.topicPrefix.trim()) {
+    error.value = '请填写 MQTT Topic 前缀';
+    return;
+  }
+  fieldBusy.value = true;
+  error.value = '';
+  try {
+    const r = await applyFieldBindings(project.value.id, {
+      type: fieldForm.type,
+      baseUrl: fieldForm.type === 'rest' ? fieldForm.baseUrl.trim() : undefined,
+      topicPrefix: fieldForm.type === 'mqtt' ? fieldForm.topicPrefix.trim() : undefined,
+      token: fieldForm.token.trim() || undefined,
+    });
+    project.value = await getProject(project.value.id);
+    await refreshFieldStatus();
+    toast(`已把 ${r.count} 个页面数据源接到${r.type === 'rest' ? '现场 REST 网关' : ' MQTT 接入层'}`);
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '现场接入失败';
+  } finally {
+    fieldBusy.value = false;
+  }
+}
+
+async function testSource(item: { pageId: string; moduleId: string }) {
+  if (!project.value) return;
+  testingId.value = item.moduleId;
+  try {
+    const r = await testModuleBinding(project.value.id, item.pageId, item.moduleId);
+    if (r.ok) toast(`连通正常，${r.latency} ms`);
+    else toast(`未取到数据：${r.error || '接口返回为空'}`);
+    await refreshFieldStatus();
+    project.value = await getProject(project.value.id);
+  } catch (e: unknown) {
+    toast(e instanceof Error ? e.message : '联调失败');
+  } finally {
+    testingId.value = '';
+  }
+}
+
 function sourceText(m: StudioModule): string {
   const b = m.binding;
-  if (b.type === 'rest') return `${b.method ?? 'GET'} ${b.url ?? ''}`;
+  if (b.type === 'rest') return `${b.method ?? 'GET'} ${b.fieldUrl ?? b.url ?? ''}`;
   return `MQTT ${b.topic ?? ''}`;
 }
 
@@ -280,7 +356,7 @@ function editModule(m: StudioModule) {
   editor.moduleId = m.moduleId;
   editor.title = `${activePage.value?.title ?? ''} / ${m.title}`;
   editor.type = b.type;
-  editor.url = b.url ?? '';
+  editor.url = b.fieldUrl ?? b.url ?? '';
   editor.method = b.method ?? 'GET';
   editor.pollSec = b.poll ? Math.round(b.poll / 1000) : 15;
   editor.topic = b.topic ?? '';
@@ -306,7 +382,10 @@ async function saveBinding() {
     editor.type === 'rest'
       ? {
           type: 'rest',
-          url: editor.url.trim(),
+          url: `/api/studio/projects/${encodeURIComponent(project.value.id)}/data/${encodeURIComponent(activePage.value.pageId)}/${encodeURIComponent(
+            modules.value.find((m) => m.moduleId === editor.moduleId)?.dataset ?? 'kpi',
+          )}`,
+          fieldUrl: /^https?:\/\//i.test(editor.url.trim()) ? editor.url.trim() : undefined,
           method: editor.method,
           poll: editor.pollSec > 0 ? Math.round(editor.pollSec * 1000) : undefined,
         }
@@ -412,6 +491,7 @@ onMounted(async () => {
           <div class="metric"><b>1</b><span>项目后台</span></div>
         </div>
         <div class="hero-actions">
+          <button class="btn ghost" @click="openField()">现场接入</button>
           <button class="btn ghost" @click="openHelp()">帮助中心</button>
           <button class="btn ghost" @click="onPublish">发布项目</button>
           <button class="btn primary" @click="openFront()">前台预览</button>
@@ -573,9 +653,9 @@ onMounted(async () => {
             <div class="gen-preview">
               <div class="gen-title">将自动生成</div>
               <ul>
-                <li><b>6</b> 个前台页面：首页总览、森林资源、畜牧养殖、防火应急、视频监控、经营分析</li>
-                <li><b>6</b> 个项目内页面菜单，前后台可互相跳转并保留项目上下文</li>
-                <li><b>36</b> 个页面模块数据源：指标卡 / 结构图 / 资源分布图 / 事件表 / 明细台账</li>
+                <li><b>{{ currentTemplate?.pages ?? 0 }}</b> 个前台页面：按所选行业模板生成页面清单与菜单</li>
+                <li><b>{{ currentTemplate?.pages ?? 0 }}</b> 个项目内页面菜单，前后台可互相跳转并保留项目上下文</li>
+                <li><b>{{ (currentTemplate?.pages ?? 0) * 6 }}</b> 个页面模块数据源：指标卡 / 结构图 / 行业场景 / 事件表 / 明细台账</li>
                 <li><b>1</b> 个项目后台入口：页面清单与每页数据来源统一管理</li>
               </ul>
               <p v-if="currentTemplate">{{ currentTemplate.description }}</p>
@@ -585,6 +665,72 @@ onMounted(async () => {
             <button class="btn ghost" @click="createOpen = false">取消</button>
             <button class="btn primary" :disabled="creating" @click="submitCreate">
               {{ creating ? '正在生成…' : '生成前台 + 后台' }}
+            </button>
+          </footer>
+        </div>
+      </div>
+
+      <div v-if="fieldOpen" class="mask" @click.self="fieldOpen = false">
+        <div class="dialog field-dialog">
+          <header>
+            <b>现场接入 · {{ project?.name }}</b>
+            <button class="x" @click="fieldOpen = false">×</button>
+          </header>
+          <div class="dialog-body">
+            <div class="field-head">
+              <div class="binding-switch">
+                <button :class="{ on: fieldForm.type === 'rest' }" @click="fieldForm.type = 'rest'">REST 网关</button>
+                <button :class="{ on: fieldForm.type === 'mqtt' }" @click="fieldForm.type = 'mqtt'">MQTT 接入层</button>
+              </div>
+              <span class="field-count">
+                {{ fieldStatus?.live ?? 0 }} / {{ fieldStatus?.total ?? project?.dataSourceCount ?? 0 }} 已连通
+              </span>
+            </div>
+
+            <template v-if="fieldForm.type === 'rest'">
+              <label class="field">
+                <span>现场网关基地址（每个模块自动拼接 /项目/页面/数据集）</span>
+                <input v-model="fieldForm.baseUrl" placeholder="http://10.10.20.5:8080/field" />
+              </label>
+            </template>
+            <template v-else>
+              <label class="field">
+                <span>Topic 前缀（自动拼接 /项目/页面/数据集）</span>
+                <input v-model="fieldForm.topicPrefix" placeholder="field" />
+              </label>
+            </template>
+            <label class="field">
+              <span>Bearer Token（可选，仅保存在本地配置）</span>
+              <input v-model="fieldForm.token" placeholder="现场网关鉴权 token" />
+            </label>
+
+            <div class="field-note">
+              REST 由服务端代理取数，浏览器不跨域；MQTT 由现场网关把消息推到
+              <code>/api/studio/projects/{{ project?.id }}/ingest/&#123;pageId&#125;/&#123;dataset&#125;</code>。
+              接口超时或断流时自动回退演示数据，不阻塞大屏。
+            </div>
+
+            <div v-if="fieldStatus" class="field-list">
+              <div v-for="s in fieldStatus.items" :key="s.moduleId" class="field-row-item">
+                <div class="field-row-main">
+                  <b>{{ s.title }}</b>
+                  <span>{{ s.pageTitle }} · {{ s.dataset }}</span>
+                </div>
+                <span class="field-badge" :class="{ ok: s.connected, err: s.error }">
+                  {{ s.connected ? `${s.latency ?? 0} ms` : s.error ? '异常' : '待联调' }}
+                </span>
+                <button class="link" :disabled="testingId === s.moduleId" @click="testSource(s)">
+                  {{ testingId === s.moduleId ? '请求中…' : '联调' }}
+                </button>
+              </div>
+            </div>
+            <p v-if="fieldStatus?.error" class="hint err-text">{{ fieldStatus.error }} 个数据源最近一次取数失败，已回退演示数据。</p>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="fieldOpen = false">关闭</button>
+            <button class="btn ghost" :disabled="fieldBusy" @click="refreshFieldStatus">刷新状态</button>
+            <button class="btn primary" :disabled="fieldBusy" @click="submitFieldBindings">
+              {{ fieldBusy ? '写入中…' : `应用到 ${project?.dataSourceCount ?? 0} 个数据源` }}
             </button>
           </footer>
         </div>
@@ -825,6 +971,21 @@ onMounted(async () => {
   border: 1px solid rgba(71, 224, 176, 0.14); font-size: 11px; line-height: 1.6;
 }
 .preview-loading { padding: 30px; text-align: center; color: #7b9f94; font-size: 12px; }
+.field-dialog { width: 680px; }
+.field-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.field-head .binding-switch { flex: 1; margin-bottom: 12px; }
+.field-count { color: #7fe6cb; font-size: 11px; white-space: nowrap; }
+.field-note { margin: 2px 0 12px; padding: 9px 10px; color: #8fb6aa; background: rgba(71, 224, 176, 0.05); border-left: 2px solid rgba(71, 224, 176, 0.4); font-size: 11px; line-height: 1.65; }
+.field-note code { color: #bff5e6; font-family: ui-monospace, monospace; font-size: 10.5px; word-break: break-all; }
+.field-list { max-height: 260px; overflow: auto; border: 1px solid rgba(71, 224, 176, 0.16); }
+.field-row-item { display: grid; grid-template-columns: 1fr 80px 58px; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid rgba(71, 224, 176, 0.1); }
+.field-row-item:last-child { border-bottom: 0; }
+.field-row-main b { display: block; color: #d8fff4; font-size: 11.5px; }
+.field-row-main span { display: block; margin-top: 2px; color: #769a8f; font-size: 10px; }
+.field-badge { padding: 3px 6px; text-align: center; border: 1px solid rgba(130, 160, 150, 0.35); color: #8ea89f; font-size: 10px; }
+.field-badge.ok { color: #47e0b0; border-color: rgba(71, 224, 176, 0.45); }
+.field-badge.err { color: #ff9d7a; border-color: rgba(255, 126, 92, 0.45); }
+.err-text { color: #ff9d7a; }
 @media (max-width: 1050px) {
   .page-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .data-layout { grid-template-columns: 180px 1fr; }

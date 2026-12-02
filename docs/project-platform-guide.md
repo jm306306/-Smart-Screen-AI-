@@ -166,23 +166,50 @@ MQTT 示例：
 
 接真实系统时保持结构不变，只替换绑定地址；字段名按页面列定义映射。
 
+## 5.1 现场接口接入（REST / MQTT）
+
+后台项目卡新增「现场接入」：一次把该项目全部页面模块接到同一现场网关，不再逐模块手填。
+
+**REST 网关**
+
+- 填基地址，例如 `http://10.10.20.5:8080/field`，系统按
+  `/<projectId>/<pageId>/<dataset>` 自动拼出每个模块的现场地址。
+- 前台仍请求本地 `/api/studio/projects/:id/data/:pageId/:dataset`；服务端代理请求现场地址，浏览器不跨域。
+- 绑定中同时保存 `url`（本地代理）与 `fieldUrl`（现场真实地址），后台列表展示 `fieldUrl`。
+- `poll` 默认 5 秒；服务端在轮询周期内复用最近值。
+
+**MQTT 接入层**
+
+- 填 Topic 前缀，系统按 `/<projectId>/<pageId>/<dataset>` 生成每个模块的 Topic。
+- MQTT Broker / 物联平台通过桥接程序把消息 POST 到
+  `/api/studio/projects/:id/ingest/:pageId/:dataset`，body 为 `{ "data": ... }`。
+- 没有推送时回退模板演示数据，页面不空白。
+
+**联调与状态**
+
+- 面板逐模块显示「已连通 / 待联调 / 异常」、最近一次耗时与错误原因。
+- 「联调」立即请求一次接口；「刷新状态」读取 `GET .../data-sources/status`。
+- 现场接口超时（3.5 秒）或 HTTP 非 2xx 时，`data()` 回退种子数据，并在状态里保留错误，不阻塞大屏。
+- 本地联调可使用 `tools/field-gateway/server.mjs`（`node tools/field-gateway/server.mjs`，默认 `:4010`），它按标准路径返回带时变模拟量的 JSON；生产接入时把基地址换成客户 SCADA/API 网关即可。
+
 ## 6. 用 AI 实现一个工业项目的操作流程
 
 1. **定业务**：明确行业、监测对象、报警规则、处置角色、统计口径。
 2. **生成骨架**：让 AI 选择/生成行业模板，输出页面清单、每页六模块、中心主视觉场景、后台业务集合、帮助中心。
 3. **生成数据契约**：为每页每个 dataset 生成字段、示例数据、REST/MQTT 绑定，先用模拟数据跑通。
-4. **接现场数据**：在后台 `页面与数据源` 逐模块替换为真实接口或 Topic。
+4. **接现场数据**：后台「现场接入」一次绑定全项目 REST 基地址或 MQTT Topic 前缀，再逐模块联调；断流自动回退演示数据。
 5. **补业务闭环**：在 `业务数据` 维护记录，验证前台报警 → 详情 → 后台处置 → 前台回显。
 6. **逐页验收**：主视觉是否属于本行业、模块标题与数据是否匹配、详情是否可点、后台是否有对应集合、帮助中心是否有本页说明。
 7. **沉淀模板**：验收通过后固化为行业模板，下次一键创建。
 
 ## 7. 新增一个行业要改什么
 
-1. 新增模板文件（参考 `apps/server/src/modules/studio/forest-template.ts`）：
+1. 新增模板文件（参考 `apps/server/src/modules/studio/gas-template.ts` / `chem-template.ts`）：
    - `MENUS`：顶部菜单
    - `PAGES`：页面标题、副标题、KPI/MIX/RANK/LIST/DETAIL
    - `MAP_NODES`：每页监测点
    - `BUSINESS_COLLECTIONS`：后台业务集合
+   - `buildXxxPages / buildXxxManifestPages / buildXxxDatasets / buildXxxBusinessCollections` 四件套
 2. 在 `apps/web/src/components/scene/IndustryScene.vue` 新增该行业每页场景 key，配置区域、道路、建筑、节点、文字。
 3. 在模板 `moduleDefs` 里按页面传入不同 `options.industry`，不要所有页面共用同一个场景。
 4. 在 `TEMPLATES` 注册模板，并在 `ProjectStudioService` 的模板分支里接入数据集/业务集合/帮助中心。
@@ -202,6 +229,7 @@ MQTT 示例：
 
 ## 9. 当前边界
 
-- 目前正式模板只有 `forest`；天然气、化工、煤矿等模板按第 7 节扩展。
+- 正式模板三套：`forest`（6 页 / 36 数据源）、`gas`（5 页 / 30 数据源）、`chem`（5 页 / 30 数据源）；同一套创建、后台、帮助、现场接入接口通用。
+- REST 现场接入已打通「批量绑定 → 服务端代理 → 缓存/超时/回退 → 逐模块联调」；MQTT 采用「网关桥接 + `/ingest` 推送最近值」，服务端未内置 MQTT Broker 客户端。
 - 业务记录是通用键值记录，复杂主数据（设备台账、组织权限）后续可接独立业务表。
 - 私有化按项目导出独立包尚未实现；当前同一平台内按 `tenantId + projectId` 隔离。

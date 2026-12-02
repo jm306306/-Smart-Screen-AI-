@@ -2534,6 +2534,29 @@ interface DomainDef {
 
 **轮询单位**：接口层 `poll` 为毫秒（1000 ~ 3,600,000）；后台表单以「秒」展示，提交时乘 1000。
 
+### 45.4.1 现场接入接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/studio/projects/:id/field-bindings` | 全项目批量绑定现场网关；body `{type:'rest', baseUrl, token?}` 或 `{type:'mqtt', topicPrefix}` |
+| GET | `/api/studio/projects/:id/data-sources/status` | 逐模块返回绑定、是否连通、最近耗时、错误原因 |
+| POST | `/api/studio/projects/:id/pages/:pageId/modules/:moduleId/test` | 单模块立即联调，返回 `{ok, latency, error, sample}` |
+| POST | `/api/studio/projects/:id/ingest/:pageId/:dataset` | MQTT 桥接/网关推送最近值，body `{data}` |
+
+REST 绑定写回结构：
+
+```json
+{
+  "type": "rest",
+  "url": "/api/studio/projects/proj-forest/data/page-forest-fire/kpi",
+  "fieldUrl": "http://10.10.20.5:8080/field/proj-forest/page-forest-fire/kpi",
+  "method": "GET",
+  "poll": 5000
+}
+```
+
+前台请求本地 `url`，服务端用 `fieldUrl` 向上游取数：轮询周期内复用缓存；3.5 秒超时、非 2xx 或网络错误时回退种子数据，并写入状态。MQTT 绑定没有内置 Broker 客户端，由现场网关把消息推进 `/ingest`。
+
 ### 45.5 后台页面
 
 `AdminProjectPage.vue` 是项目后台入口（`/admin/project`）：
@@ -2542,7 +2565,8 @@ interface DomainDef {
 - 「页面清单」：六页卡片，每页显示模块数、路由、前台预览、业务数据。
 - 「页面与数据源」：左侧页面列表，右侧当前页 6 个模块的数据源表格；列包含组件、类型、接口地址、轮询、编辑、数据预览。
 - 「业务数据」：按页面展示 `studio_record` 业务集合，支持新增/编辑/删除；保存后前台 `list` 数据源同步。
-- 后台侧边栏在带 `projectId` 时动态显示项目页面入口（林场总览/火险监测/巡护管理/畜牧存栏/生态分析/视频监控），每个入口进入对应页面的业务数据。
+- 后台侧边栏在带 `projectId` 时按项目的 `pages` 动态生成入口（林牧 6 页 / 天然气 5 页 / 化工 5 页），每个入口进入对应页面的业务数据。
+- 项目卡新增「现场接入」：批量绑定 REST 基地址或 MQTT Topic 前缀，逐模块显示连通状态并支持联调。
 - 编辑弹窗：REST / MQTT 二选一；REST 填地址、方法、轮询秒数；MQTT 填 Topic、QoS。保存后写回项目清单与页面配置。
 - 数据预览：直接请求当前绑定地址，展示返回 JSON，便于现场联调。
 - 发布项目：状态置为 `published`，前台与后台都能看到。
@@ -2565,18 +2589,28 @@ interface DomainDef {
 6. 管理端 1600×913 截图：项目卡、六页清单、36 行数据源表、业务数据表格（每页 5 条）、编辑弹窗均正常。
 7. `vue-tsc --noEmit` EXIT 0；后端 `tsc` 除历史 `mcp-server.ts` 19 条外无新增错误。
 
-### 45.8 天然气模板（`gas`）
+### 45.8 天然气与化工模板
+
+**天然气（`gas`）**
 
 - 页面：`page-gas-home`（场站总览）、`page-gas-pipeline`（管网监测）、`page-gas-load`（用气负荷）、`page-gas-safety`（安全报警）、`page-gas-efficiency`（能效分析）。
 - 中心场景：`gas-overview` 场站工艺组态、`gas-pipeline` 管网拓扑、`gas-load` 负荷分区；安全与能效复用场站组态。
 - 业务集合：`records-overview / records-pipeline / records-load / records-safety / records-efficiency`，每套 5 条。
 - 演示项目：`GET /api/studio/projects/proj-gas?tenantId=local-bjgd`，`pageCount=5`、`moduleCount=30`、`dataSourceCount=30`。
-- 同一套 `collections/records/help` 接口直接可用；`GET /api/studio/projects/proj-gas/help` 返回 5 页文档。
+
+**化工园区（`chem`）**
+
+- 页面：`page-chem-home`（园区总览）、`page-chem-hazard`（重大危险源）、`page-chem-corridor`（管廊监测）、`page-chem-env`（环保监测）、`page-chem-energy`（能耗分析）。
+- 中心场景：`chem-overview` / `chem-hazard` / `chem-env` / `chem-energy` 为化工园区平面（标题按页覆盖），`chem-corridor` 为公共管廊。
+- 业务集合：`records-overview / records-hazard / records-corridor / records-env / records-energy`，每套 5 条。
+- 演示项目：`proj-chem`，5 页 / 30 模块 / 30 数据源，已发布。
+- 三套模板都走同一套 `createProject / collections / records / help / field-bindings` 接口，新增模板不改控制器。
 
 ### 45.9 当前边界
 
-- 模板当前有 `forest`（6 页）与 `gas`（5 页，`proj-gas` 演示项目）；新增行业模板继续在 `forest-template.ts` 同级新增 `*-template.ts`，并注册到 `TEMPLATES` / `templateBuilders` / `businessCollections`，保持「页面配置 + 数据源清单」同源派生。
-- 项目数据接口除 `list` 外仍返回模板种子数据；`list` 以 `studio_record` 为准。接现场时把绑定地址改为现场 REST / MQTT，或由数据平台适配层转发。
+- 模板当前有 `forest`（6 页 / 36 数据源）、`gas`（5 页 / 30 数据源）、`chem`（5 页 / 30 数据源）；新增行业模板继续在 `forest-template.ts` 同级新增 `*-template.ts`，并注册到 `TEMPLATES` / `templateBuilders` / `businessCollections`。
+- 页面数据接口支持种子数据、后台业务记录、现场 REST 代理和 MQTT 推送最近值四类来源；`?source=seed` 可强制读演示数据。
+- 现场 REST 已实现服务端代理、5 秒级缓存、3.5 秒超时、失败回退和逐模块联调；MQTT 当前采用网关桥接 `/ingest`，未内置 Broker 客户端。
 - 完整操作与接入手册见 `docs/project-platform-guide.md`；帮助中心可下载操作手册与 API 文档。
 - 项目级权限目前复用管理端 `project:*` 权限；多租户细粒度授权（按项目分配角色）尚未落表。
 - 私有化「按项目导出独立包」尚未实现；当前共用平台按 `tenantId + projectId` 隔离，导出时再裁剪页面配置、项目清单与运行依赖。

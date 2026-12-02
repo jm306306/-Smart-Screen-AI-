@@ -7,6 +7,7 @@ export interface StudioBinding {
   poll?: number;
   topic?: string;
   qos?: number;
+  fieldUrl?: string;
 }
 
 export interface StudioModule {
@@ -181,6 +182,54 @@ export async function deleteRecord(
 
 export async function previewDataset(url: string): Promise<unknown> {
   return req<unknown>(url);
+}
+
+export interface DataSourceStatusItem {
+  pageId: string;
+  pageTitle: string;
+  moduleId: string;
+  title: string;
+  dataset: string;
+  binding: StudioBinding;
+  connected: boolean;
+  lastAt: string;
+  latency: number | null;
+  error: string;
+  hasValue: boolean;
+}
+
+export interface DataSourceStatus {
+  items: DataSourceStatusItem[];
+  total: number;
+  rest: number;
+  mqtt: number;
+  live: number;
+  error: number;
+}
+
+export async function applyFieldBindings(
+  projectId: string,
+  body: { baseUrl?: string; type: 'rest' | 'mqtt'; topicPrefix?: string; token?: string },
+): Promise<{ count: number; type: string }> {
+  return req<{ count: number; type: string }>(`/api/studio/projects/${encodeURIComponent(projectId)}/field-bindings`, {
+    method: 'POST',
+    body: JSON.stringify({ ...body, tenantId: 'local-bjgd' }),
+  });
+}
+
+export async function getDataSourceStatus(projectId: string): Promise<DataSourceStatus> {
+  return req<DataSourceStatus>(`/api/studio/projects/${encodeURIComponent(projectId)}/data-sources/status?tenantId=local-bjgd`);
+}
+
+export async function testModuleBinding(
+  projectId: string,
+  pageId: string,
+  moduleId: string,
+): Promise<{ ok: boolean; latency: number; error: string; sample?: unknown }> {
+  return req<{ ok: boolean; latency: number; error: string; sample?: unknown }>(
+    `/api/studio/projects/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}/modules/${encodeURIComponent(moduleId)}/test`,
+    { method: 'POST', body: JSON.stringify({ tenantId: 'local-bjgd' }) },
+  );
 }
 
 /** 前台预览地址（保留租户 / 项目 / 当前页上下文） */
