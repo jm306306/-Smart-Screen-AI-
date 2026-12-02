@@ -2464,3 +2464,101 @@ interface DomainDef {
 - 后台仍是演示态鉴权：`bootstrap?role=` 按角色过滤菜单，接口未做 token 校验；密码已按生产可用方式存储，但登录拦截尚未接入。接入真实登录时，只需在 bootstrap/接口前加 Guard，并把当前用户角色替换为会话角色。
 - 系统配置不允许任意新增/删除，避免误删 `alarm.*`、`video.*` 运行参数；确有扩展需求时应在 Manifest/启动项登记后再开放。
 - 操作日志只读是刻意设计，不提供删除入口；需要归档时走数据库备份或外部日志平台。
+
+## 45. 项目工作室：一个项目 = 一个前台 + 一个项目后台（2026-12-02）
+
+### 45.1 设计结论
+
+项目级交付不再拆成「大屏代码 + 六套后台表」，而是把**项目**作为平台内的一等对象：
+
+- **一个项目** = 一个前台（多页面）+ 一个项目后台（同一管理端内的项目上下文）。前台与后台互相跳转，并携带 `tenantId / projectId / pageId`，不丢失当前项目。
+- **物理上共用一套平台**：所有项目共用页面引擎、数据桥、管理端菜单与权限体系，按 `tenantId + projectId` 隔离；私有化交付时再按项目导出独立部署包。
+- **页面数据源不是六张独立业务表**，而是项目清单里对「页面模块 → 数据接口」的引用。后台维护的是绑定关系，业务数据仍由现场接口 / MQTT / 第三方平台提供。
+- **单一事实源**：`forest-template.ts` 同时派生前台页面配置（`regions`）与后台数据源清单（`pages[].modules[]`），避免前台改了、后台不知道。
+
+### 45.2 项目对象
+
+`studio_project` 表（SQLite，`apps/server/.data/app.db`）：
+
+| 字段 | 说明 |
+|---|---|
+| `id` | 项目 ID，如 `proj-forest` |
+| `tenant_id` | 租户，默认 `local-bjgd` |
+| `name` | 项目名称，如「智慧林牧业」 |
+| `industry` | 行业，如「林牧业」 |
+| `template` | 模板键，当前 `forest` |
+| `status` | `draft` / `published` |
+| `pages_json` | 页面清单：页面、模块、数据源、绑定 |
+| `datasets_json` | 演示数据：键为 `<pageId>:<dataset>` |
+| `created_at / updated_at` | 时间戳 |
+
+启动时若表为空，自动创建 `proj-forest`「智慧林牧业」，6 页全部发布。已存在项目不会被启动覆盖，避免现场改过的绑定被重置。
+
+### 45.3 模板与页面
+
+当前内置 `forest` 模板，6 个前台页面、每页 6 个模块、共 36 个页面级数据源：
+
+| pageId | key | 页面 | 中心主视觉 |
+|---|---|---|---|
+| `page-forest-home` | `home` | 智慧林牧业总览 | 林牧业资源分布一张图 |
+| `page-forest-resource` | `resource` | 森林资源一张图 | 林班 / 树种 / 蓄积分布 |
+| `page-forest-livestock` | `livestock` | 畜牧养殖监管 | 牧场 / 圈舍 / 存栏分布 |
+| `page-forest-fire` | `fire` | 森林防火应急 | 瞭望塔 / 卡口 / 物资库 |
+| `page-forest-video` | `video` | 视频监控与 AI 识别 | 视频点位 / 卡口分布 |
+| `page-forest-analysis` | `analysis` | 经营分析与碳汇 | 经营单元 / 碳汇资源分布 |
+
+每页 6 个模块：`kpi`（指标卡）、`mix`（结构环图）、`map`（资源分布）、`rank`（分场对比）、`list`（实时事件）、`detail`（明细台账）。模块 ID 规则 `${pageKey}-kpi|mix|map|rank|list|detail`。
+
+中心 `map` 使用 `IndustryScene` 的 `forest` 场景：纯 SVG 的林班分区、牧场、防火通道、监测点，不依赖在线底图；节点由项目数据接口返回，断网私有化环境同样可显示。
+
+### 45.4 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/studio/templates` | 可用项目模板 |
+| GET | `/api/studio/projects?tenantId=` | 项目列表与统计（页面/模块/数据源数） |
+| POST | `/api/studio/projects` | 一键创建项目，body `{name, industry?, template?, tenantId?}`；同时写入项目清单与 6 页页面配置 |
+| GET | `/api/studio/projects/:id?tenantId=` | 项目完整清单（`pages[].modules[].binding`） |
+| PATCH | `/api/studio/projects/:id/pages/:pageId/modules/:moduleId/binding` | 修改单个模块数据源，body `{binding, tenantId?}` |
+| POST | `/api/studio/projects/:id/publish` | 发布项目 |
+| GET | `/api/studio/projects/:id/data/:pageId/:dataset` | 项目数据接口，公开只读、`no-store`；按 `kpi/mix/map/rank/list/detail` 返回不同形状 |
+
+**绑定写回**：`PATCH .../binding` 同时做两件事——更新 `studio_project.pages_json`，并把新绑定写回 `ConfigsService` 的页面配置（`proj-forest:page-forest-*`）。前台刷新后由页面引擎按新地址取数，不需要重新发布前端代码。
+
+**轮询单位**：接口层 `poll` 为毫秒（1000 ~ 3,600,000）；后台表单以「秒」展示，提交时乘 1000。
+
+### 45.5 后台页面
+
+`AdminProjectPage.vue` 是项目后台入口（`/admin/project`）：
+
+- 顶部项目选择 + 刷新 + 一键创建项目；项目卡展示前台页面数、页面模块数、数据源数、项目后台入口。
+- 「页面清单」：六页卡片，每页显示模块数、路由、前台预览、管理数据。
+- 「页面与数据源」：左侧页面列表，右侧当前页 6 个模块的数据源表格；列包含组件、类型、接口地址、轮询、编辑、数据预览。
+- 编辑弹窗：REST / MQTT 二选一；REST 填地址、方法、轮询秒数；MQTT 填 Topic、QoS。保存后写回项目清单与页面配置。
+- 数据预览：直接请求当前绑定地址，展示返回 JSON，便于现场联调。
+- 发布项目：状态置为 `published`，前台与后台都能看到。
+- 前台预览：携带 `tenantId / projectId / pageId` 打开大屏；`AdminLayout` 的「返回大屏」同样携带上下文。
+
+### 45.6 前台与后台互通
+
+- 大屏右上角「管理后台」调用 `goAdmin()`，携带当前 `projectId / pageId / tenantId` 跳到 `/admin/project`。
+- 管理端「返回大屏」读取当前路由/项目上下文，回到对应项目页面。
+- `ScreenPage` 通过 `/api/studio/projects/:id` 取项目名，`ScreenHeader` 显示「智慧林牧业」等项目名，而不是固定平台名。
+- 项目内页面共享同一套租户 / 项目上下文；页面菜单的 `path` 只作为项目内路由，不跨项目复用。
+
+### 45.7 验收
+
+1. 启动日志出现 6 次 `page saved: proj-forest:page-forest-*` 与 `project created: 智慧林牧业 (proj-forest) pages=6`。
+2. `GET /api/studio/projects/proj-forest` 返回 `pageCount=6`、`moduleCount=36`、`dataSourceCount=36`，中心模块为 `IndustryScene` + `map` 数据源。
+3. `GET /api/studio/projects/proj-forest/data/page-forest-home/map` 返回 6 个监测点。
+4. `PATCH .../home-kpi/binding` 传 `poll=15000` 成功；再查 `GET /api/configs/pages?tenantId=local-bjgd&projectId=proj-forest`，页面 `home-kpi` 的 `poll` 已变为 15000。
+5. 1920×1080 截图：左栏指标 + 结构图、中心林牧资源分布、右栏分场对比 + 实时事件、底部明细台账，四区无空白、无溢出。
+6. 管理端 1600×913 截图：项目卡、六页清单、36 行数据源表、编辑弹窗均正常。
+7. `vue-tsc --noEmit` EXIT 0；后端 `tsc` 除历史 `mcp-server.ts` 19 条外无新增错误。
+
+### 45.8 当前边界
+
+- 模板当前只有 `forest`；新增行业模板应继续在 `forest-template.ts` 同级新增 `*-template.ts`，保持「页面配置 + 数据源清单」同源派生。
+- 项目数据接口当前返回模板种子数据，用于联调与演示；接现场时把绑定地址改为现场 REST / MQTT，或由数据平台适配层转发。
+- 项目级权限目前复用管理端 `project:*` 权限；多租户细粒度授权（按项目分配角色）尚未落表。
+- 私有化「按项目导出独立包」尚未实现；当前共用平台按 `tenantId + projectId` 隔离，导出时再裁剪页面配置、项目清单与运行依赖。

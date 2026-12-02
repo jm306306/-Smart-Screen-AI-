@@ -314,6 +314,34 @@ export const SYSTEM_DOMAIN: DomainDef = {
   sources: [],
 };
 
+/** 项目管理域：一键创建项目后，后台按项目/页面管理数据源与发布状态 */
+export const PROJECT_DOMAIN: DomainDef = {
+  key: 'project',
+  name: '项目管理',
+  status: 'ready',
+  summary: '一个项目 = 一个前台（多页面）+ 一个项目后台。页面清单、页面模块、数据来源与发布状态在同一份项目清单里维护。',
+  menus: [
+    { key: 'project-list', title: '项目管理', path: '/admin/project', icon: 'project', perm: 'project:list', group: '项目管理' },
+  ],
+  fields: [],
+  dictionaries: [],
+  actions: [],
+  workflow: [],
+  help: [
+    { title: '如何一键创建项目', steps: [
+      '「项目管理 → 项目管理」点击“一键创建项目”。',
+      '选择行业模板并填写项目名称，系统生成前台页面与项目级数据源，不用逐页建表。',
+      '创建完成后直接进入“页面与数据源”，每个页面模块都能改接口地址或 MQTT Topic。',
+    ] },
+    { title: '前后台如何互相跳转', steps: [
+      '前台右上角“管理后台”会带上 tenantId / projectId / 当前 pageId。',
+      '后台上方“前台预览”按当前页面打开大屏，保留项目上下文。',
+      '数据源修改保存后，前台刷新即按新地址取数。',
+    ] },
+  ],
+  sources: [],
+};
+
 /** 系统管理细粒度权限：菜单权限负责“能进页面”，动作权限负责“能改数据” */
 export const SYSTEM_PERMS: Array<[string, string]> = [
   ['system:user', '用户管理（查看）'],
@@ -332,9 +360,12 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['system:audit', '操作日志（查看）'],
   ['system:config', '系统配置（查看）'],
   ['system:config:update', '修改系统配置'],
+  ['project:create', '一键创建项目'],
+  ['project:binding:update', '修改页面数据源'],
+  ['project:publish', '发布项目'],
 ];
 
-export const DOMAINS: DomainDef[] = [ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
+export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
 
 export function allMenus() {
   return DOMAINS.flatMap((d) => d.menus);

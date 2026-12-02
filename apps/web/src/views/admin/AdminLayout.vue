@@ -13,6 +13,15 @@ onMounted(async () => {
 
 const title = computed(() => (route.meta?.title as string) ?? '管理后台');
 const counts = computed(() => boot.value?.counts);
+/** 后台 → 前台：项目页携带上下文返回；其它页面回大屏首页 */
+const returnTo = computed(() => {
+  const projectId = String(route.query.projectId ?? '');
+  const pageId = String(route.query.pageId ?? '');
+  const tenantId = String(route.query.tenantId ?? 'local-bjgd');
+  return projectId
+    ? { path: '/', query: { tenantId, projectId, ...(pageId ? { pageId } : {}), innerToken: 'mock-inner-admin' } }
+    : { path: '/' };
+});
 </script>
 
 <template>
@@ -42,7 +51,7 @@ const counts = computed(() => boot.value?.counts);
 
       <div class="side-foot">
         <RouterLink to="/help" class="side-item"><i class="ico" />帮助中心</RouterLink>
-        <RouterLink to="/" class="side-item"><i class="ico" />返回大屏</RouterLink>
+        <RouterLink :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
       </div>
     </aside>
 

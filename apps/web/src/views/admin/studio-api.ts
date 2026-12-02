@@ -1,0 +1,131 @@
+/** 项目管理 / 页面数据源 API（走 vite 代理 /api） */
+
+export interface StudioBinding {
+  type: 'rest' | 'mqtt';
+  url?: string;
+  method?: string;
+  poll?: number;
+  topic?: string;
+  qos?: number;
+}
+
+export interface StudioModule {
+  moduleId: string;
+  title: string;
+  component: string;
+  zone: string;
+  dataset: string;
+  binding: StudioBinding;
+}
+
+export interface StudioPage {
+  pageId: string;
+  key: string;
+  title: string;
+  subtitle: string;
+  menuKey: string;
+  route: string;
+  modules: StudioModule[];
+}
+
+export interface StudioProject {
+  id: string;
+  tenantId: string;
+  name: string;
+  industry: string;
+  template: string;
+  status: 'draft' | 'published' | 'archived';
+  pages: StudioPage[];
+  pageCount: number;
+  moduleCount: number;
+  dataSourceCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProjectTemplate {
+  key: string;
+  name: string;
+  industry: string;
+  pages: number;
+  description: string;
+}
+
+export interface ProjectSummary extends Omit<StudioProject, 'pages'> {}
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body.message ?? body.error ?? msg;
+      if (Array.isArray(msg)) msg = msg.join('；');
+    } catch {
+      /* ignore */
+    }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export async function listProjectTemplates(): Promise<ProjectTemplate[]> {
+  return (await req<{ items: ProjectTemplate[] }>('/api/studio/templates')).items;
+}
+
+export async function listProjects(tenantId = 'local-bjgd'): Promise<ProjectSummary[]> {
+  return (await req<{ items: ProjectSummary[] }>(`/api/studio/projects?tenantId=${encodeURIComponent(tenantId)}`)).items;
+}
+
+export async function getProject(id: string, tenantId = 'local-bjgd'): Promise<StudioProject> {
+  return req<StudioProject>(`/api/studio/projects/${encodeURIComponent(id)}?tenantId=${encodeURIComponent(tenantId)}`);
+}
+
+export async function createProject(body: {
+  name: string;
+  industry?: string;
+  template?: string;
+  tenantId?: string;
+}): Promise<StudioProject> {
+  return req<StudioProject>('/api/studio/projects', {
+    method: 'POST',
+    body: JSON.stringify({ tenantId: 'local-bjgd', ...body }),
+  });
+}
+
+export async function updateModuleBinding(
+  projectId: string,
+  pageId: string,
+  moduleId: string,
+  binding: StudioBinding,
+): Promise<StudioProject> {
+  return req<StudioProject>(
+    `/api/studio/projects/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}/modules/${encodeURIComponent(moduleId)}/binding`,
+    { method: 'PATCH', body: JSON.stringify({ binding, tenantId: 'local-bjgd' }) },
+  );
+}
+
+export async function publishProject(projectId: string): Promise<StudioProject> {
+  return req<StudioProject>(`/api/studio/projects/${encodeURIComponent(projectId)}/publish`, {
+    method: 'POST',
+    body: JSON.stringify({ tenantId: 'local-bjgd' }),
+  });
+}
+
+export async function previewDataset(url: string): Promise<unknown> {
+  return req<unknown>(url);
+}
+
+/** 前台预览地址（保留租户 / 项目 / 当前页上下文） */
+export function buildPreviewUrl(project: StudioProject, pageId?: string): string {
+  const q = new URLSearchParams({
+    tenantId: project.tenantId,
+    projectId: project.id,
+    innerToken: 'mock-inner-admin',
+  });
+  if (pageId) q.set('pageId', pageId);
+  return `/?${q.toString()}#/`;
+}

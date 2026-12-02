@@ -7,6 +7,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { ConfigsModule } from './modules/configs/configs.module';
 import { DataPlatformModule } from './modules/data-platform/data-platform.module';
 import { ProjectsModule } from './modules/projects/projects.module';
+import { ProjectStudioModule } from './modules/studio/project-studio.module';
 import { SecurityModule } from './modules/security/security.module';
 import { MockModule } from './modules/mock/mock.module';
 
@@ -21,6 +22,7 @@ import { MockModule } from './modules/mock/mock.module';
     ConfigsModule,
     DataPlatformModule,
     ProjectsModule,
+    ProjectStudioModule,
     SecurityModule,
     MockModule,
   ],

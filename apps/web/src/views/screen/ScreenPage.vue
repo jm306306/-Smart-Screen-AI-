@@ -328,10 +328,21 @@ async function loadFromServer(): Promise<boolean> {
     const items: Array<{ tenantId: string; projectId: string; page: PageConfig }> = await res.json();
     if (!items.length) return false;
     const pages = items.map((it) => it.page);
+    // 项目名来自项目清单（不是首页标题）；老项目清单不存在时回退首页标题
+    let projectName = pages[0]?.title ?? projectId;
+    try {
+      const metaRes = await fetch(`/api/studio/projects/${encodeURIComponent(projectId)}?tenantId=${encodeURIComponent(tenantId)}`);
+      if (metaRes.ok) {
+        const meta = (await metaRes.json()) as { name?: string };
+        if (meta.name) projectName = meta.name;
+      }
+    } catch {
+      /* 老项目无项目清单，沿用首页标题 */
+    }
     const project: ProjectConfig = {
       id: projectId,
       tenantId,
-      name: pages[0]?.title ?? projectId,
+      name: projectName,
       theme: (pages[0]?.theme as string) || 'pipeline-blue',
       layout: pages[0]?.layout ?? 'screen-main',
       pages,
@@ -682,7 +693,7 @@ const canvasStyle = computed(() => {
     <!-- 画布层：1920×1080 整屏（含头部）等比缩放，保证任何窗口都看到完整、不变形的大屏 -->
     <div ref="scaleBoxRef" class="scale-box">
       <div class="scale-canvas" :style="canvasStyle">
-      <ScreenHeader :title="store.title" :menus="pageMenus" :active-key="activeMenu" @menu="onMenu" />
+      <ScreenHeader :title="store.projectName || store.title" :menus="pageMenus" :active-key="activeMenu" @menu="onMenu" />
       <!-- 编辑工具栏（右上角，仅编辑态；入口按钮在导航栏与登录同区） -->
       <div v-if="editMode" class="edit-toolbar">
         <span class="edit-tip">拖拽模块移动 · 右下角手柄调大小 · 或使用自定义布局精确配置</span>

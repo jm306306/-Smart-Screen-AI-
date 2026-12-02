@@ -1,0 +1,661 @@
+<script setup lang="ts">
+/**
+ * 项目管理：一个项目 = 一个前台（多页面）+ 一个项目后台。
+ * 后台在这里维护页面清单与每页模块的数据来源；数据源修改后前台刷新即生效。
+ */
+import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  buildPreviewUrl,
+  createProject,
+  getProject,
+  listProjectTemplates,
+  listProjects,
+  previewDataset,
+  publishProject,
+  updateModuleBinding,
+  type ProjectTemplate,
+  type ProjectSummary,
+  type StudioBinding,
+  type StudioModule,
+  type StudioPage,
+  type StudioProject,
+} from './studio-api';
+
+const route = useRoute();
+const router = useRouter();
+
+const projects = ref<ProjectSummary[]>([]);
+const project = ref<StudioProject | null>(null);
+const templates = ref<ProjectTemplate[]>([]);
+const selectedId = ref('');
+const selectedPageId = ref('');
+const tab = ref<'pages' | 'data'>('pages');
+const loading = ref(false);
+const error = ref('');
+const notice = ref('');
+let noticeTimer: number | undefined;
+
+const createOpen = ref(false);
+const createForm = reactive({ name: '智慧林牧业', template: 'forest' });
+const creating = ref(false);
+
+const editor = reactive({
+  open: false,
+  moduleId: '',
+  title: '',
+  type: 'rest' as 'rest' | 'mqtt',
+  url: '',
+  method: 'GET',
+  pollSec: 15,
+  topic: '',
+  qos: 0,
+});
+const saving = ref(false);
+
+const previewOpen = ref(false);
+const previewTitle = ref('');
+const previewText = ref('');
+const previewLoading = ref(false);
+
+const activePage = computed<StudioPage | undefined>(
+  () => project.value?.pages.find((p) => p.pageId === selectedPageId.value) ?? project.value?.pages[0],
+);
+const modules = computed<StudioModule[]>(() => activePage.value?.modules ?? []);
+const currentTemplate = computed(() => templates.value.find((t) => t.key === createForm.template));
+
+function toast(msg: string) {
+  notice.value = msg;
+  if (noticeTimer) window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => (notice.value = ''), 3200);
+}
+
+function setProject(p: StudioProject) {
+  project.value = p;
+  selectedId.value = p.id;
+  const fromQuery = String(route.query.pageId ?? '');
+  selectedPageId.value = p.pages.some((x) => x.pageId === fromQuery) ? fromQuery : (p.pages[0]?.pageId ?? '');
+}
+
+async function loadProjects(preferId?: string) {
+  const items = await listProjects();
+  projects.value = items;
+  const target = preferId || selectedId.value || items[0]?.id;
+  if (!target) return;
+  await loadProject(target);
+}
+
+async function loadProject(id: string) {
+  loading.value = true;
+  error.value = '';
+  try {
+    setProject(await getProject(id));
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '项目加载失败';
+  } finally {
+    loading.value = false;
+  }
+}
+
+function onSwitchProject(e: Event) {
+  const id = (e.target as HTMLSelectElement).value;
+  if (id && id !== project.value?.id) loadProject(id);
+}
+
+async function refreshAll() {
+  try {
+    await loadProjects(project.value?.id);
+    toast('项目清单已刷新');
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '刷新失败';
+  }
+}
+
+function openFront(pageId?: string) {
+  if (!project.value) return;
+  window.open(buildPreviewUrl(project.value, pageId || activePage.value?.pageId), '_blank', 'noopener');
+}
+
+function managePage(pageId: string) {
+  selectedPageId.value = pageId;
+  tab.value = 'data';
+}
+
+function openCreate() {
+  createForm.name = '智慧林牧业';
+  createForm.template = 'forest';
+  createOpen.value = true;
+}
+
+async function submitCreate() {
+  if (!createForm.name.trim()) {
+    error.value = '请填写项目名称';
+    return;
+  }
+  creating.value = true;
+  error.value = '';
+  try {
+    const p = await createProject({ name: createForm.name.trim(), template: createForm.template });
+    createOpen.value = false;
+    await loadProjects(p.id);
+    prefetchProjectDetail(p.id);
+    router.replace({ path: '/admin/project', query: { projectId: p.id, pageId: p.pages[0]?.pageId } });
+    toast(`已生成「${p.name}」：${p.pageCount} 个页面 / ${p.dataSourceCount} 个数据源`);
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '创建失败';
+  } finally {
+    creating.value = false;
+  }
+}
+
+function prefetchProjectDetail(id: string) {
+  getProject(id).then((p) => {
+    if (project.value?.id === p.id) project.value = p;
+  }).catch(() => { /* ignore */ });
+}
+
+function onPublish() {
+  if (!project.value) return;
+  publishProject(project.value.id)
+    .then((p) => {
+      project.value = p;
+      const item = projects.value.find((x) => x.id === p.id);
+      if (item) item.status = 'published';
+      toast('项目已发布');
+    })
+    .catch((e: unknown) => (error.value = e instanceof Error ? e.message : '发布失败'));
+}
+
+function sourceText(m: StudioModule): string {
+  const b = m.binding;
+  if (b.type === 'rest') return `${b.method ?? 'GET'} ${b.url ?? ''}`;
+  return `MQTT ${b.topic ?? ''}`;
+}
+
+function pollText(m: StudioModule): string {
+  const b = m.binding;
+  if (b.type !== 'rest') return `QoS ${b.qos ?? 0}`;
+  return b.poll ? `${Math.round(b.poll / 1000)} 秒` : '仅加载';
+}
+
+function typeText(m: StudioModule): string {
+  return m.binding.type === 'rest' ? 'REST' : 'MQTT';
+}
+
+function editModule(m: StudioModule) {
+  const b = m.binding;
+  editor.open = true;
+  editor.moduleId = m.moduleId;
+  editor.title = `${activePage.value?.title ?? ''} / ${m.title}`;
+  editor.type = b.type;
+  editor.url = b.url ?? '';
+  editor.method = b.method ?? 'GET';
+  editor.pollSec = b.poll ? Math.round(b.poll / 1000) : 15;
+  editor.topic = b.topic ?? '';
+  editor.qos = b.qos ?? 0;
+}
+
+function closeEditor() {
+  editor.open = false;
+  saving.value = false;
+}
+
+async function saveBinding() {
+  if (!project.value || !activePage.value) return;
+  if (editor.type === 'rest' && !editor.url.trim()) {
+    error.value = 'REST 数据源需要填写接口地址';
+    return;
+  }
+  if (editor.type === 'mqtt' && !editor.topic.trim()) {
+    error.value = 'MQTT 数据源需要填写 Topic';
+    return;
+  }
+  const binding: StudioBinding =
+    editor.type === 'rest'
+      ? {
+          type: 'rest',
+          url: editor.url.trim(),
+          method: editor.method,
+          poll: editor.pollSec > 0 ? Math.round(editor.pollSec * 1000) : undefined,
+        }
+      : { type: 'mqtt', topic: editor.topic.trim(), qos: Number(editor.qos) };
+
+  saving.value = true;
+  error.value = '';
+  try {
+    const p = await updateModuleBinding(project.value.id, activePage.value.pageId, editor.moduleId, binding);
+    project.value = p;
+    selectedPageId.value = activePage.value.pageId;
+    closeEditor();
+    toast('数据源已保存，前台刷新后按新地址取数');
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '保存失败';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function showPreview(m: StudioModule) {
+  if (m.binding.type !== 'rest' || !m.binding.url) {
+    toast('MQTT 数据源请到消息总线或物联平台查看实时数据');
+    return;
+  }
+  previewOpen.value = true;
+  previewTitle.value = `${m.title} · ${m.binding.url}`;
+  previewText.value = '';
+  previewLoading.value = true;
+  try {
+    const data = await previewDataset(m.binding.url);
+    previewText.value = JSON.stringify(data, null, 2);
+  } catch (e: unknown) {
+    previewText.value = e instanceof Error ? e.message : '读取失败';
+  } finally {
+    previewLoading.value = false;
+  }
+}
+
+function closePreview() {
+  previewOpen.value = false;
+  previewLoading.value = false;
+}
+
+onMounted(async () => {
+  try {
+    templates.value = await listProjectTemplates();
+  } catch {
+    templates.value = [{ key: 'forest', name: '智慧林牧业', industry: '林牧业', pages: 6, description: '林牧业六页面模板' }];
+  }
+  const prefer = String(route.query.projectId ?? '');
+  if (prefer) selectedId.value = prefer;
+  try {
+    await loadProjects(prefer);
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '项目加载失败';
+  }
+});
+</script>
+
+<template>
+  <section class="pj-page">
+    <div class="pj-head">
+      <div>
+        <h2>项目管理</h2>
+        <p>一个项目 = 一个前台（多页面）+ 一个项目后台；页面数据来源在后台统一维护。</p>
+      </div>
+      <div class="head-actions">
+        <select class="pj-select" :value="selectedId" @change="onSwitchProject">
+          <option v-for="p in projects" :key="p.id" :value="p.id">
+            {{ p.name }} · {{ p.pageCount }} 页
+          </option>
+        </select>
+        <button class="btn ghost" @click="refreshAll">刷新</button>
+        <button class="btn primary" @click="openCreate">一键创建项目</button>
+      </div>
+    </div>
+
+    <div v-if="notice" class="toast">{{ notice }}</div>
+    <div v-if="error" class="err-bar">{{ error }}</div>
+
+    <div v-if="project" class="project-shell">
+      <div class="project-hero">
+        <div class="hero-main">
+          <div class="hero-title">
+            <span class="hero-mark" />
+            <div>
+              <b>{{ project.name }}</b>
+              <small>{{ project.industry }} · {{ project.id }}</small>
+            </div>
+          </div>
+          <div class="hero-status" :class="project.status">
+            {{ project.status === 'published' ? '已发布' : project.status === 'draft' ? '草稿' : '已归档' }}
+          </div>
+        </div>
+        <div class="hero-metrics">
+          <div class="metric"><b>{{ project.pageCount }}</b><span>前台页面</span></div>
+          <div class="metric"><b>{{ project.moduleCount }}</b><span>页面模块</span></div>
+          <div class="metric"><b>{{ project.dataSourceCount }}</b><span>数据源</span></div>
+          <div class="metric"><b>1</b><span>项目后台</span></div>
+        </div>
+        <div class="hero-actions">
+          <button class="btn ghost" @click="onPublish">发布项目</button>
+          <button class="btn primary" @click="openFront()">前台预览</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab" :class="{ on: tab === 'pages' }" @click="tab = 'pages'">页面清单</button>
+        <button class="tab" :class="{ on: tab === 'data' }" @click="tab = 'data'">页面与数据源</button>
+        <span class="tab-tip">修改数据源后，前台刷新即按新地址取数；项目内页面共享同一套租户 / 项目上下文。</span>
+      </div>
+
+      <div v-if="tab === 'pages'" class="page-grid">
+        <article v-for="p in project.pages" :key="p.pageId" class="page-card">
+          <div class="page-card-head">
+            <span class="page-index">{{ p.menuKey }}</span>
+            <span class="page-badge">{{ p.modules.length }} 个模块</span>
+          </div>
+          <h3>{{ p.title }}</h3>
+          <p>{{ p.subtitle }}</p>
+          <div class="page-card-foot">
+            <span class="route">{{ p.route }}</span>
+            <div>
+              <button class="mini" @click="openFront(p.pageId)">前台预览</button>
+              <button class="mini solid" @click="managePage(p.pageId)">管理数据</button>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <div v-else class="data-layout">
+        <aside class="page-aside">
+          <button
+            v-for="p in project.pages"
+            :key="p.pageId"
+            class="aside-item"
+            :class="{ on: activePage?.pageId === p.pageId }"
+            @click="selectedPageId = p.pageId"
+          >
+            <b>{{ p.title }}</b>
+            <span>{{ p.modules.length }} 个数据源</span>
+          </button>
+        </aside>
+
+        <div class="data-main">
+          <div class="data-head">
+            <div>
+              <b>{{ activePage?.title }}</b>
+              <span>{{ activePage?.subtitle }} · {{ activePage?.route }}</span>
+            </div>
+            <button class="btn ghost" @click="openFront(activePage?.pageId)">预览当前页</button>
+          </div>
+
+          <table class="src-table">
+            <thead>
+              <tr>
+                <th>页面模块</th>
+                <th>组件</th>
+                <th>类型</th>
+                <th>数据来源</th>
+                <th>刷新</th>
+                <th class="act">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in modules" :key="m.moduleId">
+                <td>
+                  <b>{{ m.title }}</b>
+                  <small>{{ m.moduleId }}</small>
+                </td>
+                <td><span class="chip">{{ m.component }}</span></td>
+                <td><span class="type-chip" :class="m.binding.type">{{ typeText(m) }}</span></td>
+                <td class="source-cell">{{ sourceText(m) }}</td>
+                <td>{{ pollText(m) }}</td>
+                <td class="act">
+                  <button class="link" @click="editModule(m)">编辑</button>
+                  <button class="link" @click="showPreview(m)">数据预览</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div v-else-if="!loading" class="empty">
+      <b>还没有项目</b>
+      <p>点击“一键创建项目”，选择一个行业模板，系统会同时生成前台页面与项目后台。</p>
+      <button class="btn primary" @click="openCreate">一键创建项目</button>
+    </div>
+
+    <Teleport to="body">
+      <div v-if="createOpen" class="mask" @click.self="createOpen = false">
+        <div class="dialog create-dialog">
+          <header>
+            <b>一键创建项目</b>
+            <button class="x" @click="createOpen = false">×</button>
+          </header>
+          <div class="dialog-body">
+            <label class="field">
+              <span>项目名称</span>
+              <input v-model="createForm.name" maxlength="32" placeholder="如：智慧林牧业" />
+            </label>
+            <label class="field">
+              <span>行业模板</span>
+              <select v-model="createForm.template">
+                <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.name }}（{{ t.pages }} 页）</option>
+              </select>
+            </label>
+            <div class="gen-preview">
+              <div class="gen-title">将自动生成</div>
+              <ul>
+                <li><b>6</b> 个前台页面：首页总览、森林资源、畜牧养殖、防火应急、视频监控、经营分析</li>
+                <li><b>6</b> 个项目内页面菜单，前后台可互相跳转并保留项目上下文</li>
+                <li><b>36</b> 个页面模块数据源：指标卡 / 结构图 / 资源分布图 / 事件表 / 明细台账</li>
+                <li><b>1</b> 个项目后台入口：页面清单与每页数据来源统一管理</li>
+              </ul>
+              <p v-if="currentTemplate">{{ currentTemplate.description }}</p>
+            </div>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="createOpen = false">取消</button>
+            <button class="btn primary" :disabled="creating" @click="submitCreate">
+              {{ creating ? '正在生成…' : '生成前台 + 后台' }}
+            </button>
+          </footer>
+        </div>
+      </div>
+
+      <div v-if="editor.open" class="mask" @click.self="closeEditor">
+        <div class="dialog">
+          <header>
+            <b>编辑数据源</b>
+            <button class="x" @click="closeEditor">×</button>
+          </header>
+          <div class="dialog-body">
+            <div class="edit-title">{{ editor.title }}</div>
+            <div class="binding-switch">
+              <button :class="{ on: editor.type === 'rest' }" @click="editor.type = 'rest'">REST 接口</button>
+              <button :class="{ on: editor.type === 'mqtt' }" @click="editor.type = 'mqtt'">MQTT Topic</button>
+            </div>
+
+            <template v-if="editor.type === 'rest'">
+              <label class="field">
+                <span>接口地址</span>
+                <input v-model="editor.url" placeholder="/api/studio/projects/xxx/data/..." />
+              </label>
+              <div class="field-row">
+                <label class="field">
+                  <span>请求方法</span>
+                  <select v-model="editor.method">
+                    <option>GET</option>
+                    <option>POST</option>
+                    <option>PUT</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>轮询间隔（秒，0=仅加载）</span>
+                  <input v-model.number="editor.pollSec" type="number" min="0" max="3600" />
+                </label>
+              </div>
+            </template>
+
+            <template v-else>
+              <label class="field">
+                <span>订阅 Topic</span>
+                <input v-model="editor.topic" placeholder="forest/pen/+/environment" />
+              </label>
+              <label class="field">
+                <span>QoS</span>
+                <select v-model.number="editor.qos">
+                  <option :value="0">0 · 最多一次</option>
+                  <option :value="1">1 · 至少一次</option>
+                  <option :value="2">2 · 恰好一次</option>
+                </select>
+              </label>
+            </template>
+
+            <p class="hint">保存后同步写回页面配置与项目清单，不另建页面业务表；前台下一次加载直接使用新绑定。</p>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="closeEditor">取消</button>
+            <button class="btn primary" :disabled="saving" @click="saveBinding">{{ saving ? '保存中…' : '保存并生效' }}</button>
+          </footer>
+        </div>
+      </div>
+
+      <div v-if="previewOpen" class="mask" @click.self="closePreview">
+        <div class="dialog preview-dialog">
+          <header>
+            <b>数据预览</b>
+            <button class="x" @click="closePreview">×</button>
+          </header>
+          <div class="dialog-body">
+            <div class="preview-url">{{ previewTitle }}</div>
+            <pre v-if="!previewLoading" class="preview-json">{{ previewText }}</pre>
+            <div v-else class="preview-loading">读取数据中…</div>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="closePreview">关闭</button>
+          </footer>
+        </div>
+      </div>
+    </Teleport>
+  </section>
+</template>
+
+<style scoped>
+.pj-page { color: #d5e7f7; max-width: 1440px; }
+.pj-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.pj-head h2 { margin: 0; font-size: 19px; letter-spacing: 0.5px; color: #f2fbff; }
+.pj-head p { margin: 5px 0 0; color: #88a8c8; font-size: 12px; }
+.head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pj-select {
+  min-width: 214px; height: 34px; padding: 0 10px; color: #d8ebfd;
+  background: rgba(10, 28, 46, 0.9); border: 1px solid rgba(80, 140, 200, 0.35); border-radius: 3px; outline: none;
+}
+.btn {
+  height: 34px; padding: 0 14px; border-radius: 3px; border: 1px solid rgba(80, 150, 210, 0.4);
+  background: rgba(10, 28, 46, 0.8); color: #cfe7fb; font-size: 12.5px; cursor: pointer;
+}
+.btn:hover { border-color: rgba(71, 224, 176, 0.5); color: #fff; }
+.btn.primary {
+  color: #04221d; border-color: #47e0b0; background: linear-gradient(90deg, #47e0b0, #2e9e7e);
+  font-weight: 700; box-shadow: 0 0 16px rgba(71, 224, 176, 0.22);
+}
+.btn.ghost { background: rgba(10, 28, 46, 0.5); }
+.btn:disabled { opacity: 0.55; cursor: wait; }
+.toast {
+  position: fixed; top: 74px; left: 50%; transform: translateX(-50%); z-index: 50;
+  padding: 9px 18px; color: #06261f; background: #7ff0cc; border-radius: 3px; font-size: 12.5px;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4);
+}
+.err-bar {
+  margin-bottom: 12px; padding: 8px 12px; color: #ffb9c2; font-size: 12px;
+  background: rgba(240, 72, 62, 0.12); border: 1px solid rgba(240, 72, 62, 0.32); border-radius: 3px;
+}
+.project-shell { border: 1px solid rgba(71, 224, 176, 0.18); background: rgba(6, 22, 24, 0.55); }
+.project-hero { padding: 16px 18px; border-bottom: 1px solid rgba(71, 224, 176, 0.14); background: linear-gradient(90deg, rgba(46, 158, 126, 0.10), transparent 55%); }
+.hero-main { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hero-title { display: flex; align-items: center; gap: 12px; }
+.hero-mark { width: 30px; height: 30px; border: 1px solid #47e0b0; transform: rotate(45deg); box-shadow: 0 0 18px rgba(71, 224, 176, 0.3); }
+.hero-title b { display: block; font-size: 18px; color: #f5fffc; letter-spacing: 0.6px; }
+.hero-title small { display: block; margin-top: 4px; color: #82b9ad; font-size: 11px; }
+.hero-status { padding: 3px 9px; border-radius: 2px; font-size: 11px; }
+.hero-status.published { color: #7ff0cc; border: 1px solid rgba(71, 224, 176, 0.45); background: rgba(71, 224, 176, 0.08); }
+.hero-status.draft { color: #ffc94d; border: 1px solid rgba(255, 176, 32, 0.4); background: rgba(255, 176, 32, 0.08); }
+.hero-metrics { display: flex; gap: 34px; margin-top: 15px; }
+.metric b { font-size: 20px; color: #c9ffef; font-family: 'DIN Alternate', 'Bebas Neue', sans-serif; }
+.metric span { margin-left: 7px; color: #7fa49d; font-size: 11.5px; }
+.hero-actions { position: absolute; right: 18px; bottom: 16px; display: flex; gap: 8px; }
+.project-hero { position: relative; }
+.hero-actions .btn { height: 30px; padding: 0 12px; font-size: 12px; }
+.tabs { display: flex; align-items: center; gap: 4px; padding: 10px 14px 0; border-bottom: 1px solid rgba(71, 224, 176, 0.12); }
+.tab { height: 32px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #83a59f; font-size: 12.5px; cursor: pointer; }
+.tab.on { color: #eafff9; border-bottom-color: #47e0b0; }
+.tab-tip { margin-left: auto; color: #718b86; font-size: 11px; }
+.page-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 16px; }
+.page-card {
+  padding: 14px; border: 1px solid rgba(71, 224, 176, 0.16); border-radius: 4px;
+  background: linear-gradient(160deg, rgba(10, 34, 36, 0.85), rgba(6, 20, 24, 0.6));
+}
+.page-card:hover { border-color: rgba(71, 224, 176, 0.44); box-shadow: 0 0 24px rgba(71, 224, 176, 0.07); }
+.page-card-head { display: flex; justify-content: space-between; align-items: center; }
+.page-index { color: #47e0b0; font-size: 10.5px; letter-spacing: 1.6px; text-transform: uppercase; }
+.page-badge { color: #8fb8ad; font-size: 10.5px; }
+.page-card h3 { margin: 10px 0 4px; font-size: 14.5px; color: #f0fffa; }
+.page-card p { margin: 0 0 14px; color: #86a9a0; font-size: 11.5px; min-height: 16px; }
+.page-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.route { color: #5f837a; font-size: 10px; font-family: ui-monospace, monospace; }
+.mini { height: 26px; padding: 0 9px; margin-left: 5px; color: #a9cec4; background: transparent; border: 1px solid rgba(71, 224, 176, 0.26); border-radius: 2px; font-size: 11px; cursor: pointer; }
+.mini:hover { color: #fff; border-color: #47e0b0; }
+.mini.solid { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
+.data-layout { display: grid; grid-template-columns: 220px 1fr; min-height: 440px; }
+.page-aside { border-right: 1px solid rgba(71, 224, 176, 0.12); padding: 10px; }
+.aside-item { display: block; width: 100%; padding: 9px 10px; margin-bottom: 5px; text-align: left; border: 1px solid transparent; border-radius: 2px; background: transparent; color: #a8c7be; cursor: pointer; }
+.aside-item:hover { background: rgba(71, 224, 176, 0.05); }
+.aside-item.on { border-color: rgba(71, 224, 176, 0.32); background: rgba(71, 224, 176, 0.09); }
+.aside-item b { display: block; font-size: 12px; }
+.aside-item span { display: block; margin-top: 3px; color: #6f9289; font-size: 10.5px; }
+.data-main { padding: 12px 14px 16px; min-width: 0; }
+.data-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.data-head b { font-size: 14px; color: #f0fffa; }
+.data-head span { display: block; margin-top: 4px; color: #789b92; font-size: 11px; }
+.src-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.src-table th { padding: 8px; text-align: left; color: #75a197; border-bottom: 1px solid rgba(71, 224, 176, 0.2); font-weight: 500; }
+.src-table td { padding: 9px 8px; border-bottom: 1px solid rgba(71, 224, 176, 0.08); color: #b8d6cd; vertical-align: middle; }
+.src-table td b { display: block; color: #e3fff7; font-weight: 500; }
+.src-table td small { color: #5f8179; font-size: 10px; }
+.src-table .act { text-align: right; white-space: nowrap; }
+.chip { padding: 2px 6px; color: #9ad3ff; border: 1px solid rgba(57, 214, 246, 0.28); border-radius: 2px; font-size: 10.5px; }
+.type-chip { padding: 2px 6px; border-radius: 2px; font-size: 10.5px; border: 1px solid; }
+.type-chip.rest { color: #7ff0cc; border-color: rgba(71, 224, 176, 0.35); background: rgba(71, 224, 176, 0.07); }
+.type-chip.mqtt { color: #ffc94d; border-color: rgba(255, 201, 77, 0.35); background: rgba(255, 201, 77, 0.07); }
+.source-cell { color: #8fc4b7; font-family: ui-monospace, monospace; font-size: 10.5px; max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link { border: 0; background: transparent; color: #64d9bb; font-size: 11.5px; cursor: pointer; padding: 2px 5px; }
+.link:hover { color: #fff; text-decoration: underline; }
+.empty { padding: 60px 20px; text-align: center; border: 1px dashed rgba(71, 224, 176, 0.25); color: #8fb4aa; }
+.empty b { font-size: 16px; color: #d8fff4; }
+.empty p { margin: 8px 0 16px; font-size: 12px; }
+.mask { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(1, 7, 12, 0.72); backdrop-filter: blur(3px); }
+.dialog {
+  width: 520px; max-width: calc(100vw - 30px); max-height: calc(100vh - 50px); display: flex; flex-direction: column;
+  color: #d9ece6; background: linear-gradient(160deg, #082226, #06161c);
+  border: 1px solid rgba(71, 224, 176, 0.32); box-shadow: 0 22px 70px rgba(0, 0, 0, 0.6);
+}
+.dialog header { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-bottom: 1px solid rgba(71, 224, 176, 0.18); }
+.dialog header b { font-size: 13.5px; color: #effffb; }
+.x { border: 0; background: transparent; color: #79a398; font-size: 20px; cursor: pointer; }
+.dialog-body { padding: 16px; overflow: auto; }
+.dialog footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid rgba(71, 224, 176, 0.16); }
+.field { display: block; margin-bottom: 12px; }
+.field > span { display: block; margin-bottom: 5px; color: #8fb8ad; font-size: 11px; }
+.field input, .field select {
+  width: 100%; height: 34px; padding: 0 10px; color: #e5fff8; background: rgba(2, 14, 17, 0.8);
+  border: 1px solid rgba(71, 224, 176, 0.25); border-radius: 2px; outline: none; font-size: 12px; box-sizing: border-box;
+}
+.field input:focus, .field select:focus { border-color: #47e0b0; }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.binding-switch { display: flex; gap: 6px; margin-bottom: 14px; }
+.binding-switch button { flex: 1; height: 32px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
+.binding-switch button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
+.edit-title { margin-bottom: 12px; color: #cffff2; font-size: 12.5px; }
+.hint { margin: 4px 0 0; color: #72968b; font-size: 11px; line-height: 1.6; }
+.gen-preview { padding: 12px; border: 1px solid rgba(71, 224, 176, 0.18); background: rgba(71, 224, 176, 0.04); }
+.gen-title { color: #7fe6cb; font-size: 11px; letter-spacing: 1px; margin-bottom: 8px; }
+.gen-preview ul { margin: 0; padding-left: 16px; }
+.gen-preview li { margin: 6px 0; color: #9dc3b8; font-size: 11.5px; line-height: 1.5; }
+.gen-preview li b { color: #cffff2; }
+.gen-preview p { margin: 8px 0 0; color: #6f9289; font-size: 10.5px; }
+.preview-dialog { width: 760px; }
+.preview-url { margin-bottom: 8px; color: #8db7ac; font-family: ui-monospace, monospace; font-size: 10.5px; word-break: break-all; }
+.preview-json {
+  margin: 0; max-height: 58vh; overflow: auto; padding: 12px; color: #bfe8dc; background: rgba(1, 9, 12, 0.75);
+  border: 1px solid rgba(71, 224, 176, 0.14); font-size: 11px; line-height: 1.6;
+}
+.preview-loading { padding: 30px; text-align: center; color: #7b9f94; font-size: 12px; }
+@media (max-width: 1050px) {
+  .page-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .data-layout { grid-template-columns: 180px 1fr; }
+  .tab-tip { display: none; }
+}
+</style>

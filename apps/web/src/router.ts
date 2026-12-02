@@ -26,6 +26,7 @@ const router = createRouter({
         { path: 'alarm/records', name: 'admin-alarm-records', component: () => import('./views/admin/AdminAlarmPage.vue'), meta: { title: '报警记录' } },
         { path: 'alarm/suppress', name: 'admin-alarm-suppress', component: () => import('./views/admin/AdminAlarmPage.vue'), meta: { title: '报警屏蔽' } },
         { path: 'alarm/rules', name: 'admin-alarm-rules', component: () => import('./views/admin/AdminAlarmPage.vue'), meta: { title: '报警规则' } },
+        { path: 'project', name: 'admin-project', component: () => import('./views/admin/AdminProjectPage.vue'), meta: { title: '项目管理' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },
         { path: 'system/users', name: 'admin-users', component: () => import('./views/admin/AdminSystemPage.vue'), meta: { title: '用户管理' } },

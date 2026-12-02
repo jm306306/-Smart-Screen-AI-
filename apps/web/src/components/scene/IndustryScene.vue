@@ -15,10 +15,11 @@
  * 全部用一套渲染器 + 场景数据配置，风格统一、可换肤（读 --accent / --primary）。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import type { DataSource } from '@/core/data-bridge';
 
 type Tone = 'ok' | 'warn' | 'fault' | 'idle';
 interface SNode { x: number; y: number; label?: string; status?: Tone; r?: number }
-interface SArea { d: string; label?: string; tone?: 'water' | 'yard' | 'field' | 'pit' | 'apron' | 'green' }
+interface SArea { d: string; label?: string; tone?: 'water' | 'yard' | 'field' | 'pit' | 'apron' | 'green' | 'forest' | 'pasture' }
 interface SBlock { x: number; y: number; w: number; h: number; label?: string; kind?: 'bld' | 'runway' | 'bus' | 'tank' | 'cab' | 'platform' | 'gate'; status?: Tone }
 interface SPath { d: string; label?: string; dashed?: boolean; tone?: 'road' | 'flow' | 'track' | 'align' }
 interface SText { x: number; y: number; text: string; size?: number; tone?: 'label' | 'hint' | 'value'; anchor?: 'start' | 'middle' | 'end' }
@@ -36,6 +37,8 @@ const props = defineProps<{
   industry?: string;
   options?: { industry?: string; title?: string };
   title?: string;
+  /** 接口绑定：返回 { nodes:[{ name, x, y, status }] }，覆盖场景内置监测点 */
+  source?: DataSource | null;
 }>();
 
 const COLORS: Record<Tone, string> = {
@@ -390,7 +393,60 @@ const OILGAS: Scene = {
   ],
 };
 
+/**
+ * 林牧业：林班分区 + 防火通道 + 牧场圈舍 + 监测点。
+ * 不依赖任何在线底图，现场私有化断网也能显示同一张"资源分布图"。
+ */
+const FOREST: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 402 56 L 428 268 L 108 302 L 56 220 Z', tone: 'forest', label: '北山林场' },
+    { d: 'M 464 58 L 938 58 L 908 244 L 494 264 Z', tone: 'forest', label: '南岭林场' },
+    { d: 'M 60 342 L 350 320 L 382 550 L 80 550 Z', tone: 'pasture', label: '一牧场' },
+    { d: 'M 418 302 L 912 282 L 936 520 L 430 542 Z', tone: 'forest', label: '东湖 / 西源林场' },
+    { d: 'M 428 246 L 452 252 L 460 544 L 438 548 Z', tone: 'water' },
+    { d: 'M 914 292 L 960 296 L 958 528 L 926 524 Z', tone: 'water' },
+  ],
+  paths: [
+    { d: 'M 86 318 L 310 298 L 494 278 L 884 260', tone: 'road', label: '林区主通道' },
+    { d: 'M 74 386 L 350 366 L 520 356 L 900 334', tone: 'road' },
+    { d: 'M 148 74 L 172 300 L 188 536', tone: 'align', dashed: true, label: '巡护线' },
+    { d: 'M 640 72 L 618 290 L 632 528', tone: 'align', dashed: true },
+    { d: 'M 452 264 L 468 542', tone: 'flow', dashed: true },
+  ],
+  blocks: [
+    { x: 742, y: 400, w: 150, h: 56, kind: 'bld', label: '林牧指挥中心', status: 'ok' },
+    { x: 530, y: 392, w: 112, h: 42, kind: 'cab', label: '防火物资库', status: 'warn' },
+    { x: 170, y: 408, w: 44, h: 34, kind: 'bld', label: '1号圈舍', status: 'ok' },
+    { x: 240, y: 418, w: 44, h: 34, kind: 'bld', label: '2号圈舍', status: 'ok' },
+    { x: 308, y: 424, w: 44, h: 34, kind: 'bld', label: '3号圈舍', status: 'warn' },
+    { x: 858, y: 300, w: 58, h: 42, kind: 'bld', label: '苗圃', status: 'ok' },
+    { x: 320, y: 92, w: 42, h: 28, kind: 'gate', label: '北山卡口' },
+    { x: 816, y: 92, w: 42, h: 28, kind: 'gate', label: '南岭卡口' },
+  ],
+  nodes: [
+    { x: 226, y: 152, label: '北山瞭望塔', status: 'ok', r: 6 },
+    { x: 704, y: 138, label: '南岭瞭望塔', status: 'warn', r: 6 },
+    { x: 218, y: 468, label: '二牧场', status: 'ok', r: 5 },
+    { x: 572, y: 470, label: '防火物资库', status: 'warn', r: 5 },
+    { x: 900, y: 330, label: '中心苗圃', status: 'ok', r: 5 },
+    { x: 502, y: 320, label: '东湖卡口', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '林牧业资源分布', size: 11, tone: 'label' },
+    { x: 926, y: 46, text: '林班 / 牧场 / 防火通道', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 196, y: 84, text: '北山 12 林班 · 3.86 万亩', size: 10, tone: 'value' },
+    { x: 520, y: 84, text: '南岭 9 林班 · 3.42 万亩', size: 10, tone: 'value' },
+    { x: 110, y: 532, text: '一牧场 · 存栏 1,260 头', size: 10, tone: 'hint' },
+    { x: 480, y: 532, text: '东湖湿地保护区', size: 10, tone: 'hint' },
+  ],
+};
+
 const SCENES: Record<string, Scene> = {
+  forest: FOREST,
+  woodland: FOREST,
+  livestock: FOREST,
   airport: AIRPORT,
   power: POWER,
   'power-factory': POWER,
@@ -413,7 +469,21 @@ const SCENES: Record<string, Scene> = {
 };
 
 const industry = computed(() => props.options?.industry ?? props.industry ?? 'generic');
-const scene = computed<Scene>(() => SCENES[industry.value] ?? GENERIC);
+const TONES: Tone[] = ['ok', 'warn', 'fault', 'idle'];
+const scene = computed<Scene>(() => {
+  const base = SCENES[industry.value] ?? GENERIC;
+  const raw = props.source?.data?.value as { nodes?: Array<Record<string, unknown>>; data?: { nodes?: Array<Record<string, unknown>> } } | null;
+  const list = raw?.nodes ?? raw?.data?.nodes;
+  if (!Array.isArray(list) || !list.length) return base;
+  const nodes: SNode[] = list.map((n) => ({
+    x: Number(n.x ?? n.lng ?? 500),
+    y: Number(n.y ?? n.lat ?? 300),
+    label: String(n.name ?? n.label ?? ''),
+    status: TONES.includes(String(n.status) as Tone) ? (String(n.status) as Tone) : 'ok',
+    r: Number(n.r ?? 5),
+  }));
+  return { ...base, nodes };
+});
 
 /** 解析 scene.vb（'0 0 w h'）：让背景、网格与刻度跟随画布尺寸 */
 const vbBox = computed(() => {
@@ -459,6 +529,8 @@ const AREA_FILL: Record<string, string> = {
   pit: 'rgba(84, 122, 172, 0.17)',
   apron: 'rgba(104, 146, 196, 0.09)',
   green: 'rgba(46, 229, 160, 0.08)',
+  forest: 'rgba(46, 229, 160, 0.13)',
+  pasture: 'rgba(245, 196, 81, 0.10)',
 };
 </script>
 

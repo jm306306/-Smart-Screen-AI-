@@ -3,9 +3,11 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { THEME_PRESETS, getThemeOverride, listThemeOptions, setThemeOverride } from '@/core/theme-presets';
 import { themeManager } from '@/core/theme-manager';
+import { useScreenStore } from '@/stores/screen';
 
 const route = useRoute();
 const router = useRouter();
+const screenStore = useScreenStore();
 const standalone = computed(() => route.path.startsWith('/admin') || route.path.startsWith('/help'));
 const tabs = [
   { path: '/', label: '大屏预览' },
@@ -29,6 +31,18 @@ function onThemePick(e: Event) {
 
 function toggleEdit() {
   window.dispatchEvent(new CustomEvent('ssai:toggle-edit'));
+}
+
+/** 前台 → 后台：带上租户/项目/当前页，后台直接打开对应项目与数据源 */
+function goAdmin() {
+  const q = new URLSearchParams(window.location.search);
+  const projectId = screenStore.project?.id || q.get('projectId') || '';
+  const tenantId = screenStore.project?.tenantId || q.get('tenantId') || 'local-bjgd';
+  const pageId = screenStore.currentPage?.id || q.get('pageId') || '';
+  router.push({
+    path: '/admin/project',
+    query: { ...(projectId ? { projectId } : {}), ...(pageId ? { pageId } : {}), tenantId },
+  });
 }
 
 function onEditChange(e: Event) {
@@ -57,7 +71,7 @@ onBeforeUnmount(() => {
         {{ t.label }}
       </button>
       <div class="nav-right">
-        <button class="nav-item" @click="router.push('/admin')">管理后台</button>
+        <button class="nav-item" @click="goAdmin">管理后台</button>
         <button class="nav-item" @click="router.push('/help')">帮助中心</button>
         <label class="theme-pick">
           <span class="theme-label">主题</span>
