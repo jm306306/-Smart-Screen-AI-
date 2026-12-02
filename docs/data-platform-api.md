@@ -2268,3 +2268,81 @@ pnpm docs:components        # node scripts/gen-component-docs.mjs
 1. 二维：`page-mine-track` 中区轨迹、测点、图例、指北针、比例尺全部落在安全区内，回放工具条不被底条遮挡。
 2. 三维：同一份 `layers/points/track` 把 `adapter` 改 `3d` 即切换，无需改数据结构；无 GPU 环境自动降级并显示角标。
 3. 契约：改任一组件 props 后重跑 `pnpm docs:components`，文档 diff 必须只反映真实变更。
+
+## 42. 管理后台自动生成：Domain Manifest 单一事实源（2026-12-02）
+
+### 42.1 问题与做法
+
+前端不是一堆页面，而是一组业务域：报警、视频、人员、设备、工单……每个域都有字段、状态机、动作、权限、字典、通知、帮助。过去的做法是每加一个域就分别改菜单、权限表、字典、列表、文档，五处漂移。
+
+本轮把「域」本身变成唯一事实源：`apps/server/src/modules/admin/domains.ts` 用 `DomainManifest` 描述一个域，后台的菜单树、权限点、字典项、列表列、处置动作、帮助页全部从它派生。新增一个域 = 往数组里加一个对象，不改前端页面。
+
+```ts
+interface DomainDef {
+  key: string; name: string; status: 'ready' | 'planned'; summary: string;
+  menus: Array<{ key: string; title: string; path: string; perm: string; group: string }>;
+  fields: Array<{ key: string; label: string; type: FieldType; width?: number; filter?: boolean; primary?: boolean }>;
+  statusField?: string;
+  dictionaries: Array<{ key: string; name: string; items: Array<{ value: string; label: string; color?: string }> }>;
+  actions: Array<{ key: ActionKey; label: string; perm: string; requireNote?: boolean; visibleIn?: string[]; variant?: string }>;
+  workflow: Array<{ from: string; to: string; on: ActionKey; note: string }>;
+  notify?: { channels: Array<'inApp' | 'sms' | 'voice' | 'webhook'>; delaySec: number; escalate: Array<{ afterSec: number; to: string }>; template: string };
+  help: Array<{ title: string; steps: string[] }>;
+  sources: Array<{ name: string; protocol: string; note: string }>;
+  api?: { list: string; detail?: string; action?: string };
+}
+```
+
+### 42.2 报警域：AI 应该替用户想到的东西
+
+「智慧化工报警列表」这句话本身信息量不够，一个可交付的系统必须补全下面这些决策，而不是等用户逐条说：
+
+| 维度 | 本平台的默认答案 | 依据 |
+|---|---|---|
+| 字段 | 编号 / 时间 / 等级 / 类型 / 区域装置 / 设备 / 测点 / 描述 / 触发值 / 阈值 / 状态 / 确认人 | 化工 DCS 报警台账通行列；触发值与阈值必须成对出现，否则无法判断真假 |
+| 分级 | L1 紧急（联锁/可燃气体/硫化氢）、L2 重要（超温超压/周界入侵）、L3 一般、L4 提示 | L1 对应需要 5 分钟内确认并可能触发联锁的工况 |
+| 类型 | 工艺 process / 设备 equipment / 安全 safety / 周界 perimeter / 视频 video / 环境 environment | 决定推送对象与处置班组，不只是标签 |
+| 状态机 | active → acked → dispatched → closed；active → suppressed（限时屏蔽） | 确认与派工分离，避免「确认即关闭」丢失处置过程 |
+| 动作 | ack 确认、dispatch 派工、close 关闭、suppress 屏蔽 | 每个动作校验前置状态 + 必填原因 + 写审计 |
+| 推送 | 30s 首推值班班组；5min 未确认升级值班长；15min 再升级装置主管；通道 inApp/sms/webhook | 报警的价值在「叫醒人」，不是列表好看 |
+| 数据来源 | DCS/SCADA（OPC UA/Modbus→MQTT 网关）、视频 AI（HTTP 回调/MQTT）、人工上报 | 三类来源对应三种可信度与三种去重策略 |
+| 帮助 | 查看确认 / 派工关闭 / 屏蔽误报 三组步骤 | 直接由域清单生成帮助中心正文 |
+
+字段、字典、状态机、推送策略全部落在 `ALARM_DOMAIN`，前端 `AdminAlarmPage.vue` 只负责渲染，不再硬编码列。
+
+### 42.3 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/api/admin/bootstrap?role=` | 产品名、当前用户、按角色过滤的菜单树、域摘要、字典、角标计数 |
+| GET | `/api/admin/alarms` | 筛选：status/level/typeCode/siteId/keyword/from/to/page/pageSize |
+| GET | `/api/admin/alarms/:id` | 详情 + 近 7 天同类报警 + 推送记录 |
+| POST | `/api/admin/alarms/:id/action` | `{action, note?, assignee?, minutes?, actor?}`，状态校验失败返回 400 |
+| GET | `/api/admin/alarm-suppress` | 屏蔽记录（域、范围、到期时间、原因、操作人） |
+| GET/PATCH | `/api/admin/configs/:key` | 系统配置读写 |
+| GET | `/api/admin/users` `/roles` `/dicts` `/audit` `/video/cameras` `/help` `/domains` | 系统域与帮助中心数据 |
+
+数据落在独立表：`admin_user`、`admin_role`、`sys_dict`、`sys_config`、`admin_audit`、`alarm_suppress`、`notify_record`，与业务事件表 `event` 解耦。演示数据：4 个化工站点（乙烯装置区、罐区、公用工程区、园区周界西段）、6 台资产、12 条化工报警，历史管道报警保留以验证多项目共存。
+
+### 42.4 前端
+
+- `/admin` —— `AdminLayout`（侧栏按域分组、顶栏待确认/L1 计数、角色切换演示）+ 总览（4 KPI、域卡片、最近操作）。
+- `/admin/alarm/{list,records,suppress,rules}` —— 同一页面四态：实时列表、关闭记录、屏蔽台账、规则说明。列表支持组合筛选、分页、CSV 导出、详情抽屉（同点位趋势、同类报警、推送记录）、动作弹窗（原因必填）。`?focus=AL-CH-0001` 可从大屏/通知直达单条。
+- `/admin/video/{cameras,events}` —— 点位目录、在线状态、码流、录像天数、AI 能力；`planned` 横幅明示厂商/协议未接入，不做假播放器。
+- `/admin/system/{users,roles,dicts,audit,configs}` —— 用户、角色权限（权限码即域清单里的 key）、字典、操作日志、系统配置。
+- `/help` —— 帮助中心站点：域目录、步骤搜索、处置流程表、数据来源表、字段字典，支持一键下载 Markdown 操作手册与 CSV 字段字典。
+
+### 42.5 新增一个域的操作
+
+1. 在 `domains.ts` 增加 `XXX_DOMAIN`（字段、字典、状态机、动作、通知、帮助、来源）。
+2. 在 `DOMAINS` 数组注册；菜单/权限/字典自动进入 `bootstrap`。
+3. 服务端补该域的数据查询与动作（沿用 `assertTransition` + `audit` + `notify`）。
+4. 前端复用 `AdminListPage` 模式或新增一个页面，路由指向同一 Layout。
+5. `/help` 自动出现该域，无需另写文档。
+
+### 42.6 验收
+
+1. `curl /api/admin/bootstrap` 返回 3 个域、菜单 3 组、计数字段齐全。
+2. `ack` 一条 active 报警：状态变 `acked`、`admin_audit` 新增一条、`notify_record` 新增一条；对 `acked` 再次 `ack` 返回 400。
+3. 前端 `vue-tsc --noEmit` EXIT 0；`/admin`、`/admin/alarm/list`、`/admin/system/roles`、`/help` 四页 headless 截图无空白、无溢出。
+4. 帮助中心「下载操作手册」得到含全部域步骤与字段表的 Markdown。

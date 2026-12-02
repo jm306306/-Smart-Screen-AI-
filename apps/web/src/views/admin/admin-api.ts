@@ -1,0 +1,97 @@
+/** 管理端 API 客户端（零额外依赖，直接走 vite 代理 /api） */
+
+export interface FieldDef {
+  key: string; label: string; type: string; width?: number; filter?: boolean; primary?: boolean; ellipsis?: boolean;
+}
+export interface DictItem { value: string; label: string; color?: string }
+export interface ActionDef {
+  key: string; label: string; perm: string; confirm?: string; requireNote?: boolean;
+  visibleIn?: string[]; variant?: string;
+}
+export interface DomainDef {
+  key: string; name: string; status: 'ready' | 'planned'; summary: string;
+  menus: Array<{ key: string; title: string; path: string; icon?: string; perm: string; group: string }>;
+  fields: FieldDef[];
+  statusField?: string;
+  dictionaries: Array<{ key: string; name: string; items: DictItem[] }>;
+  actions: ActionDef[];
+  workflow: Array<{ from: string; to: string; on: string; note: string }>;
+  notify?: { channels: string[]; delaySec: number; escalate: Array<{ afterSec: number; to: string }>; template: string };
+  help: Array<{ title: string; steps: string[] }>;
+  sources: Array<{ name: string; protocol: string; note: string }>;
+}
+export interface Bootstrap {
+  productName: string;
+  user: { id: string; name: string; role: string; perms: string[] };
+  menuTree: Array<{ group: string; items: DomainDef['menus'] }>;
+  domains: DomainDef[];
+  dicts: Record<string, DictItem[]>;
+  counts: { alarm: { total: number; active: number; l1: number; today: number }; cameras: { total: number; online: number } };
+}
+
+let cache: Bootstrap | null = null;
+
+export async function getBootstrap(force = false): Promise<Bootstrap> {
+  if (cache && !force) return cache;
+  const res = await fetch('/api/admin/bootstrap');
+  if (!res.ok) throw new Error(`bootstrap ${res.status}`);
+  cache = (await res.json()) as Bootstrap;
+  return cache;
+}
+
+export function clearBootstrap() { cache = null; }
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    let msg = `${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body.message ?? body.error ?? msg;
+      if (Array.isArray(msg)) msg = msg.join('；');
+    } catch { /* ignore */ }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export const adminApi = {
+  alarms: (params: Record<string, string | number | undefined>) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return req<{ items: any[]; total: number; page: number; pageSize: number }>(`/api/admin/alarms?${q}`);
+  },
+  alarm: (id: string) => req<any>(`/api/admin/alarms/${encodeURIComponent(id)}`),
+  act: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; message: string; from: string; to: string }>(`/api/admin/alarms/${id}/action`, { method: 'POST', body: JSON.stringify(body) }),
+  suppress: () => req<any[]>('/api/admin/alarm-suppress'),
+  users: () => req<any[]>('/api/admin/users'),
+  roles: () => req<any[]>('/api/admin/roles'),
+  dicts: () => req<any[]>('/api/admin/dicts'),
+  configs: () => req<any[]>('/api/admin/configs'),
+  saveConfig: (key: string, value: string) =>
+    req<{ ok: boolean }>(`/api/admin/configs/${encodeURIComponent(key)}`, { method: 'PATCH', body: JSON.stringify({ value, actor: 'admin' }) }),
+  audit: (params: Record<string, string | undefined> = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, String(v)); });
+    return req<any[]>(`/api/admin/audit?${q}`);
+  },
+  cameras: () => req<any[]>('/api/admin/video/cameras'),
+  help: () => req<Array<{ key: string; name: string; status: string; summary: string; sections: Array<{ title: string; steps: string[] }>; fields: FieldDef[]; workflow: any[]; notify?: any; sources: any[] }>>('/api/admin/help'),
+};
+
+export function dictOf(boot: Bootstrap | null, type: string): DictItem[] {
+  return boot?.dicts?.[type] ?? [];
+}
+
+export function labelOf(boot: Bootstrap | null, type: string, value: unknown): string {
+  return dictOf(boot, type).find((i) => i.value === value)?.label ?? String(value ?? '—');
+}
+
+export function statusClass(boot: Bootstrap | null, type: string, value: unknown): string {
+  const color = dictOf(boot, type).find((i) => i.value === value)?.color ?? '';
+  return color ? `st-${color}` : '';
+}

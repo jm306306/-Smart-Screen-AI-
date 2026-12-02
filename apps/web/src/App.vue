@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { THEME_PRESETS, getThemeOverride, listThemeOptions, setThemeOverride } from '@/core/theme-presets';
 import { themeManager } from '@/core/theme-manager';
 
 const route = useRoute();
 const router = useRouter();
+const standalone = computed(() => route.path.startsWith('/admin') || route.path.startsWith('/help'));
 const tabs = [
   { path: '/', label: '大屏预览' },
   { path: '/assemble', label: '对话装配' },
@@ -44,7 +45,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="app-shell">
-    <nav class="app-nav">
+    <nav v-if="!standalone" class="app-nav">
       <span class="app-brand">AI 装配中台</span>
       <button
         v-for="t in tabs"
@@ -56,6 +57,8 @@ onBeforeUnmount(() => {
         {{ t.label }}
       </button>
       <div class="nav-right">
+        <button class="nav-item" @click="router.push('/admin')">管理后台</button>
+        <button class="nav-item" @click="router.push('/help')">帮助中心</button>
         <label class="theme-pick">
           <span class="theme-label">主题</span>
           <select class="theme-select" :value="themeKey" @change="onThemePick">

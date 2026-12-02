@@ -1,0 +1,307 @@
+/**
+ * 领域能力清单（Domain Manifest）——管理端自动生成的事实源
+ *
+ * 一个业务域把"有哪些数据、怎么筛、怎么处置、谁能操作、推给谁、怎么教用户"写全，
+ * 菜单、权限点、字典、列表字段、状态机、审计、帮助文档都由它派生。
+ * 新增一个行业/域，只加一个 manifest，不再复制页面与接口。
+ */
+export type FieldType = 'text' | 'enum' | 'badge' | 'datetime' | 'number' | 'duration' | 'progress';
+
+export interface FieldDef {
+  key: string;
+  label: string;
+  type: FieldType;
+  width?: number;
+  /** 可作为筛选项 */
+  filter?: boolean;
+  /** 列表主列（可点开详情） */
+  primary?: boolean;
+  /** 长文本 / 需要省略 */
+  ellipsis?: boolean;
+}
+
+export type ActionKey = 'ack' | 'dispatch' | 'close' | 'suppress' | 'export' | 'preview' | 'playback';
+
+export interface ActionDef {
+  key: ActionKey;
+  label: string;
+  /** 权限码，自动进角色权限树 */
+  perm: string;
+  /** 二次确认文案 */
+  confirm?: string;
+  /** 是否必须填写原因/结果 */
+  requireNote?: boolean;
+  /** 仅在哪些状态下可见 */
+  visibleIn?: string[];
+  variant?: 'primary' | 'warning' | 'danger' | 'default';
+}
+
+export interface DictDef {
+  key: string;
+  name: string;
+  items: Array<{ value: string; label: string; color?: 'ok' | 'warn' | 'alarm' | 'offline' | 'idle' }>;
+}
+
+export interface MenuDef {
+  key: string;
+  title: string;
+  path: string;
+  icon?: string;
+  perm: string;
+  group: string;
+}
+
+export interface HelpSection {
+  title: string;
+  steps: string[];
+}
+
+export interface NotifyRule {
+  channels: Array<'inApp' | 'sms' | 'voice' | 'webhook'>;
+  /** 首推延迟（秒） */
+  delaySec: number;
+  /** 未确认升级链 */
+  escalate: Array<{ afterSec: number; to: string }>;
+  template: string;
+}
+
+export interface DomainDef {
+  key: string;
+  name: string;
+  /** ready = 已有数据与接口；planned = 契约已定，待接厂商/资产 */
+  status: 'ready' | 'planned';
+  summary: string;
+  menus: MenuDef[];
+  fields: FieldDef[];
+  statusField?: string;
+  dictionaries: DictDef[];
+  actions: ActionDef[];
+  workflow: Array<{ from: string; to: string; on: ActionKey; note: string }>;
+  notify?: NotifyRule;
+  help: HelpSection[];
+  /** 数据来源与接入说明，给实施/交付用 */
+  sources: Array<{ name: string; protocol: string; note: string }>;
+  /** 列表接口，缺省按内置报警域实现 */
+  api?: { list: string; detail?: string; action?: string };
+}
+
+const STATUS: DictDef = {
+  key: 'alarm_status',
+  name: '报警状态',
+  items: [
+    { value: 'active', label: '未确认', color: 'alarm' },
+    { value: 'acked', label: '已确认', color: 'warn' },
+    { value: 'dispatched', label: '已派工', color: 'idle' },
+    { value: 'closed', label: '已关闭', color: 'ok' },
+    { value: 'suppressed', label: '已屏蔽', color: 'offline' },
+  ],
+};
+
+const LEVEL: DictDef = {
+  key: 'alarm_level',
+  name: '报警等级',
+  items: [
+    { value: 'L1', label: 'L1 紧急', color: 'alarm' },
+    { value: 'L2', label: 'L2 重要', color: 'warn' },
+    { value: 'L3', label: 'L3 一般', color: 'idle' },
+    { value: 'L4', label: 'L4 提示', color: 'offline' },
+  ],
+};
+
+const TYPE: DictDef = {
+  key: 'alarm_type',
+  name: '报警类型',
+  items: [
+    { value: 'process', label: '工艺报警' },
+    { value: 'equipment', label: '设备报警' },
+    { value: 'safety', label: '安全报警' },
+    { value: 'perimeter', label: '周界报警' },
+    { value: 'video', label: '视频AI报警' },
+    { value: 'environment', label: '环境报警' },
+  ],
+};
+
+const SOURCE: DictDef = {
+  key: 'alarm_source',
+  name: '数据来源',
+  items: [
+    { value: 'DCS', label: 'DCS' },
+    { value: 'SCADA', label: 'SCADA' },
+    { value: 'MQTT', label: 'MQTT 网关' },
+    { value: 'VIDEO_AI', label: '视频AI' },
+    { value: 'MANUAL', label: '人工上报' },
+  ],
+};
+
+export const ALARM_DOMAIN: DomainDef = {
+  key: 'alarm',
+  name: '报警管理',
+  status: 'ready',
+  summary: '化工园区报警：工艺/设备/安全/周界/视频AI 统一接入，分级确认、派工、屏蔽、关闭全流程留痕。',
+  menus: [
+    { key: 'alarm-list', title: '实时报警', path: '/admin/alarm/list', icon: 'alarm', perm: 'alarm:list', group: '报警中心' },
+    { key: 'alarm-records', title: '报警记录', path: '/admin/alarm/records', icon: 'history', perm: 'alarm:record', group: '报警中心' },
+    { key: 'alarm-suppress', title: '报警屏蔽', path: '/admin/alarm/suppress', icon: 'mute', perm: 'alarm:suppress', group: '报警中心' },
+    { key: 'alarm-rules', title: '报警规则', path: '/admin/alarm/rules', icon: 'rule', perm: 'alarm:rule', group: '报警中心' },
+  ],
+  fields: [
+    { key: 'id', label: '报警编号', type: 'text', width: 128, primary: true },
+    { key: 'occurTime', label: '发生时间', type: 'datetime', width: 150, filter: true },
+    { key: 'level', label: '等级', type: 'badge', width: 92, filter: true },
+    { key: 'typeName', label: '报警类型', type: 'enum', width: 110, filter: true },
+    { key: 'siteName', label: '区域/装置', type: 'text', width: 130, filter: true },
+    { key: 'assetName', label: '设备', type: 'text', width: 130 },
+    { key: 'pointName', label: '测点', type: 'text', width: 120 },
+    { key: 'title', label: '报警描述', type: 'text', ellipsis: true },
+    { key: 'triggerValue', label: '触发值', type: 'number', width: 90 },
+    { key: 'threshold', label: '阈值', type: 'text', width: 100 },
+    { key: 'status', label: '状态', type: 'badge', width: 96, filter: true },
+    { key: 'sourceSystem', label: '来源', type: 'enum', width: 96, filter: true },
+    { key: 'ackBy', label: '确认人', type: 'text', width: 96 },
+    { key: 'ackTime', label: '确认时间', type: 'datetime', width: 150 },
+  ],
+  statusField: 'status',
+  dictionaries: [LEVEL, TYPE, STATUS, SOURCE],
+  actions: [
+    { key: 'ack', label: '确认', perm: 'alarm:ack', requireNote: false, visibleIn: ['active'], variant: 'primary', confirm: '确认后进入处置流程，确认该报警？' },
+    { key: 'dispatch', label: '派工', perm: 'alarm:dispatch', requireNote: true, visibleIn: ['acked', 'dispatched'], variant: 'warning' },
+    { key: 'close', label: '关闭', perm: 'alarm:close', requireNote: true, visibleIn: ['acked', 'dispatched'], variant: 'default' },
+    { key: 'suppress', label: '屏蔽', perm: 'alarm:suppress', requireNote: true, visibleIn: ['active', 'acked'], variant: 'danger' },
+    { key: 'export', label: '导出', perm: 'alarm:export' },
+  ],
+  workflow: [
+    { from: 'active', to: 'acked', on: 'ack', note: '值班员确认，记录确认人与时间' },
+    { from: 'acked', to: 'dispatched', on: 'dispatch', note: '生成工单并指派班组' },
+    { from: 'acked', to: 'closed', on: 'close', note: '误报或现场已自行处置，填写结论后直接关闭' },
+    { from: 'dispatched', to: 'closed', on: 'close', note: '填写处置结果，闭环归档' },
+    { from: 'active', to: 'suppressed', on: 'suppress', note: '必须填写原因，到期自动恢复' },
+  ],
+  notify: {
+    channels: ['inApp', 'sms', 'webhook'],
+    delaySec: 30,
+    escalate: [
+      { afterSec: 300, to: '值班长' },
+      { afterSec: 900, to: '装置主管' },
+    ],
+    template: '【{level}】{siteName} {assetName} {title}，触发值 {triggerValue}，请于 5 分钟内确认。',
+  },
+  help: [
+    {
+      title: '如何查看并确认一条报警',
+      steps: [
+        '左侧进入「报警中心 → 实时报警」，默认按等级与时间倒序。',
+        '用上方筛选条按等级、类型、区域、状态组合过滤；关键词支持报警编号/设备/测点。',
+        '点击报警编号打开右侧详情，核对触发值、阈值、测点趋势与历史同类报警。',
+        '点击「确认」，系统记录确认人；L1/L2 报警 5 分钟内未确认会向上级升级推送。',
+      ],
+    },
+    {
+      title: '如何派工与关闭',
+      steps: [
+        '确认后点「派工」，填写处置班组与要求，系统生成工单并推送班组。',
+        '处置完成点「关闭」，必须填写处置结果，关闭后进入报警记录。',
+      ],
+    },
+    {
+      title: '如何屏蔽误报',
+      steps: [
+        '在详情或列表点「屏蔽」，选择时长并填写原因（如检修期间）。',
+        '屏蔽到期自动恢复；屏蔽期间的同类报警不再推送，但仍在记录中可查。',
+      ],
+    },
+  ],
+  sources: [
+    { name: 'DCS/SCADA', protocol: 'OPC UA / Modbus TCP', note: '由采集网关转 MQTT 入平台' },
+    { name: '视频AI', protocol: 'HTTP 回调 / MQTT', note: '周界、安全帽、烟火识别结果' },
+    { name: '人工上报', protocol: '移动端/后台', note: '巡检与值班人员补录' },
+  ],
+  api: { list: '/api/admin/alarms', detail: '/api/admin/alarms/:id', action: '/api/admin/alarms/:id/action' },
+};
+
+export const VIDEO_DOMAIN: DomainDef = {
+  key: 'video',
+  name: '视频监控',
+  status: 'planned',
+  summary: '园区摄像头统一编目：在线状态、码流、录像回放、AI 事件联动；视频流由厂商平台提供，平台只做目录与联动。',
+  menus: [
+    { key: 'video-cameras', title: '视频点位', path: '/admin/video/cameras', icon: 'video', perm: 'video:list', group: '视频中心' },
+    { key: 'video-events', title: '视频事件', path: '/admin/video/events', icon: 'event', perm: 'video:event', group: '视频中心' },
+  ],
+  fields: [
+    { key: 'id', label: '点位编号', type: 'text', width: 120, primary: true },
+    { key: 'name', label: '点位名称', type: 'text', width: 180 },
+    { key: 'siteName', label: '区域', type: 'text', width: 130, filter: true },
+    { key: 'status', label: '在线状态', type: 'badge', width: 96, filter: true },
+    { key: 'stream', label: '码流', type: 'text', width: 110 },
+    { key: 'latency', label: '延时', type: 'number', width: 90 },
+    { key: 'record', label: '录像', type: 'text', width: 110 },
+    { key: 'aiCap', label: 'AI 能力', type: 'text', ellipsis: true },
+  ],
+  statusField: 'status',
+  dictionaries: [
+    { key: 'camera_status', name: '摄像头状态', items: [
+      { value: 'online', label: '在线', color: 'ok' },
+      { value: 'offline', label: '离线', color: 'offline' },
+      { value: 'fault', label: '故障', color: 'alarm' },
+    ] },
+  ],
+  actions: [
+    { key: 'preview', label: '实时预览', perm: 'video:preview', visibleIn: ['online'] },
+    { key: 'playback', label: '录像回放', perm: 'video:playback', visibleIn: ['online'] },
+  ],
+  workflow: [],
+  help: [
+    { title: '如何查看摄像头', steps: [
+      '进入「视频中心 → 视频点位」，按区域与在线状态筛选。',
+      '在线点位可点「实时预览」；预览走厂商平台 WebRTC/HLS 地址，不在平台内转码。',
+      '离线点位先检查网络与供电，再联系厂商平台核对设备注册状态。',
+    ] },
+  ],
+  sources: [ { name: '海康/大华 iSC', protocol: 'GB/T 28181 / SDK', note: '平台只保存目录与流地址，不落视频流' } ],
+  api: { list: '/api/admin/video/cameras' },
+};
+
+export const SYSTEM_DOMAIN: DomainDef = {
+  key: 'system',
+  name: '系统管理',
+  status: 'ready',
+  summary: '用户、角色、菜单权限、字典、操作日志、系统配置，全部由角色权限码驱动。',
+  menus: [
+    { key: 'sys-user', title: '用户管理', path: '/admin/system/users', icon: 'user', perm: 'system:user', group: '系统管理' },
+    { key: 'sys-role', title: '角色权限', path: '/admin/system/roles', icon: 'role', perm: 'system:role', group: '系统管理' },
+    { key: 'sys-dict', title: '数据字典', path: '/admin/system/dicts', icon: 'dict', perm: 'system:dict', group: '系统管理' },
+    { key: 'sys-audit', title: '操作日志', path: '/admin/system/audit', icon: 'log', perm: 'system:audit', group: '系统管理' },
+    { key: 'sys-config', title: '系统配置', path: '/admin/system/configs', icon: 'config', perm: 'system:config', group: '系统管理' },
+  ],
+  fields: [],
+  dictionaries: [],
+  actions: [],
+  workflow: [],
+  help: [
+    { title: '如何新增用户并授权', steps: [
+      '「系统管理 → 用户管理」新增用户，填写账号、姓名、所属组织。',
+      '「角色权限」给角色勾选权限码；用户绑定角色后即继承权限。',
+      '权限码来自各域 manifest，新增功能会出现在权限树中。',
+    ] },
+    { title: '如何查操作日志', steps: [
+      '「系统管理 → 操作日志」按操作人、动作、对象、时间段筛选。',
+      '报警确认/派工/关闭/屏蔽、配置修改都会写日志，含操作参数与结果。',
+    ] },
+  ],
+  sources: [],
+};
+
+export const DOMAINS: DomainDef[] = [ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
+
+export function allMenus() {
+  return DOMAINS.flatMap((d) => d.menus);
+}
+
+export function allPerms() {
+  const perms = new Set<string>();
+  for (const d of DOMAINS) {
+    d.menus.forEach((m) => perms.add(m.perm));
+    d.actions.forEach((a) => perms.add(a.perm));
+  }
+  return [...perms];
+}
