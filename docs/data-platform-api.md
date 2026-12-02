@@ -2328,7 +2328,7 @@ interface DomainDef {
 
 - `/admin` —— `AdminLayout`（侧栏按域分组、顶栏待确认/L1 计数、角色切换演示）+ 总览（4 KPI、域卡片、最近操作）。
 - `/admin/alarm/{list,records,suppress,rules}` —— 同一页面四态：实时列表、关闭记录、屏蔽台账、规则说明。列表支持组合筛选、分页、CSV 导出、详情抽屉（同点位趋势、同类报警、推送记录）、动作弹窗（原因必填）。`?focus=AL-CH-0001` 可从大屏/通知直达单条。
-- `/admin/video/{cameras,events}` —— 点位目录、在线状态、码流、录像天数、AI 能力；`planned` 横幅明示厂商/协议未接入，不做假播放器。
+- `/admin/video/{cameras,events}` —— 点位目录、在线状态、可用协议、录像天数、AI 能力；实时预览支持 WebRTC/HLS/FLV/MP4 自动降级与地址配置，视频事件来自报警域的周界/烟火/视频类报警。
 - `/admin/system/{users,roles,dicts,audit,configs}` —— 用户、角色权限（权限码即域清单里的 key）、字典、操作日志、系统配置。
 - `/help` —— 帮助中心站点：域目录、步骤搜索、处置流程表、数据来源表、字段字典，支持一键下载 Markdown 操作手册与 CSV 字段字典。
 
@@ -2346,3 +2346,48 @@ interface DomainDef {
 2. `ack` 一条 active 报警：状态变 `acked`、`admin_audit` 新增一条、`notify_record` 新增一条；对 `acked` 再次 `ack` 返回 400。
 3. 前端 `vue-tsc --noEmit` EXIT 0；`/admin`、`/admin/alarm/list`、`/admin/system/roles`、`/help` 四页 headless 截图无空白、无溢出。
 4. 帮助中心「下载操作手册」得到含全部域步骤与字段表的 Markdown。
+
+## 43. 视频流：WebRTC / HLS / FLV / MP4 一套播放器（2026-12-02）
+
+### 43.1 决策
+
+现场视频协议不统一：新建园区倾向 GB/T 28181 + 流媒体网关，老站用海康/大华 SDK 出 HLS 或 FLV，指挥席要求低延时则走 WebRTC。平台不做「只支持一种」的赌注，也不在浏览器里做转码，而是**每种协议都存地址、同一套播放器按优先级自动降级**：
+
+| 协议 | 地址形态 | 延时 | 依赖 | 适用 |
+|---|---|---|---|---|
+| WebRTC | 标准 WHEP（`https://host/whep`）或 `webrtc://host/app/stream`（ZLMediaKit） | 200~500ms | 浏览器原生 RTCPeerConnection；内网需放行 UDP/TCP 8000 或 TURN | 指挥席、联动弹窗、云台操作 |
+| HLS | `https://host/live/cam.m3u8` | 3~10s | 原生 Safari，其他浏览器按需加载 `hls.js` | 大屏轮播、弱网、跨网段 |
+| HTTP-FLV | `https://host/live/cam.flv` 或 `ws(s)://...flv` | 1~3s | 按需加载 `mpegts.js`，走 MSE | 值班室常看、低延时但兼容性略差 |
+| MP4 | `https://host/demo.mp4` | 点播 | 浏览器原生 | 演示片源、录像片段、离线取证 |
+
+`hls.js`、`mpegts.js` 都是本地 npm 依赖、随构建打包，不引外网 CDN。RTSP 不在浏览器兼容范围内，明确提示「需网关转 WebRTC/HLS/FLV」，避免给用户一个假装能播的地址框。
+
+### 43.2 播放器行为（`components/media/VideoPlayer.vue`）
+
+1. 读 `streams` 与 `preferred`，按优先级生成候选链；只保留已配置的协议。
+2. 每个协议 8 秒看门狗（WebRTC 10 秒），未进入 `playing` 即判失败并自动尝试下一个；全部失败时汇总每一步的错误。
+3. 左上角常驻协议角标与播放秒数；父组件收到 `status` 事件（protocol/state/ms/error），用于展示「首帧 35ms」「连接超时」等交付证据。
+4. 切换协议、修改地址、关闭弹窗都会销毁 hls/mpegts 实例、停轨道、清 `srcObject`，避免句柄泄漏。
+5. FLV 的相对地址会先转绝对 URL，否则 mpegts.js 的 Worker 里 `fetch` 解析失败（本轮实测踩到）。
+6. WebRTC 为 recvonly 双 transceiver，等待 ICE 收集完成（最多 1.5s）后一次性 POST SDP，兼容不做 trickle 的 WHEP 服务端。
+
+### 43.3 WebRTC 两种信令
+
+- **WHEP**：直接把 `https://host/whep` 作为端点，`POST application/sdp` 发 offer，响应体作为 answer。适合 MediaMTX、SRS、Go2RTC 等。
+- **ZLMediaKit**：填 `webrtc://host:port/app/stream`，播放器自动改写成 `http(s)://host:port/index/api/webrtc?app=...&stream=...&type=play`，同样 POST offer 拿 answer。现场用 ZLM 时不需要再让集成商拼 API 地址。
+
+### 43.4 存储与接口
+
+- 表 `video_stream(camera_id, webrtc, hls, flv, mp4, preferred, updated_at)`，与资产表分离；点位目录仍在 `asset.asset_type='camera'`。
+- `GET /api/admin/video/cameras` 返回 `streams`、`protocols`、`preferred`，列表直接显示「HLS / FLV / MP4」。
+- `PATCH /api/admin/video/cameras/:id/streams` 校验 scheme（`http(s)/ws(s)/相对路径`，WebRTC 额外允许 `webrtc://`），至少一种地址，写入 `admin_audit`，立即生效。
+- 演示数据：CA-06..CA-09 四路化工点位，统一挂 `/video-demo/hls/index.m3u8`、`/video-demo/demo.flv`、`/video-demo/demo.mp4`；片源由 AI 生成的化工夜景图 + ffmpeg 8 秒缓慢推镜，明确标注「演示片源，非现场实时流」。
+
+### 43.5 验收
+
+1. HLS：`readyState=4`、`currentTime` 前进、角标显示 `HLS`，首帧 35ms。
+2. FLV：mpegts.js 输出 `Parsed AVCDecoderConfigurationRecord` → `MediaSource` 播放，`readyState=4`、`currentTime` 前进。
+3. MP4：原生播放，`readyState=4`。
+4. 自动降级：未配 WebRTC 时直接从 HLS 开始；把 HLS 置空、FLV 置错，应降级到 MP4 并在失败汇总里列出各协议错误。
+5. 配置接口：非法 `rtsp://` 返回 400；保存后操作日志出现 `video.stream.update`。
+6. WebRTC 代码路径已实现但本轮未接真实信令服务器，现场联调时以 WHEP 或 ZLM 地址验证。

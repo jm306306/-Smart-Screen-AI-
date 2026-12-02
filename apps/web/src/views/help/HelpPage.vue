@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { adminApi } from '../admin/admin-api';
 
 interface HelpDomain {
@@ -14,12 +15,14 @@ interface HelpDomain {
 const domains = ref<HelpDomain[]>([]);
 const active = ref('');
 const q = ref('');
+const route = useRoute();
 const error = ref('');
 
 onMounted(async () => {
   try {
     domains.value = await adminApi.help();
-    active.value = domains.value[0]?.key ?? '';
+    const wanted = String(route.query.domain || '');
+    active.value = domains.value.some((d) => d.key === wanted) ? wanted : domains.value[0]?.key ?? '';
   } catch (e: any) { error.value = e.message; }
 });
 

@@ -1,0 +1,61 @@
+// 主题令牌（SCSS 侧）：与 CSS 变量 / theme-presets 保持同一套语义色。
+// 这些 token 供 assets/bjgd 下的基础组件在编译期取值；运行期换肤仍走 CSS 变量。
+$primary-color: #39d6f6;
+$font-family-base: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+$text-secondary-color: #8fb0d8;
+
+$theme-primary: #39d6f6;
+$theme-secondary: #1f6feb;
+$theme-success: #2ee5a0;
+$theme-warning: #ffb020;
+$theme-error: #ff5a6e;
+$theme-info: #8fa6be;
+
+$theme-bg-primary: #071120;
+$theme-bg-secondary: #0b1c31;
+$theme-bg-light: #102640;
+$theme-bg-dark: #040b14;
+$theme-bg-input: rgba(10, 24, 43, 0.9);
+$theme-element-surface-fixed: #0c1e34;
+
+$theme-text-primary: #eaf7ff;
+$theme-text-secondary: #a9c6e8;
+$theme-text-disabled: #6f8fb6;
+
+$theme-border-primary: rgba(80, 130, 200, 0.35);
+$theme-border-light: rgba(80, 130, 200, 0.22);
+$theme-border-dark: rgba(80, 130, 200, 0.5);
+$theme-border-input: rgba(80, 130, 200, 0.35);
+
+$theme-hover: rgba(57, 214, 246, 0.08);
+$theme-active: rgba(57, 214, 246, 0.16);
+$theme-focus: rgba(57, 214, 246, 0.55);
+$theme-accent: #39d6f6;
+$theme-gradient-button: linear-gradient(90deg, #1f6feb, #39d6f6);
+
+$table-header-bg: rgba(16, 36, 60, 0.6);
+$table-row-bg: transparent;
+$table-row-hover-bg: rgba(57, 214, 246, 0.06);
+$table-row-striped-bg: rgba(57, 214, 246, 0.03);
+$table-border-color: rgba(80, 130, 200, 0.18);
+
+$base-table-themes: (
+  panel: (
+    header-bg: $table-header-bg,
+    row-bg: $table-row-bg,
+    row-hover-bg: $table-row-hover-bg,
+    row-striped-bg: $table-row-striped-bg,
+    border-color: $table-border-color,
+    text-color: $theme-text-primary,
+    muted-color: $theme-text-secondary,
+  ),
+  plain: (
+    header-bg: transparent,
+    row-bg: transparent,
+    row-hover-bg: $theme-hover,
+    row-striped-bg: transparent,
+    border-color: $theme-border-light,
+    text-color: $theme-text-primary,
+    muted-color: $theme-text-secondary,
+  ),
+);

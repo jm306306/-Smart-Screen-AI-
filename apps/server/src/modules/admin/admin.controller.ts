@@ -53,6 +53,11 @@ export class AdminController {
   @Get('video/cameras')
   cameras() { return this.admin.cameras(); }
 
+  @Patch('video/cameras/:id/streams')
+  updateStreams(@Param('id') id: string, @Body() body: { webrtc?: string; hls?: string; flv?: string; mp4?: string; preferred?: string; actor?: string }) {
+    return this.admin.updateStreams(id, body);
+  }
+
   @Get('help')
   help() { return this.admin.help(); }
 

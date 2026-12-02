@@ -37,6 +37,10 @@ CREATE TABLE IF NOT EXISTS alarm_suppress (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, scope TEXT, reason TEXT NOT NULL,
   until TEXT NOT NULL, created_by TEXT, status TEXT DEFAULT 'active', created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS video_stream (
+  camera_id TEXT PRIMARY KEY, webrtc TEXT, hls TEXT, flv TEXT, mp4 TEXT,
+  preferred TEXT, updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS notify_record (
   id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, alarm_id TEXT, channel TEXT NOT NULL,
   target TEXT, content TEXT, status TEXT DEFAULT 'sent', sent_at TEXT NOT NULL
@@ -57,6 +61,12 @@ const CHEM_ASSETS: Array<[string, string, string, string, string]> = [
   ['CA-04', 'CH-02', '苯输送泵 P-402', 'pump', '凯泉'],
   ['CA-05', 'CH-03', '火炬系统 FL-01', 'flare', '火炬装备'],
   ['CA-06', 'CH-04', '周界摄像机 CAM-W12', 'camera', '海康'],
+];
+const CHEM_CAMERAS: Array<[string, string, string, string]> = [
+  ['CA-06', 'CH-04', '周界摄像机 CAM-W12', '海康'],
+  ['CA-07', 'CH-01', '乙烯装置摄像机 CAM-E01', '海康'],
+  ['CA-08', 'CH-02', '罐区摄像机 CAM-T01', '大华'],
+  ['CA-09', 'CH-03', '公用工程摄像机 CAM-U01', '宇视'],
 ];
 const CHEM_ALARMS: Array<[string, string, string, string, string, string, string, string, number | null, string]> = [
   // level, typeCode, typeName, siteId, assetId, pointId, title, status, value, threshold
@@ -83,12 +93,26 @@ export class AdminService implements OnModuleInit {
     this.normalizeAlarmStatus();
     this.seedAdmin();
     this.seedChemical();
+    this.seedVideoCameras();
   }
 
   private normalizeAlarmStatus() {
     const map: Record<string, string> = { ack: 'acked', shelved: 'suppressed', false_positive: 'closed' };
     for (const [from, to] of Object.entries(map)) {
       this.db.run(`UPDATE event SET status = ? WHERE status = ?`, to, from);
+    }
+  }
+
+  private seedVideoCameras() {
+    for (const [id, siteId, name, vendor] of CHEM_CAMERAS) {
+      this.db.run(
+        'INSERT OR IGNORE INTO asset (id, tenant_id, site_id, parent_id, name, code, asset_type, model, vendor, install_date, status, health, meta, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, siteId, null, name, id, 'camera', null, vendor, '2024-03-01', 'online', 96, '{}', nowDb(),
+      );
+      this.db.run(
+        'INSERT OR IGNORE INTO video_stream (camera_id, webrtc, hls, flv, mp4, preferred, updated_at) VALUES (?,?,?,?,?,?,?)',
+        id, '', '/video-demo/hls/index.m3u8', '/video-demo/demo.flv', '/video-demo/demo.mp4', 'hls,flv,mp4', nowDb(),
+      );
     }
   }
 
@@ -374,16 +398,56 @@ export class AdminService implements OnModuleInit {
 
   cameras() {
     const rows = this.db.all<Record<string, unknown>>(
-      `SELECT a.id, a.name, s.name AS siteName, a.status, a.health, a.vendor
-       FROM asset a LEFT JOIN site s ON s.id = a.site_id WHERE a.asset_type = 'camera' ORDER BY a.id`,
+      `SELECT a.id, a.name, s.name AS siteName, a.status, a.health, a.vendor,
+              v.webrtc, v.hls, v.flv, v.mp4, v.preferred
+       FROM asset a LEFT JOIN site s ON s.id = a.site_id
+       LEFT JOIN video_stream v ON v.camera_id = a.id
+       WHERE a.asset_type = 'camera' ORDER BY a.id`,
     );
-    return rows.map((r, i) => ({
-      ...r,
-      stream: r.status === 'online' ? 'H.264 1080P' : '—',
-      latency: r.status === 'online' ? 40 + (i % 5) * 12 : null,
-      record: '7 天',
-      aiCap: i % 2 ? '周界入侵 / 安全帽' : '烟火识别',
-    }));
+    const LABEL: Record<string, string> = { webrtc: 'WebRTC', hls: 'HLS', flv: 'FLV', mp4: 'MP4' };
+    return rows.map((r, i) => {
+      const streams = {
+        webrtc: String(r.webrtc ?? ''), hls: String(r.hls ?? ''),
+        flv: String(r.flv ?? ''), mp4: String(r.mp4 ?? ''),
+      };
+      const configured = (Object.keys(streams) as Array<keyof typeof streams>).filter((k) => streams[k]);
+      const preferred = String(r.preferred ?? '').split(',').map((x) => x.trim()).filter((x) => x && streams[x as keyof typeof streams]);
+      return {
+        ...r,
+        streams,
+        protocols: configured.map((k) => LABEL[k]).join(' / ') || '未配置',
+        preferred,
+        stream: r.status === 'online' ? (configured.length ? 'H.264 1080P' : '未配置') : '—',
+        latency: r.status === 'online' ? 40 + (i % 5) * 12 : null,
+        record: '7 天',
+        aiCap: i % 2 ? '周界入侵 / 安全帽' : '烟火识别',
+      };
+    });
+  }
+
+  updateStreams(id: string, body: { webrtc?: string; hls?: string; flv?: string; mp4?: string; preferred?: string; actor?: string }) {
+    const cam = this.db.get<{ id: string }>(`SELECT id FROM asset WHERE id = ? AND asset_type = 'camera'`, id);
+    if (!cam) throw new NotFoundException(`视频点位不存在：${id}`);
+    const streams: Record<string, string> = { webrtc: '', hls: '', flv: '', mp4: '' };
+    for (const key of Object.keys(streams)) {
+      const raw = String((body as Record<string, unknown>)[key] ?? '').trim();
+      if (!raw) continue;
+      const ok = raw.startsWith('/') || /^https?:\/\//i.test(raw) || /^wss?:\/\//i.test(raw) || (key === 'webrtc' && /^webrtc:\/\//i.test(raw));
+      if (!ok) throw new BadRequestException(`${key} 地址不合法：只支持 http(s)/ws(s)/相对路径${key === 'webrtc' ? '/webrtc://' : ''}`);
+      streams[key] = raw;
+    }
+    const configured = Object.keys(streams).filter((k) => streams[k]);
+    if (!configured.length) throw new BadRequestException('至少配置一种流地址');
+    const wanted = String(body.preferred ?? configured.join(','))
+      .split(',').map((x) => x.trim()).filter((x) => configured.includes(x));
+    const preferred = wanted.length ? wanted : configured;
+    this.db.run(
+      `INSERT INTO video_stream (camera_id, webrtc, hls, flv, mp4, preferred, updated_at) VALUES (?,?,?,?,?,?,?)
+       ON CONFLICT(camera_id) DO UPDATE SET webrtc=excluded.webrtc, hls=excluded.hls, flv=excluded.flv, mp4=excluded.mp4, preferred=excluded.preferred, updated_at=excluded.updated_at`,
+      id, streams.webrtc, streams.hls, streams.flv, streams.mp4, preferred.join(','), nowDb(),
+    );
+    this.audit(body.actor || 'admin', 'video.stream.update', 'camera', id, { protocols: configured, preferred }, 'ok');
+    return { ok: true, id, streams, preferred };
   }
 
   help() {

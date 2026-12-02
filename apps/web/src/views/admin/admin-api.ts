@@ -80,6 +80,8 @@ export const adminApi = {
     return req<any[]>(`/api/admin/audit?${q}`);
   },
   cameras: () => req<any[]>('/api/admin/video/cameras'),
+  updateStreams: (id: string, body: { webrtc?: string; hls?: string; flv?: string; mp4?: string; preferred?: string }) =>
+    req<any>(`/api/admin/video/cameras/${encodeURIComponent(id)}/streams`, { method: 'PATCH', body: JSON.stringify(body) }),
   help: () => req<Array<{ key: string; name: string; status: string; summary: string; sections: Array<{ title: string; steps: string[] }>; fields: FieldDef[]; workflow: any[]; notify?: any; sources: any[] }>>('/api/admin/help'),
 };
 

@@ -221,8 +221,8 @@ export const ALARM_DOMAIN: DomainDef = {
 export const VIDEO_DOMAIN: DomainDef = {
   key: 'video',
   name: '视频监控',
-  status: 'planned',
-  summary: '园区摄像头统一编目：在线状态、码流、录像回放、AI 事件联动；视频流由厂商平台提供，平台只做目录与联动。',
+  status: 'ready',
+  summary: '园区摄像头统一编目与播放：每路可配 WebRTC / HLS / FLV / MP4 地址，按优先顺序自动降级；支持 WHEP 与 ZLMediaKit 两种 WebRTC 信令。',
   menus: [
     { key: 'video-cameras', title: '视频点位', path: '/admin/video/cameras', icon: 'video', perm: 'video:list', group: '视频中心' },
     { key: 'video-events', title: '视频事件', path: '/admin/video/events', icon: 'event', perm: 'video:event', group: '视频中心' },
@@ -233,6 +233,7 @@ export const VIDEO_DOMAIN: DomainDef = {
     { key: 'siteName', label: '区域', type: 'text', width: 130, filter: true },
     { key: 'status', label: '在线状态', type: 'badge', width: 96, filter: true },
     { key: 'stream', label: '码流', type: 'text', width: 110 },
+    { key: 'protocols', label: '可用协议', type: 'text', width: 150 },
     { key: 'latency', label: '延时', type: 'number', width: 90 },
     { key: 'record', label: '录像', type: 'text', width: 110 },
     { key: 'aiCap', label: 'AI 能力', type: 'text', ellipsis: true },
@@ -244,6 +245,12 @@ export const VIDEO_DOMAIN: DomainDef = {
       { value: 'offline', label: '离线', color: 'offline' },
       { value: 'fault', label: '故障', color: 'alarm' },
     ] },
+    { key: 'stream_protocol', name: '流协议', items: [
+      { value: 'webrtc', label: 'WebRTC', color: 'ok' },
+      { value: 'hls', label: 'HLS', color: 'warn' },
+      { value: 'flv', label: 'HTTP-FLV', color: 'idle' },
+      { value: 'mp4', label: 'MP4 文件', color: 'offline' },
+    ] },
   ],
   actions: [
     { key: 'preview', label: '实时预览', perm: 'video:preview', visibleIn: ['online'] },
@@ -251,14 +258,30 @@ export const VIDEO_DOMAIN: DomainDef = {
   ],
   workflow: [],
   help: [
-    { title: '如何查看摄像头', steps: [
+    { title: '如何预览一路视频', steps: [
       '进入「视频中心 → 视频点位」，按区域与在线状态筛选。',
-      '在线点位可点「实时预览」；预览走厂商平台 WebRTC/HLS 地址，不在平台内转码。',
-      '离线点位先检查网络与供电，再联系厂商平台核对设备注册状态。',
+      '点「实时预览」打开播放器；默认按 WebRTC → HLS → FLV → MP4 顺序尝试，失败自动降级并提示当前协议。',
+      '画面左上角显示当前实际协议与耗时；卡顿时优先切 HLS（延时 3~10s）或 FLV（延时 1~3s）。',
+    ] },
+    { title: '如何配置流地址', steps: [
+      '在预览弹窗点「流地址配置」，分别填 WebRTC / HLS / FLV / MP4 地址，可只填一种。',
+      'WebRTC 支持两种：标准 WHEP 端点（POST SDP），以及 ZLMediaKit 的 webrtc://host/app/stream（自动转 /index/api/webrtc 信令）。',
+      'HLS 填 .m3u8 地址；FLV 填 http(s)://....flv 或 ws(s):// 地址；MP4 填可直接访问的文件地址。',
+      '保存后立即生效，变更写入操作日志；地址只存平台，不落视频流、不做转码。',
+    ] },
+    { title: '播放失败怎么排查', steps: [
+      '提示「RTSP 不支持」：浏览器不能直连 RTSP，需流媒体网关转成 WebRTC/HLS/FLV 后填入。',
+      'HLS 一直转圈：检查 m3u8 与 ts 分片是否可访问、是否跨域（需网关放行 CORS）。',
+      'WebRTC 无画面：确认信令地址可达、返回 SDP answer；内网部署需放行 UDP/TCP 8000 或配置 TURN。',
+      'FLV 黑屏：确认编码为 H.264/AAC，H.265 需网关转码或改用 WebRTC。',
     ] },
   ],
-  sources: [ { name: '海康/大华 iSC', protocol: 'GB/T 28181 / SDK', note: '平台只保存目录与流地址，不落视频流' } ],
-  api: { list: '/api/admin/video/cameras' },
+  sources: [
+    { name: 'GB/T 28181 设备', protocol: 'SIP / RTP', note: '由流媒体网关（ZLMediaKit/SRS）接入并转 WebRTC/HLS/FLV' },
+    { name: '厂商 SDK / OpenAPI', protocol: 'HTTP', note: '海康 iSC、大华 ICC 提供取流地址与录像回放' },
+    { name: '视频 AI 事件', protocol: 'HTTP 回调 / MQTT', note: '周界、安全帽、烟火识别结果进入报警域' },
+  ],
+  api: { list: '/api/admin/video/cameras', action: '/api/admin/video/cameras/:id/streams' },
 };
 
 export const SYSTEM_DOMAIN: DomainDef = {
