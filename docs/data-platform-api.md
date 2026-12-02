@@ -2500,16 +2500,18 @@ interface DomainDef {
 
 | pageId | key | 页面 | 中心主视觉 |
 |---|---|---|---|
-| `page-forest-home` | `home` | 智慧林牧业总览 | 林牧业资源分布一张图 |
-| `page-forest-resource` | `resource` | 森林资源一张图 | 林班 / 树种 / 蓄积分布 |
-| `page-forest-livestock` | `livestock` | 畜牧养殖监管 | 牧场 / 圈舍 / 存栏分布 |
-| `page-forest-fire` | `fire` | 森林防火应急 | 瞭望塔 / 卡口 / 物资库 |
-| `page-forest-video` | `video` | 视频监控与 AI 识别 | 视频点位 / 卡口分布 |
-| `page-forest-analysis` | `analysis` | 经营分析与碳汇 | 经营单元 / 碳汇资源分布 |
+| `page-forest-home` | `overview` | 林场总览 | `forest-overview`：林场资源分布 |
+| `page-forest-fire` | `fire` | 火险监测 | `forest-fire`：火险分区 / 隔离带 / 瞭望塔 / 水源 |
+| `page-forest-patrol` | `patrol` | 巡护管理 | `forest-patrol`：巡护线路 / 打卡点 / 护林站 |
+| `page-forest-livestock` | `livestock` | 畜牧存栏 | `forest-livestock`：牧场分区 / 圈舍 / 饮水点 / 转场 |
+| `page-forest-ecology` | `ecology` | 生态分析 | `forest-ecology`：生态用地 / 湿地 / 碳汇样地 |
+| `page-forest-video` | `video` | 视频监控与 AI 识别 | `forest-video`：视频点位分布（扩展页） |
 
 每页 6 个模块：`kpi`（指标卡）、`mix`（结构环图）、`map`（资源分布）、`rank`（分场对比）、`list`（实时事件）、`detail`（明细台账）。模块 ID 规则 `${pageKey}-kpi|mix|map|rank|list|detail`。
 
-中心 `map` 使用 `IndustryScene` 的 `forest` 场景：纯 SVG 的林班分区、牧场、防火通道、监测点，不依赖在线底图；节点由项目数据接口返回，断网私有化环境同样可显示。
+中心 `map` 按页面传入不同 `options.industry`（`forest-overview` / `forest-fire` / `forest-patrol` / `forest-livestock` / `forest-ecology`），每个场景有独立的分区、道路、建筑、监测点与文字标注，不再所有页面共用同一张林班图。节点由 `MAP_NODES[page.key]` 返回，与场景 `viewBox` 坐标对齐；纯 SVG，不依赖在线底图，断网私有化环境同样可显示。
+
+顶部菜单 `MENUS` 展示 5 个业务页（林场总览、火险监测、巡护管理、畜牧存栏、生态分析），视频监控作为第 6 个扩展页保留在项目后台。
 
 ### 45.4 接口
 
@@ -2521,7 +2523,12 @@ interface DomainDef {
 | GET | `/api/studio/projects/:id?tenantId=` | 项目完整清单（`pages[].modules[].binding`） |
 | PATCH | `/api/studio/projects/:id/pages/:pageId/modules/:moduleId/binding` | 修改单个模块数据源，body `{binding, tenantId?}` |
 | POST | `/api/studio/projects/:id/publish` | 发布项目 |
-| GET | `/api/studio/projects/:id/data/:pageId/:dataset` | 项目数据接口，公开只读、`no-store`；按 `kpi/mix/map/rank/list/detail` 返回不同形状 |
+| GET | `/api/studio/projects/:id/data/:pageId/:dataset` | 项目数据接口，公开只读、`no-store`；按 `kpi/mix/map/rank/list/detail` 返回不同形状；`list` 读 `studio_record` 记录 |
+| GET | `/api/studio/projects/:id/help?tenantId=` | 项目帮助中心：接入指南 + 每页模块/接口/后台操作说明 |
+| GET | `/api/studio/projects/:id/collections?tenantId=` | 按页面返回业务集合（列定义 + 记录） |
+| POST | `/api/studio/projects/:id/collections/:pageId/:moduleId/records` | 新增业务记录 |
+| PATCH | `/api/studio/projects/:id/collections/:pageId/:moduleId/records/:recordId` | 修改业务记录 |
+| DELETE | `/api/studio/projects/:id/collections/:pageId/:moduleId/records/:recordId` | 删除业务记录 |
 
 **绑定写回**：`PATCH .../binding` 同时做两件事——更新 `studio_project.pages_json`，并把新绑定写回 `ConfigsService` 的页面配置（`proj-forest:page-forest-*`）。前台刷新后由页面引擎按新地址取数，不需要重新发布前端代码。
 
@@ -2532,8 +2539,10 @@ interface DomainDef {
 `AdminProjectPage.vue` 是项目后台入口（`/admin/project`）：
 
 - 顶部项目选择 + 刷新 + 一键创建项目；项目卡展示前台页面数、页面模块数、数据源数、项目后台入口。
-- 「页面清单」：六页卡片，每页显示模块数、路由、前台预览、管理数据。
+- 「页面清单」：六页卡片，每页显示模块数、路由、前台预览、业务数据。
 - 「页面与数据源」：左侧页面列表，右侧当前页 6 个模块的数据源表格；列包含组件、类型、接口地址、轮询、编辑、数据预览。
+- 「业务数据」：按页面展示 `studio_record` 业务集合，支持新增/编辑/删除；保存后前台 `list` 数据源同步。
+- 后台侧边栏在带 `projectId` 时动态显示项目页面入口（林场总览/火险监测/巡护管理/畜牧存栏/生态分析/视频监控），每个入口进入对应页面的业务数据。
 - 编辑弹窗：REST / MQTT 二选一；REST 填地址、方法、轮询秒数；MQTT 填 Topic、QoS。保存后写回项目清单与页面配置。
 - 数据预览：直接请求当前绑定地址，展示返回 JSON，便于现场联调。
 - 发布项目：状态置为 `published`，前台与后台都能看到。
@@ -2548,17 +2557,26 @@ interface DomainDef {
 
 ### 45.7 验收
 
-1. 启动日志出现 6 次 `page saved: proj-forest:page-forest-*` 与 `project created: 智慧林牧业 (proj-forest) pages=6`。
-2. `GET /api/studio/projects/proj-forest` 返回 `pageCount=6`、`moduleCount=36`、`dataSourceCount=36`，中心模块为 `IndustryScene` + `map` 数据源。
-3. `GET /api/studio/projects/proj-forest/data/page-forest-home/map` 返回 6 个监测点。
+1. 启动日志出现 6 次 `page saved: proj-forest:page-forest-*`、`business records seeded: proj-forest → 6 collections` 与 `project created: 智慧林牧业 (proj-forest) pages=6`。
+2. `GET /api/studio/projects/proj-forest` 返回 `pageCount=6`、`moduleCount=36`、`dataSourceCount=36`，中心模块为 `IndustryScene` + `map` 数据源，且每页 `industry` 不同。
+3. `GET /api/studio/projects/proj-forest/data/page-forest-fire/map` 返回火险瞭望塔/取水点/物资库监测点；`page-forest-patrol/map` 返回巡护打卡点。
 4. `PATCH .../home-kpi/binding` 传 `poll=15000` 成功；再查 `GET /api/configs/pages?tenantId=local-bjgd&projectId=proj-forest`，页面 `home-kpi` 的 `poll` 已变为 15000。
 5. 1920×1080 截图：左栏指标 + 结构图、中心林牧资源分布、右栏分场对比 + 实时事件、底部明细台账，四区无空白、无溢出。
-6. 管理端 1600×913 截图：项目卡、六页清单、36 行数据源表、编辑弹窗均正常。
+6. 管理端 1600×913 截图：项目卡、六页清单、36 行数据源表、业务数据表格（每页 5 条）、编辑弹窗均正常。
 7. `vue-tsc --noEmit` EXIT 0；后端 `tsc` 除历史 `mcp-server.ts` 19 条外无新增错误。
 
-### 45.8 当前边界
+### 45.8 天然气模板（`gas`）
 
-- 模板当前只有 `forest`；新增行业模板应继续在 `forest-template.ts` 同级新增 `*-template.ts`，保持「页面配置 + 数据源清单」同源派生。
-- 项目数据接口当前返回模板种子数据，用于联调与演示；接现场时把绑定地址改为现场 REST / MQTT，或由数据平台适配层转发。
+- 页面：`page-gas-home`（场站总览）、`page-gas-pipeline`（管网监测）、`page-gas-load`（用气负荷）、`page-gas-safety`（安全报警）、`page-gas-efficiency`（能效分析）。
+- 中心场景：`gas-overview` 场站工艺组态、`gas-pipeline` 管网拓扑、`gas-load` 负荷分区；安全与能效复用场站组态。
+- 业务集合：`records-overview / records-pipeline / records-load / records-safety / records-efficiency`，每套 5 条。
+- 演示项目：`GET /api/studio/projects/proj-gas?tenantId=local-bjgd`，`pageCount=5`、`moduleCount=30`、`dataSourceCount=30`。
+- 同一套 `collections/records/help` 接口直接可用；`GET /api/studio/projects/proj-gas/help` 返回 5 页文档。
+
+### 45.9 当前边界
+
+- 模板当前有 `forest`（6 页）与 `gas`（5 页，`proj-gas` 演示项目）；新增行业模板继续在 `forest-template.ts` 同级新增 `*-template.ts`，并注册到 `TEMPLATES` / `templateBuilders` / `businessCollections`，保持「页面配置 + 数据源清单」同源派生。
+- 项目数据接口除 `list` 外仍返回模板种子数据；`list` 以 `studio_record` 为准。接现场时把绑定地址改为现场 REST / MQTT，或由数据平台适配层转发。
+- 完整操作与接入手册见 `docs/project-platform-guide.md`；帮助中心可下载操作手册与 API 文档。
 - 项目级权限目前复用管理端 `project:*` 权限；多租户细粒度授权（按项目分配角色）尚未落表。
 - 私有化「按项目导出独立包」尚未实现；当前共用平台按 `tenantId + projectId` 隔离，导出时再裁剪页面配置、项目清单与运行依赖。

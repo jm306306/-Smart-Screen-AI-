@@ -1,7 +1,19 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { DatabaseService } from '../data-platform/db/database.service';
 import { ConfigsService } from '../configs/configs.service';
-import { buildForestDatasets, buildForestManifestPages, buildForestPages } from './forest-template';
+import {
+  buildForestBusinessCollections,
+  buildForestDatasets,
+  buildForestManifestPages,
+  buildForestPages,
+  StudioBusinessCollection,
+} from './forest-template';
+import {
+  buildGasBusinessCollections,
+  buildGasDatasets,
+  buildGasManifestPages,
+  buildGasPages,
+} from './gas-template';
 
 const DEFAULT_TENANT = 'local-bjgd';
 const TEMPLATES: Record<string, { name: string; industry: string; pages: number; description: string }> = {
@@ -11,7 +23,26 @@ const TEMPLATES: Record<string, { name: string; industry: string; pages: number;
     pages: 6,
     description: '林、牧、防火、视频、经营六页面 + 页面级数据源后台',
   },
+  gas: {
+    name: '智慧天然气',
+    industry: '天然气',
+    pages: 5,
+    description: '场站、管网、负荷、安全、能效五页面 + 页面级数据源后台',
+  },
 };
+
+function businessCollections(template: string): StudioBusinessCollection[] {
+  if (template === 'gas') return buildGasBusinessCollections();
+  if (template === 'forest') return buildForestBusinessCollections();
+  return [];
+}
+
+function templateBuilders(template: string) {
+  if (template === 'gas') {
+    return { manifest: buildGasManifestPages, datasets: buildGasDatasets, pages: buildGasPages };
+  }
+  return { manifest: buildForestManifestPages, datasets: buildForestDatasets, pages: buildForestPages };
+}
 
 export interface StudioModuleBinding {
   [key: string]: unknown;
@@ -71,6 +102,18 @@ CREATE TABLE IF NOT EXISTS studio_project (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_studio_project_tenant ON studio_project(tenant_id);
+
+CREATE TABLE IF NOT EXISTS studio_record (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  page_id TEXT NOT NULL,
+  module_id TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_studio_record_project ON studio_record(project_id, page_id);
 `;
 
 function parseJson<T>(raw: string | null | undefined, fallback: T): T {
@@ -143,6 +186,11 @@ export class ProjectStudioService implements OnModuleInit {
       });
       this.logger.log('seed project created: 智慧林牧业 (proj-forest, 6 pages)');
     }
+    // 已存在项目补齐业务记录（老库升级）
+    const projects = this.db.all<{ id: string; tenant_id: string; template: string }>(
+      'SELECT id, tenant_id, template FROM studio_project',
+    );
+    for (const p of projects) this.ensureBusinessSeeded(p.id, p.tenant_id, p.template);
   }
 
   templates() {
@@ -192,6 +240,15 @@ export class ProjectStudioService implements OnModuleInit {
     const datasets = parseJson<Record<string, unknown>>(row.datasets_json, {});
     const key = `${pageId}:${dataset}`;
     if (!(key in datasets)) throw new NotFoundException(`数据源不存在：${pageId}/${dataset}`);
+    // 列表数据以后台业务记录为准：后台增删改后前台刷新即可看到
+    if (dataset === 'list') {
+      const records = this.db.all<{ payload_json: string }>(
+        "SELECT payload_json FROM studio_record WHERE project_id = ? AND page_id = ? AND module_id LIKE 'records-%' ORDER BY rowid ASC",
+        projectId,
+        pageId,
+      );
+      if (records.length) return { list: records.map((r) => parseJson<Record<string, unknown>>(r.payload_json, {})) };
+    }
     return datasets[key];
   }
 
@@ -214,9 +271,10 @@ export class ProjectStudioService implements OnModuleInit {
       throw new BadRequestException(`项目标识已存在：${id}`);
     }
 
-    const pages = buildForestManifestPages(id);
-    const datasets = buildForestDatasets();
-    const pageConfigs = buildForestPages(id);
+    const builders = templateBuilders(template);
+    const pages = builders.manifest(id);
+    const datasets = builders.datasets();
+    const pageConfigs = builders.pages(id);
 
     // 页面配置进入统一配置库：项目删除/导出时可按 projectId 整体取走
     for (const page of pageConfigs) {
@@ -238,6 +296,7 @@ export class ProjectStudioService implements OnModuleInit {
       ts,
     );
 
+    this.ensureBusinessSeeded(id, tenantId, template);
     this.logger.log(`project created: ${name} (${id}) pages=${pageConfigs.length}`);
     return this.get(id, tenantId);
   }
@@ -276,6 +335,141 @@ export class ProjectStudioService implements OnModuleInit {
     return this.get(projectId, tenantId);
   }
 
+  /** 项目后台：按页面返回业务数据集合（列定义 + 当前记录） */
+  collections(projectId: string, tenantId = DEFAULT_TENANT): { items: StudioBusinessCollection[] } {
+    const project = this.get(projectId, tenantId);
+    const defs = businessCollections(project.template);
+    const items = defs.map((def) => {
+      const records = this.db.all<{ id: string; payload_json: string; updated_at: string }>(
+        "SELECT id, payload_json, updated_at FROM studio_record WHERE project_id = ? AND page_id = ? AND module_id = ? ORDER BY rowid ASC",
+        projectId,
+        def.pageId,
+        def.moduleId,
+      );
+      const rows = records.length
+        ? records.map((r) => ({ ...parseJson<Record<string, unknown>>(r.payload_json, {}), __id: r.id }))
+        : def.rows;
+      return {
+        ...def,
+        rows,
+        updatedAt: records[0]?.updated_at ?? def.updatedAt,
+      };
+    });
+    return { items };
+  }
+
+  createRecord(projectId: string, pageId: string, moduleId: string, record: unknown, tenantId = DEFAULT_TENANT) {
+    this.get(projectId, tenantId);
+    const def = this.collectionDef(projectId, pageId, moduleId, tenantId);
+    const payload = this.normalizeRecord(record, def);
+    const id = `rec-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const ts = nowDb();
+    this.db.run(
+      'INSERT INTO studio_record (id, tenant_id, project_id, page_id, module_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      tenantId,
+      projectId,
+      pageId,
+      moduleId,
+      JSON.stringify(payload),
+      ts,
+      ts,
+    );
+    return { id, record: payload };
+  }
+
+  updateRecord(projectId: string, pageId: string, moduleId: string, recordId: string, record: unknown, tenantId = DEFAULT_TENANT) {
+    this.get(projectId, tenantId);
+    const def = this.collectionDef(projectId, pageId, moduleId, tenantId);
+    const payload = this.normalizeRecord(record, def);
+    const row = this.db.get<{ id: string }>(
+      'SELECT id FROM studio_record WHERE id = ? AND project_id = ? AND page_id = ? AND module_id = ?',
+      recordId,
+      projectId,
+      pageId,
+      moduleId,
+    );
+    if (!row) throw new NotFoundException(`记录不存在：${recordId}`);
+    this.db.run(
+      'UPDATE studio_record SET payload_json = ?, updated_at = ? WHERE id = ?',
+      JSON.stringify(payload),
+      nowDb(),
+      recordId,
+    );
+    return { id: recordId, record: payload };
+  }
+
+  deleteRecord(projectId: string, pageId: string, moduleId: string, recordId: string, tenantId = DEFAULT_TENANT) {
+    this.get(projectId, tenantId);
+    const row = this.db.get<{ id: string }>(
+      'SELECT id FROM studio_record WHERE id = ? AND project_id = ? AND page_id = ? AND module_id = ?',
+      recordId,
+      projectId,
+      pageId,
+      moduleId,
+    );
+    if (!row) throw new NotFoundException(`记录不存在：${recordId}`);
+    this.db.run('DELETE FROM studio_record WHERE id = ?', recordId);
+    return { ok: true };
+  }
+
+  private collectionDef(projectId: string, pageId: string, moduleId: string, tenantId: string) {
+    const project = this.get(projectId, tenantId);
+    const defs = businessCollections(project.template);
+    const def = defs.find((d) => d.pageId === pageId && d.moduleId === moduleId);
+    if (!def) throw new NotFoundException(`业务模块不存在：${pageId}/${moduleId}`);
+    return def;
+  }
+
+  private normalizeRecord(input: unknown, def: StudioBusinessCollection): Record<string, unknown> {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) {
+      throw new BadRequestException('记录必须是键值对象');
+    }
+    const allowed = new Set(def.columns.map((c) => String(c.prop ?? '')).filter(Boolean));
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (!allowed.has(k)) continue;
+      if (v == null) {
+        out[k] = '';
+        continue;
+      }
+      if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
+        throw new BadRequestException(`字段 ${k} 仅支持字符串/数字/布尔值`);
+      }
+      out[k] = v;
+    }
+    if (!Object.keys(out).length) throw new BadRequestException('记录不能为空');
+    return out;
+  }
+
+  private ensureBusinessSeeded(projectId: string, tenantId: string, template: string) {
+    if (!businessCollections(template).length) return;
+    const existing = this.db.get<{ c: number }>(
+      'SELECT COUNT(*) AS c FROM studio_record WHERE project_id = ?',
+      projectId,
+    )?.c ?? 0;
+    if (existing > 0) return;
+    const defs = businessCollections(template);
+    const ts = nowDb();
+    for (const def of defs) {
+      for (const row of def.rows) {
+        const id = `rec-${projectId}-${def.moduleId}-${Math.random().toString(36).slice(2, 7)}`;
+        this.db.run(
+          'INSERT INTO studio_record (id, tenant_id, project_id, page_id, module_id, payload_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          id,
+          tenantId,
+          projectId,
+          def.pageId,
+          def.moduleId,
+          JSON.stringify(row),
+          ts,
+          ts,
+        );
+      }
+    }
+    this.logger.log(`business records seeded: ${projectId} → ${defs.length} collections`);
+  }
+
   publish(projectId: string, tenantId = DEFAULT_TENANT) {
     const project = this.get(projectId, tenantId);
     this.db.run(
@@ -284,6 +478,147 @@ export class ProjectStudioService implements OnModuleInit {
       projectId,
     );
     return { ...project, status: 'published' as const, updatedAt: nowDb() };
+  }
+
+  /** 项目级帮助中心：页面模块、数据接入、后台操作与 AI 建项流程 */
+  help(projectId: string, tenantId = DEFAULT_TENANT) {
+    const project = this.get(projectId, tenantId);
+    const cols = buildForestBusinessCollections();
+    const pageDomains = project.pages.map((page) => {
+      const col = cols.find((c) => c.pageId === page.pageId);
+      const modules = page.modules.map((m) => `${m.title}（${m.dataset}）`).join('、');
+      return {
+        key: `page-${page.key}`,
+        name: page.title,
+        status: 'ready',
+        summary: `${page.subtitle}。本页共 ${page.modules.length} 个模块，数据从项目数据源接口获取。`,
+        sections: [
+          {
+            title: '这个页面怎么用',
+            steps: [
+              `从顶部菜单进入「${page.title}」，中心主视觉随本页业务变化，不是通用模板底图。`,
+              `左侧与右侧模块：${modules}。`,
+              `列表/台账模块右上角「详情 ›」可点击，打开当前数据源的明细抽屉。`,
+              `页面数据来自项目 ${project.name} 的页面数据源，后台改绑定或改记录后，前台刷新即生效。`,
+            ],
+          },
+          {
+            title: '数据接口怎么接',
+            steps: [
+              `页面配置接口：GET /api/studio/projects/${project.id}?tenantId=${tenantId}`,
+              ...page.modules.map(
+                (m) =>
+                  `${m.title}：GET /api/studio/projects/${project.id}/data/${page.pageId}/${m.dataset}?tenantId=${tenantId}（当前绑定 ${m.binding.type.toUpperCase()}）`,
+              ),
+              `列表数据以后台业务记录为准；如需替换为真实系统，在「页面与数据源」里把 ${page.pageId} 对应模块改为 REST 地址或 MQTT Topic。`,
+            ],
+          },
+          {
+            title: '后台怎么管',
+            steps: [
+              `进入「项目管理 → ${project.name} → 业务数据」。`,
+              `左侧选择「${page.title}」，右侧表格就是本页可管理的数据集合：${col?.title ?? '业务记录'}。`,
+              `点「新增记录」「编辑」「删除」维护数据；保存后前台刷新，列表与详情同步更新。`,
+              `如需调整取数地址，回到「页面与数据源」，编辑对应模块的 REST / MQTT 绑定。`,
+            ],
+          },
+          {
+            title: '业务闭环',
+            steps: [
+              `前台首页/列表出现报警或事件 → 点「详情」看台账 → 进入后台业务数据处置 → 前台刷新回显处置结果。`,
+              `视频、地图、指标等模块共用项目上下文（tenantId + projectId + pageId），跨页跳转不丢项目。`,
+            ],
+          },
+        ],
+        fields: (col?.columns ?? []).map((c) => ({
+          key: String(c.prop ?? ''),
+          label: String(c.label ?? ''),
+          type: 'string',
+        })),
+        workflow: [
+          { from: '前台报警/事件', to: '详情台账', on: '点击详情', note: '展示当前页面数据源的明细记录' },
+          { from: '详情台账', to: '后台业务数据', on: '进入项目管理', note: '按页面定位到对应业务集合' },
+          { from: '后台记录', to: '前台列表', on: '保存并刷新', note: '列表数据接口读取 studio_record' },
+          { from: '数据源绑定', to: '前台模块', on: '保存绑定', note: 'REST / MQTT 地址写回页面配置' },
+        ],
+        sources: [
+          { name: '项目数据接口', protocol: 'REST', note: `/api/studio/projects/${project.id}/data/{pageId}/{dataset}` },
+          { name: '实时数据', protocol: 'MQTT', note: '按页面模块绑定 Topic，前台订阅后实时刷新' },
+        ],
+      };
+    });
+
+    const guide = {
+      key: 'project-guide',
+      name: '平台接入与操作流程',
+      status: 'ready',
+      summary: `${project.name}（${project.industry}）的项目级帮助：从页面、后台、数据接入到 AI 建项的完整操作路径。`,
+      sections: [
+        {
+          title: '一、一个工业项目怎么落地',
+          steps: [
+            '明确行业与业务对象：先把「监测对象、报警规则、处置角色、统计口径」四件事定下来。',
+            '选行业模板创建项目：项目管理 → 一键创建项目 → 选择行业模板，系统同时生成前台页面、页面模块、中心主视觉、后台业务集合与帮助中心。',
+            '按页面接数据：在「页面与数据源」逐模块把演示数据换成现场 REST 接口或 MQTT Topic。',
+            '用后台补业务：在「业务数据」按页面新增/编辑/删除记录，形成报警—详情—处置—回显闭环。',
+            '发布并验证：点「发布项目」，从前台逐页检查主视觉、模块、详情、后台数据是否一致。',
+          ],
+        },
+        {
+          title: '二、页面模块与后台的对应关系',
+          steps: [
+            '每个前台页面都有固定六类模块：指标卡 KPI、结构图 MIX、中心主视觉 MAP、排行 RANK、业务列表 LIST、明细台账 DETAIL。',
+            '后台「页面与数据源」管理这六类模块的取数地址；后台「业务数据」管理列表/台账对应的业务记录。',
+            '页面不是六张独立业务表，而是统一的 pageSchema；换行业时换的是模板、页面、模块、主视觉和后台集合，不是换一套代码。',
+          ],
+        },
+        {
+          title: '三、接口接入步骤',
+          steps: [
+            `读取项目：GET /api/studio/projects?tenantId=${tenantId}。`,
+            `读取页面与模块：GET /api/studio/projects/${project.id}?tenantId=${tenantId}。`,
+            `读取页面数据：GET /api/studio/projects/${project.id}/data/{pageId}/{dataset}。`,
+            `修改模块绑定：PATCH /api/studio/projects/${project.id}/pages/{pageId}/modules/{moduleId}/binding，body { binding: { type: 'rest'|'mqtt', url/topic, poll/qos }, tenantId }。`,
+            `后台业务记录：GET/POST/PATCH/DELETE /api/studio/projects/${project.id}/collections/{pageId}/{moduleId}/records。`,
+            '接入真实系统时保持返回结构不变：KPI {items}、结构 [{name,value}]、地图 {nodes}、列表 {list}、台账 {list}。',
+          ],
+        },
+        {
+          title: '四、用 AI 实现一个工业项目的操作流程',
+          steps: [
+            `输入行业与业务目标：例如“${project.name}，要${project.pages.map((p) => p.title).join('、')}”。`,
+            '让 AI 生成项目骨架：行业模板 → 页面清单 → 每页六模块 → 中心主视觉场景 → 后台业务集合 → 帮助中心。',
+            '让 AI 生成数据契约：每页每个 dataset 的字段、示例数据、REST/MQTT 绑定；先用模拟数据跑通。',
+            '接现场数据：把模拟地址替换为真实接口；在后台逐页验证列表、详情、报警处置。',
+            '让 AI 做验收：逐页检查主视觉是否属于本行业、模块标题与数据是否匹配、详情是否可点、后台是否有对应集合、帮助中心是否有本页说明。',
+            '沉淀模板：验收通过后把该行业页面/模块/数据契约固化为新模板，下次一键创建。',
+          ],
+        },
+        {
+          title: '五、新增一个行业要改什么',
+          steps: [
+            '新增行业模板定义：页面清单、每页模块、中心主视觉场景、演示数据、后台集合。',
+            '前端新增对应 IndustryScene 场景（GIS/2D 主视觉），并在模板 map 模块里按页面传不同 industry key。',
+            '后台自动读取模板生成业务集合与帮助中心，不需要再写一套后台页面。',
+            '最后补该行业 API 接入手册：字段字典、接口地址、MQTT Topic、报警处置流程。',
+          ],
+        },
+      ],
+      fields: [],
+      workflow: [
+        { from: '新建项目', to: '页面 + 后台 + 帮助', on: '选择行业模板', note: '一次生成完整项目骨架' },
+        { from: '演示数据', to: '现场数据', on: '修改模块绑定', note: 'REST / MQTT 按模块替换' },
+        { from: '前台报警', to: '后台处置', on: '详情 / 业务数据', note: '形成业务闭环' },
+        { from: '验收通过', to: '新行业模板', on: '沉淀模板', note: '复用页面、模块、主视觉与数据契约' },
+      ],
+      sources: [
+        { name: '项目 API', protocol: 'REST', note: '/api/studio/projects' },
+        { name: '实时数据', protocol: 'MQTT', note: '按模块 Topic 订阅' },
+        { name: '操作手册', protocol: 'Markdown', note: '本页可下载操作手册 / API 文档' },
+      ],
+    };
+
+    return [guide, ...pageDomains];
   }
 
   private nextProjectId(template: string): string {

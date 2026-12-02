@@ -2,15 +2,31 @@
 import { computed, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap, type Bootstrap } from './admin-api';
+import { getProject } from './studio-api';
 
 const boot = ref<Bootstrap | null>(null);
 const error = ref('');
 const route = useRoute();
+const projectId = computed(() => String(route.query.projectId ?? ''));
+const projectName = ref('');
+const projectPages = ref<Array<{ pageId: string; title: string; menuKey: string }>>([]);
 
 onMounted(async () => {
   try { boot.value = await getBootstrap(); } catch (e: any) { error.value = e?.message ?? '加载失败'; }
+  if (projectId.value) {
+    try {
+      const p = await getProject(projectId.value, String(route.query.tenantId ?? 'local-bjgd'));
+      projectName.value = p.name;
+      projectPages.value = p.pages.map((x) => ({ pageId: x.pageId, title: x.title, menuKey: x.menuKey }));
+    } catch { /* 项目上下文失效时保持平台菜单 */ }
+  }
 });
 
+const visibleGroups = computed(() => {
+  const groups = boot.value?.menuTree ?? [];
+  // 项目上下文里隐藏平台级的化工报警/视频中心，避免和项目业务页面混在一起
+  return projectId.value ? groups.filter((g) => !['报警中心', '视频中心'].includes(g.group)) : groups;
+});
 const title = computed(() => (route.meta?.title as string) ?? '管理后台');
 const counts = computed(() => boot.value?.counts);
 /** 后台 → 前台：项目页携带上下文返回；其它页面回大屏首页 */
@@ -40,7 +56,7 @@ const returnTo = computed(() => {
       </RouterLink>
 
       <template v-if="boot">
-        <div v-for="g in boot.menuTree" :key="g.group" class="side-group">
+        <div v-for="g in visibleGroups" :key="g.group" class="side-group">
           <div class="group-title">{{ g.group }}</div>
           <RouterLink v-for="m in g.items" :key="m.key" :to="m.path" class="side-item" :class="{ on: route.path === m.path }">
             <i class="ico" />{{ m.title }}
@@ -49,8 +65,22 @@ const returnTo = computed(() => {
       </template>
       <div v-else-if="error" class="side-err">{{ error }}</div>
 
+      <div v-if="projectId && projectPages.length" class="side-group project-group">
+        <div class="group-title">项目 · {{ projectName }}</div>
+        <RouterLink
+          v-for="p in projectPages"
+          :key="p.pageId"
+          :to="{ path: '/admin/project', query: { projectId, tenantId: route.query.tenantId, tab: 'records', pageId: p.pageId } }"
+          class="side-item"
+          :class="{ on: route.path === '/admin/project' && route.query.pageId === p.pageId }"
+        ><i class="ico" />{{ p.title }}</RouterLink>
+        <RouterLink :to="{ path: '/admin/project', query: { projectId, tenantId: route.query.tenantId, tab: 'data' } }" class="side-item" :class="{ on: route.path === '/admin/project' && route.query.tab === 'data' }">
+          <i class="ico" />页面与数据源
+        </RouterLink>
+      </div>
+
       <div class="side-foot">
-        <RouterLink to="/help" class="side-item"><i class="ico" />帮助中心</RouterLink>
+        <RouterLink :to="projectId ? { path: '/help', query: { projectId, tenantId: route.query.tenantId } } : '/help'" class="side-item"><i class="ico" />帮助中心</RouterLink>
         <RouterLink :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
       </div>
     </aside>
@@ -61,8 +91,8 @@ const returnTo = computed(() => {
           <span>管理后台</span><em>/</em><b>{{ title }}</b>
         </div>
         <div class="top-right">
-          <span v-if="counts" class="pill warn">未确认 {{ counts.alarm.active }}</span>
-          <span v-if="counts" class="pill">L1 {{ counts.alarm.l1 }}</span>
+          <span v-if="counts && !projectId" class="pill warn">未确认 {{ counts.alarm.active }}</span>
+          <span v-if="counts && !projectId" class="pill">L1 {{ counts.alarm.l1 }}</span>
           <span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
         </div>
       </header>
@@ -82,7 +112,7 @@ const returnTo = computed(() => {
   font-family: var(--font-family, 'PingFang SC', 'Microsoft YaHei', sans-serif);
 }
 .ad-side {
-  width: 218px; flex: 0 0 218px; display: flex; flex-direction: column;
+  width: 218px; flex: 0 0 218px; display: flex; flex-direction: column; overflow-y: auto;
   border-right: 1px solid rgba(80, 130, 200, 0.22);
   background: linear-gradient(180deg, rgba(10, 24, 44, 0.96), rgba(6, 14, 26, 0.98));
   padding: 14px 10px 10px;
@@ -102,6 +132,7 @@ const returnTo = computed(() => {
 .side-item.on { color: #eaf7ff; background: linear-gradient(90deg, rgba(57, 214, 246, 0.14), transparent); border-left-color: #39d6f6; }
 .ico { width: 5px; height: 5px; background: #39d6f6; transform: rotate(45deg); opacity: 0.7; }
 .side-item.on .ico { opacity: 1; box-shadow: 0 0 8px #39d6f6; }
+.project-group { border-top: 1px solid rgba(80,130,200,0.16); padding-top: 10px; }
 .side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(80, 130, 200, 0.18); }
 .ad-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .ad-top {

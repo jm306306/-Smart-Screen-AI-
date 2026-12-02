@@ -8,12 +8,17 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   buildPreviewUrl,
   createProject,
+  createRecord,
+  deleteRecord,
   getProject,
+  listCollections,
   listProjectTemplates,
   listProjects,
   previewDataset,
   publishProject,
   updateModuleBinding,
+  updateRecord,
+  type BusinessCollection,
   type ProjectTemplate,
   type ProjectSummary,
   type StudioBinding,
@@ -30,7 +35,16 @@ const project = ref<StudioProject | null>(null);
 const templates = ref<ProjectTemplate[]>([]);
 const selectedId = ref('');
 const selectedPageId = ref('');
-const tab = ref<'pages' | 'data'>('pages');
+const tab = ref<'pages' | 'data' | 'records'>('pages');
+const collections = ref<BusinessCollection[]>([]);
+const recordsLoading = ref(false);
+const recordEditor = reactive({
+  open: false,
+  recordId: '',
+  collection: null as BusinessCollection | null,
+  form: {} as Record<string, unknown>,
+});
+const recordSaving = ref(false);
 const loading = ref(false);
 const error = ref('');
 const notice = ref('');
@@ -62,6 +76,9 @@ const activePage = computed<StudioPage | undefined>(
   () => project.value?.pages.find((p) => p.pageId === selectedPageId.value) ?? project.value?.pages[0],
 );
 const modules = computed<StudioModule[]>(() => activePage.value?.modules ?? []);
+const activeCollection = computed<BusinessCollection | undefined>(
+  () => collections.value.find((c) => c.pageId === selectedPageId.value) ?? collections.value[0],
+);
 const currentTemplate = computed(() => templates.value.find((t) => t.key === createForm.template));
 
 function toast(msg: string) {
@@ -73,6 +90,7 @@ function toast(msg: string) {
 function setProject(p: StudioProject) {
   project.value = p;
   selectedId.value = p.id;
+  collections.value = [];
   const fromQuery = String(route.query.pageId ?? '');
   selectedPageId.value = p.pages.some((x) => x.pageId === fromQuery) ? fromQuery : (p.pages[0]?.pageId ?? '');
 }
@@ -116,9 +134,83 @@ function openFront(pageId?: string) {
   window.open(buildPreviewUrl(project.value, pageId || activePage.value?.pageId), '_blank', 'noopener');
 }
 
-function managePage(pageId: string) {
-  selectedPageId.value = pageId;
-  tab.value = 'data';
+function openHelp(pageId?: string) {
+  if (!project.value) return;
+  const q = new URLSearchParams({ projectId: project.value.id, tenantId: project.value.tenantId });
+  if (pageId) q.set('pageId', pageId);
+  router.push({ path: '/help', query: Object.fromEntries(q.entries()) });
+}
+
+async function loadCollections() {
+  if (!project.value) return;
+  recordsLoading.value = true;
+  try {
+    collections.value = await listCollections(project.value.id, project.value.tenantId);
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '业务数据加载失败';
+  } finally {
+    recordsLoading.value = false;
+  }
+}
+
+async function openRecords(pageId?: string) {
+  if (pageId) selectedPageId.value = pageId;
+  tab.value = 'records';
+  if (!collections.value.length) await loadCollections();
+}
+
+function openRecordEditor(collection: BusinessCollection, row?: Record<string, unknown>) {
+  const form: Record<string, unknown> = {};
+  for (const c of collection.columns) form[c.prop] = row?.[c.prop] ?? '';
+  recordEditor.collection = collection;
+  recordEditor.recordId = row ? String(row.__id ?? '') : '';
+  recordEditor.form = form;
+  recordEditor.open = true;
+}
+
+async function saveRecord() {
+  if (!project.value || !recordEditor.collection) return;
+  const c = recordEditor.collection;
+  recordSaving.value = true;
+  error.value = '';
+  try {
+    if (recordEditor.recordId) {
+      await updateRecord(project.value.id, c.pageId, c.moduleId, recordEditor.recordId, recordEditor.form);
+    } else {
+      await createRecord(project.value.id, c.pageId, c.moduleId, recordEditor.form);
+    }
+    recordEditor.open = false;
+    await loadCollections();
+    toast('业务记录已保存，前台刷新后同步更新');
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '保存失败';
+  } finally {
+    recordSaving.value = false;
+  }
+}
+
+async function removeRecord(collection: BusinessCollection, row: Record<string, unknown>) {
+  if (!project.value) return;
+  const id = String(row.__id ?? '');
+  if (!id) {
+    error.value = '该演示记录没有持久化 ID，请重新加载项目后台';
+    return;
+  }
+  if (!window.confirm('确认删除这条记录？前台列表会同步移除。')) return;
+  try {
+    await deleteRecord(project.value.id, collection.pageId, collection.moduleId, id);
+    await loadCollections();
+    toast('记录已删除');
+  } catch (e: unknown) {
+    error.value = e instanceof Error ? e.message : '删除失败';
+  }
+}
+
+function editActive(row: Record<string, unknown>) {
+  if (activeCollection.value) openRecordEditor(activeCollection.value, row);
+}
+function removeActive(row: Record<string, unknown>) {
+  if (activeCollection.value) removeRecord(activeCollection.value, row);
 }
 
 function openCreate() {
@@ -269,6 +361,9 @@ onMounted(async () => {
   if (prefer) selectedId.value = prefer;
   try {
     await loadProjects(prefer);
+    const tabWant = String(route.query.tab ?? '');
+    if (tabWant === 'records') await openRecords(String(route.query.pageId ?? '') || undefined);
+    else if (tabWant === 'data') tab.value = 'data';
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : '项目加载失败';
   }
@@ -317,6 +412,7 @@ onMounted(async () => {
           <div class="metric"><b>1</b><span>项目后台</span></div>
         </div>
         <div class="hero-actions">
+          <button class="btn ghost" @click="openHelp()">帮助中心</button>
           <button class="btn ghost" @click="onPublish">发布项目</button>
           <button class="btn primary" @click="openFront()">前台预览</button>
         </div>
@@ -325,7 +421,8 @@ onMounted(async () => {
       <div class="tabs">
         <button class="tab" :class="{ on: tab === 'pages' }" @click="tab = 'pages'">页面清单</button>
         <button class="tab" :class="{ on: tab === 'data' }" @click="tab = 'data'">页面与数据源</button>
-        <span class="tab-tip">修改数据源后，前台刷新即按新地址取数；项目内页面共享同一套租户 / 项目上下文。</span>
+        <button class="tab" :class="{ on: tab === 'records' }" @click="openRecords()">业务数据</button>
+        <span class="tab-tip">每个前台页面在这里都有对应业务模块，可增删改记录；数据源页面负责接口 / MQTT 绑定。</span>
       </div>
 
       <div v-if="tab === 'pages'" class="page-grid">
@@ -340,13 +437,13 @@ onMounted(async () => {
             <span class="route">{{ p.route }}</span>
             <div>
               <button class="mini" @click="openFront(p.pageId)">前台预览</button>
-              <button class="mini solid" @click="managePage(p.pageId)">管理数据</button>
+              <button class="mini solid" @click="openRecords(p.pageId)">业务数据</button>
             </div>
           </div>
         </article>
       </div>
 
-      <div v-else class="data-layout">
+      <div v-else-if="tab === 'data'" class="data-layout">
         <aside class="page-aside">
           <button
             v-for="p in project.pages"
@@ -393,6 +490,54 @@ onMounted(async () => {
                 <td class="act">
                   <button class="link" @click="editModule(m)">编辑</button>
                   <button class="link" @click="showPreview(m)">数据预览</button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div v-else class="data-layout">
+        <aside class="page-aside">
+          <button
+            v-for="c in collections"
+            :key="c.id"
+            class="aside-item"
+            :class="{ on: activeCollection?.pageId === c.pageId }"
+            @click="selectedPageId = c.pageId"
+          >
+            <b>{{ c.pageTitle }}</b>
+            <span>{{ c.title }} · {{ c.rows.length }} 条</span>
+          </button>
+        </aside>
+
+        <div class="data-main">
+          <div class="data-head">
+            <div>
+              <b>{{ activeCollection?.pageTitle }} · {{ activeCollection?.title }}</b>
+              <span>{{ activeCollection?.moduleId }} · 后台保存后前台刷新即同步</span>
+            </div>
+            <div class="record-actions">
+              <button class="btn ghost" @click="openFront(activeCollection?.pageId)">预览当前页</button>
+              <button class="btn primary" :disabled="recordsLoading || !activeCollection" @click="activeCollection && openRecordEditor(activeCollection)">新增记录</button>
+            </div>
+          </div>
+
+          <div v-if="recordsLoading" class="rec-empty">读取业务数据中…</div>
+          <div v-else-if="!activeCollection" class="rec-empty">这个页面还没有可管理的业务集合。</div>
+          <table v-else class="src-table record-table">
+            <thead>
+              <tr>
+                <th v-for="c in activeCollection.columns" :key="c.prop">{{ c.label }}</th>
+                <th class="act">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, i) in activeCollection.rows" :key="String(row.__id ?? i)">
+                <td v-for="c in activeCollection.columns" :key="c.prop">{{ row[c.prop] ?? '—' }}</td>
+                <td class="act">
+                  <button class="link" @click="editActive(row)">编辑</button>
+                  <button class="link danger" @click="removeActive(row)">删除</button>
                 </td>
               </tr>
             </tbody>
@@ -503,6 +648,26 @@ onMounted(async () => {
         </div>
       </div>
 
+      <div v-if="recordEditor.open" class="mask" @click.self="recordEditor.open = false">
+        <div class="dialog record-dialog">
+          <header>
+            <b>{{ recordEditor.recordId ? '编辑记录' : '新增记录' }}</b>
+            <button class="x" @click="recordEditor.open = false">×</button>
+          </header>
+          <div class="dialog-body">
+            <div class="edit-title">{{ recordEditor.collection?.pageTitle }} · {{ recordEditor.collection?.title }}</div>
+            <label v-for="c in recordEditor.collection?.columns ?? []" :key="c.prop" class="field">
+              <span>{{ c.label }}</span>
+              <input v-model="recordEditor.form[c.prop]" :placeholder="`填写${c.label}`" />
+            </label>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="recordEditor.open = false">取消</button>
+            <button class="btn primary" :disabled="recordSaving" @click="saveRecord">{{ recordSaving ? '保存中…' : '保存记录' }}</button>
+          </footer>
+        </div>
+      </div>
+
       <div v-if="previewOpen" class="mask" @click.self="closePreview">
         <div class="dialog preview-dialog">
           <header>
@@ -606,6 +771,13 @@ onMounted(async () => {
 .src-table td b { display: block; color: #e3fff7; font-weight: 500; }
 .src-table td small { color: #5f8179; font-size: 10px; }
 .src-table .act { text-align: right; white-space: nowrap; }
+.record-dialog { width: 640px; }
+.record-actions { display: flex; gap: 8px; }
+.record-table { table-layout: fixed; }
+.record-table td { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.record-table .act { max-width: none; width: 108px; }
+.link.danger { color: #ff9aa2; }
+.rec-empty { padding: 46px 20px; text-align: center; color: #78a096; font-size: 12px; border: 1px dashed rgba(71, 224, 176, 0.22); }
 .chip { padding: 2px 6px; color: #9ad3ff; border: 1px solid rgba(57, 214, 246, 0.28); border-radius: 2px; font-size: 10.5px; }
 .type-chip { padding: 2px 6px; border-radius: 2px; font-size: 10.5px; border: 1px solid; }
 .type-chip.rest { color: #7ff0cc; border-color: rgba(71, 224, 176, 0.35); background: rgba(71, 224, 176, 0.07); }

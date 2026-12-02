@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import { ProjectStudioService } from './project-studio.service';
 
 @Controller('studio')
@@ -41,6 +41,50 @@ export class ProjectStudioController {
     @Body() body: { binding?: unknown; tenantId?: string },
   ) {
     return this.studio.updateBinding(id, pageId, moduleId, body.binding, body.tenantId || 'local-bjgd');
+  }
+
+  /** 项目级帮助中心：页面说明 / 接口接入 / 后台操作 / AI 建项流程 */
+  @Get('projects/:id/help')
+  help(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
+    return this.studio.help(id, tenantId || 'local-bjgd');
+  }
+
+  /** 项目后台：按页面读取业务数据集合 */
+  @Get('projects/:id/collections')
+  collections(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
+    return this.studio.collections(id, tenantId || 'local-bjgd');
+  }
+
+  @Post('projects/:id/collections/:pageId/:moduleId/records')
+  createRecord(
+    @Param('id') id: string,
+    @Param('pageId') pageId: string,
+    @Param('moduleId') moduleId: string,
+    @Body() body: { record?: unknown; tenantId?: string },
+  ) {
+    return this.studio.createRecord(id, pageId, moduleId, body?.record, body?.tenantId || 'local-bjgd');
+  }
+
+  @Patch('projects/:id/collections/:pageId/:moduleId/records/:recordId')
+  updateRecord(
+    @Param('id') id: string,
+    @Param('pageId') pageId: string,
+    @Param('moduleId') moduleId: string,
+    @Param('recordId') recordId: string,
+    @Body() body: { record?: unknown; tenantId?: string },
+  ) {
+    return this.studio.updateRecord(id, pageId, moduleId, recordId, body?.record, body?.tenantId || 'local-bjgd');
+  }
+
+  @Delete('projects/:id/collections/:pageId/:moduleId/records/:recordId')
+  deleteRecord(
+    @Param('id') id: string,
+    @Param('pageId') pageId: string,
+    @Param('moduleId') moduleId: string,
+    @Param('recordId') recordId: string,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.studio.deleteRecord(id, pageId, moduleId, recordId, tenantId || 'local-bjgd');
   }
 
   @Post('projects/:id/publish')

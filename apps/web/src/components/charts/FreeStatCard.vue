@@ -128,6 +128,15 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   if (/%|率|分$|分\b|达成|完成|可用|质量|指数|评分/.test(text)) return 'arc';
   return 'glow';
 }
+/** 趋势文案：接口里常见 up/down/flat，统一成箭头，避免大屏直接出现英文 */
+function trendText(t?: string): string {
+  if (!t) return '';
+  const key = String(t).toLowerCase();
+  if (key === 'up' || key === 'rise' || key === 'increase') return '↑';
+  if (key === 'down' || key === 'fall' || key === 'decrease') return '↓';
+  if (key === 'flat' || key === 'same') return '—';
+  return String(t);
+}
 </script>
 
 <template>
@@ -182,7 +191,7 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
       <div class="fsc-value">
         {{ c.value }}<span v-if="c.unit" class="fsc-unit">{{ c.unit }}</span>
       </div>
-      <div v-if="c.trend" class="fsc-trend">{{ c.trend }}</div>
+      <div v-if="c.trend" class="fsc-trend">{{ trendText(c.trend) }}</div>
     </div>
   </div>
 </template>
@@ -228,6 +237,9 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
 }
 .fsc-item:last-child::after { display: none; }
 .fsc-label {
+  flex: none;
+  min-height: 18px;
+  line-height: 18px;
   font-size: 12px;
   letter-spacing: 0.5px;
   color: var(--text-secondary, #8fb0d8);
@@ -253,6 +265,7 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   filter: drop-shadow(0 0 4px color-mix(in srgb, var(--card-accent, #39d6f6) 60%, transparent));
 }
 .fsc-value {
+  flex: none;
   margin-top: 5px;
   font-size: clamp(22px, 1.55vw, 34px);
   line-height: 1.1;
@@ -272,6 +285,7 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   text-shadow: none;
 }
 .fsc-trend {
+  flex: none;
   margin-top: 3px;
   font-size: 11px;
   color: var(--text-secondary, #8fb0d8);

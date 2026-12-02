@@ -393,6 +393,85 @@ const OILGAS: Scene = {
   ],
 };
 
+/** 天然气管网：主干管、支线、阀室与调压站，按管线走向排布而非场站设备 */
+const GAS_PIPELINE: Scene = {
+  vb: '0 0 1000 1250',
+  areas: [
+    { d: 'M 70 90 L 930 90 L 930 1180 L 70 1180 Z', tone: 'yard' },
+    { d: 'M 360 110 L 660 110 L 660 1040 L 360 1040 Z', tone: 'field' },
+    { d: 'M 120 120 L 330 120 L 330 430 L 120 430 Z', tone: 'pit', label: '北区' },
+    { d: 'M 690 120 L 900 120 L 900 430 L 690 430 Z', tone: 'pit', label: '东区' },
+    { d: 'M 120 470 L 330 470 L 330 820 L 120 820 Z', tone: 'pit', label: '西区' },
+    { d: 'M 690 470 L 900 470 L 900 820 L 690 820 Z', tone: 'pit', label: '南区' },
+  ],
+  blocks: [
+    { x: 300, y: 140, w: 240, h: 76, kind: 'cab', label: '北门站', status: 'ok' },
+    { x: 300, y: 330, w: 240, h: 64, kind: 'cab', status: 'ok' },
+    { x: 300, y: 620, w: 240, h: 64, kind: 'cab', status: 'warn' },
+    { x: 300, y: 790, w: 240, h: 64, kind: 'cab', status: 'ok' },
+    { x: 640, y: 620, w: 200, h: 64, kind: 'bld', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 420 220 L 420 1120', tone: 'flow', label: 'DN500 主干管' },
+    { d: 'M 420 370 L 200 370 L 200 450', tone: 'flow' },
+    { d: 'M 420 370 L 820 370 L 820 450', tone: 'flow' },
+    { d: 'M 420 660 L 740 660', tone: 'flow' },
+    { d: 'M 420 960 L 620 960 L 620 1060', tone: 'flow' },
+    { d: 'M 200 450 L 200 780', tone: 'align', dashed: true, label: '巡线通道' },
+  ],
+  nodes: [
+    { x: 420, y: 260, status: 'ok', r: 6 },
+    { x: 420, y: 660, status: 'warn', r: 5 },
+    { x: 420, y: 822, status: 'ok', r: 5 },
+    { x: 740, y: 652, status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 82, y: 78, text: '天然气管网拓扑', size: 11, tone: 'label' },
+    { x: 918, y: 78, text: 'SCADA 实时', size: 11, tone: 'hint', anchor: 'end' },
+    { x: 452, y: 300, text: '2.62 MPa', size: 10, tone: 'value' },
+    { x: 452, y: 980, text: '1.56 MPa', size: 10, tone: 'value' },
+    { x: 300, y: 1160, text: '总长 186 km · 24 座阀室', size: 10, tone: 'hint', anchor: 'middle' },
+  ],
+};
+
+/** 天然气负荷：按居民/商业/工业/CNG 分区，显示流向与负荷占比 */
+const GAS_LOAD: Scene = {
+  vb: '0 0 1000 1250',
+  areas: [
+    { d: 'M 70 90 L 930 90 L 930 1180 L 70 1180 Z', tone: 'yard' },
+    { d: 'M 120 120 L 440 120 L 440 470 L 120 470 Z', tone: 'pit', label: '居民区' },
+    { d: 'M 480 120 L 900 120 L 900 470 L 480 470 Z', tone: 'field', label: '商业区' },
+    { d: 'M 120 510 L 620 510 L 620 860 L 120 860 Z', tone: 'forest', label: '工业区' },
+    { d: 'M 650 510 L 900 510 L 900 860 L 650 860 Z', tone: 'pasture', label: 'CNG' },
+    { d: 'M 360 900 L 640 900 L 640 1040 L 360 1040 Z', tone: 'apron', label: '调度中心' },
+  ],
+  blocks: [
+    { x: 210, y: 260, w: 180, h: 72, kind: 'bld', label: '居民计量', status: 'ok' },
+    { x: 600, y: 260, w: 180, h: 72, kind: 'bld', label: '商业计量', status: 'ok' },
+    { x: 260, y: 620, w: 220, h: 76, kind: 'bld', label: '工业用户', status: 'warn' },
+    { x: 700, y: 620, w: 150, h: 76, kind: 'cab', label: 'CNG 一站', status: 'ok' },
+    { x: 400, y: 950, w: 200, h: 70, kind: 'bld', label: '负荷调度', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 500 1080 L 500 950 L 400 950', tone: 'flow', label: '气源' },
+    { d: 'M 500 950 L 500 470 L 300 470 L 300 332', tone: 'flow' },
+    { d: 'M 500 470 L 690 470 L 690 332', tone: 'flow' },
+    { d: 'M 500 470 L 500 620 L 370 620', tone: 'flow' },
+    { d: 'M 500 470 L 700 470 L 700 620', tone: 'flow' },
+  ],
+  nodes: [
+    { x: 300, y: 332, label: '居民负荷 42%', status: 'ok', r: 6 },
+    { x: 690, y: 332, label: '商业负荷 21%', status: 'ok', r: 5 },
+    { x: 370, y: 620, label: '工业负荷 31%', status: 'warn', r: 5 },
+    { x: 700, y: 620, label: 'CNG 负荷 6%', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 82, y: 78, text: '用气负荷分区', size: 11, tone: 'label' },
+    { x: 918, y: 78, text: '当前负荷 68%', size: 11, tone: 'hint', anchor: 'end' },
+    { x: 500, y: 1120, text: '气源 42.6 万m³/d', size: 10, tone: 'hint', anchor: 'middle' },
+  ],
+};
+
 /**
  * 林牧业：林班分区 + 防火通道 + 牧场圈舍 + 监测点。
  * 不依赖任何在线底图，现场私有化断网也能显示同一张"资源分布图"。
@@ -403,8 +482,8 @@ const FOREST: Scene = {
     { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
     { d: 'M 56 56 L 402 56 L 428 268 L 108 302 L 56 220 Z', tone: 'forest', label: '北山林场' },
     { d: 'M 464 58 L 938 58 L 908 244 L 494 264 Z', tone: 'forest', label: '南岭林场' },
-    { d: 'M 60 342 L 350 320 L 382 550 L 80 550 Z', tone: 'pasture', label: '一牧场' },
-    { d: 'M 418 302 L 912 282 L 936 520 L 430 542 Z', tone: 'forest', label: '东湖 / 西源林场' },
+    { d: 'M 60 342 L 350 320 L 382 550 L 80 550 Z', tone: 'pasture' },
+    { d: 'M 418 302 L 912 282 L 936 520 L 430 542 Z', tone: 'forest' },
     { d: 'M 428 246 L 452 252 L 460 544 L 438 548 Z', tone: 'water' },
     { d: 'M 914 292 L 960 296 L 958 528 L 926 524 Z', tone: 'water' },
   ],
@@ -416,37 +495,239 @@ const FOREST: Scene = {
     { d: 'M 452 264 L 468 542', tone: 'flow', dashed: true },
   ],
   blocks: [
-    { x: 742, y: 400, w: 150, h: 56, kind: 'bld', label: '林牧指挥中心', status: 'ok' },
+    { x: 600, y: 438, w: 132, h: 48, kind: 'bld', label: '林牧指挥中心', status: 'ok' },
     { x: 530, y: 392, w: 112, h: 42, kind: 'cab', label: '防火物资库', status: 'warn' },
-    { x: 170, y: 408, w: 44, h: 34, kind: 'bld', label: '1号圈舍', status: 'ok' },
-    { x: 240, y: 418, w: 44, h: 34, kind: 'bld', label: '2号圈舍', status: 'ok' },
-    { x: 308, y: 424, w: 44, h: 34, kind: 'bld', label: '3号圈舍', status: 'warn' },
-    { x: 858, y: 300, w: 58, h: 42, kind: 'bld', label: '苗圃', status: 'ok' },
+    { x: 255, y: 404, w: 44, h: 34, kind: 'bld', label: '1号圈舍', status: 'ok' },
+    { x: 330, y: 414, w: 44, h: 34, kind: 'bld', label: '2号圈舍', status: 'ok' },
+    { x: 405, y: 420, w: 44, h: 34, kind: 'bld', label: '3号圈舍', status: 'warn' },
+    { x: 700, y: 296, w: 58, h: 42, kind: 'bld', label: '苗圃', status: 'ok' },
     { x: 320, y: 92, w: 42, h: 28, kind: 'gate', label: '北山卡口' },
-    { x: 816, y: 92, w: 42, h: 28, kind: 'gate', label: '南岭卡口' },
+    { x: 706, y: 92, w: 42, h: 28, kind: 'gate', label: '南岭卡口' },
   ],
   nodes: [
-    { x: 226, y: 152, label: '北山瞭望塔', status: 'ok', r: 6 },
+    { x: 300, y: 152, label: '北山瞭望塔', status: 'ok', r: 6 },
     { x: 704, y: 138, label: '南岭瞭望塔', status: 'warn', r: 6 },
-    { x: 218, y: 468, label: '二牧场', status: 'ok', r: 5 },
-    { x: 572, y: 470, label: '防火物资库', status: 'warn', r: 5 },
-    { x: 900, y: 330, label: '中心苗圃', status: 'ok', r: 5 },
+    { x: 300, y: 468, label: '二牧场', status: 'ok', r: 5 },
     { x: 502, y: 320, label: '东湖卡口', status: 'ok', r: 5 },
   ],
   texts: [
     { x: 72, y: 46, text: '林牧业资源分布', size: 11, tone: 'label' },
-    { x: 926, y: 46, text: '林班 / 牧场 / 防火通道', size: 10, tone: 'hint', anchor: 'end' },
-    { x: 196, y: 84, text: '北山 12 林班 · 3.86 万亩', size: 10, tone: 'value' },
+    { x: 736, y: 46, text: '林班 / 牧场 / 防火通道', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 300, y: 84, text: '北山 12 林班 · 3.86 万亩', size: 10, tone: 'value' },
     { x: 520, y: 84, text: '南岭 9 林班 · 3.42 万亩', size: 10, tone: 'value' },
-    { x: 110, y: 532, text: '一牧场 · 存栏 1,260 头', size: 10, tone: 'hint' },
-    { x: 480, y: 532, text: '东湖湿地保护区', size: 10, tone: 'hint' },
+    { x: 300, y: 368, text: '一牧场 · 存栏 1,260 头', size: 10, tone: 'hint' },
+  ],
+};
+
+/** 火险监测：火险分区、隔离带、瞭望塔、水源与物资库 */
+const FOREST_FIRE: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 430 56 L 452 268 L 92 296 L 56 220 Z', tone: 'forest', label: '北山重点林区' },
+    { d: 'M 470 58 L 936 58 L 910 248 L 500 268 Z', tone: 'forest' },
+    { d: 'M 560 300 L 910 286 L 930 520 L 578 536 Z', tone: 'pasture' },
+    { d: 'M 60 340 L 352 322 L 380 546 L 76 548 Z', tone: 'forest', label: '西源一般林区' },
+    { d: 'M 392 300 L 540 296 L 550 532 L 402 536 Z', tone: 'water', label: '东湖水源' },
+  ],
+  paths: [
+    { d: 'M 70 310 L 360 290 L 550 278 L 890 260', tone: 'flow', label: '防火隔离带' },
+    { d: 'M 452 70 L 470 540', tone: 'flow', label: '防火隔离带' },
+    { d: 'M 100 78 L 130 286 L 146 524', tone: 'align', dashed: true, label: '巡护线' },
+    { d: 'M 680 72 L 660 280 L 676 520', tone: 'align', dashed: true },
+  ],
+  blocks: [
+    { x: 610, y: 438, w: 140, h: 50, kind: 'bld', label: '防火指挥中心', status: 'ok' },
+    { x: 552, y: 378, w: 108, h: 44, kind: 'cab', label: '防火物资库', status: 'warn' },
+    { x: 606, y: 84, w: 64, h: 40, kind: 'gate', label: '停机坪' },
+    { x: 310, y: 102, w: 48, h: 30, kind: 'gate', label: '入山卡口' },
+  ],
+  nodes: [
+    { x: 300, y: 160, label: '北山瞭望塔', status: 'ok', r: 6 },
+    { x: 680, y: 196, label: '南岭瞭望塔', status: 'warn', r: 6 },
+    { x: 474, y: 344, label: '东湖取水点', status: 'ok', r: 5 },
+    { x: 334, y: 116, label: '入山卡口', status: 'ok', r: 4 },
+    { x: 680, y: 438, label: '指挥中心', status: 'ok', r: 4 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '火险监测与防火资源', size: 11, tone: 'label' },
+    { x: 736, y: 46, text: '火险分区 / 隔离带 / 水源', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 598, y: 316, text: 'Ⅰ级火险区 · 可燃物载量高', size: 10, tone: 'value' },
+  ],
+};
+
+/** 巡护管理：巡护线路、打卡点、护林站与事件点 */
+const FOREST_PATROL: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 420 56 L 442 276 L 92 300 L 56 220 Z', tone: 'forest', label: '北山巡护区' },
+    { d: 'M 474 58 L 940 58 L 912 252 L 498 272 Z', tone: 'forest', label: '南岭巡护区' },
+    { d: 'M 56 332 L 392 314 L 414 548 L 76 548 Z', tone: 'forest', label: '西源巡护区' },
+    { d: 'M 440 294 L 918 286 L 936 530 L 448 542 Z', tone: 'pasture' },
+    { d: 'M 404 250 L 424 254 L 430 548 L 410 550 Z', tone: 'water' },
+  ],
+  paths: [
+    { d: 'M 104 112 L 336 104 L 350 254 L 126 280 L 104 112', tone: 'flow', label: '北山 1 号线' },
+    { d: 'M 530 104 L 860 96 L 842 238 L 548 252 L 530 104', tone: 'flow', label: '南岭 2 号线' },
+    { d: 'M 104 368 L 340 354 L 362 506 L 116 516 L 104 368', tone: 'track', label: '西源 3 号线' },
+    { d: 'M 478 322 L 716 316 L 724 502 L 490 512', tone: 'align', dashed: true, label: '东湖 4 号线' },
+  ],
+  blocks: [
+    { x: 500, y: 332, w: 120, h: 46, kind: 'bld', label: '护林站', status: 'ok' },
+    { x: 320, y: 100, w: 46, h: 30, kind: 'gate' },
+    { x: 706, y: 92, w: 46, h: 30, kind: 'gate', label: '南岭卡口' },
+  ],
+  nodes: [
+    { x: 286, y: 112, label: '起点 · 北山', status: 'ok', r: 5 },
+    { x: 336, y: 104, label: 'CP-01', status: 'ok', r: 4 },
+    { x: 350, y: 254, label: 'CP-02', status: 'warn', r: 4 },
+    { x: 530, y: 104, label: 'CP-03', status: 'ok', r: 4 },
+    { x: 710, y: 238, label: 'CP-04', status: 'fault', r: 5 },
+    { x: 340, y: 354, label: 'CP-05', status: 'ok', r: 4 },
+    { x: 716, y: 316, label: 'CP-06', status: 'ok', r: 4 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '巡护线路与打卡点', size: 11, tone: 'label' },
+    { x: 736, y: 46, text: '任务 / 人员 / 事件', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 300, y: 70, text: '北山 1 号线 · 42 km', size: 10, tone: 'value' },
+    { x: 548, y: 88, text: '南岭 2 号线 · 38 km', size: 10, tone: 'value' },
+    { x: 300, y: 302, text: '西源 3 号线', size: 10, tone: 'hint' },
+    { x: 620, y: 352, text: '东湖牧场巡护区 · 4 号线', size: 10, tone: 'label' },
+  ],
+};
+
+/** 畜牧存栏：牧场分区、圈舍、饮水点与轮牧方向 */
+const FOREST_LIVESTOCK: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 430 56 L 450 274 L 90 300 L 56 220 Z', tone: 'pasture', label: '一牧场' },
+    { d: 'M 470 58 L 940 58 L 914 256 L 496 276 Z', tone: 'pasture', label: '二牧场' },
+    { d: 'M 56 332 L 410 314 L 432 548 L 76 548 Z', tone: 'pasture' },
+    { d: 'M 446 300 L 918 288 L 936 530 L 454 542 Z', tone: 'forest' },
+    { d: 'M 420 254 L 440 258 L 446 548 L 426 550 Z', tone: 'water' },
+  ],
+  paths: [
+    { d: 'M 78 320 L 400 300 L 446 292 L 900 276', tone: 'flow', label: '转场通道' },
+    { d: 'M 92 318 L 92 548', tone: 'align', dashed: true, label: '围栏' },
+    { d: 'M 406 316 L 410 548', tone: 'align', dashed: true },
+    { d: 'M 448 302 L 448 540', tone: 'align', dashed: true },
+    { d: 'M 200 100 L 330 100', tone: 'track', label: '轮牧方向' },
+    { d: 'M 620 100 L 760 100', tone: 'track' },
+  ],
+  blocks: [
+    { x: 300, y: 356, w: 52, h: 38, kind: 'bld', label: '1号圈舍', status: 'ok' },
+    { x: 380, y: 348, w: 52, h: 38, kind: 'bld', label: '2号圈舍', status: 'ok' },
+    { x: 460, y: 366, w: 52, h: 38, kind: 'bld', label: '3号圈舍', status: 'warn' },
+    { x: 580, y: 340, w: 60, h: 42, kind: 'bld', label: '4号圈舍', status: 'ok' },
+    { x: 650, y: 350, w: 60, h: 42, kind: 'bld', label: '5号圈舍', status: 'ok' },
+    { x: 520, y: 340, w: 56, h: 38, kind: 'cab', label: '兽医站', status: 'ok' },
+  ],
+  nodes: [
+    { x: 292, y: 150, label: '一牧场饮水点', status: 'ok', r: 5 },
+    { x: 680, y: 142, label: '二牧场饮水点', status: 'ok', r: 5 },
+    { x: 292, y: 470, label: '1号圈舍', status: 'ok', r: 4 },
+    { x: 346, y: 480, label: '3号圈舍', status: 'warn', r: 4 },
+    { x: 680, y: 450, label: '兽医站', status: 'ok', r: 4 },
+    { x: 710, y: 456, label: '5号圈舍', status: 'ok', r: 4 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '牧场分区与存栏分布', size: 11, tone: 'label' },
+    { x: 736, y: 46, text: '存栏 / 圈舍 / 轮牧', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 300, y: 80, text: '一牧场 · 存栏 1,260 头', size: 10, tone: 'value' },
+    { x: 520, y: 80, text: '二牧场 · 存栏 1,420 头', size: 10, tone: 'value' },
+    { x: 300, y: 312, text: '轮牧区 A · 休牧中' },
+    { x: 540, y: 318, text: '东湖林牧交错区 · 草畜平衡', size: 10, tone: 'label' },
+  ],
+};
+
+/** 生态分析：生态用地、湿地、碳汇样地与生物多样性监测 */
+const FOREST_ECOLOGY: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 410 56 L 430 272 L 90 296 L 56 220 Z', tone: 'forest', label: '北山生态保育区' },
+    { d: 'M 462 58 L 938 58 L 910 246 L 490 266 Z', tone: 'forest', label: '南岭生态保育区' },
+    { d: 'M 56 326 L 390 310 L 414 548 L 76 548 Z', tone: 'forest', label: '西源修复区' },
+    { d: 'M 446 286 L 740 280 L 750 532 L 456 542 Z', tone: 'water', label: '东湖湿地' },
+    { d: 'M 770 292 L 936 288 L 938 530 L 780 536 Z', tone: 'pasture' },
+  ],
+  paths: [
+    { d: 'M 420 260 L 440 264 L 446 546', tone: 'flow', label: '生态水系' },
+    { d: 'M 100 310 L 390 292 L 500 286 L 900 270', tone: 'align', dashed: true, label: '生态廊道' },
+    { d: 'M 180 70 L 200 290 L 220 530', tone: 'align', dashed: true },
+    { d: 'M 800 70 L 790 290 L 806 526', tone: 'align', dashed: true },
+  ],
+  blocks: [
+    { x: 596, y: 392, w: 132, h: 48, kind: 'bld', status: 'ok' },
+    { x: 318, y: 390, w: 58, h: 38, kind: 'cab', status: 'ok' },
+    { x: 200, y: 100, w: 52, h: 30, kind: 'gate', label: '样地入口' },
+  ],
+  nodes: [
+    { x: 296, y: 150, label: '碳汇样地 P-01', status: 'ok', r: 5 },
+    { x: 660, y: 150, label: '碳汇样地 P-02', status: 'ok', r: 5 },
+    { x: 294, y: 350, label: '生物多样性样线', status: 'warn', r: 5 },
+    { x: 580, y: 360, label: '湿地监测点', status: 'ok', r: 5 },
+    { x: 710, y: 390, label: '生态缓冲区', status: 'ok', r: 4 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '生态用地与碳汇资源', size: 11, tone: 'label' },
+    { x: 736, y: 46, text: '碳汇 / 湿地 / 生物多样性', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 96, y: 80, text: '北山保育区 · 3.86 万亩', size: 10, tone: 'value' },
+    { x: 500, y: 80, text: '南岭保育区 · 3.42 万亩', size: 10, tone: 'value' },
+    { x: 500, y: 402, text: '东湖湿地 · 1,860 亩', size: 10, tone: 'label' },
+  ],
+};
+
+/** 视频监控：林区卡口、瞭望塔、指挥中心与视频专网链路 */
+const FOREST_VIDEO: Scene = {
+  vb: '0 0 1000 600',
+  areas: [
+    { d: 'M 28 28 L 972 28 L 972 572 L 28 572 Z', tone: 'field' },
+    { d: 'M 56 56 L 420 56 L 444 274 L 92 298 L 56 220 Z', tone: 'forest', label: '北山林区' },
+    { d: 'M 474 58 L 940 58 L 912 252 L 496 272 Z', tone: 'forest', label: '南岭林区' },
+    { d: 'M 62 332 L 398 316 L 420 548 L 80 548 Z', tone: 'forest', label: '西源林区' },
+    { d: 'M 440 300 L 920 288 L 934 530 L 450 542 Z', tone: 'pasture' },
+    { d: 'M 410 252 L 434 258 L 442 548 L 418 550 Z', tone: 'water', label: '东湖' },
+  ],
+  paths: [
+    { d: 'M 120 110 L 330 108 L 510 300 L 716 110', tone: 'flow', label: '视频专网' },
+    { d: 'M 160 70 L 186 300 L 204 526', tone: 'align', dashed: true },
+    { d: 'M 820 72 L 800 290 L 818 524', tone: 'align', dashed: true },
+    { d: 'M 84 324 L 370 308 L 900 280', tone: 'road' },
+  ],
+  blocks: [
+    { x: 596, y: 380, w: 138, h: 50, kind: 'bld', label: '视频指挥中心', status: 'ok' },
+    { x: 300, y: 96, w: 52, h: 34, kind: 'gate', status: 'ok' },
+    { x: 660, y: 90, w: 52, h: 34, kind: 'gate', status: 'ok' },
+    { x: 470, y: 314, w: 64, h: 34, kind: 'cab', status: 'warn' },
+  ],
+  nodes: [
+    { x: 326, y: 116, label: '北山卡口 · 球机', status: 'ok', r: 5 },
+    { x: 720, y: 110, label: '南岭卡口 · 枪机', status: 'ok', r: 5 },
+    { x: 502, y: 320, label: '东湖卡口 · 球机', status: 'warn', r: 5 },
+    { x: 660, y: 398, status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 72, y: 46, text: '视频点位与 AI 识别', size: 11, tone: 'label' },
+    { x: 736, y: 46, text: '卡口 / 瞭望塔 / 专网', size: 10, tone: 'hint', anchor: 'end' },
+    { x: 300, y: 86, text: '北山卡口 3 路', size: 10, tone: 'value' },
+    { x: 520, y: 86, text: '南岭卡口 4 路', size: 10, tone: 'value' },
+    { x: 466, y: 370, text: '东湖卡口 · 烟火识别', size: 10, tone: 'hint' },
   ],
 };
 
 const SCENES: Record<string, Scene> = {
+  'forest-overview': FOREST,
   forest: FOREST,
   woodland: FOREST,
   livestock: FOREST,
+  'forest-fire': FOREST_FIRE,
+  'forest-patrol': FOREST_PATROL,
+  'forest-livestock': FOREST_LIVESTOCK,
+  'forest-ecology': FOREST_ECOLOGY,
+  'forest-video': FOREST_VIDEO,
   airport: AIRPORT,
   power: POWER,
   'power-factory': POWER,
@@ -458,6 +739,11 @@ const SCENES: Record<string, Scene> = {
   generic: GENERIC,
   // 油气场站：三维无 WebGL 时的二维降级（见 core/webgl.ts）
   oilgas: OILGAS,
+  'gas-overview': OILGAS,
+  'gas-pipeline': GAS_PIPELINE,
+  'gas-load': GAS_LOAD,
+  'gas-safety': OILGAS,
+  'gas-efficiency': OILGAS,
   oil: OILGAS,
   gas: OILGAS,
   'natural-gas': OILGAS,
@@ -521,16 +807,57 @@ onMounted(() => {
 });
 onBeforeUnmount(() => ro?.disconnect());
 const caption = computed(() => props.options?.title ?? props.title ?? '');
+const isForestScene = computed(() => /^forest/.test(industry.value) || ['forest', 'woodland', 'livestock'].includes(industry.value));
+const isTreeScene = computed(() => isForestScene.value && !/livestock/.test(industry.value));
+/** 等高线：给林区平面增加地形层次，避免只剩几块半透明色块 */
+const contours = computed(() => {
+  if (!isForestScene.value) return [] as string[];
+  return [110, 176, 242, 316, 392, 462].map((y, i) => {
+    const amp = i % 2 === 0 ? 16 : 10;
+    return `M 255 ${y} C 340 ${y - amp} 430 ${y + amp} 520 ${y - 4} S 650 ${y + amp / 2} 742 ${y - 6}`;
+  });
+});
+/** 树冠纹理：只在北山/南岭两片林区铺点，避免落到牧场和水域 */
+const treePoints = computed(() => {
+  if (!isTreeScene.value) return [] as Array<{ x: number; y: number; s: number }>;
+  const pts: Array<{ x: number; y: number; s: number }> = [];
+  const add = (x0: number, x1: number, y0: number, y1: number, cols: number, rows: number) => {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = x0 + (x1 - x0) * (c + 0.5) / cols + (r % 2 ? 9 : 0);
+        const y = y0 + (y1 - y0) * (r + 0.5) / rows;
+        pts.push({ x, y, s: 4 + ((r * 3 + c) % 3) });
+      }
+    }
+  };
+  add(262, 418, 96, 244, 6, 4);
+  add(500, 700, 96, 238, 7, 4);
+  if (/forest-(fire|patrol|ecology|video)/.test(industry.value)) add(275, 380, 340, 458, 4, 3);
+  return pts;
+});
+
+/** 区域名标注：从路径坐标取包围盒中心，并夹到左右浮层之间的可视安全区 */
+function areaLabelPos(d: string) {
+  const nums = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+  let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+  for (let i = 0; i + 1 < nums.length; i += 2) {
+    minX = Math.min(minX, nums[i]); maxX = Math.max(maxX, nums[i]);
+    minY = Math.min(minY, nums[i + 1]); maxY = Math.max(maxY, nums[i + 1]);
+  }
+  const x = Math.min(715, Math.max(285, (minX + maxX) / 2));
+  const y = Math.min(470, Math.max(80, (minY + maxY) / 2 + 4));
+  return { x, y };
+}
 
 const AREA_FILL: Record<string, string> = {
-  water: 'rgba(40, 120, 190, 0.18)',
-  yard: 'rgba(79, 160, 255, 0.06)',
-  field: 'rgba(79, 160, 255, 0.05)',
-  pit: 'rgba(84, 122, 172, 0.17)',
-  apron: 'rgba(104, 146, 196, 0.09)',
-  green: 'rgba(46, 229, 160, 0.08)',
-  forest: 'rgba(46, 229, 160, 0.13)',
-  pasture: 'rgba(245, 196, 81, 0.10)',
+  water: 'rgba(40, 120, 190, 0.26)',
+  yard: 'rgba(79, 160, 255, 0.08)',
+  field: 'rgba(79, 160, 255, 0.06)',
+  pit: 'rgba(84, 122, 172, 0.20)',
+  apron: 'rgba(104, 146, 196, 0.11)',
+  green: 'rgba(46, 229, 160, 0.10)',
+  forest: 'rgba(46, 229, 160, 0.19)',
+  pasture: 'rgba(245, 196, 81, 0.14)',
 };
 </script>
 
@@ -576,6 +903,31 @@ const AREA_FILL: Record<string, string> = {
         stroke-width="1"
       />
 
+      <!-- 地形等高线与林冠纹理 -->
+      <g v-if="isForestScene" fill="none" stroke="rgba(96, 170, 240, 0.18)" stroke-width="1">
+        <path v-for="(c, i) in contours" :key="'c' + i" :d="c" />
+      </g>
+      <g v-if="isTreeScene" stroke="rgba(46, 229, 160, 0.32)" stroke-width="1" fill="rgba(46, 229, 160, 0.16)">
+        <path
+          v-for="(t, i) in treePoints"
+          :key="'t' + i"
+          :d="`M ${t.x} ${t.y - t.s} L ${t.x + t.s * 0.8} ${t.y + t.s * 0.7} L ${t.x - t.s * 0.8} ${t.y + t.s * 0.7} Z`"
+        />
+      </g>
+
+      <!-- 区域名称 -->
+      <text
+        v-for="(a, i) in scene.areas"
+        v-show="a.label"
+        :key="'al' + i"
+        :x="areaLabelPos(a.d).x"
+        :y="areaLabelPos(a.d).y"
+        text-anchor="middle"
+        font-size="11"
+        fill="rgba(196, 220, 244, 0.9)"
+        letter-spacing="0.5"
+      >{{ a.label }}</text>
+
       <!-- 道路 / 轨道 / 流动线 -->
       <path
         v-for="(p, i) in scene.paths"
@@ -588,6 +940,19 @@ const AREA_FILL: Record<string, string> = {
         :filter="p.tone === 'flow' ? 'url(#scene-glow)' : undefined"
         stroke-linecap="round"
       />
+
+      <!-- 指北针与比例尺 -->
+      <g v-if="isForestScene" transform="translate(690, 452)" stroke="rgba(96, 170, 240, 0.5)" fill="none">
+        <circle r="16" fill="rgba(4, 14, 30, 0.6)" />
+        <path d="M 0 -12 L 4.5 5 L 0 2 L -4.5 5 Z" fill="rgba(79, 212, 255, 0.85)" stroke="none" />
+        <text x="0" y="-20" text-anchor="middle" font-size="9" fill="rgba(160, 200, 235, 0.9)" stroke="none">N</text>
+      </g>
+      <g v-if="isForestScene" transform="translate(286, 464)" stroke="rgba(160, 200, 235, 0.55)" fill="none">
+        <line x1="0" y1="0" x2="76" y2="0" stroke-width="1" />
+        <line x1="0" y1="-3" x2="0" y2="3" /><line x1="76" y1="-3" x2="76" y2="3" />
+        <text x="0" y="12" font-size="9" fill="rgba(160, 200, 235, 0.75)" stroke="none">0</text>
+        <text x="76" y="12" text-anchor="end" font-size="9" fill="rgba(160, 200, 235, 0.75)" stroke="none">500m</text>
+      </g>
 
       <!-- 建筑 / 跑道 / 母线 / 变压器 / 车厢 -->
       <g v-for="(b, i) in scene.blocks" :key="'b' + i">
@@ -700,12 +1065,6 @@ const AREA_FILL: Record<string, string> = {
         <line x1="110" y1="-4" x2="110" y2="4" stroke="rgba(150, 200, 240, 0.55)" />
         <text x="0" y="15" font-size="9" fill="#7e94ad">0</text>
         <text x="110" y="15" font-size="9" fill="#7e94ad" text-anchor="end">500m</text>
-      </g>
-      <g :transform="`translate(${vbBox.w * 0.60}, ${vbBox.h * 0.66})`" font-size="9" fill="#9fb8d2">
-        <circle cx="0" cy="-11" r="3" fill="var(--success, #2ee5a0)" /><text x="8" y="-8">正常</text>
-        <circle cx="0" cy="5" r="3" fill="var(--warning, #ffb020)" /><text x="8" y="8">预警</text>
-        <circle cx="56" cy="-11" r="3" fill="var(--danger, #ff5a6e)" /><text x="64" y="-8">故障</text>
-        <circle cx="56" cy="5" r="3" fill="var(--accent, #4fd4ff)" /><text x="64" y="8">空闲</text>
       </g>
       <text v-if="caption" :x="vbBox.w / 2" :y="vbBox.h * 0.06" text-anchor="middle" font-size="10" fill="#7e94ad" letter-spacing="1">{{ caption }}</text>
       </g>

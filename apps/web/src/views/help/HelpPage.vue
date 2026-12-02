@@ -17,10 +17,18 @@ const active = ref('');
 const q = ref('');
 const route = useRoute();
 const error = ref('');
+const projectId = ref(String(route.query.projectId || ''));
+const tenantId = ref(String(route.query.tenantId || 'local-bjgd'));
 
 onMounted(async () => {
   try {
-    domains.value = await adminApi.help();
+    if (projectId.value) {
+      const res = await fetch(`/api/studio/projects/${encodeURIComponent(projectId.value)}/help?tenantId=${encodeURIComponent(tenantId.value)}`);
+      if (!res.ok) throw new Error(`项目帮助加载失败：${res.status}`);
+      domains.value = (await res.json()) as HelpDomain[];
+    } else {
+      domains.value = await adminApi.help();
+    }
     const wanted = String(route.query.domain || '');
     active.value = domains.value.some((d) => d.key === wanted) ? wanted : domains.value[0]?.key ?? '';
   } catch (e: any) { error.value = e.message; }
@@ -62,6 +70,27 @@ function download(name: string, content: string, type = 'text/markdown') {
 
 function downloadManual() { download('工业可视化中台操作手册.md', manualMarkdown()); }
 
+function apiMarkdown() {
+  const lines = ['# 工业可视化平台 API 文档', '', `> 生成时间：${new Date().toLocaleString()}`, ''];
+  if (projectId.value) lines.push(`项目：${projectId.value}`, '');
+  lines.push('## 通用约定', '', '- 所有接口走 `/api` 前缀，返回 JSON。', '- 项目上下文：`tenantId + projectId`；页面上下文再带 `pageId`。', '- 列表数据以后台业务记录为准，前台刷新即同步。', '');
+  for (const d of domains.value) {
+    const apiSteps = d.sections.flatMap((s) => s.steps).filter((x) => x.includes('/api/'));
+    if (!apiSteps.length) continue;
+    lines.push(`## ${d.name}`, '', d.summary, '', '### 接口', '');
+    apiSteps.forEach((x) => lines.push(`- ${x}`));
+    lines.push('');
+    if (d.fields.length) {
+      lines.push('### 字段', '', '| 字段 | 名称 | 类型 |', '|---|---|---|');
+      d.fields.forEach((f) => lines.push(`| ${f.key} | ${f.label} | ${f.type} |`));
+      lines.push('');
+    }
+  }
+  lines.push('## 数据返回结构', '', '```json', '{ "items": [] }  // KPI', '[ { "name": "肉牛", "value": 42 } ]  // 结构', '{ "nodes": [] }  // 地图', '{ "list": [] }  // 列表/台账', '```');
+  return lines.join('\n');
+}
+function downloadApi() { download('工业可视化平台-API文档.md', apiMarkdown()); }
+
 function downloadFields() {
   const d = current.value;
   if (!d) return;
@@ -77,8 +106,9 @@ function downloadFields() {
       <div class="tools">
         <input v-model="q" class="inp" placeholder="搜索操作步骤 / 字段" />
         <button class="btn" @click="downloadManual">下载操作手册</button>
+        <button class="btn" @click="downloadApi">下载 API 文档</button>
         <button class="btn" @click="downloadFields">下载字段字典</button>
-        <RouterLink to="/admin" class="btn ghost">进入后台</RouterLink>
+        <RouterLink :to="projectId ? { path: '/admin/project', query: { projectId, tenantId } } : '/admin'" class="btn ghost">进入后台</RouterLink>
       </div>
     </header>
 

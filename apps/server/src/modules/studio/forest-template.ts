@@ -49,12 +49,11 @@ const STATUS_TAG = {
 };
 
 const MENUS = [
-  { key: 'home', label: '首页总览', icon: 'mdi:view-dashboard-outline' },
-  { key: 'resource', label: '森林资源', icon: 'mdi:forest' },
-  { key: 'livestock', label: '畜牧养殖', icon: 'mdi:cow' },
-  { key: 'fire', label: '防火应急', icon: 'mdi:fire-alert' },
-  { key: 'video', label: '视频监控', icon: 'mdi:cctv' },
-  { key: 'analysis', label: '经营分析', icon: 'mdi:chart-box-outline' },
+  { key: 'overview', label: '林场总览', icon: 'mdi:view-dashboard-outline' },
+  { key: 'fire', label: '火险监测', icon: 'mdi:fire-alert' },
+  { key: 'patrol', label: '巡护管理', icon: 'mdi:map-marker-path' },
+  { key: 'livestock', label: '畜牧存栏', icon: 'mdi:cow' },
+  { key: 'ecology', label: '生态分析', icon: 'mdi:leaf-circle-outline' },
 ];
 
 /** 深林蓝绿主题：保留工业大屏的深底/发光语言，用林牧业的青绿作强调色 */
@@ -85,19 +84,55 @@ const FOREST_THEME = {
 const FOREST_MAP_NODES = [
   { name: '北山瞭望塔', x: 226, y: 152, status: 'warn' },
   { name: '南岭瞭望塔', x: 704, y: 138, status: 'ok' },
-  { name: '二牧场', x: 218, y: 468, status: 'ok' },
-  { name: '防火物资库', x: 572, y: 470, status: 'warn' },
-  { name: '中心苗圃', x: 900, y: 330, status: 'ok' },
+  { name: '二牧场', x: 302, y: 330, status: 'ok' },
+  { name: '中心苗圃', x: 668, y: 330, status: 'ok' },
   { name: '东湖卡口', x: 502, y: 320, status: 'fault' },
 ];
 
+type MapNode = { name: string; x: number; y: number; status: string };
+
+/** 每页中心图层的监测点，坐标与 IndustryScene 的 viewBox 对齐 */
+const MAP_NODES: Record<string, MapNode[]> = {
+  overview: FOREST_MAP_NODES,
+  fire: [
+    { name: '北山瞭望塔', x: 286, y: 160, status: 'ok' },
+    { name: '南岭瞭望塔', x: 704, y: 160, status: 'warn' },
+    { name: '东湖取水点', x: 474, y: 344, status: 'ok' },
+  ],
+  patrol: [
+        { name: 'CP-01', x: 336, y: 104, status: 'ok' },
+    { name: 'CP-02', x: 350, y: 254, status: 'warn' },
+    { name: 'CP-03', x: 530, y: 104, status: 'ok' },
+    { name: 'CP-04', x: 650, y: 238, status: 'fault' },
+    { name: 'CP-05', x: 340, y: 354, status: 'ok' },
+    { name: 'CP-06', x: 676, y: 316, status: 'ok' },
+  ],
+  livestock: [
+    { name: '一牧场饮水点', x: 306, y: 150, status: 'ok' },
+    { name: '二牧场饮水点', x: 616, y: 142, status: 'ok' },
+  ],
+  ecology: [
+    { name: '碳汇样地 P-01', x: 302, y: 150, status: 'ok' },
+    { name: '碳汇样地 P-02', x: 636, y: 150, status: 'ok' },
+    { name: '生物多样性样线', x: 306, y: 410, status: 'warn' },
+    { name: '湿地监测点', x: 580, y: 360, status: 'ok' },
+    { name: '生态缓冲区', x: 668, y: 390, status: 'ok' },
+  ],
+  video: [
+    { name: '北山卡口 · 球机', x: 320, y: 116, status: 'ok' },
+    { name: '南岭卡口 · 枪机', x: 676, y: 110, status: 'ok' },
+    { name: '东湖卡口 · 球机', x: 502, y: 320, status: 'warn' },
+    { name: '物资库 · 半球', x: 360, y: 400, status: 'ok' },
+  ],
+};
+
 export const FOREST_PAGES: PageSeed[] = [
   {
-    key: 'home',
+    key: 'overview',
     pageId: 'page-forest-home',
-    title: '智慧林牧业总览',
-    subtitle: '林、牧、防火、视频与经营一张图',
-    menuKey: 'home',
+    title: '林场总览',
+    subtitle: '林场资源、火险、巡护、畜牧与生态一张图',
+    menuKey: 'overview',
     icon: 'mdi:view-dashboard-outline',
     kpi: [
       { label: '经营林地', value: '12.86', unit: '万亩', trend: 'up', color: '#47E0B0', decor: 'glow' },
@@ -106,10 +141,9 @@ export const FOREST_PAGES: PageSeed[] = [
       { label: '今日火险', value: 'Ⅲ', unit: '级', trend: 'flat', color: '#F08A5D' },
     ],
     mix: [
-      { name: '防护林', value: 5.2 },
-      { name: '用材林', value: 3.8 },
-      { name: '经济林', value: 2.1 },
-      { name: '灌木林地', value: 1.76 },
+      { name: '肉牛', value: 42 },
+      { name: '肉羊', value: 46 },
+      { name: '其他', value: 12 },
     ],
     trend: {
       categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'],
@@ -154,71 +188,71 @@ export const FOREST_PAGES: PageSeed[] = [
     ],
   },
   {
-    key: 'resource',
-    pageId: 'page-forest-resource',
-    title: '森林资源一张图',
-    subtitle: '林地、林班、树种结构与生长量',
-    menuKey: 'resource',
-    icon: 'mdi:forest',
+    key: 'patrol',
+    pageId: 'page-forest-patrol',
+    title: '巡护管理',
+    subtitle: '巡护任务、线路、人员与事件处置',
+    menuKey: 'patrol',
+    icon: 'mdi:map-marker-path',
     kpi: [
-      { label: '森林覆盖率', value: '63.8', unit: '%', trend: 'up', color: '#47E0B0', decor: 'arc' },
-      { label: '公益林面积', value: '8.20', unit: '万亩', trend: 'flat', color: '#39D6F6' },
-      { label: '本年蓄积增长', value: '4.2', unit: '%', trend: 'up', color: '#2E9E7E' },
-      { label: '退化林修复', value: '1,260', unit: '亩', trend: 'up', color: '#F5C451' },
+      { label: '今日巡护任务', value: '128', unit: '项', trend: 'up', color: '#47E0B0', decor: 'arc' },
+      { label: '已完成', value: '112', unit: '项', trend: 'flat', color: '#39D6F6' },
+      { label: '巡护里程', value: '326', unit: 'km', trend: 'up', color: '#F5C451' },
+      { label: '待处置事件', value: '3', unit: '条', trend: 'down', color: '#F08A5D' },
     ],
     mix: [
-      { name: '松类', value: 38 },
-      { name: '杉类', value: 24 },
-      { name: '栎类', value: 18 },
-      { name: '竹类', value: 12 },
-      { name: '其他阔叶', value: 8 },
+      { name: '火情隐患', value: 18 },
+      { name: '非法放牧', value: 26 },
+      { name: '林木盗伐', value: 12 },
+      { name: '设施损坏', value: 20 },
+      { name: '其他', value: 24 },
     ],
     trend: {
-      categories: ['2019', '2020', '2021', '2022', '2023', '2024', '2025'],
+      categories: ['11-26', '11-27', '11-28', '11-29', '11-30', '12-01', '12-02'],
       series: [
-        { name: '森林覆盖率(%)', data: [58.2, 59.4, 60.1, 61.3, 62.2, 63.1, 63.8] },
-        { name: '蓄积量(万m³)', data: [70.8, 73.2, 76.5, 79.1, 81.6, 84.0, 86.4] },
+        { name: '巡护里程(km)', data: [286, 302, 318, 296, 334, 326, 341] },
+        { name: '上报事件(条)', data: [7, 9, 6, 8, 11, 9, 10] },
       ],
     },
     rank: {
-      categories: ['北山林场', '南岭林场', '西源林场', '东湖林场', '中心苗圃'],
-      series: [{ name: '林地面积(万亩)', data: [3.86, 3.42, 2.98, 2.14, 0.46] }],
+      categories: ['张伟', '李强', '王芳', '赵勇', '周敏'],
+      series: [{ name: '巡护里程(km)', data: [82, 76, 68, 54, 46] }],
     },
     listColumns: [
-      { prop: 'stand', label: '林班', width: 82 },
-      { prop: 'area', label: '面积(亩)', width: 78, align: 'right' },
-      { prop: 'species', label: '树种' },
-      { prop: 'age', label: '林龄', width: 64 },
-      { prop: 'stock', label: '蓄积(m³)', width: 88, align: 'right' },
-      { prop: 'status', label: '状态', width: 70, type: 'tag', tagMap: STATUS_TAG },
+      { prop: 'time', label: '时间', width: 48 },
+      { prop: 'route', label: '线路', width: 68 },
+      { prop: 'ranger', label: '巡护员', width: 50 },
+      { prop: 'event', label: '事件' },
+      { prop: 'level', label: '级别', width: 46 },
+      { prop: 'status', label: '状态', width: 54, type: 'tag', tagMap: STATUS_TAG },
     ],
     list: [
-      { stand: '北山-03', area: 1_260, species: '油松', age: '32年', stock: 8_420, status: '正常' },
-      { stand: '南岭-11', area: 1_540, species: '马尾松', age: '26年', stock: 11_260, status: '关注' },
-      { stand: '西源-02', area: 1_120, species: '华山松', age: '29年', stock: 7_890, status: '预警' },
-      { stand: '东湖-05', area: 760, species: '毛竹', age: '8年', stock: 3_180, status: '正常' },
-      { stand: '北山-07', area: 980, species: '杉木', age: '21年', stock: 6_150, status: '正常' },
+      { time: '09:32', route: '北山 1 号线', ranger: '张伟', event: '发现林缘吸烟人员，已劝离', level: '关注', status: '完成' },
+      { time: '09:05', route: '南岭 2 号线', ranger: '李强', event: '防火通道被树枝阻塞', level: '预警', status: '进行中' },
+      { time: '08:46', route: '东湖 3 号线', ranger: '王芳', event: '发现非法放牧 12 头', level: '告警', status: '待处理' },
+      { time: '08:20', route: '西源 1 号线', ranger: '赵勇', event: '界桩损坏 1 处', level: '关注', status: '完成' },
+      { time: '07:58', route: '北山 2 号线', ranger: '周敏', event: '发现疑似林木盗伐痕迹', level: '告警', status: '待处理' },
     ],
     detailColumns: [
-      { prop: 'task', label: '任务', width: 130 },
-      { prop: 'stand', label: '林班', width: 86 },
-      { prop: 'plan', label: '计划量', width: 90, align: 'right' },
-      { prop: 'done', label: '完成量', width: 90, align: 'right' },
-      { prop: 'progress', label: '进度', width: 92, align: 'right' },
-      { prop: 'owner', label: '班组', width: 90 },
+      { prop: 'task', label: '巡护任务', width: 130 },
+      { prop: 'route', label: '线路', width: 100 },
+      { prop: 'plan', label: '计划里程', width: 86, align: 'right' },
+      { prop: 'done', label: '完成里程', width: 86, align: 'right' },
+      { prop: 'progress', label: '进度', width: 80, align: 'right' },
+      { prop: 'owner', label: '负责人', width: 80 },
     ],
     detail: [
-      { task: '抚育间伐', stand: '南岭-11', plan: 1_540, done: 1_540, progress: '100%', owner: '南岭一组' },
-      { task: '退化林修复', stand: '西源-02', plan: 860, done: 612, progress: '71%', owner: '西源二组' },
-      { task: '补植补造', stand: '北山-07', plan: 420, done: 386, progress: '92%', owner: '北山三组' },
-      { task: '森林抚育', stand: '东湖-05', plan: 760, done: 418, progress: '55%', owner: '东湖一组' },
-      { task: '苗木出圃', stand: '中心-苗圃', plan: 12_000, done: 9_640, progress: '80%', owner: '苗圃班' },
+      { task: '北山林区日常巡护', route: '北山 1 号线', plan: 42, done: 42, progress: '100%', owner: '张伟' },
+      { task: '南岭防火通道巡查', route: '南岭 2 号线', plan: 38, done: 31, progress: '82%', owner: '李强' },
+      { task: '东湖牧场边界巡护', route: '东湖 3 号线', plan: 34, done: 26, progress: '76%', owner: '王芳' },
+      { task: '西源林班设施巡检', route: '西源 1 号线', plan: 30, done: 30, progress: '100%', owner: '赵勇' },
+      { task: '北山夜间突击巡护', route: '北山 2 号线', plan: 24, done: 18, progress: '75%', owner: '周敏' },
     ],
   },
   {
     key: 'livestock',
     pageId: 'page-forest-livestock',
-    title: '畜牧养殖监管',
+    title: '畜牧存栏',
     subtitle: '存栏、出栏、防疫与圈舍环境',
     menuKey: 'livestock',
     icon: 'mdi:cow',
@@ -279,7 +313,7 @@ export const FOREST_PAGES: PageSeed[] = [
   {
     key: 'fire',
     pageId: 'page-forest-fire',
-    title: '森林防火应急',
+    title: '火险监测',
     subtitle: '火险等级、热点监测、队伍与物资',
     menuKey: 'fire',
     icon: 'mdi:fire-alert',
@@ -290,10 +324,9 @@ export const FOREST_PAGES: PageSeed[] = [
       { label: '物资完备率', value: '98', unit: '%', trend: 'up', color: '#F5C451' },
     ],
     mix: [
-      { name: '可燃物载量', value: 34 },
-      { name: '坡度风险', value: 26 },
-      { name: '人为活动', value: 22 },
-      { name: '气象条件', value: 18 },
+      { name: '一类林班', value: 62 },
+      { name: '二类林班', value: 74 },
+      { name: '三类林班', value: 50 },
     ],
     trend: {
       categories: ['12-02 08时', '14时', '20时', '12-03 08时', '14时', '20时', '12-04 08时'],
@@ -390,83 +423,88 @@ export const FOREST_PAGES: PageSeed[] = [
     ],
   },
   {
-    key: 'analysis',
-    pageId: 'page-forest-analysis',
-    title: '经营分析与碳汇',
-    subtitle: '营收、成本、产业板块与碳汇资产',
-    menuKey: 'analysis',
-    icon: 'mdi:chart-box-outline',
+    key: 'ecology',
+    pageId: 'page-forest-ecology',
+    title: '生态分析',
+    subtitle: '生态结构、碳汇、生物多样性与修复成效',
+    menuKey: 'ecology',
+    icon: 'mdi:leaf-circle-outline',
     kpi: [
-      { label: '本年营收', value: '1,286', unit: '万元', trend: 'up', color: '#47E0B0' },
-      { label: '经营成本', value: '842', unit: '万元', trend: 'down', color: '#39D6F6' },
-      { label: '综合毛利率', value: '34.5', unit: '%', trend: 'up', color: '#F5C451', decor: 'arc' },
+      { label: '森林覆盖率', value: '63.8', unit: '%', trend: 'up', color: '#47E0B0', decor: 'arc' },
       { label: '碳汇储量', value: '12.6', unit: '万吨', trend: 'up', color: '#2E9E7E' },
+      { label: '生物多样性', value: '0.78', unit: '指数', trend: 'up', color: '#39D6F6' },
+      { label: '生态修复', value: '1,260', unit: '亩', trend: 'up', color: '#F5C451' },
     ],
     mix: [
-      { name: '木材销售', value: 38 },
-      { name: '畜牧产品', value: 27 },
-      { name: '林下经济', value: 16 },
-      { name: '碳汇交易', value: 12 },
-      { name: '生态旅游', value: 7 },
+      { name: '林地', value: 62 },
+      { name: '草地', value: 18 },
+      { name: '湿地', value: 8 },
+      { name: '农田', value: 7 },
+      { name: '其他', value: 5 },
     ],
     trend: {
-      categories: ['1月', '3月', '5月', '7月', '9月', '11月'],
+      categories: ['2019', '2020', '2021', '2022', '2023', '2024', '2025'],
       series: [
-        { name: '营收(万元)', data: [86, 92, 108, 124, 136, 148] },
-        { name: '成本(万元)', data: [62, 66, 74, 82, 88, 94] },
+        { name: '碳汇储量(万吨)', data: [8.2, 9.0, 9.6, 10.4, 11.2, 11.9, 12.6] },
+        { name: '生态质量指数', data: [0.62, 0.65, 0.68, 0.70, 0.73, 0.76, 0.78] },
       ],
     },
     rank: {
-      categories: ['木材', '畜牧', '林下经济', '碳汇', '旅游'],
-      series: [{ name: '毛利率(%)', data: [32, 38, 41, 68, 46] }],
+      categories: ['北山林场', '南岭林场', '西源林场', '东湖林场', '中心苗圃'],
+      series: [{ name: '碳汇储量(万吨)', data: [3.8, 3.2, 2.9, 1.8, 0.9] }],
     },
     listColumns: [
-      { prop: 'item', label: '指标', width: 120 },
+      { prop: 'item', label: '生态指标', width: 120 },
       { prop: 'target', label: '年度目标', width: 92, align: 'right' },
       { prop: 'done', label: '当前完成', width: 92, align: 'right' },
       { prop: 'rate', label: '完成率', width: 74, align: 'right' },
       { prop: 'status', label: '状态', width: 66, type: 'tag', tagMap: STATUS_TAG },
     ],
     list: [
-      { item: '营业收入', target: '1,500 万', done: '1,286 万', rate: '85.7%', status: '进行中' },
-      { item: '木材采伐', target: '8.6 万m³', done: '7.9 万m³', rate: '91.9%', status: '进行中' },
-      { item: '畜牧出栏', target: '4.2 万头', done: '3.86 万头', rate: '91.9%', status: '进行中' },
-      { item: '碳汇交易', target: '10 万吨', done: '12.6 万吨', rate: '126%', status: '完成' },
-      { item: '成本控制', target: '≤ 860 万', done: '842 万', rate: '97.9%', status: '完成' },
+      { item: '森林覆盖率', target: '64%', done: '63.8%', rate: '99.7%', status: '完成' },
+      { item: '碳汇储量', target: '12 万吨', done: '12.6 万吨', rate: '105%', status: '完成' },
+      { item: '生物多样性指数', target: '0.75', done: '0.78', rate: '104%', status: '完成' },
+      { item: '湿地保护率', target: '92%', done: '94%', rate: '102%', status: '完成' },
+      { item: '退化林修复', target: '1,200 亩', done: '1,260 亩', rate: '105%', status: '完成' },
     ],
     detailColumns: [
-      { prop: 'cost', label: '成本项', width: 110 },
+      { prop: 'project', label: '生态项目', width: 120 },
       { prop: 'budget', label: '预算(万元)', width: 86, align: 'right' },
       { prop: 'actual', label: '实际(万元)', width: 86, align: 'right' },
-      { prop: 'diff', label: '偏差', width: 76, align: 'right' },
-      { prop: 'owner', label: '归口部门', width: 96 },
+      { prop: 'gain', label: '碳汇增量', width: 86, align: 'right' },
+      { prop: 'owner', label: '责任部门', width: 96 },
       { prop: 'status', label: '状态', width: 64, type: 'tag', tagMap: STATUS_TAG },
     ],
     detail: [
-      { cost: '人工成本', budget: 286, actual: 274, diff: '-4.2%', owner: '综合部', status: '正常' },
-      { cost: '物资采购', budget: 198, actual: 206, diff: '+4.0%', owner: '采购部', status: '关注' },
-      { cost: '设备运维', budget: 126, actual: 118, diff: '-6.3%', owner: '装备部', status: '正常' },
-      { cost: '防疫检疫', budget: 86, actual: 92, diff: '+7.0%', owner: '畜牧部', status: '关注' },
-      { cost: '碳汇核证', budget: 72, actual: 68, diff: '-5.6%', owner: '经营部', status: '正常' },
+      { project: '退化林修复', budget: 860, actual: 612, gain: '+1,260 亩', owner: '生态部', status: '进行中' },
+      { project: '湿地保护修复', budget: 420, actual: 386, gain: '+320 亩', owner: '湿地站', status: '进行中' },
+      { project: '碳汇样地监测', budget: 126, actual: 118, gain: '+0.6 万吨', owner: '监测中心', status: '正常' },
+      { project: '生物多样性调查', budget: 86, actual: 82, gain: '42 样地', owner: '科研站', status: '正常' },
+      { project: '生态廊道建设', budget: 72, actual: 68, gain: '18 km', owner: '工程部', status: '正常' },
     ],
   },
 ];
 
 /** 页面语境化标题：同一个表格/环图在不同业务页应说本页的话 */
 const PAGE_COPY: Record<string, { mix: string; mixCenter: string; list: string; detail: string }> = {
-  home: { mix: '结构占比', mixCenter: '结构', list: '实时事件', detail: '明细台账' },
-  resource: { mix: '树种结构', mixCenter: '树种', list: '资源变更', detail: '林班台账' },
+  overview: { mix: '牲畜分布', mixCenter: '存栏', list: '实时报警', detail: '报警台账' },
+  fire: { mix: '林班类型', mixCenter: '林班', list: '火险点位状态', detail: '防火物资台账' },
+  patrol: { mix: '巡护事件构成', mixCenter: '事件', list: '巡护事件', detail: '巡护任务台账' },
   livestock: { mix: '畜种结构', mixCenter: '畜种', list: '存栏动态', detail: '圈舍台账' },
-  fire: { mix: '火险构成', mixCenter: '火险', list: '火情动态', detail: '物资台账' },
+  ecology: { mix: '生态用地结构', mixCenter: '生态', list: '生态指标', detail: '生态项目台账' },
   video: { mix: '点位结构', mixCenter: '点位', list: 'AI 识别事件', detail: '点位台账' },
-  analysis: { mix: '营收构成', mixCenter: '营收', list: '经营指标', detail: '成本台账' },
 };
+
+/** 每页独立主视觉：同一套 SVG 渲染器，不同业务图层 */
+function sceneOf(key: string): string {
+  return key === 'overview' ? 'forest-overview' : `forest-${key}`;
+}
 
 /** 渲染模块（页面配置与后台数据源清单由同一份定义派生） */
 function moduleDefs(page: PageSeed, projectId: string) {
   const url = (dataset: string) =>
     `/api/studio/projects/${encodeURIComponent(projectId)}/data/${encodeURIComponent(page.pageId)}/${dataset}`;
-  const copy = PAGE_COPY[page.key] ?? PAGE_COPY.home;
+  const copy = PAGE_COPY[page.key] ?? PAGE_COPY.overview;
 
   return [
     {
@@ -476,7 +514,7 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: '核心指标',
       icon: 'mdi:gauge',
       binding: { type: 'rest', url: url('kpi'), method: 'GET', poll: 15000 },
-      options: { columns: 2, gap: 8, layout: 'row', decor: 'auto' },
+      options: { columns: 2, gap: 8, layout: 'row', decor: 'auto', height: 250 },
       dataset: 'kpi',
     },
     {
@@ -496,7 +534,7 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: page.subtitle,
       icon: 'mdi:map-outline',
       binding: { type: 'rest', url: url('map'), method: 'GET', poll: 20000 },
-      options: { industry: 'forest', title: page.subtitle },
+      options: { industry: sceneOf(page.key), title: page.subtitle },
       dataset: 'map',
     },
     {
@@ -584,10 +622,38 @@ export function buildForestDatasets(): Record<string, unknown> {
   for (const p of FOREST_PAGES) {
     out[`${p.pageId}:kpi`] = { items: p.kpi };
     out[`${p.pageId}:mix`] = p.mix;
-    out[`${p.pageId}:map`] = { nodes: FOREST_MAP_NODES };
+    out[`${p.pageId}:map`] = { nodes: MAP_NODES[p.key] ?? FOREST_MAP_NODES };
     out[`${p.pageId}:rank`] = p.rank;
     out[`${p.pageId}:list`] = { list: p.list };
     out[`${p.pageId}:detail`] = { list: p.detail };
   }
   return out;
+}
+
+/** 项目后台的业务数据集合：每个前台页面一套可增删改的业务记录 */
+export interface StudioBusinessCollection {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  moduleId: string;
+  title: string;
+  columns: Array<Record<string, unknown>>;
+  rows: Array<Record<string, unknown>>;
+  updatedAt: string;
+}
+
+export function buildForestBusinessCollections(): StudioBusinessCollection[] {
+  return FOREST_PAGES.map((p) => {
+    const copy = PAGE_COPY[p.key] ?? PAGE_COPY.overview;
+    return {
+      id: `col-${p.key}`,
+      pageId: p.pageId,
+      pageTitle: p.title,
+      moduleId: `records-${p.key}`,
+      title: copy.list,
+      columns: p.listColumns as Array<Record<string, unknown>>,
+      rows: p.list as Array<Record<string, unknown>>,
+      updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+    };
+  });
 }

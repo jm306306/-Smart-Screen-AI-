@@ -81,6 +81,40 @@ const guideLines = ref<Array<{ axis: 'v' | 'h'; pos: number }>>([]);
 const customLayoutVisible = ref(false);
 
 /** 地图场站点击联动弹窗：点击地图场站后按页面上下文弹出对应弹窗 */
+/** 面板详情弹窗：列表模块的“详情”入口，数据来自同一数据源 */
+const detailDialog = ref<{ visible: boolean; title: string; columns: Array<Record<string, unknown>>; rows: Array<Record<string, unknown>>; dataset: string }>({
+  visible: false,
+  title: '',
+  columns: [],
+  rows: [],
+  dataset: '',
+});
+function detailRowsOf(r: any): Array<Record<string, unknown>> {
+  const raw = r?.source?.data?.value as { list?: unknown[] } | null;
+  const list = raw?.list;
+  return Array.isArray(list) ? (list as Array<Record<string, unknown>>) : [];
+}
+function canOpenDetail(r: any): boolean {
+  return detailRowsOf(r).length > 0;
+}
+function openDetail(r: any) {
+  const opts = r?.options as { columns?: Array<Record<string, unknown>> } | undefined;
+  detailDialog.value = {
+    visible: true,
+    title: r?.title ?? '详情',
+    columns: Array.isArray(opts?.columns) ? opts!.columns! : [],
+    rows: detailRowsOf(r),
+    dataset: String(r?.dataset ?? r?.module?.dataset ?? 'list'),
+  };
+}
+const detailAdminHref = computed(() => {
+  const q = new URLSearchParams(window.location.search);
+  const projectId = q.get('projectId');
+  if (!projectId) return '';
+  const tenantId = q.get('tenantId') ?? 'local-bjgd';
+  const pageId = store.currentPage?.id ?? '';
+  return `/#/admin/project?tenantId=${encodeURIComponent(tenantId)}&projectId=${encodeURIComponent(projectId)}&tab=records${pageId ? `&pageId=${encodeURIComponent(pageId)}` : ''}`;
+});
 const mapDialog = ref<{ visible: boolean; station: GisStation | null; mode: 'device' | 'video' | 'info' }>({
   visible: false,
   station: null,
@@ -726,6 +760,7 @@ const canvasStyle = computed(() => {
             <HudIcon v-if="r.icon?.startsWith('hud:')" :name="r.icon" :size="15" class="panel-title-icon" />
             <SvgIcon v-else-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
+            <button v-if="canOpenDetail(r)" class="panel-title-detail" @click.stop="openDetail(r)">详情 ›</button>
           </div>
           <div class="panel-body">
             <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
@@ -767,6 +802,7 @@ const canvasStyle = computed(() => {
             <HudIcon v-if="r.icon?.startsWith('hud:')" :name="r.icon" :size="15" class="panel-title-icon" />
             <SvgIcon v-else-if="r.icon" :icon="r.icon" :size="16" class="panel-title-icon" />
             <span class="panel-title-text">{{ r.title }}</span>
+            <button v-if="canOpenDetail(r)" class="panel-title-detail" @click.stop="openDetail(r)">详情 ›</button>
           </div>
           <div class="panel-body">
             <ErrorBoundary :key="`${r.module.id}-${store.currentPage?.id ?? 'x'}`">
@@ -861,6 +897,38 @@ const canvasStyle = computed(() => {
           </div>
         </div>
       </BaseDragDialog>
+      <!-- 面板详情：点击“详情”后展示同一数据源的明细台账/报警列表 -->
+      <BaseDragDialog
+        v-if="detailDialog.visible"
+        v-model:visible="detailDialog.visible"
+        :title="detailDialog.title + ' · 详情'"
+        :styles="{ width: '760px' }"
+        @handle-close="detailDialog.visible = false"
+      >
+        <div class="map-dialog-body">
+          <div class="map-dialog-head">
+            <span>{{ detailDialog.title }}</span>
+            <span class="map-dialog-status st-normal">数据源 {{ detailDialog.dataset === 'list' ? '业务列表' : detailDialog.dataset || '实时' }}</span>
+            <a v-if="detailAdminHref" :href="detailAdminHref" class="map-dialog-link">到后台处置 ›</a>
+          </div>
+          <table class="map-dialog-table">
+            <thead>
+              <tr>
+                <th v-for="c in detailDialog.columns" :key="String(c.prop ?? c.label)">{{ c.label ?? c.prop }}</th>
+                <th v-if="!detailDialog.columns.length">明细</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, i) in detailDialog.rows" :key="i">
+                <template v-if="detailDialog.columns.length">
+                  <td v-for="c in detailDialog.columns" :key="String(c.prop ?? c.label)">{{ row[String(c.prop ?? '')] ?? '—' }}</td>
+                </template>
+                <td v-else>{{ Object.values(row).join(' · ') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </BaseDragDialog>
     </div>
   </div>
 </template>
@@ -917,6 +985,8 @@ const canvasStyle = computed(() => {
 .map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 14px; font-weight: 600; color: #bde3ff; }
 .map-dialog-status { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 10px; }
 .map-dialog-status.st-normal { color: #4AD991; background: rgba(74, 217, 145, 0.14); }
+.map-dialog-link { font-size: 12px; font-weight: 500; color: #39d6f6; text-decoration: none; padding: 2px 8px; border: 1px solid rgba(57, 214, 246, 0.35); border-radius: 4px; }
+.map-dialog-link:hover { background: rgba(57, 214, 246, 0.12); }
 .map-dialog-status.st-warning { color: #FACC15; background: rgba(250, 204, 21, 0.14); }
 .map-dialog-status.st-fault { color: #F43F5E; background: rgba(244, 63, 94, 0.14); }
 .map-dialog-desc { color: #8fb0d8; margin-bottom: 14px; font-size: 12px; line-height: 1.6; }
@@ -1043,23 +1113,33 @@ const canvasStyle = computed(() => {
   background: linear-gradient(180deg, #7ce9ff 0%, var(--primary, #2f7dff) 100%);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent, #4fd4ff) 70%, transparent);
 }
-.panel-title::after {
-  content: '详情 ›';
+.panel-title-detail {
   position: absolute;
-  right: 14px; top: 50%;
+  right: 12px; top: 50%;
   transform: translateY(-50%);
+  padding: 3px 8px;
+  border: 1px solid rgba(79, 212, 255, 0.26);
+  border-radius: 4px;
+  background: rgba(20, 82, 138, 0.30);
   font-size: 11px;
   font-weight: 400;
   letter-spacing: 0.5px;
-  color: rgba(150, 196, 240, 0.60);
-  text-shadow: none;
+  color: #9ed8ff;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+.panel-title-detail:hover {
+  color: #e8f8ff;
+  border-color: rgba(79, 212, 255, 0.62);
+  background: rgba(32, 118, 186, 0.45);
+  box-shadow: 0 0 10px rgba(79, 212, 255, 0.22);
 }
 .panel-title.align-center { justify-content: center; }
 .panel-title.align-center::before { display: none; }
-.panel-title.align-center::after { display: none; }
+
 .panel-title.align-right { justify-content: flex-end; }
 .panel-title.align-right::before { order: 2; margin: 0 0 0 10px; }
-.panel-title.align-right::after { display: none; }
+
 /* 双标题去重：组件自带 PanelHeader / 标记了 data-self-title 时，外层统一标题隐藏 */
 .panel.has-own-title > .panel-title { display: none; }
 .panel-body { flex: 1; min-height: 0; overflow: hidden; }

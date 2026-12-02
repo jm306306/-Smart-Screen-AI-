@@ -53,6 +53,25 @@ export interface ProjectTemplate {
 
 export interface ProjectSummary extends Omit<StudioProject, 'pages'> {}
 
+export interface BusinessColumn {
+  prop: string;
+  label: string;
+  width?: number;
+  align?: string;
+  type?: string;
+}
+
+export interface BusinessCollection {
+  id: string;
+  pageId: string;
+  pageTitle: string;
+  moduleId: string;
+  title: string;
+  columns: BusinessColumn[];
+  rows: Array<Record<string, unknown>>;
+  updatedAt: string;
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -113,6 +132,51 @@ export async function publishProject(projectId: string): Promise<StudioProject> 
     method: 'POST',
     body: JSON.stringify({ tenantId: 'local-bjgd' }),
   });
+}
+
+export async function listCollections(projectId: string, tenantId = 'local-bjgd'): Promise<BusinessCollection[]> {
+  return (
+    await req<{ items: BusinessCollection[] }>(
+      `/api/studio/projects/${encodeURIComponent(projectId)}/collections?tenantId=${encodeURIComponent(tenantId)}`,
+    )
+  ).items;
+}
+
+export async function createRecord(
+  projectId: string,
+  pageId: string,
+  moduleId: string,
+  record: Record<string, unknown>,
+): Promise<{ id: string; record: Record<string, unknown> }> {
+  return req<{ id: string; record: Record<string, unknown> }>(`/api/studio/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(pageId)}/${encodeURIComponent(moduleId)}/records`, {
+    method: 'POST',
+    body: JSON.stringify({ record, tenantId: 'local-bjgd' }),
+  });
+}
+
+export async function updateRecord(
+  projectId: string,
+  pageId: string,
+  moduleId: string,
+  recordId: string,
+  record: Record<string, unknown>,
+): Promise<{ id: string; record: Record<string, unknown> }> {
+  return req<{ id: string; record: Record<string, unknown> }>(
+    `/api/studio/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(pageId)}/${encodeURIComponent(moduleId)}/records/${encodeURIComponent(recordId)}`,
+    { method: 'PATCH', body: JSON.stringify({ record, tenantId: 'local-bjgd' }) },
+  );
+}
+
+export async function deleteRecord(
+  projectId: string,
+  pageId: string,
+  moduleId: string,
+  recordId: string,
+): Promise<{ ok: boolean }> {
+  return req<{ ok: boolean }>(
+    `/api/studio/projects/${encodeURIComponent(projectId)}/collections/${encodeURIComponent(pageId)}/${encodeURIComponent(moduleId)}/records/${encodeURIComponent(recordId)}?tenantId=local-bjgd`,
+    { method: 'DELETE' },
+  );
 }
 
 export async function previewDataset(url: string): Promise<unknown> {

@@ -39,7 +39,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
@@ -53,7 +53,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
@@ -67,7 +67,7 @@ export const SCREEN_MAIN_PRESET: LayoutSpec = {
       stack: 'row',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
@@ -142,7 +142,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
@@ -156,7 +156,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
       stack: 'column',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
@@ -170,7 +170,7 @@ export const SCREEN_DRAWER_MAIN_PRESET: LayoutSpec = {
       stack: 'row',
       style: {
         titlebar: true,
-        background: 'rgba(6,18,40,0.5)',
+        background: 'rgba(5,14,30,0.94)',
         border: '1px solid rgba(56,120,190,0.35)',
         borderRadius: 10,
         boxShadow: 'inset 0 0 28px rgba(57,214,246,0.06)',
