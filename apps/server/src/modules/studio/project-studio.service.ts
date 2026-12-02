@@ -221,6 +221,93 @@ export class ProjectStudioService implements OnModuleInit {
       'SELECT id, tenant_id, template FROM studio_project',
     );
     for (const p of projects) this.ensureBusinessSeeded(p.id, p.tenant_id, p.template);
+    this.syncTemplatePages(projects);
+  }
+
+  /**
+   * 模板升级幂等同步：只补当前项目缺失的页面模块/数据源，不覆盖已改过的绑定。
+   * 用于模板新增模块后，已建项目无需删除重建即可生效。
+   */
+  private syncTemplatePages(projects: Array<{ id: string; tenant_id: string; template: string }>) {
+    for (const p of projects) {
+      const builders = templateBuilders(p.template);
+      const manifest = builders.manifest(p.id) as StudioPage[];
+      const seedDatasets = builders.datasets();
+      const pageConfigs = builders.pages(p.id) as Array<Record<string, unknown> & { id: string; regions?: Array<Record<string, unknown>> }>;
+      const row = this.db.get<{ pages_json: string; datasets_json: string }>(
+        'SELECT pages_json, datasets_json FROM studio_project WHERE id = ?',
+        p.id,
+      );
+      if (!row) continue;
+
+      let pages: StudioPage[];
+      let datasets: Record<string, unknown>;
+      try {
+        pages = JSON.parse(row.pages_json || '[]') as StudioPage[];
+        datasets = JSON.parse(row.datasets_json || '{}') as Record<string, unknown>;
+      } catch {
+        this.logger.warn(`template sync skipped (invalid json): ${p.id}`);
+        continue;
+      }
+
+      let manifestChanged = false;
+      for (const page of manifest) {
+        const current = pages.find((x) => x.pageId === page.pageId);
+        if (!current) {
+          pages.push(page);
+          manifestChanged = true;
+          continue;
+        }
+        const missing = page.modules.filter((m) => !current.modules.some((x) => x.moduleId === m.moduleId));
+        if (missing.length) {
+          current.modules.push(...missing);
+          manifestChanged = true;
+        }
+      }
+
+      let datasetChanged = false;
+      for (const [key, value] of Object.entries(seedDatasets)) {
+        if (!(key in datasets)) {
+          datasets[key] = value;
+          datasetChanged = true;
+        }
+      }
+
+      if (manifestChanged || datasetChanged) {
+        const ts = nowDb();
+        this.db.run(
+          'UPDATE studio_project SET pages_json = ?, datasets_json = ?, updated_at = ? WHERE id = ?',
+          JSON.stringify(pages),
+          JSON.stringify(datasets),
+          ts,
+          p.id,
+        );
+      }
+
+      for (const pageCfg of pageConfigs) {
+        const pageItem = this.configs.listPages(p.tenant_id, p.id).find(
+          (x) => (((x.page as { id?: string }).id ?? '') === pageCfg.id),
+        );
+        if (!pageItem) {
+          this.configs.savePage(p.tenant_id, p.id, pageCfg);
+          continue;
+        }
+        const current = pageItem.page as Record<string, unknown> & { regions?: Array<Record<string, unknown>> };
+        const regions = current.regions ?? [];
+        const missingRegions = (pageCfg.regions ?? []).filter(
+          (r) => !regions.some((x) => String(x.id) === String(r.id)),
+        );
+        if (missingRegions.length) {
+          this.configs.savePage(p.tenant_id, p.id, { ...current, regions: [...regions, ...missingRegions] });
+        }
+      }
+
+      if (manifestChanged || datasetChanged) {
+        this.liveCache.clear();
+        this.liveStatus.clear();
+        this.logger.log(`template pages synced: ${p.id}`);
+      }
+    }
   }
 
   templates() {

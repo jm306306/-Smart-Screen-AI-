@@ -17,8 +17,10 @@ const PORT = Number(process.env.FIELD_PORT || 4010);
 const API = process.env.SSAI_API || 'http://127.0.0.1:3000';
 const startedAt = Date.now();
 
-function mutate(value, now) {
+function mutate(value, now, index, key) {
   if (Array.isArray(value)) return value.map((item, i) => mutate(item, now, i));
+  // 年份/编号等标识字段不做数值扰动，否则联调时 2025 会变成 1893
+  if (typeof value === 'string' && /^(year|date|time|ts|code|id|no)$/i.test(key ?? '')) return value;
   if (value && typeof value === 'object') {
     const out = {};
     for (const [k, v] of Object.entries(value)) out[k] = mutate(v, now, undefined, k);

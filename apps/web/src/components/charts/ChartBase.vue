@@ -254,20 +254,22 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
         ? { name: `分类${i + 1}`, value: it }
         : { name: String(it.name ?? ''), value: Number(it.value ?? 0) },
     );
+    const total = pieData.reduce((a, b) => a + b.value, 0);
+    const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
     return {
       color: colors,
       tooltip: { trigger: 'item' },
-      // 环形中心放总数（只有环图有中心留白，实心饼不能用）
+      // 环形中心：有语义标题时显示标题，否则显示格式化后的总数，避免浮点尾数外露
       ...(props.chartType === 'ring'
         ? {
             title: {
-              text: String(pieData.reduce((a, b) => a + b.value, 0)),
-              subtext: '总数',
+              text: props.centerText ? String(props.centerText) : totalText,
+              subtext: props.centerText ? '分类占比' : '总数',
               left: props.showLegend ? '38%' : '50%',
               top: '50%',
               textAlign: 'center',
               textVerticalAlign: 'middle',
-              textStyle: { color: '#e8f3ff', fontSize: 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
+              textStyle: { color: '#e8f3ff', fontSize: props.centerText ? 15 : 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
               subtextStyle: { color: 'rgba(180, 210, 240, 0.62)', fontSize: 10.5, lineHeight: 16 },
             },
           }
@@ -339,20 +341,22 @@ function buildOption(): Record<string, unknown> {
     const pieData = Array.isArray(raw)
       ? raw.map((it: Record<string, unknown>) => ({ name: String(it.name ?? it[props.xField ?? 'name'] ?? ''), value: Number(it.value ?? it[props.valueField ?? 'value'] ?? 0) }))
       : [];
+    const total = pieData.reduce((a, b) => a + b.value, 0);
+    const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
     return {
       color: colors,
       tooltip: { trigger: 'item' },
-      // 环形中心放总数（只有环图有中心留白，实心饼不能用）
+      // 环形中心：有语义标题时显示标题，否则显示格式化后的总数，避免浮点尾数外露
       ...(props.chartType === 'ring'
         ? {
             title: {
-              text: String(pieData.reduce((a, b) => a + b.value, 0)),
-              subtext: '总数',
+              text: props.centerText ? String(props.centerText) : totalText,
+              subtext: props.centerText ? '分类占比' : '总数',
               left: props.showLegend ? '38%' : '50%',
               top: '50%',
               textAlign: 'center',
               textVerticalAlign: 'middle',
-              textStyle: { color: '#e8f3ff', fontSize: 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
+              textStyle: { color: '#e8f3ff', fontSize: props.centerText ? 15 : 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
               subtextStyle: { color: 'rgba(180, 210, 240, 0.62)', fontSize: 10.5, lineHeight: 16 },
             },
           }

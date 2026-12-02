@@ -500,6 +500,36 @@ function sceneOf(key: string): string {
   return key === 'overview' ? 'forest-overview' : `forest-${key}`;
 }
 
+/** 生态分析页补充台账：把左/右两列撑满，避免单图表留大片空白 */
+const ECOLOGY_LAND_COLUMNS = [
+  { prop: 'land', label: '用地类型', width: 78 },
+  { prop: 'area', label: '面积(亩)', width: 82, align: 'right' },
+  { prop: 'rate', label: '占比', width: 64, align: 'right' },
+  { prop: 'change', label: '年度变化', width: 86, align: 'right' },
+  { prop: 'status', label: '状态', width: 62, type: 'tag', tagMap: STATUS_TAG },
+];
+const ECOLOGY_LAND = [
+  { land: '林地', area: '82,600', rate: '59.9%', change: '+1.2%', status: '正常' },
+  { land: '草地', area: '24,300', rate: '17.6%', change: '+0.4%', status: '正常' },
+  { land: '湿地', area: '11,200', rate: '8.1%', change: '+2.1%', status: '关注' },
+  { land: '农田', area: '9,400', rate: '6.8%', change: '-0.6%', status: '关注' },
+  { land: '其他', area: '10,500', rate: '7.6%', change: '-0.3%', status: '正常' },
+];
+const ECOLOGY_RESTORE_COLUMNS = [
+  { prop: 'project', label: '修复项目', width: 110 },
+  { prop: 'year', label: '年度', width: 56, align: 'center' },
+  { prop: 'done', label: '完成量', width: 82, align: 'right' },
+  { prop: 'gain', label: '碳汇增量', width: 82, align: 'right' },
+  { prop: 'status', label: '状态', width: 64, type: 'tag', tagMap: STATUS_TAG },
+];
+const ECOLOGY_RESTORE = [
+  { project: '退化林修复', year: '2025', done: '1,260 亩', gain: '+0.6 万吨', status: '完成' },
+  { project: '湿地保护修复', year: '2025', done: '320 亩', gain: '+0.1 万吨', status: '完成' },
+  { project: '碳汇样地建设', year: '2025', done: '42 个', gain: '+0.3 万吨', status: '完成' },
+  { project: '生态廊道建设', year: '2025', done: '18 km', gain: '—', status: '进行中' },
+  { project: '生物多样性调查', year: '2025', done: '42 样地', gain: '—', status: '完成' },
+];
+
 /** 渲染模块（页面配置与后台数据源清单由同一份定义派生） */
 function moduleDefs(page: PageSeed, projectId: string) {
   const url = (dataset: string) =>
@@ -527,6 +557,20 @@ function moduleDefs(page: PageSeed, projectId: string) {
       options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter },
       dataset: 'mix',
     },
+    ...(page.key === 'ecology'
+      ? [
+          {
+            id: 'ecology-land',
+            zone: 'left',
+            component: 'FreeTable',
+            title: '生态用地明细',
+            icon: 'mdi:table-large',
+            binding: { type: 'rest', url: url('land'), method: 'GET', poll: 30000 },
+            options: { columns: ECOLOGY_LAND_COLUMNS, fontSize: 11, variant: 'table', pageSize: 8 },
+            dataset: 'land',
+          },
+        ]
+      : []),
     {
       id: `${page.key}-map`,
       zone: 'center',
@@ -557,6 +601,20 @@ function moduleDefs(page: PageSeed, projectId: string) {
       options: { columns: page.listColumns, fontSize: 12, variant: 'table', pageSize: 8 },
       dataset: 'list',
     },
+    ...(page.key === 'ecology'
+      ? [
+          {
+            id: 'ecology-restore',
+            zone: 'right',
+            component: 'FreeTable',
+            title: '生态修复台账',
+            icon: 'mdi:table-large',
+            binding: { type: 'rest', url: url('restore'), method: 'GET', poll: 30000 },
+            options: { columns: ECOLOGY_RESTORE_COLUMNS, fontSize: 11, variant: 'table', pageSize: 8 },
+            dataset: 'restore',
+          },
+        ]
+      : []),
     {
       id: `${page.key}-detail`,
       zone: 'bottom',
@@ -626,6 +684,10 @@ export function buildForestDatasets(): Record<string, unknown> {
     out[`${p.pageId}:rank`] = p.rank;
     out[`${p.pageId}:list`] = { list: p.list };
     out[`${p.pageId}:detail`] = { list: p.detail };
+    if (p.key === 'ecology') {
+      out[`${p.pageId}:land`] = { list: ECOLOGY_LAND };
+      out[`${p.pageId}:restore`] = { list: ECOLOGY_RESTORE };
+    }
   }
   return out;
 }
