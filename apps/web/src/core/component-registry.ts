@@ -25,6 +25,8 @@ reg('FreeText', () => import('@/components/charts/FreeText.vue'));
 reg('FreeImage', () => import('@/components/charts/FreeImage.vue'));
 reg('FreeMap', () => import('@/components/charts/FreeMap.vue'));
 reg('IndustryScene', () => import('@/components/scene/IndustryScene.vue'));
+reg('GisCanvas', () => import('@/components/gis/GisCanvas.vue'));
+reg('TrackReplay', () => import('@/components/gis/TrackReplay.vue'));
 
 /**
  * AI 组件名别名：LLM 常生成通用图表/表格名，映射到真实组件，避免渲染占位。
@@ -106,3 +108,7 @@ reg('AiAssistantOverlay', () => import('@/components/ai/AiAssistantOverlay.vue')
 export function registerComponent(key: string, loader: () => Promise<unknown>): void {
   reg(key, loader);
 }
+
+// 轨迹回放别名
+reg('GisTrack', () => import('@/components/gis/TrackReplay.vue'));
+reg('TrackMap', () => import('@/components/gis/TrackReplay.vue'));

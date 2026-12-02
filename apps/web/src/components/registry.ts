@@ -15,6 +15,8 @@ import AlarmPanel from './business/AlarmPanel.vue';
 import AlarmTable from './business/AlarmTable.vue';
 import DeviceStatCard from './business/DeviceStatCard.vue';
 import PipelineMap from './gis/PipelineMap.vue';
+import GisCanvas from './gis/GisCanvas.vue';
+import TrackReplay from './gis/TrackReplay.vue';
 import FaultRank from './charts/FaultRank.vue';
 import FaultTrend from './charts/FaultTrend.vue';
 import FaultPie from './charts/FaultPie.vue';
@@ -42,6 +44,26 @@ export interface ComponentMeta {
 }
 
 export const componentRegistry: ComponentMeta[] = [
+  {
+    name: 'GisCanvas',
+    title: 'GIS 专题图',
+    kind: 'gis',
+    binding: [],
+    pollable: false,
+    deps: ['three(按需)'],
+    impl: GisCanvas,
+    status: 'ready',
+  },
+  {
+    name: 'TrackReplay',
+    title: '轨迹回放',
+    kind: 'gis',
+    binding: [],
+    pollable: false,
+    deps: ['three(按需)'],
+    impl: TrackReplay,
+    status: 'ready',
+  },
   // ---------- 已实现组件（可组装） ----------
   {
     name: 'DeviceFaultList',
