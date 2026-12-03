@@ -6,6 +6,7 @@
  */
 
 import type { PageSeed, StudioBusinessCollection } from './forest-template';
+import { MIX_DETAIL_COLUMNS, buildMixDetail } from './studio-density';
 
 type Column = {
   prop: string;
@@ -408,8 +409,18 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: copy.mix,
       icon: 'mdi:chart-donut-variant',
       binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 },
-      options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter },
+      options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter, height: 300 },
       dataset: 'mix',
+    },
+    {
+      id: `${page.key}-trend-left`,
+      zone: 'left',
+      component: 'FreeChart',
+      title: '趋势分析',
+      icon: 'mdi:chart-line',
+      binding: { type: 'rest', url: url('trend'), method: 'GET', poll: 30000 },
+      options: { chartType: 'line', showLegend: true },
+      dataset: 'trend',
     },
     {
       id: `${page.key}-map`,
@@ -428,8 +439,18 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: copy.rank,
       icon: 'mdi:chart-bar',
       binding: { type: 'rest', url: url('rank'), method: 'GET', poll: 30000 },
-      options: { chartType: 'bar', showLegend: false },
+      options: { chartType: 'bar', showLegend: false, height: 260 },
       dataset: 'rank',
+    },
+    {
+      id: `${page.key}-mix-bars`,
+      zone: 'right',
+      component: 'FreeChart',
+      title: '构成对比',
+      icon: 'mdi:chart-bar',
+      binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 },
+      options: { chartType: 'hbar', showLegend: false, height: 260 },
+      dataset: 'mix',
     },
     {
       id: `${page.key}-list`,
@@ -503,7 +524,9 @@ export function buildGasDatasets(): Record<string, unknown> {
   for (const p of GAS_PAGES) {
     out[`${p.pageId}:kpi`] = { items: p.kpi };
     out[`${p.pageId}:mix`] = p.mix;
+    out[`${p.pageId}:mixTable`] = buildMixDetail(p.mix);
     out[`${p.pageId}:map`] = { nodes: GAS_MAP_NODES[p.key] ?? [] };
+    out[`${p.pageId}:trend`] = p.trend;
     out[`${p.pageId}:rank`] = p.rank;
     out[`${p.pageId}:list`] = { list: p.list };
     out[`${p.pageId}:detail`] = { list: p.detail };

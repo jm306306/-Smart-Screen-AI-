@@ -21,8 +21,8 @@ import { getUuid } from './utils/index'
 
 /** 默认样式配置 */
 const DEFAULT_STYLES = Object.freeze({
-  width: 1200,
-  height: 'auto',
+  width: 1440,
+  height: 800,
   center: true,
   top: 0,
   left: 0,

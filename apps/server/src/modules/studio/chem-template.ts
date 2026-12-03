@@ -6,6 +6,7 @@
  */
 
 import type { PageSeed, StudioBusinessCollection } from './forest-template';
+import { MIX_DETAIL_COLUMNS, buildMixDetail } from './studio-density';
 
 const STATUS_TAG = {
   正常: { text: '正常', color: '#2BD9B0' },
@@ -379,9 +380,11 @@ function moduleDefs(page: PageSeed, projectId: string) {
   const copy = PAGE_COPY[page.key] ?? PAGE_COPY.overview;
   return [
     { id: `${page.key}-kpi`, zone: 'left', component: 'FreeStatCard', title: '核心指标', icon: 'mdi:gauge', binding: { type: 'rest', url: url('kpi'), method: 'GET', poll: 15000 }, options: { columns: 2, gap: 8, layout: 'row', decor: 'auto', height: 250 }, dataset: 'kpi' },
-    { id: `${page.key}-mix`, zone: 'left', component: 'FreeChart', title: copy.mix, icon: 'mdi:chart-donut-variant', binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 }, options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter }, dataset: 'mix' },
+    { id: `${page.key}-mix`, zone: 'left', component: 'FreeChart', title: copy.mix, icon: 'mdi:chart-donut-variant', binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 }, options: { chartType: 'ring', showLegend: true, centerText: copy.mixCenter, height: 300 }, dataset: 'mix' },
+    { id: `${page.key}-trend-left`, zone: 'left', component: 'FreeChart', title: '趋势分析', icon: 'mdi:chart-line', binding: { type: 'rest', url: url('trend'), method: 'GET', poll: 30000 }, options: { chartType: 'line', showLegend: true }, dataset: 'trend' },
     { id: `${page.key}-map`, zone: 'center', component: 'IndustryScene', title: page.subtitle, icon: 'mdi:map-outline', binding: { type: 'rest', url: url('map'), method: 'GET', poll: 20000 }, options: { industry: sceneOf(page.key), title: page.subtitle }, dataset: 'map' },
-    { id: `${page.key}-rank`, zone: 'right', component: 'FreeChart', title: copy.rank, icon: 'mdi:chart-bar', binding: { type: 'rest', url: url('rank'), method: 'GET', poll: 30000 }, options: { chartType: 'bar', showLegend: false }, dataset: 'rank' },
+    { id: `${page.key}-rank`, zone: 'right', component: 'FreeChart', title: copy.rank, icon: 'mdi:chart-bar', binding: { type: 'rest', url: url('rank'), method: 'GET', poll: 30000 }, options: { chartType: 'bar', showLegend: false, height: 260 }, dataset: 'rank' },
+    { id: `${page.key}-mix-bars`, zone: 'right', component: 'FreeChart', title: '构成对比', icon: 'mdi:chart-bar', binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 }, options: { chartType: 'hbar', showLegend: false, height: 260 }, dataset: 'mix' },
     { id: `${page.key}-list`, zone: 'right', component: 'FreeTable', title: copy.list, icon: 'mdi:alert-outline', binding: { type: 'rest', url: url('list'), method: 'GET', poll: 15000 }, options: { columns: page.listColumns, fontSize: 12, variant: 'table', pageSize: 8 }, dataset: 'list' },
     { id: `${page.key}-detail`, zone: 'bottom', component: 'FreeTable', title: copy.detail, icon: 'mdi:table-large', binding: { type: 'rest', url: url('detail'), method: 'GET', poll: 30000 }, options: { columns: page.detailColumns, fontSize: 12, variant: 'table', pageSize: 10 }, dataset: 'detail' },
   ];
@@ -433,7 +436,9 @@ export function buildChemDatasets(): Record<string, unknown> {
   for (const p of CHEM_PAGES) {
     out[`${p.pageId}:kpi`] = { items: p.kpi };
     out[`${p.pageId}:mix`] = p.mix;
+    out[`${p.pageId}:mixTable`] = buildMixDetail(p.mix);
     out[`${p.pageId}:map`] = { nodes: CHEM_MAP_NODES[p.key] ?? [] };
+    out[`${p.pageId}:trend`] = p.trend;
     out[`${p.pageId}:rank`] = p.rank;
     out[`${p.pageId}:list`] = { list: p.list };
     out[`${p.pageId}:detail`] = { list: p.detail };

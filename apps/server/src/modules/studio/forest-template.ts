@@ -1,3 +1,5 @@
+import { MIX_DETAIL_COLUMNS, buildMixDetail } from './studio-density';
+
 /**
  * 智慧林牧业 · 行业项目模板（6 页面）
  *
@@ -558,10 +560,24 @@ function moduleDefs(page: PageSeed, projectId: string) {
         chartType: 'ring',
         showLegend: true,
         centerText: copy.mixCenter,
-        ...(page.key === 'ecology' ? { height: 320 } : {}),
+        height: 300,
       },
       dataset: 'mix',
     },
+    ...(page.key !== 'ecology'
+      ? [
+          {
+            id: `${page.key}-trend-left`,
+            zone: 'left',
+            component: 'FreeChart',
+            title: '趋势分析',
+            icon: 'mdi:chart-line',
+            binding: { type: 'rest', url: url('trend'), method: 'GET', poll: 30000 },
+            options: { chartType: 'line', showLegend: true },
+            dataset: 'trend',
+          },
+        ]
+      : []),
     ...(page.key === 'ecology'
       ? [
           {
@@ -596,10 +612,24 @@ function moduleDefs(page: PageSeed, projectId: string) {
       options: {
         chartType: 'bar',
         showLegend: false,
-        ...(page.key === 'ecology' ? { height: 300 } : {}),
+        height: 260,
       },
       dataset: 'rank',
     },
+    ...(page.key !== 'ecology'
+      ? [
+          {
+            id: `${page.key}-mix-bars`,
+            zone: 'right',
+            component: 'FreeChart',
+            title: '构成对比',
+            icon: 'mdi:chart-bar',
+            binding: { type: 'rest', url: url('mix'), method: 'GET', poll: 30000 },
+            options: { chartType: 'hbar', showLegend: false, height: 260 },
+            dataset: 'mix',
+          },
+        ]
+      : []),
     {
       id: `${page.key}-list`,
       zone: 'right',
@@ -689,7 +719,9 @@ export function buildForestDatasets(): Record<string, unknown> {
   for (const p of FOREST_PAGES) {
     out[`${p.pageId}:kpi`] = { items: p.kpi };
     out[`${p.pageId}:mix`] = p.mix;
+    out[`${p.pageId}:mixTable`] = buildMixDetail(p.mix);
     out[`${p.pageId}:map`] = { nodes: MAP_NODES[p.key] ?? FOREST_MAP_NODES };
+    out[`${p.pageId}:trend`] = p.trend;
     out[`${p.pageId}:rank`] = p.rank;
     out[`${p.pageId}:list`] = { list: p.list };
     out[`${p.pageId}:detail`] = { list: p.detail };

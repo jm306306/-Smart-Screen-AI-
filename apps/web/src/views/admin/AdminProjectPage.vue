@@ -917,7 +917,7 @@ onMounted(async () => {
 .src-table td b { display: block; color: #e3fff7; font-weight: 500; }
 .src-table td small { color: #5f8179; font-size: 10px; }
 .src-table .act { text-align: right; white-space: nowrap; }
-.record-dialog { width: 640px; }
+.record-dialog { width: 900px; }
 .record-actions { display: flex; gap: 8px; }
 .record-table { table-layout: fixed; }
 .record-table td { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -936,7 +936,7 @@ onMounted(async () => {
 .empty p { margin: 8px 0 16px; font-size: 12px; }
 .mask { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; background: rgba(1, 7, 12, 0.72); backdrop-filter: blur(3px); }
 .dialog {
-  width: 520px; max-width: calc(100vw - 30px); max-height: calc(100vh - 50px); display: flex; flex-direction: column;
+  width: 760px; max-width: calc(100vw - 30px); max-height: calc(100vh - 50px); display: flex; flex-direction: column;
   color: #d9ece6; background: linear-gradient(160deg, #082226, #06161c);
   border: 1px solid rgba(71, 224, 176, 0.32); box-shadow: 0 22px 70px rgba(0, 0, 0, 0.6);
 }
@@ -964,14 +964,14 @@ onMounted(async () => {
 .gen-preview li { margin: 6px 0; color: #9dc3b8; font-size: 11.5px; line-height: 1.5; }
 .gen-preview li b { color: #cffff2; }
 .gen-preview p { margin: 8px 0 0; color: #6f9289; font-size: 10.5px; }
-.preview-dialog { width: 760px; }
+.preview-dialog { width: 1040px; }
 .preview-url { margin-bottom: 8px; color: #8db7ac; font-family: ui-monospace, monospace; font-size: 10.5px; word-break: break-all; }
 .preview-json {
   margin: 0; max-height: 58vh; overflow: auto; padding: 12px; color: #bfe8dc; background: rgba(1, 9, 12, 0.75);
   border: 1px solid rgba(71, 224, 176, 0.14); font-size: 11px; line-height: 1.6;
 }
 .preview-loading { padding: 30px; text-align: center; color: #7b9f94; font-size: 12px; }
-.field-dialog { width: 680px; }
+.field-dialog { width: 960px; }
 .field-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .field-head .binding-switch { flex: 1; margin-bottom: 12px; }
 .field-count { color: #7fe6cb; font-size: 11px; white-space: nowrap; }

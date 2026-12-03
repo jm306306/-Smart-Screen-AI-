@@ -835,7 +835,7 @@ const canvasStyle = computed(() => {
         v-if="mapDialog.station"
         v-model:visible="mapDialog.visible"
         :title="`${mapDialog.station.name}${mapDialog.station.type ? ' · ' + mapDialog.station.type : ''}`"
-        :styles="{ width: mapDialog.mode === 'info' ? '480px' : '600px' }"
+        :styles="{ width: mapDialog.mode === 'info' ? '760px' : '980px', height: mapDialog.mode === 'info' ? 'auto' : '800px' }"
         @handle-close="closeMapDialog"
       >
         <div v-if="mapDialog.mode === 'device'" class="map-dialog-body">
@@ -902,7 +902,7 @@ const canvasStyle = computed(() => {
         v-if="detailDialog.visible"
         v-model:visible="detailDialog.visible"
         :title="detailDialog.title + ' · 详情'"
-        :styles="{ width: '760px' }"
+        :styles="{ width: '1080px', height: '560px' }"
         @handle-close="detailDialog.visible = false"
       >
         <div class="map-dialog-body">
@@ -910,6 +910,12 @@ const canvasStyle = computed(() => {
             <span>{{ detailDialog.title }}</span>
             <span class="map-dialog-status st-normal">数据源 {{ detailDialog.dataset === 'list' ? '业务列表' : detailDialog.dataset || '实时' }}</span>
             <a v-if="detailAdminHref" :href="detailAdminHref" class="map-dialog-link">到后台处置 ›</a>
+          </div>
+          <div class="detail-summary">
+            <div><span>记录总数</span><b>{{ detailDialog.rows.length }}</b></div>
+            <div><span>字段数</span><b>{{ detailDialog.columns.length || 1 }}</b></div>
+            <div><span>数据源</span><b>{{ detailDialog.dataset === 'list' ? '业务列表' : detailDialog.dataset || '实时' }}</b></div>
+            <div><span>处置通道</span><b>{{ detailAdminHref ? '后台可处置' : '只读查看' }}</b></div>
           </div>
           <table class="map-dialog-table">
             <thead>
@@ -982,6 +988,10 @@ const canvasStyle = computed(() => {
 .edit-tip { color: #9fc0ec; font-size: 12px; }
 /* 地图场站联动弹窗 */
 .map-dialog-body { padding: 22px 26px 26px; color: #dcecff; font-size: 13px; }
+.detail-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0 12px; }
+.detail-summary > div { padding: 10px 12px; border: 1px solid rgba(100, 187, 255, 0.2); background: rgba(30, 80, 140, 0.18); }
+.detail-summary span { display: block; color: #7fa6d6; font-size: 11px; }
+.detail-summary b { display: block; margin-top: 4px; color: #d8f2ff; font-size: 15px; }
 .map-dialog-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; font-size: 14px; font-weight: 600; color: #bde3ff; }
 .map-dialog-status { font-size: 12px; font-weight: 500; padding: 2px 10px; border-radius: 10px; }
 .map-dialog-status.st-normal { color: #4AD991; background: rgba(74, 217, 145, 0.14); }

@@ -335,7 +335,7 @@ function statusLabel(v: string) { return dictOf(boot.value, 'alarm_status').find
 .kv.full { grid-column: 1 / -1; }
 .mask { position: fixed; inset: 0; background: rgba(2, 8, 16, 0.6); z-index: 90; display: flex; justify-content: flex-end; }
 .mask.center { align-items: center; justify-content: center; }
-.drawer { width: 520px; height: 100%; display: flex; flex-direction: column; background: linear-gradient(180deg, #0c1e34, #071120); border-left: 1px solid rgba(57, 214, 246, 0.35); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.5); }
+.drawer { width: 720px; height: 100%; display: flex; flex-direction: column; background: linear-gradient(180deg, #0c1e34, #071120); border-left: 1px solid rgba(57, 214, 246, 0.35); box-shadow: -12px 0 30px rgba(0, 0, 0, 0.5); }
 .d-h { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid rgba(80, 130, 200, 0.25); }
 .d-h small { display: block; font-size: 10px; color: #7d9dc4; letter-spacing: 1px; }
 .d-h b { font-size: 14px; color: #eaf7ff; }
@@ -349,7 +349,7 @@ function statusLabel(v: string) { return dictOf(boot.value, 'alarm_status').find
 .tips { margin: 0; padding-left: 18px; font-size: 11.5px; color: #9dbcdd; line-height: 1.8; }
 .sim, .notify { font-size: 11px; color: #9dbcdd; line-height: 1.9; }
 .d-foot { padding: 10px 16px; border-top: 1px solid rgba(80, 130, 200, 0.25); display: flex; gap: 8px; justify-content: flex-end; }
-.dialog { width: 420px; background: #0c1e34; border: 1px solid rgba(57, 214, 246, 0.4); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
+.dialog { width: 640px; background: #0c1e34; border: 1px solid rgba(57, 214, 246, 0.4); box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6); }
 .dlg-h { padding: 12px 16px; border-bottom: 1px solid rgba(80, 130, 200, 0.25); font-size: 13px; color: #eaf7ff; }
 .dlg-b { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
 .dlg-b label { display: flex; flex-direction: column; gap: 6px; color: #8fb0d8; font-size: 11px; }

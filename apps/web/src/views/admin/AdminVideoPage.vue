@@ -231,7 +231,7 @@ function pick(k: '' | 'webrtc' | 'hls' | 'flv' | 'mp4') {
 .btn.primary:disabled { opacity: 0.6; cursor: default; }
 .empty { padding: 24px; text-align: center; color: #6f8fb6; }
 .mask { position: fixed; inset: 0; background: rgba(2, 8, 16, 0.68); display: flex; align-items: center; justify-content: center; z-index: 90; }
-.dlg { width: 760px; max-height: 94vh; overflow: auto; background: #0c1e34; border: 1px solid rgba(57, 214, 246, 0.4); }
+.dlg { width: 1040px; max-height: 94vh; overflow: auto; background: #0c1e34; border: 1px solid rgba(57, 214, 246, 0.4); }
 .dlg-h { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-bottom: 1px solid rgba(80, 130, 200, 0.25); font-size: 13px; }
 .proto-bar { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-bottom: 1px solid rgba(80, 130, 200, 0.18); }
 .pbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 3px 9px; color: #a9c6e8; background: rgba(20, 44, 72, 0.6); border: 1px solid rgba(80, 130, 200, 0.35); border-radius: 2px; font-size: 11px; cursor: pointer; }

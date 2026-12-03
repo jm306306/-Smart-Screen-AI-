@@ -92,6 +92,9 @@ export interface StudioPage {
   modules: StudioModule[];
 }
 
+type DensityStudioModule = StudioModule & { options?: Record<string, unknown> };
+type DensityStudioPage = StudioPage & { modules: DensityStudioModule[] };
+
 export interface StudioProject {
   id: string;
   tenantId: string;
@@ -231,7 +234,7 @@ export class ProjectStudioService implements OnModuleInit {
   private syncTemplatePages(projects: Array<{ id: string; tenant_id: string; template: string }>) {
     for (const p of projects) {
       const builders = templateBuilders(p.template);
-      const manifest = builders.manifest(p.id) as StudioPage[];
+      const manifest = builders.manifest(p.id) as DensityStudioPage[];
       const seedDatasets = builders.datasets();
       const pageConfigs = builders.pages(p.id) as Array<Record<string, unknown> & { id: string; regions?: Array<Record<string, unknown>> }>;
       const row = this.db.get<{ pages_json: string; datasets_json: string }>(
@@ -240,10 +243,10 @@ export class ProjectStudioService implements OnModuleInit {
       );
       if (!row) continue;
 
-      let pages: StudioPage[];
+      let pages: DensityStudioPage[];
       let datasets: Record<string, unknown>;
       try {
-        pages = JSON.parse(row.pages_json || '[]') as StudioPage[];
+        pages = JSON.parse(row.pages_json || '[]') as DensityStudioPage[];
         datasets = JSON.parse(row.datasets_json || '{}') as Record<string, unknown>;
       } catch {
         this.logger.warn(`template sync skipped (invalid json): ${p.id}`);
@@ -258,11 +261,22 @@ export class ProjectStudioService implements OnModuleInit {
           manifestChanged = true;
           continue;
         }
-        const missing = page.modules.filter((m) => !current.modules.some((x) => x.moduleId === m.moduleId));
-        if (missing.length) {
-          current.modules.push(...missing);
-          manifestChanged = true;
-        }
+        // 清掉本轮密度调整前的过渡模块（构成明细表/旧趋势位），避免重启后残留成第 4 个模块
+        current.modules = current.modules.filter((m) => !/(?:-mix-table|-trend)$/.test(m.moduleId));
+        const byId = new Map<string, DensityStudioModule>();
+        for (const m of current.modules) byId.set(m.moduleId, m);
+        const ordered = page.modules.map((tmpl) => {
+          const existing = byId.get(tmpl.moduleId);
+          if (!existing) return tmpl;
+          // 只同步模板中的布局高度，保留后台改过的绑定与标题
+          const options = { ...(existing.options ?? {}) };
+          const tplHeight = (tmpl as DensityStudioModule).options?.height;
+          if (tplHeight) options.height = tplHeight;
+          return { ...existing, options };
+        });
+        const extras = current.modules.filter((m) => !page.modules.some((t) => t.moduleId === m.moduleId));
+        current.modules = [...ordered, ...extras];
+        manifestChanged = true;
       }
 
       let datasetChanged = false;
@@ -293,13 +307,19 @@ export class ProjectStudioService implements OnModuleInit {
           continue;
         }
         const current = pageItem.page as Record<string, unknown> & { regions?: Array<Record<string, unknown>> };
-        const regions = current.regions ?? [];
-        const missingRegions = (pageCfg.regions ?? []).filter(
-          (r) => !regions.some((x) => String(x.id) === String(r.id)),
-        );
-        if (missingRegions.length) {
-          this.configs.savePage(p.tenant_id, p.id, { ...current, regions: [...regions, ...missingRegions] });
-        }
+        const regions = (current.regions ?? []).filter((r) => !/(?:-mix-table|-trend)$/.test(String(r.id)));
+        const byRegionId = new Map(regions.map((r) => [String(r.id), r]));
+        const tplRegions = (pageCfg.regions ?? []) as Array<Record<string, unknown>>;
+        const orderedRegions = tplRegions.map((tmpl) => {
+          const existing = byRegionId.get(String(tmpl.id));
+          if (!existing) return tmpl;
+          const options = { ...((existing.options as Record<string, unknown> | undefined) ?? {}) };
+          const tplHeight = (tmpl.options as { height?: number } | undefined)?.height;
+          if (tplHeight) options.height = tplHeight;
+          return { ...existing, options };
+        });
+        const extraRegions = regions.filter((r) => !tplRegions.some((t) => String(t.id) === String(r.id)));
+        this.configs.savePage(p.tenant_id, p.id, { ...current, regions: [...orderedRegions, ...extraRegions] });
       }
 
       if (manifestChanged || datasetChanged) {
