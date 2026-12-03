@@ -161,7 +161,7 @@ const pipeline: PageSeed = {
   icon: 'mdi:pipe-valve',
   kpi: [
     { label: '管线总长', value: '1,186', unit: 'km', trend: '+4 km', color: '#39D6F6', decor: 'ring' },
-    { label: '在线阀室', value: '24', unit: '座', trend: '全部在线', color: '#2BD9B0', decor: 'bars' },
+    { label: '在线站场', value: '24', unit: '座', trend: '全部在线', color: '#2BD9B0', decor: 'bars' },
     { label: '泄漏报警', value: '0', unit: '起', trend: '无', color: '#2BD9B0', decor: 'wave' },
     { label: '第三方施工', value: '1', unit: '处', trend: '已布控', color: '#F5A623', decor: 'spark' },
   ],
@@ -172,12 +172,12 @@ const pipeline: PageSeed = {
     { name: '低压', value: 10 },
   ],
   trend: {
-    categories: ['北线', '中线', '南线', '西线', '东线'],
-    series: [{ name: '管长', data: [46, 38, 42, 34, 26] }],
+    categories: ['蒙西线', '陕京线', '京津冀支线', '津冀支线', '冀北支线'],
+    series: [{ name: '管长', data: [420, 386, 210, 110, 60] }],
   },
   rank: {
-    categories: ['北区', '东区', '西区', '南区', '中心区'],
-    series: [{ name: '管长', data: [52, 41, 38, 32, 23] }],
+    categories: ['内蒙古', '陕西', '山西', '河北', '北京', '天津'],
+    series: [{ name: '管长', data: [420, 386, 160, 120, 60, 40] }],
   },
   listColumns: [
     { prop: 'section', label: '管段' },
@@ -187,11 +187,11 @@ const pipeline: PageSeed = {
     { prop: 'status', label: '状态', width: 80, type: 'tag', tagMap: STATUS_TAG },
   ],
   list: [
-    { section: '北线 DN500', range: '北门站—北阀室', pressure: '2.62', flow: '12.4', status: '正常' },
-    { section: '中线 DN400', range: '北阀室—中阀室', pressure: '2.48', flow: '10.1', status: '正常' },
-    { section: '南线 DN400', range: '中阀室—南阀室', pressure: '2.31', flow: '8.6', status: '关注' },
-    { section: '西线 DN300', range: '西门站—西阀室', pressure: '1.62', flow: '5.2', status: '正常' },
-    { section: '东线 DN300', range: '东门站—东阀室', pressure: '1.58', flow: '4.8', status: '正常' },
+    { section: '蒙西线 DN900', range: '鄂尔多斯—包头', pressure: '2.62', flow: '42.6', status: '正常' },
+    { section: '蒙西线 DN900', range: '包头—呼和浩特', pressure: '2.48', flow: '38.2', status: '正常' },
+    { section: '蒙西线 DN900', range: '呼和浩特—张家口', pressure: '2.31', flow: '30.5', status: '关注' },
+    { section: '陕京线 DN1000', range: '靖边—朔州', pressure: '3.60', flow: '56.8', status: '正常' },
+    { section: '陕京线 DN1000', range: '朔州—石家庄', pressure: '3.42', flow: '48.6', status: '正常' },
   ],
   detailColumns: [
     { prop: 'valve', label: '站场' },

@@ -1199,9 +1199,9 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         chart('left-middle', 's2', '企业产值趋势', 'line', [{ name: '产值', data: [168, 182, 176, 196, 208, 214, 226] }]),
         table('left-bottom', 's3', '企业运行明细', ['企业', '地块', '产值', '状态'], [['精工制造', 'A', '682万', '正常'], ['新材料', 'B', '514万', '正常'], ['生物医药', 'D', '386万', '预警'], ['智能装备', 'C', '428万', '正常']]),
         s('企业地块 · 产线 / 排放 / 物流', sceneIds[0]),
-        chart('right-top', 's5', '产业类型占比', 'pie', [{ name: '类型', data: [{ name: '精密制造', value: 96 }, { name: '新材料', value: 62 }, { name: '生物医药', value: 38 }, { name: '数字服务', value: 36 }] }]),
+        chart('right-top', 's5', '产业类型占比', 'pie', [{ name: '类型', data: [{ name: '精工制造', value: 96 }, { name: '新材料', value: 62 }, { name: '智能装备', value: 74 }, { name: '生物医药', value: 36 }] }]),
         statCard('s6', '运行质量', [{ label: '亩均产值', value: '286万' }, { label: '订单交付', value: '96.2%' }, { label: '用能强度', value: '0.42' }]),
-        table('right-middle', 's7', '企业诉求', ['企业', '事项', '状态'], [['精工', '用电扩容', '处理中'], ['新材料', '物流通道', '已办结'], ['医药', '排放预警', '核查中']]),
+        table('right-middle', 's7', '企业诉求', ['企业', '事项', '状态'], [['精工', '用电扩容', '处理中'], ['新材料', '物流通道', '已办结'], ['医药', '排放预警', '核查中'], ['装备', '产线调试', '正常']]),
         chart('bottom', 's8', '分时产值', 'bar', [{ name: '万元', data: [860, 1020, 1180, 980, 1260, 1340, 1180] }]),
       ]),
       subPage('nav2', labels[1], [

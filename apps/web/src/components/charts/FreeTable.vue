@@ -148,7 +148,7 @@ function pctOf(row: Record<string, unknown>): string {
 </script>
 
 <template>
-  <div class="free-table" :style="bodyStyle">
+  <div class="free-table" :class="{ 'is-sparse': pageSize <= 3 }" :style="bodyStyle">
     <!-- L1 标准数据表 -->
     <table v-if="variant === 'table'" :style="{ fontSize: `${fontSize}px` }">
       <thead>
@@ -236,6 +236,7 @@ function pctOf(row: Record<string, unknown>): string {
 </template>
 
 <style scoped>
+.free-table.is-sparse { padding-bottom: 30px; }
 .free-table {
   height: 100%;
   min-height: 0;
