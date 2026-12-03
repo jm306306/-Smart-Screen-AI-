@@ -1106,6 +1106,30 @@ POST 写入 `diagnosis` 样本 → GET 列表回显 `context` / `aiResult` / `ev
 - `AiBriefCard` 已接入报警大屏右栏首块（`r-r0`，绑定 `/v1/ai/brief`），头条 / 降噪要点 / 重点一级报警 / 导出按钮渲染正常。
 - 待补：在线表格（飞书 sheet）产物、处置复盘 / 专题分析两类模板；审批 / 抑制 / 通知 / 调视频等扩展动作；seed 测点映射偏差修正。PDF / Word / Excel 已于 §21 落地。
 
+### 20.4 项目级数智员工人格与口径（2026-12-03 追加）
+
+数智员工不再使用全平台通用人格：同一套面板在 `forest / gas / chem` 项目中分别呈现不同标题、头像、欢迎语、页面级猜你问和处置口径。
+
+**接口**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/api/v1/copilot/query` | body `{question, tenantId, projectId, pageId}`；带 `projectId` 时优先走项目语义层 |
+
+**人格与口径**
+
+| 模板 | 标题 | 头像 | 关注对象 | 处置口径 |
+| --- | --- | --- | --- | --- |
+| `forest` | 林牧生态数智员工 | 🧑‍🌾 绿色 | 火险、卫星热点、巡护、畜牧、生态修复 | 视频 AI + 瞭望 + 卫星热点交叉复核，烟点转最近林班 |
+| `gas` | 天然气数智员工 | 👷 蓝色 | 门站供气、进站压力、储罐液位、管网、安全报警 | 先核对压力流量与上下游，超压/可燃气超标先联锁切断 |
+| `chem` | 化工园区数智员工 | 🧑‍🔬 琥珀 | 重大危险源、管廊、环保排放、能耗 | 先看 DCS 联锁与危险源，超标启动预案、疏散并联动切断 |
+
+**数据来源**：`studio_project` 的 `pages_json / datasets_json`，按 `${pageId}:${dataset}` 取当前项目页面数据；无 `projectId` 时才回退中央 `site/alarm` 语义层。
+
+**已覆盖意图**：能力介绍、处置流程、点位位置、趋势、排名最高/最低、构成占比、报警/未处理统计、KPI 指标、台账明细、页面态势摘要、项目快报（指标 + 待关注 + 趋势 + 处置建议）。
+
+**前端**：`copilot-persona.ts` 存四套人格；`AiCopilotPanel` 标题、欢迎语、猜你问、消息头像、快报按钮全部随 `template/industry/projectName` 解析；`AiAssistantOverlay` 从 `screen` store 注入 `projectId/projectName/industry/template/pageId/pageTitle`。项目快报按钮直接向本项目提问，不再复用中央报警报表导出。
+
 ## 21. 报告多格式产物（PDF / Word / Excel，2026-11-26 追加）
 
 ### 21.1 二进制下载接口
