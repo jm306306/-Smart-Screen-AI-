@@ -58,7 +58,7 @@ const GAS_THEME = {
 
 const PAGE_COPY: Record<string, { mix: string; mixCenter: string; list: string; detail: string; rank: string }> = {
   overview: { mix: '用户气量结构', mixCenter: '用气', list: '场站实时报警', detail: '场站运行台账', rank: '门站供气量' },
-  pipeline: { mix: '管段压力等级', mixCenter: '管段', list: '管段异常', detail: '阀室监测台账', rank: '各区域管长' },
+  pipeline: { mix: '管段压力等级', mixCenter: '管段', list: '管段异常', detail: '站场监测台账', rank: '各区域管长' },
   load: { mix: '用气行业占比', mixCenter: '负荷', list: '大用户负荷', detail: '24 小时负荷台账', rank: '时段负荷' },
   safety: { mix: '报警类型构成', mixCenter: '报警', list: '实时报警记录', detail: '处置记录', rank: '点位报警数' },
   efficiency: { mix: '能耗构成', mixCenter: '能耗', list: '能效异常', detail: '能效台账', rank: '各站供销差' },
@@ -73,10 +73,10 @@ const GAS_MAP_NODES: Record<string, Array<{ name: string; x: number; y: number; 
     { name: '压缩机房', x: 610, y: 945, status: 'ok' },
   ],
   pipeline: [
-    { name: '北线阀室', x: 300, y: 330, status: 'ok' },
-    { name: '中线阀室', x: 300, y: 620, status: 'warn' },
-    { name: '南线阀室', x: 300, y: 790, status: 'ok' },
-    { name: '东湖调压站', x: 740, y: 652, status: 'ok' },
+    { name: '鄂尔多斯首站', x: 185, y: 295, status: 'ok' },
+    { name: '张家口压气站', x: 548, y: 535, status: 'warn' },
+    { name: '石家庄分输', x: 480, y: 685, status: 'ok' },
+    { name: '北京门站', x: 660, y: 715, status: 'ok' },
   ],
   load: [
     { name: '居民负荷', x: 300, y: 410, status: 'ok' },
@@ -156,11 +156,11 @@ const pipeline: PageSeed = {
   key: 'pipeline',
   pageId: 'page-gas-pipeline',
   title: '管网监测',
-  subtitle: '高压管线、阀室与调压站运行状态',
+  subtitle: '北京—内蒙古 / 北京—陕西长输流向与压气站',
   menuKey: 'pipeline',
   icon: 'mdi:pipe-valve',
   kpi: [
-    { label: '管线总长', value: '186', unit: 'km', trend: '+4 km', color: '#39D6F6', decor: 'ring' },
+    { label: '管线总长', value: '1,186', unit: 'km', trend: '+4 km', color: '#39D6F6', decor: 'ring' },
     { label: '在线阀室', value: '24', unit: '座', trend: '全部在线', color: '#2BD9B0', decor: 'bars' },
     { label: '泄漏报警', value: '0', unit: '起', trend: '无', color: '#2BD9B0', decor: 'wave' },
     { label: '第三方施工', value: '1', unit: '处', trend: '已布控', color: '#F5A623', decor: 'spark' },
@@ -194,18 +194,18 @@ const pipeline: PageSeed = {
     { section: '东线 DN300', range: '东门站—东阀室', pressure: '1.58', flow: '4.8', status: '正常' },
   ],
   detailColumns: [
-    { prop: 'valve', label: '阀室' },
+    { prop: 'valve', label: '站场' },
     { prop: 'pressure', label: '进出口压力', width: 120 },
     { prop: 'temp', label: '温度(℃)', width: 90 },
     { prop: 'comm', label: '通信', width: 90 },
     { prop: 'status', label: '状态', width: 80, type: 'tag', tagMap: STATUS_TAG },
   ],
   detail: [
-    { valve: '北阀室', pressure: '2.60 / 2.58', temp: '18.2', comm: '光纤', status: '正常' },
-    { valve: '中阀室', pressure: '2.46 / 2.44', temp: '19.0', comm: '4G', status: '正常' },
-    { valve: '南阀室', pressure: '2.30 / 2.26', temp: '19.8', comm: '光纤', status: '关注' },
-    { valve: '西阀室', pressure: '1.60 / 1.58', temp: '20.1', comm: '4G', status: '正常' },
-    { valve: '东阀室', pressure: '1.56 / 1.54', temp: '20.4', comm: '光纤', status: '正常' },
+    { valve: '鄂尔多斯首站', pressure: '6.80 / 6.72', temp: '18.2', comm: '光纤', status: '正常' },
+    { valve: '包头分输', pressure: '5.40 / 5.36', temp: '19.0', comm: '4G', status: '正常' },
+    { valve: '张家口压气站', pressure: '1.48 / 1.46', temp: '19.8', comm: '光纤', status: '关注' },
+    { valve: '石家庄分输', pressure: '3.60 / 3.56', temp: '20.1', comm: '4G', status: '正常' },
+    { valve: '北京门站', pressure: '1.56 / 1.54', temp: '20.4', comm: '光纤', status: '正常' },
   ],
 };
 
@@ -469,7 +469,7 @@ function moduleDefs(page: PageSeed, projectId: string) {
       title: copy.detail,
       icon: 'mdi:table-large',
       binding: { type: 'rest', url: url('detail'), method: 'GET', poll: 30000 },
-      options: { columns: page.detailColumns, fontSize: 12, variant: 'table', pageSize: 10 },
+      options: { columns: page.detailColumns, fontSize: 12, variant: 'table', pageSize: 5 },
       dataset: 'detail',
     },
   ];

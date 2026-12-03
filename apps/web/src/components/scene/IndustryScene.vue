@@ -19,9 +19,9 @@ import type { DataSource } from '@/core/data-bridge';
 
 type Tone = 'ok' | 'warn' | 'fault' | 'idle';
 interface SNode { x: number; y: number; label?: string; status?: Tone; r?: number }
-interface SArea { d: string; label?: string; tone?: 'water' | 'yard' | 'field' | 'pit' | 'apron' | 'green' | 'forest' | 'pasture' }
-interface SBlock { x: number; y: number; w: number; h: number; label?: string; kind?: 'bld' | 'runway' | 'bus' | 'tank' | 'cab' | 'platform' | 'gate'; status?: Tone }
-interface SPath { d: string; label?: string; dashed?: boolean; tone?: 'road' | 'flow' | 'track' | 'align' }
+interface SArea { d: string; label?: string; labelAt?: { x: number; y: number }; tone?: 'water' | 'yard' | 'field' | 'pit' | 'apron' | 'green' | 'forest' | 'pasture' }
+interface SBlock { x: number; y: number; w: number; h: number; label?: string; kind?: 'bld' | 'runway' | 'bus' | 'tank' | 'cab' | 'platform' | 'gate'; status?: Tone; /** 2.5D 拉伸高度（px）：楼宇/厂房用，绘出顶面与两侧墙面 */ hgt?: number }
+interface SPath { d: string; label?: string; labelAt?: { x: number; y: number }; dashed?: boolean; tone?: 'road' | 'flow' | 'track' | 'align' }
 interface SText { x: number; y: number; text: string; size?: number; tone?: 'label' | 'hint' | 'value'; anchor?: 'start' | 'middle' | 'end' }
 interface Scene {
   /** 自定义画布（默认 0 0 1000 600）；竖向区域用 0 0 1000 1250 之类避免拉伸 */
@@ -810,6 +810,281 @@ const CHEM_CORRIDOR: Scene = {
   ],
 };
 
+
+/** 天然气长输：气源—压气站—门站流向，按华北/西北相对方位排布（不是场站设备组态） */
+const GAS_LONGHAUL: Scene = {
+  vb: '0 0 1000 1000',
+  areas: [
+    { d: 'M 80 90 L 500 70 L 620 220 L 540 380 L 250 410 L 70 270 Z', tone: 'pit', label: '内蒙古', labelAt: { x: 150, y: 150 } },
+    { d: 'M 60 420 L 320 390 L 400 560 L 300 700 L 80 670 Z', tone: 'pit', label: '陕西', labelAt: { x: 115, y: 475 } },
+    { d: 'M 380 300 L 600 290 L 660 470 L 570 560 L 410 520 Z', tone: 'field', label: '山西', labelAt: { x: 535, y: 360 } },
+    { d: 'M 450 500 L 790 480 L 850 700 L 650 790 L 470 700 Z', tone: 'field', label: '河北', labelAt: { x: 700, y: 620 } },
+    { d: 'M 600 600 L 750 600 L 790 730 L 630 745 Z', tone: 'yard', label: '北京', labelAt: { x: 700, y: 625 } },
+    { d: 'M 775 700 L 895 700 L 920 800 L 800 815 Z', tone: 'yard', label: '天津', labelAt: { x: 850, y: 755 } },
+    { d: 'M 820 930 L 940 920 L 950 985 L 830 995 Z', tone: 'water' },
+  ],
+  blocks: [
+    { x: 165, y: 250, w: 150, h: 46, kind: 'cab', label: '鄂尔多斯首站', status: 'ok' },
+    { x: 345, y: 185, w: 115, h: 40, kind: 'cab', label: '包头分输', status: 'ok' },
+    { x: 345, y: 330, w: 130, h: 42, kind: 'cab', label: '呼和浩特分输', status: 'ok' },
+    { x: 545, y: 505, w: 135, h: 46, kind: 'cab', label: '张家口压气站', status: 'warn' },
+    { x: 125, y: 600, w: 120, h: 44, kind: 'cab', label: '靖边首站', status: 'ok' },
+    { x: 390, y: 560, w: 125, h: 42, kind: 'cab', label: '朔州压气站', status: 'ok' },
+    { x: 470, y: 655, w: 135, h: 42, kind: 'cab', label: '石家庄分输', status: 'ok' },
+    { x: 640, y: 648, w: 130, h: 50, kind: 'gate', label: '北京门站', status: 'ok' },
+    { x: 790, y: 686, w: 105, h: 40, kind: 'cab', label: '天津门站', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 320 268 C 355 290 360 315 355 330', tone: 'flow', label: '蒙西线 DN900', labelAt: { x: 395, y: 305 } },
+    { d: 'M 410 305 C 470 380 520 430 550 505', tone: 'flow', label: '2.4 MPa', labelAt: { x: 500, y: 415 } },
+    { d: 'M 612 548 C 640 590 650 620 655 646', tone: 'flow', label: '', labelAt: { x: 735, y: 560 } },
+    { d: 'M 245 622 C 300 595 340 570 388 572', tone: 'flow', label: '陕京线 DN1000', labelAt: { x: 310, y: 618 } },
+    { d: 'M 445 600 C 480 625 485 640 480 653', tone: 'flow', label: '3.6 MPa', labelAt: { x: 510, y: 625 } },
+    { d: 'M 600 655 C 625 670 640 680 650 690', tone: 'flow', label: '', labelAt: { x: 580, y: 680 } },
+    { d: 'M 740 670 C 760 678 775 682 792 690', tone: 'flow', label: '', labelAt: { x: 840, y: 655 } },
+    { d: 'M 185 275 L 90 275 L 90 598', tone: 'flow', label: '长庆气源', labelAt: { x: 100, y: 470 } },
+  ],
+  nodes: [
+    { x: 185, y: 295, label: '', status: 'ok', r: 5 },
+    { x: 355, y: 385, label: '', status: 'ok', r: 4 },
+    { x: 548, y: 535, label: '', status: 'warn', r: 5 },
+    { x: 130, y: 625, label: '', status: 'ok', r: 5 },
+    { x: 480, y: 685, label: '', status: 'ok', r: 5 },
+    { x: 660, y: 715, label: '', status: 'ok', r: 6 },
+    { x: 830, y: 780, label: '', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 70, y: 45, text: '长输气源与流向', size: 14, tone: 'value' },
+    { x: 70, y: 70, text: '蒙西线 / 陕京线 → 北京枢纽', size: 11, tone: 'hint' },
+    { x: 930, y: 45, text: '总长 1,186 km · 进京 8.6 亿m³/年', size: 11, tone: 'hint', anchor: 'end' },
+    { x: 475, y: 300, text: '42.6 万m³/d', size: 10, tone: 'hint' },
+    { x: 690, y: 548, text: '1.48 MPa · 压力偏低', size: 10, tone: 'hint' },
+    { x: 70, y: 816, text: '黄色：张家口出口压力偏低', size: 10, tone: 'hint' },
+  ],
+};
+
+/** 园区总览：2.5D 楼宇 + 环形道路 + 门禁/视频点位，回答“园区里有什么、哪里在动” */
+const PARK_OVERVIEW: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 900 L 40 900 Z', tone: 'yard' },
+    { d: 'M 80 350 L 300 350 L 300 390 L 80 390 Z', tone: 'green', label: '中央绿地', labelAt: { x: 190, y: 375 } },
+    { d: 'M 80 300 L 300 300 L 300 345 L 80 345 Z', tone: 'water' },
+  ],
+  blocks: [
+    { x: 120, y: 110, w: 190, h: 100, kind: 'bld', label: 'A栋 · 研发', status: 'ok', hgt: 26 },
+    { x: 340, y: 100, w: 170, h: 110, kind: 'bld', label: 'B栋 · 总部', status: 'ok', hgt: 34 },
+    { x: 540, y: 120, w: 160, h: 90, kind: 'bld', label: 'C栋 · 招商', status: 'warn', hgt: 22 },
+    { x: 730, y: 110, w: 150, h: 110, kind: 'bld', label: 'D栋 · 研发', status: 'ok', hgt: 28 },
+    { x: 120, y: 430, w: 230, h: 130, kind: 'bld', label: '智造工厂', status: 'ok', hgt: 14 },
+    { x: 390, y: 430, w: 160, h: 100, kind: 'bld', label: '研发中心', status: 'ok', hgt: 20 },
+    { x: 600, y: 420, w: 150, h: 120, kind: 'bld', label: '数据中心', status: 'ok', hgt: 24 },
+    { x: 390, y: 590, w: 120, h: 70, kind: 'bld', label: '能源站', status: 'ok', hgt: 10 },
+    { x: 120, y: 650, w: 150, h: 90, kind: 'bld', label: '员工公寓', status: 'ok', hgt: 22 },
+    { x: 300, y: 660, w: 130, h: 70, kind: 'bld', label: '园区食堂', status: 'ok', hgt: 12 },
+    { x: 650, y: 620, w: 150, h: 80, kind: 'bld', label: '立体车库', status: 'ok', hgt: 18 },
+    { x: 440, y: 45, w: 110, h: 26, kind: 'gate', label: '北门' },
+    { x: 440, y: 860, w: 110, h: 26, kind: 'gate', label: '南门' },
+    { x: 880, y: 560, w: 26, h: 90, kind: 'gate', label: '东门' },
+    { x: 90, y: 560, w: 26, h: 90, kind: 'gate', label: '西门' },
+  ],
+  paths: [
+    { d: 'M 70 410 L 930 410', tone: 'road', label: '园区主干道', labelAt: { x: 500, y: 398 } },
+    { d: 'M 500 70 L 500 890', tone: 'road' },
+    { d: 'M 70 330 L 930 330 L 930 870 L 70 870 Z', tone: 'road' },
+    { d: 'M 70 80 L 930 80', tone: 'align', dashed: true, label: '周界 2.4 km', labelAt: { x: 500, y: 70 } },
+    { d: 'M 70 900 L 930 900', tone: 'align', dashed: true },
+    { d: 'M 350 500 C 370 530 380 550 390 580', tone: 'flow', label: '物流通道', labelAt: { x: 390, y: 550 } },
+  ],
+  nodes: [
+    { x: 500, y: 70, label: '', status: 'ok', r: 6 },
+    { x: 500, y: 880, label: '', status: 'ok', r: 5 },
+    { x: 940, y: 610, label: '', status: 'ok', r: 5 },
+    { x: 70, y: 610, label: '', status: 'warn', r: 5 },
+    { x: 300, y: 410, label: '视频 C-03', status: 'ok', r: 4 },
+    { x: 700, y: 410, label: '视频 C-07', status: 'ok', r: 4 },
+    { x: 620, y: 350, label: '', status: 'warn', r: 5 },
+    { x: 400, y: 700, label: '车位 76%', status: 'idle', r: 5 },
+  ],
+  texts: [
+    { x: 120, y: 240, text: '入驻 96%', size: 11, tone: 'value' },
+    { x: 540, y: 240, text: 'C 栋待招商', size: 10, tone: 'hint' },
+    { x: 120, y: 600, text: '在产企业 286 家 · 1.86 万人', size: 11, tone: 'value' },
+    { x: 600, y: 580, text: 'PUE 1.28', size: 10, tone: 'hint' },
+    { x: 900, y: 850, text: '车位 2,860 · 76%', size: 10, tone: 'hint', anchor: 'end' },
+  ],
+};
+
+/** 安防通行：只看门禁、道路、周界与视频覆盖，不重复园区建筑 */
+const PARK_SECURITY: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 900 L 40 900 Z', tone: 'yard' },
+    { d: 'M 300 620 L 800 620 L 800 850 L 300 850 Z', tone: 'pit', label: '访客停车区', labelAt: { x: 550, y: 800 } },
+  ],
+  blocks: [
+    { x: 120, y: 100, w: 180, h: 80, kind: 'bld', label: '安防中心', status: 'ok', hgt: 18 },
+    { x: 700, y: 100, w: 180, h: 80, kind: 'bld', label: '门岗 / 警务室', status: 'ok', hgt: 14 },
+    { x: 430, y: 420, w: 140, h: 55, kind: 'cab', label: '道闸控制', status: 'ok' },
+    { x: 150, y: 820, w: 90, h: 50, kind: 'gate', label: '南门' },
+    { x: 440, y: 45, w: 120, h: 26, kind: 'gate', label: '北门' },
+    { x: 880, y: 450, w: 26, h: 90, kind: 'gate', label: '东门' },
+    { x: 90, y: 450, w: 26, h: 90, kind: 'gate', label: '西门' },
+  ],
+  paths: [
+    { d: 'M 80 360 L 920 360', tone: 'road', label: '主干道', labelAt: { x: 500, y: 348 } },
+    { d: 'M 500 70 L 500 360', tone: 'road' },
+    { d: 'M 500 360 L 500 890', tone: 'road', label: '访客动线', labelAt: { x: 512, y: 560 } },
+    { d: 'M 80 450 L 920 450', tone: 'road' },
+    { d: 'M 70 70 L 930 70 L 930 870 L 70 870 Z', tone: 'align', dashed: true, label: '周界 2.4 km', labelAt: { x: 500, y: 890 } },
+    { d: 'M 70 780 L 300 780 L 300 540 L 930 540', tone: 'track', dashed: true, label: '巡逻路线', labelAt: { x: 600, y: 528 } },
+  ],
+  nodes: [
+    { x: 500, y: 90, label: '', status: 'ok', r: 6 },
+    { x: 190, y: 845, label: '', status: 'ok', r: 6 },
+    { x: 895, y: 500, label: '', status: 'ok', r: 5 },
+    { x: 103, y: 500, label: '', status: 'warn', r: 5 },
+    { x: 300, y: 360, label: '球机 C-12', status: 'ok', r: 4 },
+    { x: 700, y: 360, label: '枪机 C-18', status: 'ok', r: 4 },
+    { x: 300, y: 540, label: '周界报警', status: 'warn', r: 5 },
+    { x: 800, y: 620, label: '消防通道占用', status: 'warn', r: 5 },
+    { x: 550, y: 730, label: '访客车位 76%', status: 'idle', r: 5 },
+  ],
+  texts: [
+    { x: 120, y: 240, text: '今日入园 1,280 · 访客 126', size: 12, tone: 'value' },
+    { x: 720, y: 240, text: '周界 2.4km · 42 路在线', size: 11, tone: 'hint' },
+    { x: 500, y: 640, text: '入园排队 3 人', size: 10, tone: 'value' },
+    { x: 300, y: 580, text: '翻越告警 · 已派单', size: 10, tone: 'hint' },
+  ],
+};
+
+/** 能耗监测：变电站—10kV 馈线—楼宇表计，重点看“电从哪来、耗在哪” */
+const PARK_ENERGY: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 900 L 40 900 Z', tone: 'yard' },
+    { d: 'M 70 420 L 330 420 L 330 760 L 70 760 Z', tone: 'field', label: '配电区', labelAt: { x: 200, y: 720 } },
+    { d: 'M 380 90 L 930 90 L 930 400 L 380 400 Z', tone: 'pit', label: '办公区', labelAt: { x: 660, y: 360 } },
+    { d: 'M 380 620 L 930 620 L 930 880 L 380 880 Z', tone: 'pit', label: '厂务区', labelAt: { x: 660, y: 840 } },
+  ],
+  blocks: [
+    { x: 120, y: 470, w: 170, h: 110, kind: 'tank', label: '110kV 变电站', status: 'ok', hgt: 16 },
+    { x: 430, y: 150, w: 160, h: 90, kind: 'bld', label: 'A栋 1,240kW', status: 'ok', hgt: 22 },
+    { x: 660, y: 150, w: 160, h: 90, kind: 'bld', label: 'B栋 1,860kW', status: 'warn', hgt: 22 },
+    { x: 430, y: 690, w: 160, h: 80, kind: 'bld', label: '工厂 2,420kW', status: 'ok', hgt: 14 },
+    { x: 660, y: 690, w: 160, h: 80, kind: 'bld', label: 'IDC 980kW', status: 'ok', hgt: 18 },
+    { x: 440, y: 460, w: 160, h: 60, kind: 'cab', label: '10kV 开闭所', status: 'ok' },
+    { x: 690, y: 460, w: 130, h: 60, kind: 'cab', label: '储能 2MWh', status: 'ok' },
+    { x: 470, y: 820, w: 130, h: 45, kind: 'cab', label: '光伏 1.2MW', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 250 580 L 250 545 L 480 545', tone: 'track', label: '10kV 母线', labelAt: { x: 370, y: 530 } },
+    { d: 'M 540 520 L 540 245', tone: 'flow', label: 'F1 1,240kW', labelAt: { x: 550, y: 380 } },
+    { d: 'M 600 480 L 740 480 L 740 245', tone: 'flow', label: 'F2 1,860kW', labelAt: { x: 745, y: 390 } },
+    { d: 'M 480 500 L 510 690', tone: 'flow', label: 'F3 2,420kW', labelAt: { x: 510, y: 610 } },
+    { d: 'M 700 500 L 740 690', tone: 'flow', label: 'F4 980kW', labelAt: { x: 750, y: 610 } },
+    { d: 'M 770 460 L 770 430', tone: 'flow', label: '储能调峰', labelAt: { x: 810, y: 450 } },
+    { d: 'M 540 830 L 540 860', tone: 'flow', label: '光伏反送', labelAt: { x: 590, y: 850 } },
+  ],
+  nodes: [
+    { x: 300, y: 612, label: '总负荷 6.8MW', status: 'ok', r: 7 },
+    { x: 540, y: 250, label: 'A栋表计', status: 'ok', r: 4 },
+    { x: 740, y: 250, label: 'B栋超 12%', status: 'warn', r: 5 },
+    { x: 510, y: 690, label: '工厂表计', status: 'ok', r: 4 },
+    { x: 740, y: 690, label: 'IDC 表计', status: 'ok', r: 4 },
+    { x: 770, y: 440, label: 'SOC 68%', status: 'ok', r: 5 },
+    { x: 540, y: 860, label: '', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 120, y: 430, text: '进线 110kV · 2 路', size: 11, tone: 'hint' },
+    { x: 430, y: 115, text: '办公区 3.1MW', size: 11, tone: 'value' },
+    { x: 430, y: 650, text: '厂务区 3.7MW', size: 11, tone: 'value' },
+  ],
+};
+
+/** 企业运行：按地块看企业、产线、排放与物流，和能耗图的“馈线”区分 */
+const PARK_ENTERPRISE: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 900 L 40 900 Z', tone: 'yard' },
+    { d: 'M 70 90 L 470 90 L 470 390 L 70 390 Z', tone: 'pit', label: 'A 地块', labelAt: { x: 90, y: 120 } },
+    { d: 'M 520 90 L 930 90 L 930 390 L 520 390 Z', tone: 'pit', label: 'B 地块', labelAt: { x: 540, y: 120 } },
+    { d: 'M 70 430 L 470 430 L 470 700 L 70 700 Z', tone: 'pit', label: 'C 地块', labelAt: { x: 90, y: 460 } },
+    { d: 'M 520 430 L 930 430 L 930 700 L 520 700 Z', tone: 'pit', label: 'D 地块', labelAt: { x: 540, y: 460 } },
+  ],
+  blocks: [
+    { x: 120, y: 160, w: 280, h: 140, kind: 'bld', label: '精工制造', status: 'ok', hgt: 16 },
+    { x: 570, y: 160, w: 280, h: 140, kind: 'bld', label: '新材料', status: 'ok', hgt: 16 },
+    { x: 120, y: 490, w: 280, h: 140, kind: 'bld', label: '智能装备', status: 'ok', hgt: 16 },
+    { x: 570, y: 490, w: 280, h: 140, kind: 'bld', label: '生物医药', status: 'warn', hgt: 16 },
+    { x: 120, y: 750, w: 150, h: 70, kind: 'bld', label: '危化品库', status: 'fault', hgt: 10 },
+    { x: 320, y: 750, w: 150, h: 70, kind: 'bld', label: '污水处理', status: 'ok', hgt: 10 },
+    { x: 600, y: 750, w: 150, h: 70, kind: 'bld', label: '物流中心', status: 'ok', hgt: 12 },
+    { x: 800, y: 750, w: 80, h: 70, kind: 'cab', label: '门卫', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 80 410 L 920 410', tone: 'road', label: '物流主路', labelAt: { x: 500, y: 398 } },
+    { d: 'M 80 730 L 920 730', tone: 'road', label: '货运通道', labelAt: { x: 500, y: 718 } },
+    { d: 'M 490 90 L 490 890', tone: 'road' },
+    { d: 'M 340 800 L 340 730 L 490 730', tone: 'flow', label: '原料入厂', labelAt: { x: 410, y: 716 } },
+    { d: 'M 490 730 L 620 730 L 620 750', tone: 'flow', label: '成品出园', labelAt: { x: 560, y: 716 } },
+  ],
+  nodes: [
+    { x: 300, y: 140, label: '产线 3/4 运行', status: 'ok', r: 5 },
+    { x: 700, y: 140, label: '订单 96%', status: 'ok', r: 5 },
+    { x: 300, y: 470, label: '用能正常', status: 'ok', r: 5 },
+    { x: 700, y: 470, label: 'VOC 接近上限', status: 'warn', r: 5 },
+    { x: 300, y: 840, label: '库存 82%', status: 'ok', r: 4 },
+    { x: 400, y: 840, label: 'COD 56', status: 'ok', r: 4 },
+    { x: 680, y: 840, label: '车辆 12 台', status: 'idle', r: 4 },
+  ],
+  texts: [
+    { x: 90, y: 420, text: '在产 286 家 · 今日产值 2,168 万', size: 12, tone: 'value' },
+    { x: 90, y: 885, text: 'A 精工 · B 新材料 · C 装备 · D 医药', size: 10, tone: 'hint' },
+    { x: 620, y: 460, text: 'D 区排放预警', size: 10, tone: 'hint' },
+  ],
+};
+
+/** 招商服务：楼宇去化与租户，不画道路和摄像头 */
+const PARK_INVESTMENT: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 900 L 40 900 Z', tone: 'yard' },
+  ],
+  blocks: [
+    { x: 90, y: 140, w: 190, h: 120, kind: 'bld', label: 'A栋 96%', status: 'ok', hgt: 30 },
+    { x: 310, y: 130, w: 190, h: 130, kind: 'bld', label: 'B栋 88%', status: 'ok', hgt: 36 },
+    { x: 530, y: 150, w: 190, h: 110, kind: 'bld', label: 'C栋 招商中', status: 'warn', hgt: 24 },
+    { x: 750, y: 140, w: 170, h: 120, kind: 'bld', label: 'D栋 54%', status: 'warn', hgt: 20 },
+    { x: 90, y: 390, w: 190, h: 110, kind: 'bld', label: 'E栋 92%', status: 'ok', hgt: 24 },
+    { x: 310, y: 390, w: 190, h: 110, kind: 'bld', label: 'F栋 100%', status: 'ok', hgt: 28 },
+    { x: 530, y: 390, w: 390, h: 110, kind: 'bld', label: '招商中心 / 展厅', status: 'ok', hgt: 12 },
+    { x: 90, y: 600, w: 830, h: 150, kind: 'bld', label: '园区配套 / 商业街', status: 'ok', hgt: 14 },
+    { x: 110, y: 1000, w: 260, h: 110, kind: 'bld', label: '二期标准厂房', status: 'idle', hgt: 10 },
+    { x: 410, y: 1000, w: 260, h: 110, kind: 'bld', label: '人才公寓', status: 'ok', hgt: 24 },
+    { x: 700, y: 1000, w: 220, h: 110, kind: 'bld', label: '商业配套', status: 'idle', hgt: 12 },
+  ],
+  paths: [
+    { d: 'M 70 350 L 930 350', tone: 'road' },
+    { d: 'M 70 550 L 930 550', tone: 'road' },
+    { d: 'M 70 800 L 930 800', tone: 'flow', label: '看房动线', labelAt: { x: 500, y: 788 } },
+    { d: 'M 70 930 L 930 930 L 930 1255 L 70 1255 Z', tone: 'align', dashed: true, label: '二期预留用地 3.2万㎡', labelAt: { x: 500, y: 965 } },
+  ],
+  nodes: [
+    { x: 200, y: 200, label: '入驻 42 家', status: 'ok', r: 5 },
+    { x: 420, y: 200, label: '空置 12 间', status: 'warn', r: 5 },
+    { x: 640, y: 210, label: '意向 6 组', status: 'idle', r: 5 },
+  ],
+  texts: [
+    { x: 90, y: 820, text: '整体去化 92.4% · 平均租金 3.6 元/㎡/日', size: 12, tone: 'value' },
+    { x: 90, y: 865, text: 'C 栋 3—5 层待签约 · 可分割 1,200㎡', size: 11, tone: 'hint' },
+    { x: 650, y: 560, text: '本月新增签约 8 家', size: 10, tone: 'value' },
+    { x: 110, y: 1220, text: '二期预留 3.2万㎡ · 可定制 1,000—8,000㎡', size: 11, tone: 'value' },
+    { x: 110, y: 1250, text: '已平整 · 水电到位 · 2027 年 Q2 交付', size: 10, tone: 'hint' },
+    
+  ],
+};
+
 function chemScene(title: string, sub: string): Scene {
   const copy = structuredClone(CHEM_PARK);
   copy.texts = copy.texts?.map((t, i) =>
@@ -840,7 +1115,8 @@ const SCENES: Record<string, Scene> = {
   // 油气场站：三维无 WebGL 时的二维降级（见 core/webgl.ts）
   oilgas: OILGAS,
   'gas-overview': OILGAS,
-  'gas-pipeline': GAS_PIPELINE,
+  'gas-pipeline': GAS_LONGHAUL,
+  'gas-longhaul': GAS_LONGHAUL,
   'gas-load': GAS_LOAD,
   'gas-safety': OILGAS,
   'gas-efficiency': OILGAS,
@@ -852,8 +1128,13 @@ const SCENES: Record<string, Scene> = {
   chemical: CHEM_PARK,
   gas: OILGAS,
   'natural-gas': OILGAS,
-  campus: GENERIC,
-  park: GENERIC,
+  campus: PARK_OVERVIEW,
+  park: PARK_OVERVIEW,
+  'park-overview': PARK_OVERVIEW,
+  'park-enterprise': PARK_ENTERPRISE,
+  'park-energy': PARK_ENERGY,
+  'park-security': PARK_SECURITY,
+  'park-investment': PARK_INVESTMENT,
   home: GENERIC,
   iot: GENERIC,
 };
@@ -865,14 +1146,30 @@ const scene = computed<Scene>(() => {
   const raw = props.source?.data?.value as { nodes?: Array<Record<string, unknown>>; data?: { nodes?: Array<Record<string, unknown>> } } | null;
   const list = raw?.nodes ?? raw?.data?.nodes;
   if (!Array.isArray(list) || !list.length) return base;
-  const nodes: SNode[] = list.map((n) => ({
+  const incoming = list.map((n) => ({
     x: Number(n.x ?? n.lng ?? 500),
     y: Number(n.y ?? n.lat ?? 300),
     label: String(n.name ?? n.label ?? ''),
-    status: TONES.includes(String(n.status) as Tone) ? (String(n.status) as Tone) : 'ok',
+    status: (TONES.includes(String(n.status) as Tone) ? String(n.status) : 'ok') as Tone,
     r: Number(n.r ?? 5),
   }));
-  return { ...base, nodes };
+  // 设计稿的节点位置不能交给后端抽象坐标覆盖：
+  // 同名按状态回写，同名楼宇只染色不叠标签，未匹配的监测点才补进来。
+  const blocks = (base.blocks ?? []).map((b) => {
+    const hit = incoming.find((n) => n.label && n.label === b.label);
+    return hit ? { ...b, status: hit.status } : b;
+  });
+  const nodes = (base.nodes ?? []).map((n) => {
+    const hit = incoming.find((x) => x.label && x.label === n.label);
+    return hit ? { ...n, status: hit.status } : n;
+  });
+  for (const n of incoming) {
+    if (!n.label) continue;
+    if (blocks.some((b) => b.label === n.label)) continue;
+    if (nodes.some((x) => x.label === n.label)) continue;
+    nodes.push(n);
+  }
+  return { ...base, blocks, nodes };
 });
 
 /** 解析 scene.vb（'0 0 w h'）：让背景、网格与刻度跟随画布尺寸 */
@@ -940,17 +1237,26 @@ const treePoints = computed(() => {
   return pts;
 });
 
-/** 区域名标注：从路径坐标取包围盒中心，并夹到左右浮层之间的可视安全区 */
-function areaLabelPos(d: string) {
+/** 场景文字随画布宽度补偿：1000 宽的图放进 ~760px 中区时，11 号字只剩 8px，必须放大 */
+const textScale = computed(() => Math.max(1.2, Math.min(2.0, 1000 / Math.max(1, vbBox.value.w) * 1.65)));
+
+/** 区域名标注：优先 labelAt；否则取路径包围盒中心，并夹到左右浮层之间的可视安全区 */
+function areaLabelPos(a: SArea) {
+  if (a.labelAt) return a.labelAt;
+  const d = a.d;
   const nums = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
   let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
   for (let i = 0; i + 1 < nums.length; i += 2) {
     minX = Math.min(minX, nums[i]); maxX = Math.max(maxX, nums[i]);
     minY = Math.min(minY, nums[i + 1]); maxY = Math.max(maxY, nums[i + 1]);
   }
-  const x = Math.min(715, Math.max(285, (minX + maxX) / 2));
-  const y = Math.min(470, Math.max(80, (minY + maxY) / 2 + 4));
-  return { x, y };
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2 + 4;
+  // 林牧页左右有浮层，区域名夹在可视带内；园区/燃气等全幅页面按真实包围盒放
+  if (isForestScene.value) {
+    return { x: Math.min(715, Math.max(285, cx)), y: Math.min(470, Math.max(80, cy)) };
+  }
+  return { x: cx, y: cy };
 }
 
 const AREA_FILL: Record<string, string> = {
@@ -981,6 +1287,9 @@ const AREA_FILL: Record<string, string> = {
           <feGaussianBlur stdDeviation="3" result="b" />
           <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
         </filter>
+        <marker id="scene-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="3.4" markerHeight="3.4" orient="auto-start-reverse">
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--accent, #4fd4ff)" opacity="0.9" />
+        </marker>
       </defs>
 
       <rect x="0" y="0" :width="vbBox.w" :height="vbBox.h" fill="url(#scene-bg)" />
@@ -1024,18 +1333,17 @@ const AREA_FILL: Record<string, string> = {
         v-for="(a, i) in scene.areas"
         v-show="a.label"
         :key="'al' + i"
-        :x="areaLabelPos(a.d).x"
-        :y="areaLabelPos(a.d).y"
+        :x="areaLabelPos(a).x"
+        :y="areaLabelPos(a).y"
         text-anchor="middle"
-        font-size="11"
+        :font-size="11 * textScale"
         fill="rgba(196, 220, 244, 0.9)"
         letter-spacing="0.5"
       >{{ a.label }}</text>
 
       <!-- 道路 / 轨道 / 流动线 -->
+      <g v-for="(p, i) in scene.paths" :key="'p' + i">
       <path
-        v-for="(p, i) in scene.paths"
-        :key="'p' + i"
         :d="p.d"
         fill="none"
         :stroke="p.tone === 'flow' ? 'var(--accent, #4fd4ff)' : p.tone === 'track' ? 'rgba(160, 190, 225, 0.55)' : 'rgba(120, 160, 220, 0.28)'"
@@ -1043,7 +1351,19 @@ const AREA_FILL: Record<string, string> = {
         :stroke-dasharray="p.dashed ? '6 6' : undefined"
         :filter="p.tone === 'flow' ? 'url(#scene-glow)' : undefined"
         stroke-linecap="round"
+        :marker-end="p.tone === 'flow' ? 'url(#scene-arrow)' : undefined"
+        :class="{ 'scene-flow': p.tone === 'flow' }"
       />
+      <text
+        v-if="p.label && p.labelAt"
+        :x="p.labelAt.x"
+        :y="p.labelAt.y"
+        text-anchor="middle"
+        :font-size="10 * textScale"
+        fill="#8fcdf5"
+        class="scene-path-label"
+      >{{ p.label }}</text>
+      </g>
 
       <!-- 指北针与比例尺 -->
       <g v-if="isForestScene" transform="translate(690, 452)" stroke="rgba(96, 170, 240, 0.5)" fill="none">
@@ -1060,7 +1380,52 @@ const AREA_FILL: Record<string, string> = {
 
       <!-- 建筑 / 跑道 / 母线 / 变压器 / 车厢 -->
       <g v-for="(b, i) in scene.blocks" :key="'b' + i">
+        <!-- 2.5D 楼宇：底面投影 + 前后墙面 + 顶面；hgt 真正决定拉伸高度 -->
+        <template v-if="b.hgt">
+          <polygon
+            :points="`${b.x},${b.y + b.h} ${b.x + b.w},${b.y + b.h} ${b.x + b.w + 8},${b.y + b.h - 8} ${b.x + 8},${b.y + b.h - 8}`"
+            fill="rgba(4, 12, 26, 0.55)"
+          />
+          <polygon
+            :points="`${b.x + b.w},${b.y} ${b.x + b.w},${b.y + b.h} ${b.x + b.w + 8},${b.y + b.h - 8 - b.hgt} ${b.x + b.w + 8},${b.y - 8 - b.hgt}`"
+            fill="rgba(38, 88, 146, 0.72)"
+          />
+          <polygon
+            :points="`${b.x},${b.y + b.h} ${b.x + b.w},${b.y + b.h} ${b.x + b.w + 8},${b.y + b.h - 8 - b.hgt} ${b.x + 8},${b.y + b.h - 8 - b.hgt}`"
+            fill="rgba(24, 60, 106, 0.82)"
+          />
+          <rect
+            :x="b.x + 8"
+            :y="b.y - b.hgt - 8"
+            :width="b.w"
+            :height="b.h"
+            rx="3"
+            :fill="b.status === 'warn' ? 'rgba(226, 154, 40, 0.62)' : b.status === 'fault' ? 'rgba(210, 66, 84, 0.60)' : 'rgba(72, 146, 210, 0.58)'"
+            :stroke="b.status === 'warn' ? 'rgba(255, 196, 92, 0.95)' : b.status === 'fault' ? 'rgba(255, 120, 138, 0.95)' : 'rgba(150, 218, 255, 0.85)'"
+            stroke-width="1.2"
+          />
+          <!-- 顶面设备/窗带，让楼宇不是纯色块 -->
+          <line
+            :x1="b.x + 16"
+            :y1="b.y - b.hgt - 8 + 14"
+            :x2="b.x + b.w - 4"
+            :y2="b.y - b.hgt - 8 + 14"
+            stroke="rgba(177, 224, 255, 0.30)"
+            stroke-width="1"
+          />
+          <text
+            v-if="b.label"
+            :x="b.x + 8 + b.w / 2"
+            :y="b.y - b.hgt - 8 + b.h / 2"
+            text-anchor="middle"
+            dominant-baseline="middle"
+            fill="#eaf6ff"
+            :font-size="11 * textScale"
+            font-weight="600"
+          >{{ b.label }}</text>
+        </template>
         <rect
+          v-else
           :x="b.x"
           :y="b.y"
           :width="b.w"
@@ -1080,9 +1445,13 @@ const AREA_FILL: Record<string, string> = {
           :stroke="
             b.kind === 'runway'
               ? 'rgba(160, 190, 225, 0.35)'
-              : b.kind === 'bus'
-                ? 'var(--primary, #2f7dff)'
-                : 'rgba(104, 186, 255, 0.55)'
+              : b.status === 'warn'
+                ? 'rgba(255, 176, 32, 0.8)'
+                : b.status === 'fault'
+                  ? 'rgba(255, 90, 110, 0.85)'
+                  : b.kind === 'bus'
+                    ? 'var(--primary, #2f7dff)'
+                    : 'rgba(104, 186, 255, 0.55)'
           "
           stroke-width="1"
         />
@@ -1111,13 +1480,13 @@ const AREA_FILL: Record<string, string> = {
           />
         </template>
         <text
-          v-if="b.label"
+          v-if="b.label && !b.hgt"
           :x="b.kind === 'bus' ? b.x + b.w : b.kind === 'tank' ? b.x + b.w + 8 : b.kind === 'runway' ? b.x + 12 : b.x + b.w / 2"
-          :y="b.kind === 'bus' ? b.y - 8 : b.kind === 'tank' ? b.y + b.h / 2 : b.kind === 'runway' ? b.y - 6 : b.y + b.h / 2"
+          :y="b.kind === 'bus' ? b.y - 8 : b.kind === 'gate' ? b.y - 8 : b.kind === 'tank' ? b.y + b.h / 2 : b.kind === 'runway' ? b.y - 6 : b.y + b.h / 2"
           :text-anchor="b.kind === 'bus' ? 'end' : b.kind === 'tank' || b.kind === 'runway' ? 'start' : 'middle'"
           :dx="b.kind === 'bus' ? 0 : b.kind === 'tank' ? 0 : 0"
           fill="#b9cde5"
-          font-size="11"
+          :font-size="11 * textScale"
           dominant-baseline="middle"
         >{{ b.label }}</text>
       </g>
@@ -1139,7 +1508,7 @@ const AREA_FILL: Record<string, string> = {
           :x="n.x + 9"
           :y="n.y - 8"
           fill="#a9c0d8"
-          font-size="10"
+          :font-size="10 * textScale"
         >{{ n.label }}</text>
       </g>
 
@@ -1151,13 +1520,13 @@ const AREA_FILL: Record<string, string> = {
         :y="t.y"
         :text-anchor="t.anchor ?? 'start'"
         :fill="t.tone === 'value' ? 'var(--accent, #4fd4ff)' : t.tone === 'hint' ? '#7e94ad' : '#cfe3f7'"
-        :font-size="t.size ?? 11"
+        :font-size="(t.size ?? 11) * textScale"
         :font-weight="t.tone === 'label' ? 600 : 400"
       >{{ t.text }}</text>
 
       <!-- 图面装饰：随画布尺寸定位（指北针 / 比例尺 / 图例 / 说明） -->
       <g class="scene-chrome" stroke-width="1">
-      <g :transform="`translate(${vbBox.w - 46}, ${vbBox.h * 0.09})`">
+      <g :transform="`translate(${vbBox.w - 46}, ${vbBox.h * 0.055})`">
         <circle cx="0" cy="-34" r="15" fill="none" stroke="rgba(96, 170, 240, 0.28)" />
         <path d="M 0 -48 L 4.5 -32 L 0 -36.5 L -4.5 -32 Z" fill="rgba(126, 212, 255, 0.75)" />
         <text x="0" y="-52" text-anchor="middle" font-size="9" fill="#8fb0d8">N</text>
@@ -1170,7 +1539,7 @@ const AREA_FILL: Record<string, string> = {
         <text x="0" y="15" font-size="9" fill="#7e94ad">0</text>
         <text x="110" y="15" font-size="9" fill="#7e94ad" text-anchor="end">500m</text>
       </g>
-      <text v-if="caption" :x="vbBox.w / 2" :y="vbBox.h * 0.06" text-anchor="middle" font-size="10" fill="#7e94ad" letter-spacing="1">{{ caption }}</text>
+
       </g>
       </svg>
     </div>
@@ -1181,5 +1550,8 @@ const AREA_FILL: Record<string, string> = {
 .scene { position: relative; width: 100%; height: 100%; overflow: hidden; display: flex; align-items: center; justify-content: center; }
  .scene-frame { position: relative; }
 .scene-frame svg { display: block; width: 100%; height: 100%; }
+.scene-flow { stroke-dasharray: 7 7; animation: scene-flow-dash 1.2s linear infinite; }
+@keyframes scene-flow-dash { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -28; } }
+.scene-path-label { paint-order: stroke; stroke: rgba(3, 12, 24, 0.9); stroke-width: 3px; letter-spacing: 0.4px; }
 
 </style>

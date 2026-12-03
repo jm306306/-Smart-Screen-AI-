@@ -329,7 +329,7 @@ function trendText(t?: string): string {
 }
 .hero-value {
   margin-top: 4px;
-  font-size: clamp(38px, 3.1vw, 56px);
+  font-size: clamp(32px, 2.05vw, 42px);
   line-height: 1;
   font-weight: 700;
   font-family: 'DIN Alternate', 'Bahnschrift', 'Arial Narrow', sans-serif;
@@ -339,7 +339,7 @@ function trendText(t?: string): string {
   white-space: nowrap;
 }
 .free-stat-hero.is-arc .hero-main { justify-content: flex-end; align-items: center; padding-bottom: 6px; }
-.free-stat-hero.is-arc .hero-value { font-size: clamp(30px, 2.35vw, 43px); letter-spacing: 0.5px; }
+.free-stat-hero.is-arc .hero-value { font-size: clamp(28px, 1.95vw, 38px); letter-spacing: 0.5px; }
 .free-stat-hero.is-arc .hero-label { margin-bottom: 2px; justify-content: center; }
 .free-stat-hero.is-arc .hero-value { text-align: center; }
 .hero-unit {
@@ -366,7 +366,7 @@ function trendText(t?: string): string {
   color: var(--text-secondary, #8fb0d8);
 }
 .hero-side {
-  flex: 0 0 38%;
+  flex: 0 0 42%;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -396,7 +396,7 @@ function trendText(t?: string): string {
   background: var(--card-accent, #39d6f6);
 }
 .side-value {
-  font-size: clamp(18px, 1.35vw, 26px);
+  font-size: clamp(21px, 1.5vw, 29px);
   line-height: 1.1;
   font-weight: 700;
   font-family: 'DIN Alternate', 'Bahnschrift', 'Arial Narrow', sans-serif;

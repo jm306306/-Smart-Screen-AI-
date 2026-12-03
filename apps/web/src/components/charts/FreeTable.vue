@@ -249,7 +249,7 @@ function pctOf(row: Record<string, unknown>): string {
 .free-table::-webkit-scrollbar-thumb { background: rgba(70, 216, 255, 0.45); border-radius: 3px; }
 .free-table table {
   width: 100%;
-  height: 100%;
+  height: calc(100% - 8px);
   border-collapse: collapse;
   table-layout: fixed;
   color: var(--text-color, #e6f1ff);

@@ -499,7 +499,7 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
       regions: [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:office-building', title: '园区态势', options: { items: [{ label: '入驻企业', value: 286 }, { label: '在园人数', value: '1.86万' }, { label: '入驻率', value: '92.4%' }] } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '人流量趋势', options: { chartType: 'line', series: [{ name: '在园人数', data: [15000, 16800, 18200, 19000, 18600, 17800, 18400] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '楼宇状态', options: { columns: [{ prop: 'building', label: '楼宇' }, { prop: 'occupancy', label: '入驻率' }, { prop: 'status', label: '状态' }], data: [{ building: 'A栋', occupancy: '96%', status: '正常' }, { building: 'B栋', occupancy: '88%', status: '正常' }, { building: 'C栋', occupancy: '—', status: '招商中' }], scroll: true, poll: 5000 } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '楼宇状态', options: { variant: 'table', fontSize: 12, pageSize: 6, columns: [{ prop: 'building', label: '楼宇' }, { prop: 'area', label: '建面' }, { prop: 'occupancy', label: '入驻率' }, { prop: 'status', label: '状态' }], data: [{ building: 'A栋', area: '2.6万㎡', occupancy: '96%', status: '正常' }, { building: 'B栋', area: '3.2万㎡', occupancy: '88%', status: '正常' }, { building: 'C栋', area: '1.8万㎡', occupancy: '0%', status: '招商中' }, { building: 'D栋', area: '2.1万㎡', occupancy: '54%', status: '预警' }, { building: 'E栋', area: '1.6万㎡', occupancy: '92%', status: '正常' }, { building: 'F栋', area: '1.2万㎡', occupancy: '100%', status: '正常' }], scroll: true, poll: 5000 } },
         { id: 'm4', zone: 'center', component: 'FreeMap', icon: 'mdi:map-marker-radius', title: '园区 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
         { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗分布', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: 'A栋', value: 32 }, { name: 'B栋', value: 28 }, { name: 'C栋', value: 18 }, { name: '公共区域', value: 22 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:office-building', title: '停车运营', options: { items: [{ label: '车位总数', value: 2860 }, { label: '占用率', value: '76%' }, { label: '今日收入', value: '8.6万' }] } },
@@ -865,8 +865,8 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   park: {
     menu: ['园区总览', '企业运行', '能耗监测', '安防通行', '招商服务'],
-    scene: 'generic',
-    sceneTitle: '园区平面',
+    scene: 'park-overview',
+    sceneTitle: '园区总平面 · 建筑 / 道路 / 视频点位',
   },
   aerospace: {
     menu: ['任务总览', '飞行监视', '测控网', '载荷状态', '安全管控'],
@@ -1142,6 +1142,11 @@ const SUBPAGE_SCENE: Record<string, string> = {
   'new-energy': 'energy',
 };
 
+/** 同一行业不同页面必须换主视觉：总览看全景，能耗看馈线，安防看门禁与视频 */
+const SUBPAGE_SCENES: Record<string, string[]> = {
+  park: ['park-enterprise', 'park-energy', 'park-security', 'park-investment'],
+};
+
 const D7 = [82, 96, 108, 101, 118, 126, 112];
 const D7B = [22, 28, 34, 31, 38, 42, 36];
 
@@ -1150,6 +1155,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   const labels = menu.slice(1, 5).map((m) => m.label);
   if (!nouns || labels.length < 4) return [];
   const scene = SUBPAGE_SCENE[key] ?? 'generic';
+  const sceneIds = SUBPAGE_SCENES[key] ?? [scene, scene, scene, scene];
   const [n1, n2, n3, n4] = nouns;
 
   // id 必须透传：早前硬编码 id='s1'/zone='left-top'，导致 s6 也变成 s1，页面出现重复 region 与错位叠加
@@ -1161,7 +1167,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     title, options: { chartType, series },
   });
   // 表格只给 3 行会在整页布局里显得空，补齐到 6 行（编号递推、状态轮换，保持可信）
-  const fillRows = (rows: Array<Array<string | number>>, total = 8) => {
+  const fillRows = (rows: Array<Array<string | number>>, total = 4) => {
     const pool = ['正常', '正常', '告警', '正常', '检修', '预警', '正常', '正常'];
     const out: Array<Array<string | number>> = [];
     for (let i = 0; i < total; i += 1) {
@@ -1181,16 +1187,62 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   };
   const table = (zone: string, id: string, title: string, columns: string[], rows: Array<Array<string | number>>) => ({
     id, zone, component: 'FreeTable', icon: 'mdi:table-large', title,
-    options: { columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
+    options: { variant: 'table', fontSize: 12, pageSize: 4, columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
   });
-  const sceneRegion = (title: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: scene, title } });
+  const sceneRegion = (title: string, sceneId: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: sceneId, title } });
+
+  if (key === 'park') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '企业运行', [{ label: '在册企业', value: 286 }, { label: '在产', value: 268 }, { label: '停产', value: 18 }]),
+        chart('left-middle', 's2', '企业产值趋势', 'line', [{ name: '产值', data: [168, 182, 176, 196, 208, 214, 226] }]),
+        table('left-bottom', 's3', '企业运行明细', ['企业', '地块', '产值', '状态'], [['精工制造', 'A', '682万', '正常'], ['新材料', 'B', '514万', '正常'], ['生物医药', 'D', '386万', '预警'], ['智能装备', 'C', '428万', '正常']]),
+        s('企业地块 · 产线 / 排放 / 物流', sceneIds[0]),
+        chart('right-top', 's5', '产业类型占比', 'pie', [{ name: '类型', data: [{ name: '精密制造', value: 96 }, { name: '新材料', value: 62 }, { name: '生物医药', value: 38 }, { name: '数字服务', value: 36 }] }]),
+        statCard('s6', '运行质量', [{ label: '亩均产值', value: '286万' }, { label: '订单交付', value: '96.2%' }, { label: '用能强度', value: '0.42' }]),
+        table('right-middle', 's7', '企业诉求', ['企业', '事项', '状态'], [['精工', '用电扩容', '处理中'], ['新材料', '物流通道', '已办结'], ['医药', '排放预警', '核查中']]),
+        chart('bottom', 's8', '分时产值', 'bar', [{ name: '万元', data: [860, 1020, 1180, 980, 1260, 1340, 1180] }]),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '能耗监测', [{ label: '总负荷', value: '6.8MW' }, { label: '今日用电', value: '82.6MWh' }, { label: '绿电占比', value: '18%' }]),
+        chart('left-middle', 's2', '负荷曲线', 'line', [{ name: '实际', data: [4.2, 4.8, 5.6, 6.1, 6.8, 6.4, 5.2] }, { name: '计划', data: [4.4, 5, 5.4, 5.8, 6.4, 6.2, 5.2] }]),
+        table('left-bottom', 's3', '馈线负荷', ['馈线', '回路', '负荷', '状态'], [['F1', 'A栋', '1,240kW', '正常'], ['F2', 'B栋', '1,860kW', '重载'], ['F3', '工厂', '2,420kW', '正常'], ['F4', 'IDC', '980kW', '正常']]),
+        s('能耗监测 · 变电站 / 馈线 / 楼宇负荷', sceneIds[1]),
+        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '构成', data: [{ name: '生产', value: 46 }, { name: '空调', value: 24 }, { name: '照明', value: 18 }, { name: 'IDC', value: 12 }] }]),
+        statCard('s6', '能效指标', [{ label: '单位产值能耗', value: '0.42' }, { label: '峰谷差', value: '2.4MW' }, { label: '储能 SOC', value: '68%' }]),
+        table('right-middle', 's7', '表计告警', ['表计', '异常', '等级'], [['B栋', '负荷超 12%', '预警'], ['F2', '电压波动', '提示'], ['F4', '通信恢复', '正常']]),
+        chart('bottom', 's8', '分时用电', 'bar', [{ name: 'MWh', data: [3.2, 3.8, 4.5, 5.1, 6.2, 5.8, 4.6] }]),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '安防通行', [{ label: '今日入园', value: 1280 }, { label: '在园人数', value: 860 }, { label: '通行告警', value: 12 }]),
+        chart('left-middle', 's2', '入园趋势', 'bar', [{ name: '今日', data: [820, 1010, 1180, 1260, 1280, 1160, 980] }, { name: '昨日', data: [760, 940, 1100, 1180, 1220, 1080, 920] }]),
+        table('left-bottom', 's3', '门禁记录', ['门禁', '方向', '时间', '结果'], [['北门', '入', '08:12', '通过'], ['南门', '入', '08:26', '通过'], ['东门', '出', '09:04', '通过'], ['西门', '入', '09:18', '核验']]),
+        s('安防通行 · 门禁 / 周界 / 视频覆盖', sceneIds[2]),
+        chart('right-top', 's5', '通行构成', 'pie', [{ name: '构成', data: [{ name: '员工', value: 600 }, { name: '访客', value: 120 }, { name: '车辆', value: 500 }, { name: '物流', value: 60 }] }]),
+        statCard('s6', '安防效率', [{ label: '平均核验', value: '6.2s' }, { label: '周界在线', value: '100%' }, { label: '视频在线', value: '96%' }]),
+        table('right-middle', 's7', '安防事件', ['时间', '位置', '类型', '状态'], [['09:42', '东门', '车辆滞留', '已处理'], ['10:06', '北门', '访客超时', '处理中'], ['10:28', '周界', '翻越告警', '已派单']]),
+        chart('bottom', 's8', '分时通行', 'bar', [{ name: '人次', data: [260, 420, 560, 480, 380, 620, 540] }]),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '招商服务', [{ label: '整体去化', value: '92.4%' }, { label: '在谈项目', value: 18 }, { label: '可租面积', value: '1.2万㎡' }]),
+        chart('left-middle', 's2', '去化趋势', 'line', [{ name: '去化率', data: [84, 86, 88, 89, 91, 92, 92.4] }]),
+        table('left-bottom', 's3', '招商项目', ['项目', '面积', '阶段', '负责人'], [['C栋 3F', '1,200㎡', '在谈', '张经理'], ['D栋 5F', '860㎡', '意向', '李经理'], ['E栋 2F', '420㎡', '已签约', '王经理'], ['F栋 1F', '260㎡', '带看']]),
+        s('招商服务 · 楼宇去化 / 租户 / 看房动线', sceneIds[3]),
+        chart('right-top', 's5', '租户结构', 'pie', [{ name: '租户', data: [{ name: '研发办公', value: 48 }, { name: '智能制造', value: 26 }, { name: '企业服务', value: 18 }, { name: '商业配套', value: 8 }] }]),
+        statCard('s6', '招商效率', [{ label: '成交周期', value: '21天' }, { label: '平均租金', value: '3.6元' }, { label: '续租率', value: '88%' }]),
+        table('right-middle', 's7', '招商待办', ['客户', '事项', '状态'], [['某科技', 'C栋看房', '今日'], ['某新材料', '合同评审', '处理中'], ['某服务商', 'E栋签约', '已办结']]),
+        chart('bottom', 's8', '月度签约', 'bar', [{ name: '家', data: [2, 3, 5, 4, 6, 8, 7] }]),
+      ]),
+    ];
+  }
 
   return [
     subPage('nav1', labels[0], [
       statCard('s1', labels[0], [{ label: `${n1}总数`, value: 186 }, { label: '在线 / 正常', value: 172 }, { label: '异常', value: 14 }]),
       chart('left-middle', 's2', `${labels[0]}趋势`, 'line', [{ name: n1, data: D7 }]),
       table('left-bottom', 's3', `${n1}明细`, [n1, '位置', '状态'], [['A-01', '东区', '正常'], ['A-05', '东区', '告警'], ['B-12', '西区', '正常']]),
-      sceneRegion(labels[0]),
+      sceneRegion(labels[0], sceneIds[0]),
       chart('right-top', 's5', `${n1}类型占比`, 'pie', [{ name: '类型', data: [{ name: '一类', value: 62 }, { name: '二类', value: 74 }, { name: '三类', value: 50 }] }]),
       statCard('s6', '关键指标', [{ label: '运行率', value: '92.5%' }, { label: `${n2}完好`, value: '96%' }, { label: '平均处置', value: '18min' }]),
       table('right-bottom', 's7', `${n2}状态`, [n2, '负荷', '状态'], [['01', '68%', '正常'], ['02', '86%', '重载'], ['03', '—', '检修']]),
@@ -1200,7 +1252,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
       statCard('s1', labels[1], [{ label: `${n2}数量`, value: 96 }, { label: '投运', value: 88 }, { label: '停机', value: 8 }]),
       chart('left-middle', 's2', `${labels[1]}走势`, 'line', [{ name: n2, data: D7 }, { name: '计划', data: D7.map((v) => v - 4) }]),
       table('left-bottom', 's3', `${n2}清单`, [n2, '投运日期', '状态'], [['01#', '2023-06', '运行'], ['02#', '2024-03', '运行'], ['03#', '2021-11', '停机']]),
-      sceneRegion(labels[1]),
+      sceneRegion(labels[1], sceneIds[1]),
       chart('right-top', 's5', `${n2}构成`, 'pie', [{ name: '构成', data: [{ name: '主用', value: 56 }, { name: '备用', value: 28 }, { name: '其他', value: 12 }] }]),
       statCard('s6', '运行质量', [{ label: '可利用率', value: '98.2%' }, { label: '故障率', value: '1.4%' }, { label: '响应时长', value: '22min' }]),
       table('right-bottom', 's7', `${n2}告警`, [n2, '告警', '等级'], [['01#', '温度偏高', '预警'], ['05#', '通信中断', '提示'], ['08#', '—', '正常']]),
@@ -1210,7 +1262,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
       statCard('s1', labels[2], [{ label: `${n3}今日`, value: 1280 }, { label: '完成', value: 1206 }, { label: '超时', value: 12 }]),
       chart('left-middle', 's2', `${labels[2]}趋势`, 'bar', [{ name: '今日', data: D7 }, { name: '昨日', data: D7.map((v) => v - 9) }]),
       table('left-bottom', 's3', `${n3}记录`, [n3, '计划', '实际'], [['T-01', '08:00', '07:56'], ['T-02', '10:30', '10:34'], ['T-03', '14:00', '14:02']]),
-      sceneRegion(labels[2]),
+      sceneRegion(labels[2], sceneIds[2]),
       chart('right-top', 's5', `${n3}分布`, 'pie', [{ name: '分布', data: [{ name: '班次一', value: 42 }, { name: '班次二', value: 38 }, { name: '班次三', value: 24 }] }]),
       statCard('s6', '效率指标', [{ label: '准点率', value: '96.4%' }, { label: '平均耗时', value: '6.2min' }, { label: '环比', value: '+3.1%' }]),
       table('right-bottom', 's7', `${n3}异常`, [n3, '异常', '处理'], [['T-04', '延迟 8min', '已处理'], ['T-05', '缺料', '处理中'], ['T-06', '—', '—']]),
@@ -1220,7 +1272,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
       statCard('s1', labels[3], [{ label: '今日告警', value: 36 }, { label: '未处理', value: 5 }, { label: '平均处置', value: '15min' }]),
       chart('left-middle', 's2', '告警趋势', 'line', [{ name: '告警', data: D7B }]),
       table('left-bottom', 's3', '实时告警', [n4, '告警', '等级'], [['A-01', '超限', '紧急'], ['B-03', '波动', '预警'], ['C-07', '离线', '提示']]),
-      sceneRegion(labels[3]),
+      sceneRegion(labels[3], sceneIds[3]),
       chart('right-top', 's5', '告警等级', 'pie', [{ name: '等级', data: [{ name: '紧急', value: 3 }, { name: '预警', value: 9 }, { name: '提示', value: 18 }, { name: '已恢复', value: 6 }] }]),
       statCard('s6', '处置效率', [{ label: '确认及时率', value: '93%' }, { label: '闭环率', value: '87%' }, { label: '重复告警', value: 4 }]),
       table('right-bottom', 's7', '处置记录', [n4, '处理人', '状态'], [['A-01', '张工', '处理中'], ['B-03', '李工', '已处理'], ['C-07', '王工', '已派单']]),
@@ -1253,7 +1305,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   iot: ['M', 'B', 'T', 'D'],
   'power-energy': ['L', 'M', 'B', 'D'],
   campus: ['B', 'M', 'T', 'D'],
-  park: ['M', 'B', 'D', 'T'],
+  park: ['M', 'B', 'M', 'T'],
   aerospace: ['T', 'B', 'M', 'D'],
   'smart-home': ['B', 'T', 'M', 'D'],
   chemical: ['M', 'T', 'B', 'D'],
