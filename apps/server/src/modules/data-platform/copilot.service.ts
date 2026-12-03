@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { DatabaseService } from './db/database.service';
 import { startOfTodayLocal, toDbTime, toLocalIso } from './db/time.util';
 import { StatsService, type StatsFilter } from './stats/stats.service';
+import { StudioCopilotService } from './studio-copilot.service';
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
@@ -15,15 +16,23 @@ const LEVEL_MAP: Record<string, string> = {
 
 @Injectable()
 export class CopilotService {
-  constructor(private readonly db: DatabaseService, private readonly stats: StatsService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly stats: StatsService,
+    private readonly studioCopilot: StudioCopilotService,
+  ) {}
 
   /**
    * 语义层最小闭环：先把问题解析成 指标 + 维度 + 时间范围，再走统一 /stats。
    * 模型不拼 SQL；这里同样不拼，只做意图映射。
    */
-  ask(question: string, tenantId = 'local-bjgd') {
+  ask(question: string, tenantId = 'local-bjgd', projectId?: string, pageId?: string) {
     if (!question?.trim()) throw new BadRequestException('question 不能为空');
     const q = question.trim();
+    if (projectId) {
+      const studio = this.studioCopilot.ask(q, projectId, pageId, tenantId);
+      if (studio) return studio;
+    }
 
     const level = this.parseLevel(q);
     const { from, to, label: timeLabel } = this.parseTime(q);

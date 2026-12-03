@@ -5,6 +5,7 @@ import AiCopilotLauncher from './AiCopilotLauncher.vue';
 import AiCopilotPanel from './AiCopilotPanel.vue';
 import AlarmAiDrawer from './AlarmAiDrawer.vue';
 import AiActionConfirm from './AiActionConfirm.vue';
+import { resolvePersona } from './copilot-persona';
 
 /**
  * 数智员工全局浮层：汇总悬浮入口、对话面板、研判抽屉、动作确认。
@@ -12,6 +13,13 @@ import AiActionConfirm from './AiActionConfirm.vue';
  */
 const store = useScreenStore();
 const tenantId = computed(() => store.project?.tenantId ?? 'local-bjgd');
+const project = computed(() => store.project);
+const page = computed(() => store.currentPage);
+const persona = computed(() => resolvePersona({
+  template: project.value?.template,
+  industry: project.value?.industry,
+  projectName: project.value?.name,
+}));
 
 const panelOpen = ref(false);
 const drawerAlarmId = ref<string | null>(null);
@@ -44,8 +52,23 @@ onBeforeUnmount(() => window.removeEventListener('ssai:ai-diagnose', onDiagnoseE
 
 <template>
   <div class="ai-overlay">
-    <AiCopilotLauncher @toggle="panelOpen = !panelOpen" />
-    <AiCopilotPanel v-if="panelOpen" :tenant-id="tenantId" @close="panelOpen = false" />
+    <AiCopilotLauncher
+      :title="persona.title"
+      :icon="persona.avatarIcon"
+      :tone="persona.tone"
+      @toggle="panelOpen = !panelOpen"
+    />
+    <AiCopilotPanel
+      v-if="panelOpen"
+      :tenant-id="tenantId"
+      :project-id="project?.id"
+      :project-name="project?.name"
+      :industry="project?.industry"
+      :template="project?.template"
+      :page-id="page?.id"
+      :page-title="page?.title"
+      @close="panelOpen = false"
+    />
     <AlarmAiDrawer
       :visible="drawerAlarmId != null"
       :alarm-id="drawerAlarmId"

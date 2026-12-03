@@ -364,11 +364,15 @@ async function loadFromServer(): Promise<boolean> {
     const pages = items.map((it) => it.page);
     // 项目名来自项目清单（不是首页标题）；老项目清单不存在时回退首页标题
     let projectName = pages[0]?.title ?? projectId;
+    let industry: string | undefined;
+    let template: string | undefined;
     try {
       const metaRes = await fetch(`/api/studio/projects/${encodeURIComponent(projectId)}?tenantId=${encodeURIComponent(tenantId)}`);
       if (metaRes.ok) {
-        const meta = (await metaRes.json()) as { name?: string };
+        const meta = (await metaRes.json()) as { name?: string; industry?: string; template?: string };
         if (meta.name) projectName = meta.name;
+        industry = meta.industry;
+        template = meta.template;
       }
     } catch {
       /* 老项目无项目清单，沿用首页标题 */
@@ -377,6 +381,8 @@ async function loadFromServer(): Promise<boolean> {
       id: projectId,
       tenantId,
       name: projectName,
+      industry,
+      template,
       theme: (pages[0]?.theme as string) || 'pipeline-blue',
       layout: pages[0]?.layout ?? 'screen-main',
       pages,

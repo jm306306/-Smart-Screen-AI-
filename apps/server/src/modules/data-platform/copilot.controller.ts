@@ -14,14 +14,14 @@ export class CopilotController {
   }
 
   @Post('query')
-  ask(@Body() body: { question: string; tenantId?: string }) {
-    const result = this.copilot.ask(body.question, body.tenantId);
+  ask(@Body() body: { question: string; tenantId?: string; projectId?: string; pageId?: string }) {
+    const result = this.copilot.ask(body.question, body.tenantId, body.projectId, body.pageId);
     return this.ok({ ...result, question: body.question });
   }
 
   @Get('query')
   askGet(@Query() q: Record<string, string>) {
-    const result = this.copilot.ask(q.q ?? q.question ?? '', q.tenantId);
+    const result = this.copilot.ask(q.q ?? q.question ?? '', q.tenantId, q.projectId, q.pageId);
     return this.ok({ ...result, question: q.q ?? q.question ?? '' });
   }
 }

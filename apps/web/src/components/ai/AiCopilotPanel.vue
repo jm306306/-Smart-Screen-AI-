@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus';
 import { askCopilot, recordTrace } from './ai-api';
 import type { CopilotAnswer } from './ai-types';
 import AiAvatar from './AiAvatar.vue';
+import { personaSuggestions, resolvePersona } from './copilot-persona';
 import ReportExportBar from './ReportExportBar.vue';
 
 /**
@@ -11,7 +12,15 @@ import ReportExportBar from './ReportExportBar.vue';
  * 左侧/右侧浮层，知识问答 + 智能问数双 Tab，问题经语义层走统一口径回答；
  * 底部「智能快报」可直接导出今日统计 / 生产日报（MD/PDF/Word/Excel）与未关闭清单 CSV。
  */
-const props = defineProps<{ tenantId: string }>();
+const props = defineProps<{
+  tenantId: string;
+  projectId?: string;
+  projectName?: string;
+  industry?: string;
+  template?: string;
+  pageId?: string;
+  pageTitle?: string;
+}>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 
 type Mode = 'knowledge' | 'query';
@@ -33,18 +42,17 @@ const input = ref('');
 const sending = ref(false);
 const bodyRef = ref<HTMLElement | null>(null);
 
-const SUGGESTION_POOL = [
-  '本月超时未处理的报警有多少条？',
-  '报警台账怎么用？',
-  '泰青威日照支线 6# 阀室的位置在哪里？',
-  '今天一级报警有几条？',
-  '近 7 天哪个站点报警最多？',
-  '哪些设备在线率最低？',
-];
+const persona = computed(() => resolvePersona({
+  template: props.template,
+  industry: props.industry,
+  projectName: props.projectName,
+}));
+const suggestionPool = computed(() => personaSuggestions(persona.value, props.pageId));
 const rotIdx = ref(0);
 const suggestions = computed(() => {
-  const start = rotIdx.value % SUGGESTION_POOL.length;
-  return [0, 1, 2].map((i) => SUGGESTION_POOL[(start + i) % SUGGESTION_POOL.length]);
+  const pool = suggestionPool.value;
+  const start = rotIdx.value % pool.length;
+  return [0, 1, 2].map((i) => pool[(start + i) % pool.length]);
 });
 
 let seq = 0;
@@ -72,7 +80,7 @@ async function send(raw?: string): Promise<void> {
   messages.value.push({ id: ++seq, role: 'user', mode: mode.value, text: question, time: now() });
   await scrollBottom();
   try {
-    const ans = await askCopilot(question, props.tenantId);
+    const ans = await askCopilot(question, props.tenantId, props.projectId, props.pageId);
     messages.value.push({
       id: ++seq,
       role: 'assistant',
@@ -84,7 +92,7 @@ async function send(raw?: string): Promise<void> {
     });
     void recordTrace({
       kind: 'copilot',
-      context: { question, mode: mode.value },
+      context: { question, mode: mode.value, projectId: props.projectId, pageId: props.pageId },
       aiResult: ans.answer,
     });
   } catch (e) {
@@ -112,10 +120,10 @@ function onKey(e: KeyboardEvent): void {
 <template>
   <aside class="copilot-panel">
     <header class="panel-head">
-      <AiAvatar :size="30" />
+      <AiAvatar :size="30" :icon="persona.avatarIcon" :tone="persona.tone" />
       <div class="head-title">
-        <span class="title">监视报警数智员工</span>
-        <span class="sub">AI 值班助手</span>
+        <span class="title">{{ persona.title }}</span>
+        <span class="sub">{{ persona.subtitle }} · {{ props.pageTitle || '当前页面' }}</span>
       </div>
       <button class="collapse" title="收起" @click="emit('close')">⟨</button>
     </header>
@@ -123,9 +131,9 @@ function onKey(e: KeyboardEvent): void {
     <div ref="bodyRef" class="panel-body">
       <!-- 欢迎态 -->
       <div v-if="!messages.length" class="welcome">
-        <AiAvatar :size="72" />
-        <div class="welcome-hi">Hi，欢迎使用 <b>监视报警数智员工</b></div>
-        <div class="welcome-sub">我是您的监视报警数智员工，请向我提问吧～</div>
+        <AiAvatar :size="72" :icon="persona.avatarIcon" :tone="persona.tone" />
+        <div class="welcome-hi">Hi，欢迎使用 <b>{{ persona.title }}</b></div>
+        <div class="welcome-sub">{{ persona.greeting }}</div>
 
         <div class="guess">
           <span class="guess-label">猜你问</span>
@@ -138,7 +146,7 @@ function onKey(e: KeyboardEvent): void {
 
       <!-- 消息流 -->
       <div v-for="m in messages" :key="m.id" class="msg" :class="m.role">
-        <AiAvatar v-if="m.role === 'assistant'" :size="28" class="msg-avatar" />
+        <AiAvatar v-if="m.role === 'assistant'" :size="28" :icon="persona.avatarIcon" :tone="persona.tone" class="msg-avatar" />
         <div class="msg-main">
           <div class="msg-tag">#{{ MODE_LABEL[m.mode] }}</div>
           <div class="bubble">{{ m.text }}</div>
@@ -183,7 +191,10 @@ function onKey(e: KeyboardEvent): void {
 
       <div class="quick">
         <span class="quick-label">智能快报</span>
-        <ReportExportBar :tenant-id="props.tenantId" />
+        <div v-if="persona.briefs.length" class="brief-btns">
+          <button v-for="b in persona.briefs" :key="b.label" class="brief-btn" @click="void send(b.question)">{{ b.label }}</button>
+        </div>
+        <ReportExportBar v-else :tenant-id="props.tenantId" />
       </div>
     </footer>
   </aside>
@@ -346,5 +357,12 @@ function onKey(e: KeyboardEvent): void {
 }
 .send:disabled { opacity: 0.4; cursor: not-allowed; }
 .quick { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; position: relative; }
+.brief-btns { display: flex; flex-wrap: wrap; gap: 4px; }
+.brief-btn {
+  padding: 2px 8px; font-size: 11px; line-height: 18px; cursor: pointer;
+  color: #9fdcff; background: rgba(23, 76, 116, 0.55);
+  border: 1px solid rgba(90, 170, 225, 0.4); border-radius: 3px;
+}
+.brief-btn:hover { color: #e8f7ff; border-color: rgba(140, 210, 255, 0.75); }
 .quick-label { font-size: 11px; color: #8fb0d8; flex: none; }
 </style>

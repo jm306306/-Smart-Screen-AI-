@@ -12,8 +12,13 @@ function unwrap<T>(envelope: unknown): T {
 }
 
 /** 知识问答 / 智能问数：问题 → 语义解析 → 统一口径回答 */
-export async function askCopilot(question: string, tenantId: string): Promise<CopilotAnswer> {
-  const res = await http.post('/v1/copilot/query', { question, tenantId });
+export async function askCopilot(
+  question: string,
+  tenantId: string,
+  projectId?: string,
+  pageId?: string,
+): Promise<CopilotAnswer> {
+  const res = await http.post('/v1/copilot/query', { question, tenantId, projectId, pageId });
   return unwrap<CopilotAnswer>(res);
 }
 

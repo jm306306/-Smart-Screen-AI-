@@ -8,6 +8,7 @@ import { ReportController } from './report.controller';
 import { ActionsService } from './actions.service';
 import { AiTraceService } from './ai-trace.service';
 import { CopilotService } from './copilot.service';
+import { StudioCopilotService } from './studio-copilot.service';
 import { DiagnosisService } from './diagnosis.service';
 import { ReportService } from './report.service';
 import { DataPlatformController } from './data-platform.controller';
@@ -22,9 +23,9 @@ import { TopologyService } from './topology.service';
     AiBriefController, ReportController, AiTraceController,
   ],
   providers: [
-    DatabaseService, StatsService, TopologyService, ActionsService, CopilotService,
+    DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, StudioCopilotService,
     DiagnosisService, ReportService, AiTraceService,
   ],
-  exports: [DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, ReportService, AiTraceService],
+  exports: [DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, StudioCopilotService, ReportService, AiTraceService],
 })
 export class DataPlatformModule {}

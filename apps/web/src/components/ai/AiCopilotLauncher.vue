@@ -2,13 +2,18 @@
 import AiAvatar from './AiAvatar.vue';
 
 /** 数智员工悬浮入口：右下角头像按钮，点击展开/收起对话面板 */
-withDefaults(defineProps<{ badge?: number }>(), { badge: 0 });
+withDefaults(defineProps<{ badge?: number; title?: string; icon?: string; tone?: 'green' | 'blue' | 'amber' | 'orange' }>(), {
+  badge: 0,
+  title: '监视报警数智员工',
+  icon: '👨‍🔧',
+  tone: 'orange',
+});
 const emit = defineEmits<{ (e: 'toggle'): void }>();
 </script>
 
 <template>
-  <button class="launcher" title="监视报警数智员工" @click="emit('toggle')">
-    <AiAvatar :size="42" />
+  <button class="launcher" :title="title" @click="emit('toggle')">
+    <AiAvatar :size="42" :icon="icon" :tone="tone" />
     <span v-if="badge > 0" class="badge">{{ badge > 99 ? '99+' : badge }}</span>
     <span class="launcher-label">数智员工</span>
   </button>
