@@ -219,12 +219,12 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
       title: '电厂运行总览',
       regions: [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:sprout', title: '机组态势', options: { items: [{ label: '当前负荷', value: '2860MW' }, { label: '负荷率', value: '82.4%' }, { label: '运行机组', value: 6 }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '发电负荷', data: [2650, 2720, 2800, 2900, 2860, 2780, 2880] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '负荷' }, { prop: 'status', label: '状态' }], data: [{ unit: '1#机组', load: '480MW', status: '正常' }, { unit: '2#机组', load: '520MW', status: '正常' }, { unit: '3#机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '发电负荷', data: [2600, 2700, 2780, 2860, 2820, 2900, 2860] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '负荷' }, { prop: 'status', label: '状态' }], data: [{ unit: '1# 机组', load: '286MW', status: '正常' }, { unit: '2# 机组', load: '292MW', status: '正常' }, { unit: '3# 机组', load: '288MW', status: '正常' }, { unit: '4# 机组', load: '572MW', status: '正常' }, { unit: '5# 机组', load: '586MW', status: '正常' }, { unit: '6# 机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
         { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 厂区', options: { title: '3D 厂区', autoRotate: true } },
         { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗占比', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '燃煤', value: 62 }, { name: '燃气', value: 24 }, { name: '厂用电', value: 14 }] }] } },
-        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:sprout', title: '环保指标', options: { items: [{ label: 'SO₂排放', value: '18.6mg/m³' }, { label: 'NOₓ排放', value: '32.4mg/m³' }, { label: '达标率', value: '100%' }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1#引风机', alarm: '轴承温度偏高', level: '预警' }, { device: '3#磨煤机', alarm: '振动异常', level: '提示' }, { device: '2#给水泵', alarm: '电流波动', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:sprout', title: '环保指标', options: { items: [{ label: 'SO₂ mg/m³', value: '18.6' }, { label: 'NOₓ mg/m³', value: '32.4' }, { label: '达标率', value: '100%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1# 引风机', alarm: '轴承振动 7.8mm/s', level: '一级' }, { device: '发电机 G1', alarm: '轴瓦振动偏高', level: '一级' }, { device: '1# 主变', alarm: '油温 86℃', level: '二级' }, { device: '2# 凝汽器', alarm: '真空 -92kPa', level: '二级' }, { device: '空压机 1#', alarm: '出口压力低', level: '三级' }, { device: '3# 磨煤机', alarm: '电流波动', level: '三级' }], scroll: true, poll: 5000 } },
         { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '发电量', options: { chartType: 'bar', series: [{ name: '日发电量', data: [420, 450, 438, 470, 460, 485, 472] }] } },
       ],
     },
@@ -824,8 +824,8 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   'power-factory': {
     menu: ['电厂总览', '机组运行', '电网潮流', '能耗分析', '告警中心'],
-    scene: 'power',
-    sceneTitle: '厂区电力主接线',
+    scene: 'power-plant',
+    sceneTitle: '厂区总平面 · 机组 / 冷却塔 / 升压站',
   },
   gas: {
     menu: ['燃气总览', '管网运行', '场站监控', '泄漏监测', '巡检工单'],
@@ -994,50 +994,6 @@ const AIRPORT_PAGES = [
   ]),
 ];
 
-const POWER_PAGES = [
-  subPage('nav1', '机组运行', [
-    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:engine', title: '机组状态', options: { items: [{ label: '运行机组', value: 6 }, { label: '总出力', value: '2480MW' }, { label: '平均负荷率', value: '82%' }] } },
-    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '机组出力', options: { chartType: 'line', series: [{ name: '1#-3#', data: [820, 860, 880, 870, 890, 900, 880] }, { name: '4#-6#', data: [740, 780, 800, 790, 810, 820, 800] }] } },
-    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '出力' }, { prop: 'status', label: '状态' }], data: [{ unit: '1# 机组', load: '298MW', status: '运行' }, { unit: '3# 机组', load: '312MW', status: '运行' }, { unit: '6# 机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
-    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '厂区电力主接线', options: { industry: 'power', title: '厂区电力主接线' } },
-    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '燃料结构', options: { chartType: 'pie', series: [{ name: '燃料', data: [{ name: '燃煤', value: 62 }, { name: '燃气', value: 24 }, { name: '生物质', value: 8 }, { name: '其他', value: 6 }] }] } },
-    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '效率指标', options: { items: [{ label: '供电煤耗', value: '298g/kWh' }, { label: '厂用电率', value: '5.2%' }, { label: '热效率', value: '86%' }] } },
-    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '辅机状态', options: { columns: [{ prop: 'dev', label: '设备' }, { prop: 'run', label: '运行' }, { prop: 'status', label: '状态' }], data: [{ dev: '给水泵', run: '3/4', status: '正常' }, { dev: '引风机', run: '4/4', status: '正常' }, { dev: '磨煤机', run: '5/6', status: '检修' }], scroll: true, poll: 5000 } },
-    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时出力', options: { chartType: 'bar', series: [{ name: 'MW', data: [2100, 2300, 2480, 2520, 2400, 2380, 2460] }] } },
-  ]),
-  subPage('nav2', '电网潮流', [
-    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:transmission-tower', title: '潮流概况', options: { items: [{ label: '总负荷', value: '3280MW' }, { label: '最高负载率', value: '86%' }, { label: '越限线路', value: 1 }] } },
-    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '全网负荷', options: { chartType: 'line', series: [{ name: '负荷', data: [3100, 3250, 3380, 3420, 3280, 3180, 3320] }] } },
-    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '馈线负载', options: { columns: [{ prop: 'feeder', label: '馈线' }, { prop: 'load', label: '负载率' }, { prop: 'status', label: '状态' }], data: [{ feeder: 'F1', load: '72%', status: '正常' }, { feeder: 'F3', load: '86%', status: '重载' }, { feeder: 'F8', load: '98%', status: '越限' }], scroll: true, poll: 5000 } },
-    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '一次主接线 · 实时潮流', options: { industry: 'power', title: '一次主接线 · 实时潮流' } },
-    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '电压等级分布', options: { chartType: 'pie', series: [{ name: '电压', data: [{ name: '110kV', value: 42 }, { name: '35kV', value: 26 }, { name: '10kV', value: 32 }] }] } },
-    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '电能质量', options: { items: [{ label: '电压合格率', value: '99.6%' }, { label: '谐波畸变', value: '2.1%' }, { label: '三相不平衡', value: '1.4%' }] } },
-    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '越限告警', options: { columns: [{ prop: 'line', label: '线路' }, { prop: 'item', label: '越限' }, { prop: 'level', label: '等级' }], data: [{ line: 'F8', item: '负载 98%', level: '紧急' }, { line: 'F3', item: '负载 86%', level: '预警' }, { line: '2# 主变', item: '油温 78℃', level: '提示' }], scroll: true, poll: 5000 } },
-    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分区负荷', options: { chartType: 'bar', series: [{ name: 'MW', data: [820, 760, 640, 580, 480] }] } },
-  ]),
-  subPage('nav3', '能耗分析', [
-    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:flash', title: '能耗概况', options: { items: [{ label: '今日用电', value: '8.6万kWh' }, { label: '同比', value: '-4.2%' }, { label: '单位能耗', value: '0.42t/MWh' }] } },
-    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '能耗趋势', options: { chartType: 'line', series: [{ name: '日能耗', data: [82, 86, 84, 88, 92, 90, 86] }] } },
-    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '分项能耗', options: { columns: [{ prop: 'item', label: '分项' }, { prop: 'value', label: '今日' }, { prop: 'trend', label: '环比' }], data: [{ item: '生产用电', value: '6.2万kWh', trend: '-3.1%' }, { item: '辅助用电', value: '1.4万kWh', trend: '+1.2%' }, { item: '办公用电', value: '0.9万kWh', trend: '-6.8%' }], scroll: true, poll: 5000 } },
-    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '厂区能耗分区', options: { industry: 'generic', title: '厂区能耗分区' } },
-    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '结构', data: [{ name: '动力', value: 48 }, { name: '照明', value: 14 }, { name: '空调', value: 22 }, { name: '其他', value: 16 }] }] } },
-    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '能效指标', options: { items: [{ label: '综合能效', value: '86.4' }, { label: '峰谷差率', value: '28%' }, { label: '绿电占比', value: '12%' }] } },
-    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '区域能耗排名', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'value', label: '能耗' }, { prop: 'rank', label: '排名' }], data: [{ area: '一号厂房', value: '2.6万kWh', rank: 1 }, { area: '二号厂房', value: '2.1万kWh', rank: 2 }, { area: '动力站', value: '1.6万kWh', rank: 3 }], scroll: true, poll: 5000 } },
-    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时能耗', options: { chartType: 'bar', series: [{ name: 'kWh', data: [320, 280, 260, 340, 420, 480, 460] }] } },
-  ]),
-  subPage('nav4', '告警中心', [
-    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:bell-alert', title: '告警概况', options: { items: [{ label: '今日告警', value: 42 }, { label: '未处理', value: 6 }, { label: '平均处理时长', value: '18min' }] } },
-    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '告警趋势', options: { chartType: 'line', series: [{ name: '告警数', data: [6, 9, 12, 8, 14, 11, 10] }] } },
-    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '实时告警', options: { columns: [{ prop: 'dev', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '等级' }], data: [{ dev: 'F8 馈线', alarm: '负载越限', level: '紧急' }, { dev: '2# 主变', alarm: '油温偏高', level: '预警' }, { dev: '断路器 Q3', alarm: '通信中断', level: '提示' }], scroll: true, poll: 5000 } },
-    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '告警定位 · 主接线', options: { industry: 'power', title: '告警定位 · 主接线' } },
-    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '告警等级', options: { chartType: 'pie', series: [{ name: '等级', data: [{ name: '紧急', value: 3 }, { name: '预警', value: 9 }, { name: '提示', value: 21 }, { name: '已恢复', value: 9 }] }] } },
-    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: '处置效率', options: { items: [{ label: '确认及时率', value: '94%' }, { label: '工单闭环', value: '88%' }, { label: '重复告警', value: 3 }] } },
-    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '处理记录', options: { columns: [{ prop: 'alarm', label: '告警' }, { prop: 'owner', label: '处理人' }, { prop: 'status', label: '状态' }], data: [{ alarm: 'F8 负载越限', owner: '张工', status: '处理中' }, { alarm: '主变油温', owner: '李工', status: '已处理' }, { alarm: 'Q3 通信', owner: '王工', status: '已派单' }], scroll: true, poll: 5000 } },
-    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时告警', options: { chartType: 'bar', series: [{ name: '条', data: [3, 5, 8, 6, 10, 7, 5] }] } },
-  ]),
-];
-
-
 /* ---------- 港口：四页四套布局，不再是同一张 332 骨架 ---------- */
 const PORT_PAGES = [
   // 泊位计划：整页内容（顶部头部 + 全宽计划表 + 占用柱图），不用左中右浮层
@@ -1103,7 +1059,6 @@ const PORT_PAGES = [
 
 const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {
   airport: AIRPORT_PAGES,
-  'power-factory': POWER_PAGES,
   port: PORT_PAGES,
 };
 
@@ -1118,6 +1073,7 @@ const INDUSTRY_NOUNS: Record<string, [string, string, string, string]> = {
   oil: ['井站', '管线', '计量点', '应急资源'],
   'natural-gas': ['管线', '场站', '阀室', '泄漏点'],
   forest: ['林班', '火险点位', '巡护员', '监测站'],
+  'power-factory': ['机组', '出线', '计量点', '告警'],
   safety: ['风险单元', '隐患', '作业票', '演练'],
   iot: ['设备', '网关', '告警', '联动规则'],
   'power-energy': ['场站', '逆变器', '储能单元', '并网点'],
@@ -1151,6 +1107,7 @@ const SUBPAGE_SCENES: Record<string, string[]> = {
   'natural-gas': ['gas-station', 'gas-overview', 'gas-safety', 'gas-efficiency'],
   chemical: ['chem-unit', 'chem-tank', 'chem-hazmat', 'chem-alarm'],
   forest: ['forest-fire', 'forest-patrol', 'forest-livestock', 'forest-ecology'],
+  'power-factory': ['power-unit', 'power-grid', 'power-energy', 'power-alarm'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1285,6 +1242,52 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         statCard('s6', '生态指标', [{ label: '湿地水质', value: 'Ⅲ 类' }, { label: '生物多样性', value: '3.86' }, { label: '修复成活', value: '88%' }]),
         table('right-middle', 's7', '监测站状态', ['站点', '类型', '在线', '状态'], [['生态中心', '综合', '24 h', '正常'], ['气象站', '气象', '24 h', '正常'], ['墒情站', '土壤', '24 h', '正常'], ['水文站', '水质', '—', '离线']]),
         chart('bottom', 's8', '月度碳汇', 'bar', [{ name: 'tCO₂e', data: [2600, 2800, 3200, 3600, 3900, 4200, 3800] }]),
+      ]),
+    ];
+  }
+
+  if (key === 'power-factory') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '机组运行', [{ label: '在运机组', value: '6 台' }, { label: '总负荷', value: '2,860MW' }, { label: '负荷率', value: '82.4%' }]),
+        chart('left-middle', 's2', '全厂负荷曲线', 'line', [{ name: '总负荷', data: [2600, 2700, 2780, 2860, 2820, 2900, 2860] }]),
+        table('left-bottom', 's3', '机组运行状态', ['机组', '容量', '负荷', '状态'], [['1# 机组', '300MW', '286MW', '正常'], ['2# 机组', '300MW', '292MW', '正常'], ['3# 机组', '300MW', '288MW', '正常'], ['4# 机组', '600MW', '572MW', '正常'], ['5# 机组', '600MW', '586MW', '正常'], ['6# 机组', '600MW', '—', '检修']]),
+        s('汽水流程 · 1# 机组', sceneIds[0]),
+        chart('right-top', 's5', '机组出力构成', 'pie', [{ name: 'MW', data: [{ name: '1# 机组', value: 286 }, { name: '2# 机组', value: 292 }, { name: '3# 机组', value: 288 }, { name: '4# 机组', value: 572 }, { name: '5# 机组', value: 586 }] }]),
+        statCard('s6', '能耗指标', [{ label: '供电煤耗', value: '292g/kWh' }, { label: '厂用电率', value: '5.8%' }, { label: '发电水耗', value: '2.1kg/kWh' }]),
+        table('right-middle', 's7', '主要辅机', ['辅机', '电流', '振动', '状态'], [['1# 给水泵', '486A', '2.6mm/s', '正常'], ['1# 送风机', '318A', '3.1mm/s', '正常'], ['1# 引风机', '642A', '7.8mm/s', '告警'], ['1# 磨煤机', '96A', '2.2mm/s', '正常'], ['2# 循环水泵', '284A', '3.4mm/s', '正常']]),
+        chart('bottom', 's8', '分时发电量', 'bar', [{ name: 'MWh', data: [420, 450, 438, 470, 460, 485, 472] }]),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '潮流监视', [{ label: '全厂出力', value: '2,860MW' }, { label: '220kV 送出', value: '2,860MW' }, { label: '功率因数', value: '0.98' }]),
+        chart('left-middle', 's2', '220kV 出线潮流', 'line', [{ name: '京西 I/II', data: [1420, 1440, 1430, 1450, 1430, 1440, 1430] }, { name: '津南 I/II', data: [1400, 1410, 1420, 1430, 1410, 1430, 1420] }]),
+        table('left-bottom', 's3', '主变运行', ['主变', '容量', '负载', '油温', '状态'], [['1# 主变', '240MVA', '78%', '62℃', '正常'], ['2# 主变', '240MVA', '76%', '60℃', '正常'], ['启备变', '40MVA', '—', '48℃', '热备'], ['厂用变', '25MVA', '64%', '56℃', '正常']]),
+        s('220kV 主接线 · 潮流方向', sceneIds[1]),
+        chart('right-top', 's5', '送出潮流构成', 'pie', [{ name: 'MW', data: [{ name: '京西 I 回', value: 720 }, { name: '京西 II 回', value: 710 }, { name: '津南 I 回', value: 700 }, { name: '津南 II 回', value: 730 }] }]),
+        statCard('s6', '电压质量', [{ label: '220kV 母线', value: '228.6kV' }, { label: '110kV 母线', value: '115.2kV' }, { label: '合格率', value: '100%' }]),
+        table('right-middle', 's7', '断路器状态', ['开关', '位置', '电流', '状态'], [['2012 母联', '合位', '—', '正常'], ['2201 京西 I', '合位', '712A', '正常'], ['2202 京西 II', '合位', '706A', '正常'], ['2203 津南 I', '合位', '698A', '正常'], ['1101 厂用', '合位', '386A', '正常']]),
+        chart('bottom', 's8', '分时送出电量', 'bar', [{ name: 'MWh', data: [1980, 2020, 1990, 2060, 2040, 2080, 2010] }]),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '能耗总览', [{ label: '供电煤耗', value: '292g/kWh' }, { label: '厂用电率', value: '5.8%' }, { label: '发电水耗', value: '2.1kg/kWh' }]),
+        chart('left-middle', 's2', '供电煤耗趋势', 'line', [{ name: 'g/kWh', data: [296, 294, 293, 292, 291, 292, 292] }]),
+        table('left-bottom', 's3', '厂用电分项', ['分项', '占比', '同比'], [['给水泵', '1.6%', '+0.1'], ['磨煤机', '1.2%', '—'], ['一次风机', '0.9%', '+0.1'], ['循环水泵', '0.8%', '—'], ['照明办公', '0.7%', '—'], ['输煤除灰', '0.6%', '-0.1']]),
+        s('能源计量拓扑 · 燃料 / 厂用电', sceneIds[2]),
+        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '占比', data: [{ name: '燃煤', value: 86 }, { name: '厂用电', value: 9 }, { name: '燃油', value: 2 }, { name: '水耗', value: 3 }] }]),
+        statCard('s6', '行业对标', [{ label: '同类先进', value: '285g/kWh' }, { label: '本厂', value: '292g/kWh' }, { label: '差距', value: '+7g' }]),
+        table('right-middle', 's7', '计量表计', ['表号', '位置', '读数', '状态'], [['P-01', '关口表', '2,860MW', '正常'], ['G-01', '发电机出口', '2,884MW', '正常'], ['F-01', '入炉煤', '12,600t/d', '正常'], ['W-01', '工业水', '2.1kg/kWh', '正常']]),
+        chart('bottom', 's8', '分时厂用电率', 'bar', [{ name: '%', data: [5.6, 5.8, 5.9, 5.8, 5.7, 5.9, 5.8] }]),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '告警总览', [{ label: '今日告警', value: 26 }, { label: '一级', value: 2 }, { label: '未闭环', value: 3 }]),
+        chart('left-middle', 's2', '告警趋势', 'line', [{ name: '起', data: [12, 18, 22, 16, 26, 20, 14] }]),
+        table('left-bottom', 's3', '实时告警', ['时间', '设备', '类型', '状态'], [['10:12', '1# 引风机', '振动超限', '处置中'], ['09:48', '发电机 G1', '轴瓦振动', '处置中'], ['09:20', '1# 主变', '油温偏高', '已闭环'], ['08:56', '2# 凝汽器', '真空下降', '已闭环'], ['08:30', '空压机 1#', '压力低', '已闭环'], ['08:02', '220kV 母差', '保护告警', '已闭环']]),
+        s('告警点位 · 四区与应急资源', sceneIds[3]),
+        chart('right-top', 's5', '告警等级', 'pie', [{ name: '起', data: [{ name: '一级', value: 2 }, { name: '二级', value: 8 }, { name: '三级', value: 16 }] }]),
+        statCard('s6', '处置效率', [{ label: '平均响应', value: '3.2min' }, { label: '平均处置', value: '12min' }, { label: '闭环率', value: '88%' }]),
+        table('right-middle', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['10:12', '降负荷 20MW', '王强', '进行中'], ['09:48', '切换备用泵', '李伟', '进行中'], ['09:20', '投入冷却风扇', '赵敏', '完成'], ['08:56', '清洗滤网', '周涛', '完成'], ['08:30', '启备机', '孙磊', '完成']]),
+        chart('bottom', 's8', '分时告警', 'bar', [{ name: '起', data: [3, 5, 4, 6, 3, 2, 3] }]),
       ]),
     ];
   }
@@ -1445,6 +1448,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   oil: ['B', 'M', 'D', 'T'],
   'natural-gas': ['T', 'B', 'M', 'M'],
   forest: ['M', 'B', 'M', 'T'],
+  'power-factory': ['M', 'B', 'M', 'T'],
   safety: ['D', 'M', 'B', 'T'],
   iot: ['M', 'B', 'T', 'D'],
   'power-energy': ['L', 'M', 'B', 'D'],
