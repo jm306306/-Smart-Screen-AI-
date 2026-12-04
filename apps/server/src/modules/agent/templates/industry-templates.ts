@@ -313,11 +313,11 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
       regions: [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:oil', title: '产业链态势', options: { items: [{ label: '日产气量', value: '2860万m³' }, { label: '管输里程', value: '4200km' }, { label: '储气库库存', value: '86.2%' }] } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '输气趋势', options: { chartType: 'line', series: [{ name: '输气量', data: [2650, 2780, 2820, 2900, 2860, 2790, 2920] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '处理厂运行', options: { columns: [{ prop: 'plant', label: '处理厂' }, { prop: 'capacity', label: '处理量' }, { prop: 'status', label: '状态' }], data: [{ plant: '苏里格处理厂', capacity: '1200万m³', status: '正常' }, { plant: '塔河处理厂', capacity: '860万m³', status: '正常' }, { plant: '大牛地处理厂', capacity: '640万m³', status: '检修' }], scroll: true, poll: 5000 } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '处理厂运行', options: { columns: [{ prop: 'plant', label: '处理厂' }, { prop: 'capacity', label: '处理量' }, { prop: 'status', label: '状态' }], data: [{ plant: '苏里格处理厂', capacity: '1200万m³', status: '正常' }, { plant: '塔河处理厂', capacity: '860万m³', status: '正常' }, { plant: '大牛地处理厂', capacity: '640万m³', status: '检修' }, { plant: '榆林处理厂', capacity: '520万m³', status: '正常' }, { plant: '靖边处理厂', capacity: '480万m³', status: '正常' }], scroll: true, poll: 5000 } },
         { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 天然气场站', options: { industry: 'oilgas', title: '3D 天然气场站', autoRotate: true } },
         { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '气源结构', options: { chartType: 'pie', series: [{ name: '气源', data: [{ name: '常规气', value: 54 }, { name: '页岩气', value: 24 }, { name: '煤制气', value: 14 }, { name: '进口LNG', value: 8 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:oil', title: '管网健康', options: { items: [{ label: '管道完整性', value: '98.2%' }, { label: '阴极保护', value: '99.1%' }, { label: '高后果区', value: 86 }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '场站告警', options: { columns: [{ prop: 'station', label: '场站' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ station: '分输站A', alarm: '压力波动', level: '预警' }, { station: '阀室B', alarm: '温度异常', level: '提示' }, { station: '压气站C', alarm: '振动偏大', level: '提示' }], scroll: true, poll: 5000 } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '场站告警', options: { columns: [{ prop: 'station', label: '场站' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ station: '分输站A', alarm: '压力波动', level: '预警' }, { station: '阀室B', alarm: '温度异常', level: '提示' }, { station: '压气站C', alarm: '振动偏大', level: '提示' }, { station: '门站D', alarm: '通信抖动', level: '提示' }, { station: '储配站E', alarm: '—', level: '正常' }], scroll: true, poll: 5000 } },
         { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分输量', options: { chartType: 'bar', series: [{ name: '分输量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
       ],
     },
@@ -836,8 +836,9 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     scene: 'keep',
   },
   'natural-gas': {
-    menu: ['管网总览', '输气运行', '场站监控', '泄漏监测', '调度计划'],
-    scene: 'keep',
+    menu: ['管网总览', '场站监控', '输气运行', '泄漏监测', '能效分析'],
+    scene: 'gas-longhaul',
+    sceneTitle: '长输管网与流向 · 蒙西线 / 陕京线',
   },
   forest: {
     menu: ['林场总览', '火险监测', '巡护管理', '畜牧存栏', '生态分析'],
@@ -1145,6 +1146,7 @@ const SUBPAGE_SCENE: Record<string, string> = {
 /** 同一行业不同页面必须换主视觉：总览看全景，能耗看馈线，安防看门禁与视频 */
 const SUBPAGE_SCENES: Record<string, string[]> = {
   park: ['park-enterprise', 'park-energy', 'park-security', 'park-investment'],
+  'natural-gas': ['gas-station', 'gas-overview', 'gas-safety', 'gas-efficiency'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1237,6 +1239,52 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     ];
   }
 
+  if (key === 'natural-gas') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '场站监控', [{ label: '储气能力', value: '4,200m³' }, { label: '外输流量', value: '42.6万m³/d' }, { label: '压缩机', value: '2/2 运行' }]),
+        chart('left-middle', 's2', '外输流量', 'line', [{ name: '万m³/d', data: [38, 41, 43, 42, 45, 44, 42] }]),
+        table('left-bottom', 's3', '设备状态', ['设备', '压力', '温度', '状态'], [['进站阀组', '6.80MPa', '18.2℃', '正常'], ['过滤分离器', '6.72MPa', '18.6℃', '正常'], ['计量橇', '6.70MPa', '19.0℃', '正常'], ['调压橇', '1.56MPa', '12.4℃', '关注']]),
+        { id: 's4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:cube-outline', title: '储配站三维 · 储罐 / 球罐 / 装车区', options: { industry: 'oilgas', tanks: 4, spheres: 2, cameraHeight: 150, autoRotate: false, title: '储配站三维 · 储罐 / 球罐 / 装车区' } },
+        chart('right-top', 's5', '外输去向', 'pie', [{ name: '去向', data: [{ name: '城北', value: 14.2 }, { name: '城南', value: 11.6 }, { name: '工业园', value: 9.8 }, { name: '热电厂', value: 6.4 }] }]),
+        statCard('s6', '气质与压力', [{ label: '出站压力', value: '1.56MPa' }, { label: '露点', value: '-58℃' }, { label: '热值', value: '36.2MJ' }]),
+        table('right-middle', 's7', '压缩机运行', ['机组', '电流', '排温', '状态'], [['1#', '186A', '78℃', '正常'], ['2#', '182A', '81℃', '正常'], ['3#', '—', '—', '备用'], ['4#', '184A', '79℃', '正常']]),
+        chart('bottom', 's8', '分时外输', 'bar', [{ name: '万m³', data: [1.6, 1.5, 1.8, 1.9, 2.0, 1.9, 1.7] }]),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '输气运行', [{ label: '进站压力', value: '6.80MPa' }, { label: '出站压力', value: '1.54MPa' }, { label: '处理能力', value: '60万m³/d' }]),
+        chart('left-middle', 's2', '压力曲线', 'line', [{ name: '进站', data: [6.78, 6.8, 6.82, 6.79, 6.8, 6.81, 6.8] }, { name: '出站', data: [1.54, 1.55, 1.56, 1.55, 1.54, 1.55, 1.54] }]),
+        table('left-bottom', 's3', '工艺节点', ['节点', '压力', '温度', '状态'], [['进站阀组', '6.80MPa', '18.2℃', '正常'], ['过滤分离', '6.72MPa', '18.6℃', '正常'], ['计量', '6.70MPa', '19.0℃', '正常'], ['调压', '1.56MPa', '12.4℃', '关注']]),
+        s('站内工艺链 · 过滤 / 计量 / 调压 / 加臭', sceneIds[1]),
+        chart('right-top', 's5', '分输构成', 'pie', [{ name: '构成', data: [{ name: '城市燃气', value: 26.4 }, { name: '工业直供', value: 9.8 }, { name: '热电厂', value: 4.2 }, { name: 'CNG', value: 2.2 }] }]),
+        statCard('s6', '运行能效', [{ label: '自用气率', value: '0.8%' }, { label: '压缩电耗', value: '0.42kWh' }, { label: '加臭浓度', value: '18mg' }]),
+        table('right-middle', 's7', '调压支路', ['支路', '设定值', '实际值', '状态'], [['1#', '1.60MPa', '1.56MPa', '正常'], ['2#', '1.60MPa', '1.58MPa', '正常'], ['3#', '0.40MPa', '0.44MPa', '关注'], ['4#', '0.40MPa', '0.41MPa', '正常']]),
+        chart('bottom', 's8', '分时处理量', 'bar', [{ name: '万m³', data: [2.1, 2.0, 2.4, 2.6, 2.7, 2.5, 2.2] }]),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '泄漏监测', [{ label: '今日报警', value: 6 }, { label: '未处置', value: 2 }, { label: '可燃气体', value: 1 }]),
+        chart('left-middle', 's2', '报警趋势', 'line', [{ name: '报警', data: [4, 3, 6, 2, 5, 1, 3] }]),
+        table('left-bottom', 's3', '报警列表', ['时间', '点位', '类型', '状态'], [['09:42', 'T-102', '可燃气体', '待处理'], ['09:05', '调压橇', '超压', '完成'], ['08:31', 'RV-07', '第三方', '进行中'], ['07:50', '压缩机房', '设备', '完成']]),
+        s('风险点位 · 泄漏扩散与布控', sceneIds[2]),
+        chart('right-top', 's5', '报警类型', 'pie', [{ name: '类型', data: [{ name: '泄漏', value: 2 }, { name: '超压', value: 1 }, { name: '第三方', value: 1 }, { name: '设备', value: 2 }] }]),
+        statCard('s6', '处置效率', [{ label: '确认及时率', value: '93%' }, { label: '闭环率', value: '87%' }, { label: '平均处置', value: '14min' }]),
+        table('right-middle', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['09:42', '法兰紧固', '王强', '进行中'], ['09:05', '自动放散', '李伟', '完成'], ['08:31', '旁站布控', '赵敏', '进行中'], ['07:50', '切换备用', '周涛', '完成']]),
+        chart('bottom', 's8', '分时报警', 'bar', [{ name: '起', data: [1, 0, 2, 1, 2, 0, 0] }]),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '能效分析', [{ label: '供销差率', value: '1.8%' }, { label: '管损率', value: '0.6%' }, { label: '单位气耗', value: '0.42kWh' }]),
+        chart('left-middle', 's2', '供销差趋势', 'line', [{ name: '差率%', data: [2.4, 2.2, 2.1, 1.9, 2.0, 1.8, 1.8] }]),
+        table('left-bottom', 's3', '分区计量', ['分区', '售气', '占比', '状态'], [['居民A', '6.8万', '16.3%', '正常'], ['商业B', '9.4万', '22.5%', '正常'], ['工业C', '21.2万', '50.7%', '关注'], ['CNG', '4.4万', '10.5%', '正常']]),
+        s('计量拓扑 · 供销差与管损', sceneIds[3]),
+        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '构成', data: [{ name: '压缩', value: 46 }, { name: '加热', value: 28 }, { name: '放散', value: 12 }, { name: '自用', value: 14 }] }]),
+        statCard('s6', '计量质量', [{ label: '覆盖率', value: '96%' }, { label: '远传率', value: '100%' }, { label: '异常表计', value: 3 }]),
+        table('right-middle', 's7', '计量异常', ['表计', '偏差', '原因', '状态'], [['C-3#', '-2.6%', '差压偏高', '核查中'], ['B-7#', '+1.2%', '温补偏差', '已校准'], ['A-9#', '0', '通信恢复', '正常'], ['D-1#', '+0.4%', '通信延时', '已恢复']]),
+        chart('bottom', 's8', '月度管损', 'bar', [{ name: '%', data: [0.8, 0.7, 0.7, 0.6, 0.6, 0.6, 0.6] }]),
+      ]),
+    ];
+  }
+
   return [
     subPage('nav1', labels[0], [
       statCard('s1', labels[0], [{ label: `${n1}总数`, value: 186 }, { label: '在线 / 正常', value: 172 }, { label: '异常', value: 14 }]),
@@ -1299,7 +1347,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   agri: ['M', 'L', 'B', 'D'],
   gas: ['M', 'B', 'L', 'D'],
   oil: ['B', 'M', 'D', 'T'],
-  'natural-gas': ['M', 'T', 'B', 'D'],
+  'natural-gas': ['T', 'B', 'M', 'M'],
   forest: ['B', 'M', 'T', 'D'],
   safety: ['D', 'M', 'B', 'T'],
   iot: ['M', 'B', 'T', 'D'],

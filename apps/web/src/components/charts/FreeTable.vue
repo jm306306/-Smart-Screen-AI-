@@ -6,7 +6,7 @@
  *   data: 行数据数组
  *   height / fontSize / emptyText
  */
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { DataSource } from '@/core/data-bridge';
 
 interface Col {
@@ -86,6 +86,34 @@ const rows = computed(() => dataRows.value.slice(page.value.start, page.value.en
 const bodyStyle = computed(() => ({
   height: props.height ? (typeof props.height === 'number' ? `${props.height}px` : props.height) : '100%',
 }));
+/**
+ * 行高自适应：表格高度 100% 时浏览器会把剩余空间均摊给行，
+ * 3 行数据在 350px 面板里会被撑到 104px（大片空白、像丢数据）。
+ * 这里按容器高度算行高，单行封顶 72px；行数不足时不再均摊，宁可留白也不拉高。
+ */
+const rootEl = ref<HTMLElement | null>(null);
+const rowH = ref(0);
+let ro: ResizeObserver | null = null;
+function measure() {
+  const el = rootEl.value;
+  if (!el) return;
+  const n = rows.value.length || 1;
+  const avail = (el.clientHeight || 0) - 36;
+  if (avail <= 0) return;
+  rowH.value = Math.max(38, Math.min(72, Math.floor(avail / n)));
+}
+onMounted(() => {
+  measure();
+  if (rootEl.value && typeof ResizeObserver !== 'undefined') {
+    ro = new ResizeObserver(() => measure());
+    ro.observe(rootEl.value);
+  }
+});
+onBeforeUnmount(() => ro?.disconnect());
+const tableStyle = computed(() =>
+  rowH.value ? { height: `${rowH.value * rows.value.length + 36}px` } : {},
+);
+const rowStyle = computed(() => (rowH.value ? { height: `${rowH.value}px` } : {}));
 function cellClass(c: Col) {
   return c.align ? `align-${c.align}` : '';
 }
@@ -148,9 +176,9 @@ function pctOf(row: Record<string, unknown>): string {
 </script>
 
 <template>
-  <div class="free-table" :class="{ 'is-sparse': pageSize <= 3 }" :style="bodyStyle">
+  <div ref="rootEl" class="free-table" :class="{ 'is-sparse': rows.length <= 3 }" :style="bodyStyle">
     <!-- L1 标准数据表 -->
-    <table v-if="variant === 'table'" :style="{ fontSize: `${fontSize}px` }">
+    <table v-if="variant === 'table'" :style="[{ fontSize: `${fontSize}px` }, tableStyle]">
       <thead>
         <tr>
           <th v-for="c in cols" :key="c.prop" :style="{ width: c.width ? (typeof c.width === 'number' ? c.width + 'px' : c.width) : undefined }" :class="cellClass(c)">
@@ -159,7 +187,7 @@ function pctOf(row: Record<string, unknown>): string {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="(row, i) in rows" :key="i">
+        <tr v-for="(row, i) in rows" :key="i" :style="rowStyle">
           <td v-for="(c, ci) in cols" :key="c.prop" :class="[cellClass(c), ci === 0 ? 'col-key' : '']">
             <span v-if="c.type === 'tag'" class="ft-tag" :style="tagStyle(row, c)">{{ cellValue(row, c) }}</span>
             <template v-else-if="c.type === 'progress'">

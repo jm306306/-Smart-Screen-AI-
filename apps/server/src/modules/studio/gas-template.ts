@@ -65,34 +65,12 @@ const PAGE_COPY: Record<string, { mix: string; mixCenter: string; list: string; 
 };
 
 const GAS_MAP_NODES: Record<string, Array<{ name: string; x: number; y: number; status: string }>> = {
-  overview: [
-    { name: '进站阀组', x: 300, y: 184, status: 'ok' },
-    { name: '计量橇', x: 300, y: 410, status: 'ok' },
-    { name: '调压橇', x: 300, y: 514, status: 'warn' },
-    { name: '储罐 T-102', x: 380, y: 800, status: 'ok' },
-    { name: '压缩机房', x: 610, y: 945, status: 'ok' },
-  ],
-  pipeline: [
-    { name: '鄂尔多斯首站', x: 185, y: 295, status: 'ok' },
-    { name: '张家口压气站', x: 548, y: 535, status: 'warn' },
-    { name: '石家庄分输', x: 480, y: 685, status: 'ok' },
-    { name: '北京门站', x: 660, y: 715, status: 'ok' },
-  ],
-  load: [
-    { name: '居民负荷', x: 300, y: 410, status: 'ok' },
-    { name: '工业负荷', x: 300, y: 514, status: 'warn' },
-    { name: 'CNG 加气站', x: 610, y: 945, status: 'ok' },
-  ],
-  safety: [
-    { name: '可燃气体探头', x: 300, y: 184, status: 'warn' },
-    { name: '超压放散点', x: 300, y: 514, status: 'fault' },
-    { name: '第三方施工点', x: 610, y: 945, status: 'warn' },
-  ],
-  efficiency: [
-    { name: '计量撬', x: 300, y: 410, status: 'ok' },
-    { name: '压缩机房', x: 610, y: 945, status: 'ok' },
-    { name: '储罐区', x: 380, y: 800, status: 'ok' },
-  ],
+  // 场景（IndustryScene）自带点位与状态标注，map 数据集不再叠加同名点，避免一处两标、坐标错位
+  overview: [],
+  pipeline: [],
+  load: [],
+  safety: [],
+  efficiency: [],
 };
 
 const overview: PageSeed = {
