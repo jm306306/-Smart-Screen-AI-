@@ -677,10 +677,10 @@ const EXTRA_SEEDS: TplSeed[] = [
     notes: '重点做装置负荷与罐区液位；报警按红/橙/黄/蓝分级；地图标注装置区、罐区、装卸台',
     mapTitle: '化工园区 3D', kpi1: [['在产装置', 12], ['一级报警', 2], ['园区负荷', '86%']],
     trend: { title: '蒸汽平衡趋势', name: '外供蒸汽', data: [128, 136, 142, 138, 150, 146, 152] },
-    table1: { title: '装置运行状态', cols: [['unit', '装置'], ['load', '负荷']], rows: [['常减压', '92%'], ['催化裂化', '85%'], ['乙烯裂解', '78%']] },
+    table1: { title: '装置运行状态', cols: [['unit', '装置'], ['load', '负荷'], ['state', '状态']], rows: [['常减压', '92%', '正常'], ['催化裂化', '85%', '正常'], ['乙烯裂解', '78%', '正常'], ['连续重整', '88%', '正常'], ['柴油加氢', '81%', '关注'], ['公用工程', '95%', '正常']] },
     pie: { title: '报警等级分布', data: [{ name: '一级', value: 2 }, { name: '二级', value: 5 }, { name: '三级', value: 9 }, { name: '提示', value: 14 }] },
     kpi2: [['安全联锁投用', '98%'], ['可燃气体探测器', '126/130'], ['消防水压', '0.86MPa']],
-    table2: { title: '危化品罐区', cols: [['tank', '罐号'], ['level', '液位'], ['status', '状态']], rows: [['T-101', '72%', '正常'], ['T-205', '88%', '高液位'], ['T-308', '45%', '检修']] },
+    table2: { title: '危化品罐区', cols: [['tank', '罐号'], ['level', '液位'], ['status', '状态']], rows: [['T-101', '72%', '正常'], ['T-205', '88%', '高液位'], ['T-308', '45%', '检修'], ['S-01', '64%', '泄漏报警']] },
     bar: { title: '分时能耗', name: '综合能耗', data: [320, 280, 260, 300, 340, 380, 360] },
   },
   {
@@ -880,7 +880,8 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   chemical: {
     menu: ['园区总览', '装置运行', '罐区监控', '危化品管理', '报警处置'],
-    scene: 'keep',
+    scene: 'chem-park',
+    sceneTitle: '园区总平面 · 装置区 / 罐区 / 管廊',
   },
   mine: {
     menu: ['矿山总览', '井下人员', '通风瓦斯', '采掘生产', '皮带运输'],
@@ -1147,6 +1148,7 @@ const SUBPAGE_SCENE: Record<string, string> = {
 const SUBPAGE_SCENES: Record<string, string[]> = {
   park: ['park-enterprise', 'park-energy', 'park-security', 'park-investment'],
   'natural-gas': ['gas-station', 'gas-overview', 'gas-safety', 'gas-efficiency'],
+  chemical: ['chem-unit', 'chem-tank', 'chem-hazmat', 'chem-alarm'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1235,6 +1237,52 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         statCard('s6', '招商效率', [{ label: '成交周期', value: '21天' }, { label: '平均租金', value: '3.6元' }, { label: '续租率', value: '88%' }]),
         table('right-middle', 's7', '招商待办', ['客户', '事项', '状态'], [['某科技', 'C栋看房', '今日'], ['某新材料', '合同评审', '处理中'], ['某服务商', 'E栋签约', '已办结']]),
         chart('bottom', 's8', '月度签约', 'bar', [{ name: '家', data: [2, 3, 5, 4, 6, 8, 7] }]),
+      ]),
+    ];
+  }
+
+  if (key === 'chemical') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '装置运行', [{ label: '在产装置', value: '12 套' }, { label: '总负荷', value: '86%' }, { label: '平稳率', value: '98.6%' }]),
+        chart('left-middle', 's2', '装置负荷趋势', 'line', [{ name: '常减压', data: [88, 90, 92, 91, 92, 93, 92] }, { name: '乙烯', data: [74, 76, 78, 77, 78, 79, 78] }]),
+        table('left-bottom', 's3', '装置运行状态', ['装置', '负荷', '进料', '状态'], [['常减压', '92%', '1,860 t/d', '正常'], ['催化裂化', '85%', '1,240 t/d', '正常'], ['乙烯裂解', '78%', '620 t/d', '正常'], ['芳烃联合', '90%', '480 t/d', '关注']]),
+        s('三套装置 · 加热炉与机泵', sceneIds[0]),
+        chart('right-top', 's5', '产品结构', 'pie', [{ name: '产量', data: [{ name: '汽油', value: 34 }, { name: '柴油', value: 28 }, { name: '乙烯', value: 22 }, { name: '芳烃', value: 16 }] }]),
+        statCard('s6', '公用工程', [{ label: '蒸汽', value: '1.2MPa' }, { label: '循环水', value: '32℃' }, { label: '电负荷', value: '86MW' }]),
+        table('right-middle', 's7', '加热炉', ['炉号', '出口温度', '热效率', '状态'], [['F-101', '365℃', '91.2%', '正常'], ['F-102', '368℃', '90.4%', '正常'], ['F-201', '352℃', '88.6%', '关注'], ['F-202', '358℃', '90.8%', '正常']]),
+        chart('bottom', 's8', '分时加工量', 'bar', [{ name: 't/h', data: [168, 172, 176, 180, 182, 178, 174] }]),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '罐区监控', [{ label: '储罐', value: '46 座' }, { label: '总库容', value: '18.6万m³' }, { label: '高液位', value: '2 座' }]),
+        chart('left-middle', 's2', '罐区总液位趋势', 'line', [{ name: '液位%', data: [68, 70, 72, 74, 76, 78, 76] }]),
+        table('left-bottom', 's3', '储罐液位', ['罐号', '介质', '液位', '状态'], [['T-101', '汽油', '72%', '正常'], ['T-105', '甲醇', '88%', '高液位'], ['S-01', '液氨', '64%', '泄漏报警'], ['T-402', '丙酮', '63%', '检修']]),
+        s('罐区液位 · 防火堤与装卸', sceneIds[1]),
+        chart('right-top', 's5', '介质构成', 'pie', [{ name: '库容', data: [{ name: '汽油', value: 32 }, { name: '柴油', value: 26 }, { name: '甲醇', value: 22 }, { name: '液氨', value: 20 }] }]),
+        statCard('s6', '罐区安全', [{ label: '氮封压力', value: '0.6kPa' }, { label: '可燃气体', value: '0 点' }, { label: '防火堤', value: '完好' }]),
+        table('right-middle', 's7', '装卸鹤位', ['鹤位', '车辆', '介质', '状态'], [['1#', '京A·8F21', '汽油', '装车中'], ['2#', '冀B·3K76', '甲醇', '待装'], ['3#', '—', '—', '空闲'], ['4#', '京C·7Q09', '柴油', '装车中']]),
+        chart('bottom', 's8', '分时外发量', 'bar', [{ name: 't', data: [280, 320, 360, 340, 380, 360, 300] }]),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '危化品管理', [{ label: '在库品种', value: '38' }, { label: '重大危险源', value: '3 处' }, { label: '超期', value: '0 项' }]),
+        chart('left-middle', 's2', '出入库量趋势', 'line', [{ name: '入库', data: [86, 92, 78, 96, 88, 102, 94] }, { name: '出库', data: [92, 88, 96, 84, 90, 86, 98] }]),
+        table('left-bottom', 's3', '危化品台账', ['品名', '类别', '库存', '状态'], [['液氨', '毒性', '86 t', '正常'], ['甲醇', '易燃', '420 t', '正常'], ['硫酸', '腐蚀', '160 t', '正常'], ['氯气', '毒性', '12 t', '关注']]),
+        s('危化品分区 · 出入库与洗消', sceneIds[2]),
+        chart('right-top', 's5', '类别构成', 'pie', [{ name: '库存', data: [{ name: '易燃液体', value: 46 }, { name: '毒性气体', value: 22 }, { name: '腐蚀品', value: 18 }, { name: '氧化剂', value: 14 }] }]),
+        statCard('s6', '合规状态', [{ label: '双人双锁', value: '100%' }, { label: 'MSDS 齐全', value: '100%' }, { label: '资质待检', value: '2 车' }]),
+        table('right-middle', 's7', '出入库单据', ['单号', '品名', '数量', '状态'], [['CK-2081', '甲醇', '32 t', '已放行'], ['RK-1142', '液氨', '18 t', '待检'], ['CK-2083', '硫酸', '24 t', '已放行'], ['RK-1145', '氯气', '6 t', '待检']]),
+        chart('bottom', 's8', '分时出入库', 'bar', [{ name: '车次', data: [4, 3, 6, 5, 7, 4, 3] }]),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '报警处置', [{ label: '今日报警', value: 14 }, { label: '一级', value: 2 }, { label: '未闭环', value: 3 }]),
+        chart('left-middle', 's2', '报警趋势', 'line', [{ name: '起', data: [6, 9, 12, 8, 14, 10, 7] }]),
+        table('left-bottom', 's3', '实时报警', ['时间', '点位', '类型', '状态'], [['09:42', '乙烯压缩机组', 'GDS 一级', '处置中'], ['09:15', 'T-105 甲醇', '高液位', '已闭环'], ['08:50', '管廊 B-03', '温度', '已闭环'], ['08:12', '污水站', 'COD', '已闭环']]),
+        s('报警点位 · 扩散与应急资源', sceneIds[3]),
+        chart('right-top', 's5', '报警等级', 'pie', [{ name: '等级', data: [{ name: '一级', value: 2 }, { name: '二级', value: 5 }, { name: '三级', value: 7 }] }]),
+        statCard('s6', '应急资源', [{ label: '消防车', value: '6 辆' }, { label: '泡沫储备', value: '42 t' }, { label: '应急池', value: '8,000m³' }]),
+        table('right-middle', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['09:42', '联锁切泵', '王强', '进行中'], ['09:15', '降量转罐', '李伟', '完成'], ['08:50', '管廊巡检', '赵敏', '完成'], ['08:12', '投加药剂', '周涛', '完成']]),
+        chart('bottom', 's8', '分时报警', 'bar', [{ name: '起', data: [1, 2, 3, 1, 3, 2, 1] }]),
       ]),
     ];
   }
@@ -1356,7 +1404,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   park: ['M', 'B', 'M', 'T'],
   aerospace: ['T', 'B', 'M', 'D'],
   'smart-home': ['B', 'T', 'M', 'D'],
-  chemical: ['M', 'T', 'B', 'D'],
+  chemical: ['M', 'B', 'M', 'T'],
   mine: ['B', 'M', 'T', 'D'],
   rail: ['M', 'B', 'T', 'D'],
   env: ['B', 'M', 'D', 'T'],
