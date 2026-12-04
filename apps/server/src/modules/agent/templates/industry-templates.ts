@@ -842,7 +842,8 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   forest: {
     menu: ['林场总览', '火险监测', '巡护管理', '畜牧存栏', '生态分析'],
-    scene: 'map',
+    scene: 'forest-overview',
+    sceneTitle: '林场林班与瞭望塔分布',
   },
   safety: {
     menu: ['安全总览', '风险分区', '隐患排查', '特殊作业', '应急演练'],
@@ -1149,6 +1150,7 @@ const SUBPAGE_SCENES: Record<string, string[]> = {
   park: ['park-enterprise', 'park-energy', 'park-security', 'park-investment'],
   'natural-gas': ['gas-station', 'gas-overview', 'gas-safety', 'gas-efficiency'],
   chemical: ['chem-unit', 'chem-tank', 'chem-hazmat', 'chem-alarm'],
+  forest: ['forest-fire', 'forest-patrol', 'forest-livestock', 'forest-ecology'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1237,6 +1239,52 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         statCard('s6', '招商效率', [{ label: '成交周期', value: '21天' }, { label: '平均租金', value: '3.6元' }, { label: '续租率', value: '88%' }]),
         table('right-middle', 's7', '招商待办', ['客户', '事项', '状态'], [['某科技', 'C栋看房', '今日'], ['某新材料', '合同评审', '处理中'], ['某服务商', 'E栋签约', '已办结']]),
         chart('bottom', 's8', '月度签约', 'bar', [{ name: '家', data: [2, 3, 5, 4, 6, 8, 7] }]),
+      ]),
+    ];
+  }
+
+  if (key === 'forest') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '火险监测', [{ label: '火险等级', value: 'Ⅰ 级' }, { label: '热点', value: '0 处' }, { label: '瞭望塔在线', value: '2/2' }]),
+        chart('left-middle', 's2', '火险等级趋势', 'line', [{ name: '火险指数', data: [62, 68, 74, 72, 78, 71, 66] }]),
+        table('left-bottom', 's3', '火险点位', ['林班', '等级', '可燃物', '措施'], [['北山 A-03', 'Ⅰ 级', '18 t/hm²', '加派巡护'], ['南岭 B-12', 'Ⅰ 级', '16 t/hm²', '已清隔离带'], ['西源 C-07', 'Ⅱ 级', '12 t/hm²', '正常'], ['北山 A-06', 'Ⅲ 级', '9 t/hm²', '正常']]),
+        s('火险分区 · 隔离带与防火资源', sceneIds[0]),
+        chart('right-top', 's5', '林班火险构成', 'pie', [{ name: '林班', data: [{ name: 'Ⅰ 级', value: 46 }, { name: 'Ⅱ 级', value: 78 }, { name: 'Ⅲ 级', value: 62 }] }]),
+        statCard('s6', '防火资源', [{ label: '扑火队', value: '2 支 42 人' }, { label: '水车', value: '6 辆' }, { label: '隔离带', value: '96%' }]),
+        table('right-middle', 's7', '扑火队待命', ['队伍', '人数', '装备', '状态'], [['北山一队', '22', '水车 4 辆', '待命'], ['南岭二队', '20', '水车 2 辆', '待命'], ['机动组', '8', '无人机 2 架', '巡查'], ['—', '—', '—', '—']]),
+        chart('bottom', 's8', '分时热点', 'bar', [{ name: '点', data: [0, 0, 1, 0, 0, 0, 0] }]),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '巡护管理', [{ label: '护林员', value: '46 人' }, { label: '出勤率', value: '96.2%' }, { label: '今日事件', value: '3 起' }]),
+        chart('left-middle', 's2', '巡护里程趋势', 'line', [{ name: 'km', data: [320, 348, 366, 352, 386, 370, 342] }]),
+        table('left-bottom', 's3', '巡护员在线', ['编号', '区域', '打卡', '状态'], [['巡护员 01', '北山', '07:12', '在岗'], ['巡护员 02', '北山', '07:20', '在岗'], ['巡护员 05', '西源', '—', '迟到'], ['巡护员 06', '南岭', '07:05', '在岗']]),
+        s('巡护路线 · 打卡点与事件', sceneIds[1]),
+        chart('right-top', 's5', '事件类型', 'pie', [{ name: '起', data: [{ name: '盗伐', value: 1 }, { name: '火情疑点', value: 1 }, { name: '野保救助', value: 1 }, { name: '其他', value: 2 }] }]),
+        statCard('s6', '巡护装备', [{ label: '无人机', value: '4 架' }, { label: '对讲机', value: '52 台' }, { label: 'GPS 终端', value: '46 台' }]),
+        table('right-middle', 's7', '卡口通行', ['卡口', '进山', '出山', '状态'], [['卡口 01', '26', '22', '正常'], ['卡口 02', '18', '18', '正常'], ['卡口 07', '9', '7', '正常'], ['卡口 12', '4', '3', '正常']]),
+        chart('bottom', 's8', '分时打卡', 'bar', [{ name: '次', data: [6, 4, 8, 6, 9, 5, 3] }]),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '畜牧存栏', [{ label: '存栏', value: '12,480' }, { label: '今日出栏', value: '126' }, { label: '耳标在线', value: '98.6%' }]),
+        chart('left-middle', 's2', '月度出栏量', 'bar', [{ name: '头只', data: [3800, 4200, 4600, 4400, 4800, 5200, 4900] }]),
+        table('left-bottom', 's3', '畜群存栏', ['畜群', '数量', '均重', '状态'], [['牛群 A', '1,860 头', '486 kg', '正常'], ['牛群 B', '2,000 头', '472 kg', '正常'], ['羊群 A', '4,320 只', '58 kg', '正常'], ['羊群 B', '4,300 只', '56 kg', '关注']]),
+        s('存栏分布 · 棚圈与检疫', sceneIds[2]),
+        chart('right-top', 's5', '畜种构成', 'pie', [{ name: '头只', data: [{ name: '肉牛', value: 31 }, { name: '奶牛', value: 8 }, { name: '肉羊', value: 57 }, { name: '其他', value: 4 }] }]),
+        statCard('s6', '防疫与检疫', [{ label: '免疫率', value: '100%' }, { label: '检疫合格', value: '100%' }, { label: '隔离观察', value: '2 头' }]),
+        table('right-middle', 's7', '棚圈环境', ['棚圈', '温度', '氨气', '状态'], [['牛舍 B-1', '18℃', '8 ppm', '正常'], ['牛舍 B-2', '19℃', '9 ppm', '正常'], ['羊舍 Y-1', '17℃', '7 ppm', '正常'], ['羊舍 Y-2', '21℃', '14 ppm', '关注']]),
+        chart('bottom', 's8', '分时产奶', 'bar', [{ name: 't', data: [28, 26, 24, 22, 24, 27, 29] }]),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '生态分析', [{ label: '森林覆盖率', value: '68.4%' }, { label: '蓄积', value: '286万m³' }, { label: '年碳汇', value: '4.2万t' }]),
+        chart('left-middle', 's2', '覆盖率变化', 'line', [{ name: '%', data: [64.2, 65.1, 66.0, 66.8, 67.5, 68.0, 68.4] }]),
+        table('left-bottom', 's3', '固定样地', ['样地', '树种', '蓄积', '状态'], [['P-01', '落叶松', '18.6 m³/亩', '正常'], ['P-02', '油松', '16.2 m³/亩', '正常'], ['P-03', '栎类', '14.8 m³/亩', '关注'], ['P-04', '混交', '17.4 m³/亩', '正常']]),
+        s('林种结构 · 碳汇与生态监测', sceneIds[3]),
+        chart('right-top', 's5', '林种构成', 'pie', [{ name: 'hm²', data: [{ name: '针叶林', value: 38 }, { name: '阔叶林', value: 34 }, { name: '混交林', value: 22 }, { name: '其他', value: 6 }] }]),
+        statCard('s6', '生态指标', [{ label: '湿地水质', value: 'Ⅲ 类' }, { label: '生物多样性', value: '3.86' }, { label: '修复成活', value: '88%' }]),
+        table('right-middle', 's7', '监测站状态', ['站点', '类型', '在线', '状态'], [['生态中心', '综合', '24 h', '正常'], ['气象站', '气象', '24 h', '正常'], ['墒情站', '土壤', '24 h', '正常'], ['水文站', '水质', '—', '离线']]),
+        chart('bottom', 's8', '月度碳汇', 'bar', [{ name: 'tCO₂e', data: [2600, 2800, 3200, 3600, 3900, 4200, 3800] }]),
       ]),
     ];
   }
@@ -1396,7 +1444,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   gas: ['M', 'B', 'L', 'D'],
   oil: ['B', 'M', 'D', 'T'],
   'natural-gas': ['T', 'B', 'M', 'M'],
-  forest: ['B', 'M', 'T', 'D'],
+  forest: ['M', 'B', 'M', 'T'],
   safety: ['D', 'M', 'B', 'T'],
   iot: ['M', 'B', 'T', 'D'],
   'power-energy': ['L', 'M', 'B', 'D'],
