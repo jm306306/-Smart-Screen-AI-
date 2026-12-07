@@ -292,6 +292,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
+        labelLayout: { hideOverlap: true },
         // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
         color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
         data: pieData.every((d) => stateColorOf(d.name))

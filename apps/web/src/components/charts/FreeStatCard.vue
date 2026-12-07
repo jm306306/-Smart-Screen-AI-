@@ -313,7 +313,7 @@ function trendText(t?: string): string {
   mix-blend-mode: screen;
 }
 .hero-decor.d-glow { left: 0; bottom: -4%; width: 78%; height: 62%; opacity: 0.95; }
-.hero-decor.d-arc { left: 0; top: 0; width: 100%; height: 76%; opacity: 0.9; }
+.hero-decor.d-arc { left: 0; top: 0; width: 100%; height: 54%; opacity: 0.75; }
 .hero-main > :not(.hero-decor) { position: relative; z-index: 1; }
 .hero-label {
   display: flex;
@@ -338,7 +338,7 @@ function trendText(t?: string): string {
   text-shadow: 0 0 26px color-mix(in srgb, var(--card-accent, #39d6f6) 55%, transparent);
   white-space: nowrap;
 }
-.free-stat-hero.is-arc .hero-main { justify-content: flex-end; align-items: center; padding-bottom: 6px; }
+.free-stat-hero.is-arc .hero-main { justify-content: flex-end; align-items: center; padding-bottom: 8px; }
 .free-stat-hero.is-arc .hero-value { font-size: clamp(28px, 1.95vw, 38px); letter-spacing: 0.5px; }
 .free-stat-hero.is-arc .hero-label { margin-bottom: 2px; justify-content: center; }
 .free-stat-hero.is-arc .hero-value { text-align: center; }

@@ -435,14 +435,14 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     home: {
       title: '电力能源总览',
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:access-point', title: '发用态势', options: { items: [{ label: '总装机', value: '4860MW' }, { label: '实时负荷', value: '3280MW' }, { label: '新能源占比', value: '42.6%' }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '全网负荷', data: [3100, 3250, 3380, 3420, 3280, 3180, 3320] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '电站运行', options: { columns: [{ prop: 'plant', label: '电站' }, { prop: 'power', label: '出力' }, { prop: 'status', label: '状态' }], data: [{ plant: '光伏电站A', power: '420MW', status: '正常' }, { plant: '风电场B', power: '380MW', status: '正常' }, { plant: '储能站C', power: '—', status: '充电中' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'FreeMap', icon: 'mdi:map-marker-radius', title: '能源 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '电源结构', options: { chartType: 'pie', series: [{ name: '电源', data: [{ name: '火电', value: 38 }, { name: '光伏', value: 24 }, { name: '风电', value: 20 }, { name: '水电', value: 12 }, { name: '储能', value: 6 }] }] } },
-        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:access-point', title: '碳排监测', options: { items: [{ label: '今日碳排', value: '8600t' }, { label: '碳强度', value: '0.42t/MWh' }, { label: '绿电占比', value: '46.2%' }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1#主变', alarm: '油温偏高', level: '预警' }, { device: '汇流箱-12', alarm: '通讯中断', level: '提示' }, { device: '风机-08', alarm: '偏航异常', level: '提示' }], scroll: true, poll: 5000 } },
-        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时出力', options: { chartType: 'bar', series: [{ name: '出力', data: [3200, 3400, 3600, 3500, 3300, 3100, 3400] }] } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:access-point', title: '场站态势', options: { items: [{ label: '总装机', value: '196MW' }, { label: '实时出力', value: '142MW' }, { label: '储能 SOC', value: '68%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '日出力曲线', options: { chartType: 'line', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: '光伏', data: [0, 18, 46, 74, 96, 82, 42] }, { name: '风电', data: [38, 42, 46, 48, 44, 40, 36] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '发电单元', options: { columns: [{ prop: 'unit', label: '单元' }, { prop: 'power', label: '出力' }, { prop: 'status', label: '状态' }], data: [{ unit: '光伏 1# 方阵', power: '26MW', status: '正常' }, { unit: '光伏 2# 方阵', power: '24MW', status: '正常' }, { unit: '光伏 3# 方阵', power: '22MW', status: '断串' }, { unit: '光伏 4# 方阵', power: '24MW', status: '正常' }, { unit: '风机 F-01—F-07', power: '38MW', status: '正常' }, { unit: '储能 40MWh', power: '8MW', status: '充电中' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'FreeMap', icon: 'mdi:map-marker-radius', title: '场站 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '出力构成', options: { chartType: 'pie', series: [{ name: 'MW', data: [{ name: '光伏', value: 96 }, { name: '风电', value: 38 }, { name: '储能放电', value: 8 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:leaf', title: '减排成效', options: { items: [{ label: 'CO₂ 减排', value: '1,286t' }, { label: '等效植树', value: '7.2万棵' }, { label: '利用率', value: '98.4%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '汇流箱 12', alarm: '通讯中断', level: '提示' }, { device: '逆变器 3#', alarm: '效率偏低', level: '提示' }, { device: '风机 F-05', alarm: '偏航偏差', level: '预警' }, { device: '3# 方阵', alarm: '断串 2 路', level: '预警' }, { device: '储能舱 3#', alarm: '电芯温差', level: '提示' }, { device: '1# 主变', alarm: '油温偏高', level: '预警' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时出力', options: { chartType: 'bar', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: 'MW', data: [64, 92, 116, 142, 130, 104, 72] }] } },
       ],
     },
     notes: '能源一张图：电站/变电站/储能站/线路；新能源出力联动预测曲线',
@@ -857,8 +857,8 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   'power-energy': {
     menu: ['能源总览', '发电监视', '电网运行', '能耗分析', '告警中心'],
-    scene: 'energy',
-    sceneTitle: '能源场站总平面',
+    scene: 'nre-overview',
+    sceneTitle: '风光储场站 · 光伏 / 风电 / 储能 / 升压站',
   },
   campus: {
     menu: ['校园总览', '教学运行', '安防监控', '能耗管理', '后勤保障'],
@@ -1108,6 +1108,7 @@ const SUBPAGE_SCENES: Record<string, string[]> = {
   chemical: ['chem-unit', 'chem-tank', 'chem-hazmat', 'chem-alarm'],
   forest: ['forest-fire', 'forest-patrol', 'forest-livestock', 'forest-ecology'],
   'power-factory': ['power-unit', 'power-grid', 'power-energy', 'power-alarm'],
+  'power-energy': ['nre-array', 'nre-grid', 'nre-analysis', 'nre-alarm'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1125,12 +1126,12 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   const statCard = (id: string, title: string, items: Array<{ label: string; value: string | number }>) => ({
     id, zone: id === 's6' ? 'right-middle' : 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title, options: { items },
   });
-  const chart = (zone: string, id: string, title: string, chartType: string, series: Array<{ name: string; data: Array<number | { name: string; value: number }> }>) => ({
+  const chart = (zone: string, id: string, title: string, chartType: string, series: Array<{ name: string; data: Array<number | { name: string; value: number }> }>, extra?: Record<string, unknown>) => ({
     id, zone, component: 'FreeChart', icon: chartType === 'pie' ? 'mdi:chart-donut' : chartType === 'bar' ? 'mdi:chart-bar' : 'mdi:chart-timeline-variant',
-    title, options: { chartType, series },
+    title, options: { chartType, series, ...(extra ?? {}) },
   });
   // 表格只给 3 行会在整页布局里显得空，补齐到 6 行（编号递推、状态轮换，保持可信）
-  const fillRows = (rows: Array<Array<string | number>>, total = 4) => {
+  const fillRows = (rows: Array<Array<string | number>>, total = Math.max(4, rows.length)) => {
     const pool = ['正常', '正常', '告警', '正常', '检修', '预警', '正常', '正常'];
     const out: Array<Array<string | number>> = [];
     for (let i = 0; i < total; i += 1) {
@@ -1150,7 +1151,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
   };
   const table = (zone: string, id: string, title: string, columns: string[], rows: Array<Array<string | number>>) => ({
     id, zone, component: 'FreeTable', icon: 'mdi:table-large', title,
-    options: { variant: 'table', fontSize: 12, pageSize: 4, columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
+    options: { variant: 'table', fontSize: 12, pageSize: Math.max(4, rows.length), columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
   });
   const sceneRegion = (title: string, sceneId: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: sceneId, title } });
 
@@ -1242,6 +1243,52 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         statCard('s6', '生态指标', [{ label: '湿地水质', value: 'Ⅲ 类' }, { label: '生物多样性', value: '3.86' }, { label: '修复成活', value: '88%' }]),
         table('right-middle', 's7', '监测站状态', ['站点', '类型', '在线', '状态'], [['生态中心', '综合', '24 h', '正常'], ['气象站', '气象', '24 h', '正常'], ['墒情站', '土壤', '24 h', '正常'], ['水文站', '水质', '—', '离线']]),
         chart('bottom', 's8', '月度碳汇', 'bar', [{ name: 'tCO₂e', data: [2600, 2800, 3200, 3600, 3900, 4200, 3800] }]),
+      ]),
+    ];
+  }
+
+  if (key === 'power-energy') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '发电监视', [{ label: '实时出力', value: '142MW' }, { label: '直流侧', value: '108MW' }, { label: 'PR', value: '82.4%' }]),
+        chart('left-middle', 's2', '日出力曲线', 'line', [{ name: '光伏', data: [0, 18, 46, 74, 96, 82, 42] }, { name: '风电', data: [38, 42, 46, 48, 44, 40, 36] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+        table('left-bottom', 's3', '逆变器运行', ['逆变器', '直流功率', '效率', '状态'], [['逆变器 1#', '36.2MW', '98.6%', '正常'], ['逆变器 2#', '35.4MW', '98.4%', '正常'], ['逆变器 3#', '24.6MW', '97.2%', '告警'], ['逆变器 4#', '11.8MW', '98.5%', '正常'], ['环网柜', '—', '—', '正常']]),
+        s('发电监视 · 组串 / 逆变器 / 风机集电', sceneIds[0]),
+        chart('right-top', 's5', '出力构成', 'pie', [{ name: 'MW', data: [{ name: '光伏', value: 96 }, { name: '风电', value: 38 }, { name: '储能放电', value: 8 }] }]),
+        statCard('s6', '发电质量', [{ label: '断串', value: '3 路' }, { label: '弃光率', value: '1.2%' }, { label: '设备告警', value: 6 }]),
+        table('right-bottom', 's7', '风机运行', ['风机', '风速', '功率', '状态'], [['F-01', '6.8m/s', '5.2MW', '正常'], ['F-02', '7.2m/s', '5.4MW', '正常'], ['F-03', '6.4m/s', '4.9MW', '正常'], ['F-05', '5.8m/s', '4.2MW', '偏航'], ['F-07', '6.1m/s', '4.6MW', '正常']]),
+        chart('bottom', 's8', '分时发电量', 'bar', [{ name: 'MWh', data: [64, 92, 116, 142, 130, 104, 72] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '潮流监视', [{ label: '全站出力', value: '142MW' }, { label: '110kV 送出', value: '142MW' }, { label: '功率因数', value: '0.99' }]),
+        chart('left-middle', 's2', '110kV 出线潮流', 'line', [{ name: '电网 A 线', data: [70, 72, 74, 73, 72, 71, 70] }, { name: '电网 B 线', data: [68, 69, 70, 71, 70, 69, 68] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+        table('left-bottom', 's3', '主变运行', ['主变', '容量', '负载', '油温', '状态'], [['1# 主变', '120MVA', '62%', '58℃', '正常'], ['2# 主变', '120MVA', '60%', '56℃', '正常'], ['接地变', '1,600kVA', '—', '46℃', '热备'], ['站用变', '800kVA', '48%', '52℃', '正常']]),
+        s('110kV 升压站 · 主接线与潮流', sceneIds[1]),
+        chart('right-top', 's5', '送出构成', 'pie', [{ name: 'MW', data: [{ name: '电网 A 线', value: 72 }, { name: '电网 B 线', value: 70 }] }]),
+        statCard('s6', '电压质量', [{ label: '110kV 母线', value: '112.8kV' }, { label: '35kV 母线', value: '36.4kV' }, { label: '合格率', value: '100%' }]),
+        table('right-bottom', 's7', '断路器状态', ['开关', '位置', '电流', '状态'], [['1012 母联', '合位', '—', '正常'], ['1101 电网 A', '合位', '368A', '正常'], ['1102 电网 B', '合位', '356A', '正常'], ['3012 母联', '合位', '—', '正常'], ['3501 储能', '合位', '62A', '正常']]),
+        chart('bottom', 's8', '分时送出电量', 'bar', [{ name: 'MWh', data: [58, 86, 110, 138, 126, 98, 66] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '能耗总览', [{ label: 'PR', value: '82.4%' }, { label: '厂用电率', value: '0.9%' }, { label: '弃光率', value: '1.2%' }]),
+        chart('left-middle', 's2', 'PR 趋势', 'line', [{ name: '%', data: [80.2, 81.4, 82.6, 83.1, 82.4, 81.8, 82.4] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+        table('left-bottom', 's3', '损耗分项', ['分项', '占比', '同比'], [['逆变器损耗', '1.6%', '-0.1'], ['线路损耗', '0.8%', '—'], ['主变损耗', '0.6%', '—'], ['厂用电', '0.9%', '+0.1'], ['储能损耗', '1.2%', '—'], ['弃光', '1.2%', '-0.4']]),
+        s('能量流与损耗 · 辐照 / 逆变 / 升压', sceneIds[2]),
+        chart('right-top', 's5', '上网与损耗', 'pie', [{ name: 'MWh', data: [{ name: '上网电量', value: 1254 }, { name: '损耗合计', value: 29 }] }]),
+        statCard('s6', '行业对标', [{ label: '同类先进', value: '84.6%' }, { label: '本站', value: '82.4%' }, { label: '差距', value: '-2.2%' }]),
+        table('right-bottom', 's7', '计量表计', ['表号', '位置', '读数', '状态'], [['P-01', '并网点', '142MW', '正常'], ['G-01', '关口表', '142MW', '正常'], ['S-01', '储能并网', '12MW', '正常'], ['S-02', '储能 PCS', '8MW', '正常'], ['M-01', '气象站', '876W/m²', '正常'], ['M-02', '组件温度', '42℃', '正常'], ['P-02', '1# 箱变', '104MW', '正常']]),
+        chart('bottom', 's8', '分时 PR', 'bar', [{ name: '%', data: [78, 81, 84, 86, 83, 80, 79] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '告警总览', [{ label: '今日告警', value: 18 }, { label: '一级', value: 1 }, { label: '未闭环', value: 4 }]),
+        chart('left-middle', 's2', '告警趋势', 'line', [{ name: '起', data: [8, 12, 16, 11, 18, 14, 9] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
+        table('left-bottom', 's3', '实时告警', ['时间', '设备', '类型', '状态'], [['10:12', '汇流箱 12', '通讯中断', '处置中'], ['09:48', 'F-05 风机', '偏航偏差', '处置中'], ['09:20', '1# 主变', '油温偏高', '已闭环'], ['08:56', '储能舱 3#', '电芯温差', '已闭环'], ['08:30', 'PCS 2#', '直流侧过压', '已闭环'], ['08:02', '逆变器 3#', '效率偏低', '已闭环']]),
+        s('告警点位 · 四区与应急资源', sceneIds[3]),
+        chart('right-top', 's5', '告警等级', 'pie', [{ name: '起', data: [{ name: '一级', value: 1 }, { name: '二级', value: 5 }, { name: '三级', value: 12 }] }]),
+        statCard('s6', '处置效率', [{ label: '平均响应', value: '2.8min' }, { label: '平均处置', value: '11min' }, { label: '闭环率', value: '91%' }]),
+        table('right-bottom', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['10:12', '重启通讯模块', '王强', '进行中'], ['09:48', '偏航复位', '李伟', '进行中'], ['09:20', '投入备用冷却', '赵敏', '完成'], ['08:56', '限功率运行', '周涛', '完成'], ['08:30', 'PCS 重启', '孙磊', '完成']]),
+        chart('bottom', 's8', '分时告警', 'bar', [{ name: '起', data: [2, 3, 2, 4, 2, 1, 2] }], { categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'] }),
       ]),
     ];
   }
@@ -1451,7 +1498,7 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   'power-factory': ['M', 'B', 'M', 'T'],
   safety: ['D', 'M', 'B', 'T'],
   iot: ['M', 'B', 'T', 'D'],
-  'power-energy': ['L', 'M', 'B', 'D'],
+  'power-energy': ['M', 'M', 'M', 'T'],
   campus: ['B', 'M', 'T', 'D'],
   park: ['M', 'B', 'M', 'T'],
   aerospace: ['T', 'B', 'M', 'D'],
