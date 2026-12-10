@@ -79,32 +79,32 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     key: 'traffic',
     name: '智慧交通',
     industry: ['交通', 'traffic', '智慧交通'],
-    description: '交通运行态势：路网流量、拥堵指数、重点车辆、交通事件、信号控制',
+    description: '路网运行与信号管控：路网态势、断面流量、信号配时、事件处置、视频卡口',
     theme: 'traffic-blue',
     layout: 'screen-main',
     ratio: '332',
     menu: [
-      { key: 'home', label: '首页总览' },
-      { key: 'run', label: '运行监视' },
-      { key: 'video', label: '视频监视' },
-      { key: 'diagnosis', label: '设备诊断' },
-      { key: 'security', label: '综合安防' },
+      { key: 'home', label: '路网总览' },
+      { key: 'run', label: '交通流量' },
+      { key: 'video', label: '信号控制' },
+      { key: 'diagnosis', label: '事件处置' },
+      { key: 'security', label: '视频卡口' },
     ],
     projectName: '智慧交通综合管控平台',
     home: {
-      title: '交通运行总览',
+      title: '路网运行总览',
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:traffic-light', title: '路网态势', options: { items: [{ label: '在途车辆', value: 8623 }, { label: '平均车速', value: '38km/h' }, { label: '拥堵路段', value: 12 }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '车流量趋势', options: { chartType: 'line', series: [{ name: '断面流量', data: [420, 560, 780, 690, 820, 950, 880] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '拥堵路段TOP', options: { columns: [{ prop: 'road', label: '路段' }, { prop: 'index', label: '拥堵指数' }, { prop: 'level', label: '等级' }], data: [{ road: 'G6京藏高速', index: 8.6, level: '严重拥堵' }, { road: '三环主路', index: 7.2, level: '拥堵' }, { road: '机场高速', index: 6.4, level: '缓行' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 公交路口', options: { industry: 'traffic', title: '3D 公交路口', autoRotate: true } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '交通事件', options: { chartType: 'pie', series: [{ name: '事件类型', data: [{ name: '事故', value: 6 }, { name: '拥堵', value: 14 }, { name: '施工', value: 4 }, { name: '管制', value: 3 }] }] } },
-        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:traffic-light', title: '信号控制', options: { items: [{ label: '联网路口', value: 326 }, { label: '绿波路段', value: 18 }, { label: '自适应比例', value: '72%' }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '重点车辆', options: { columns: [{ prop: 'plate', label: '车牌' }, { prop: 'type', label: '类型' }, { prop: 'status', label: '状态' }], data: [{ plate: '京A·12345', type: '公交', status: '正常运行' }, { plate: '京B·67890', type: '危化品', status: '监控中' }, { plate: '京C·24680', type: '渣土车', status: '告警' }], scroll: true, poll: 5000 } },
-        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时流量', options: { chartType: 'bar', series: [{ name: '车流量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:traffic-light', title: '路网态势', options: { items: [{ label: '在途车辆', value: '8,623' }, { label: '平均车速', value: '38km/h' }, { label: '拥堵路段', value: 12 }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '车流量趋势', options: { chartType: 'line', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: '快速路', data: [420, 860, 680, 620, 700, 950, 880] }, { name: '主干道', data: [260, 520, 430, 400, 450, 610, 560] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '拥堵路段 TOP', options: { variant: 'table', fontSize: 12, pageSize: 6, columns: [{ prop: 'road', label: '路段' }, { prop: 'index', label: '拥堵指数' }, { prop: 'speed', label: '车速' }, { prop: 'level', label: '等级' }], data: [{ road: 'G6 京藏 · 清河', index: 8.6, speed: '12km/h', level: '严重拥堵' }, { road: '东三环 · 国贸', index: 7.8, speed: '16km/h', level: '严重拥堵' }, { road: '西二环 · 复兴门', index: 7.2, speed: '19km/h', level: '拥堵' }, { road: '机场高速 · 五元桥', index: 6.4, speed: '24km/h', level: '缓行' }, { road: '京通快速 · 四惠', index: 5.8, speed: '28km/h', level: '缓行' }, { road: '长安街 · 西单', index: 4.6, speed: '32km/h', level: '基本畅通' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '城市路网 · 快速路 / 主干道 / 高速出入口', options: { industry: 'traffic-overview', title: '城市路网 · 快速路 / 主干道 / 高速出入口' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '事件构成', options: { chartType: 'pie', series: [{ name: '起', data: [{ name: '事故', value: 9 }, { name: '故障', value: 8 }, { name: '施工', value: 6 }, { name: '管制', value: 4 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:traffic-light', title: '信号运行', options: { items: [{ label: '联网路口', value: '1,842' }, { label: '绿波路段', value: 18 }, { label: '自适应比例', value: '72%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '重点车辆', options: { variant: 'table', fontSize: 12, pageSize: 6, columns: [{ prop: 'plate', label: '车牌' }, { prop: 'type', label: '类型' }, { prop: 'status', label: '状态' }], data: [{ plate: '京A·12345', type: '公交', status: '正常' }, { plate: '京B·67890', type: '危化品', status: '监控中' }, { plate: '京C·24680', type: '渣土车', status: '告警' }, { plate: '京D·13579', type: '校车', status: '正常' }, { plate: '京E·97531', type: '冷链', status: '正常' }, { plate: '京F·86420', type: '网约车', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时进出城流量', options: { chartType: 'bar', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: '进城', data: [320, 610, 380, 300, 340, 560, 540] }, { name: '出城', data: [280, 420, 360, 320, 390, 620, 700] }] } },
       ],
     },
-    notes: '地图突出路网/收费站/服务区；事件联动视频弹窗；配比可切 422 增强路网视角',
+    notes: '路网用 route 色带画环线/主干/放射，立交用 gate 块，断面用节点；拥堵段用 bus 块叠色',
   },
   {
     key: 'water',
@@ -123,16 +123,16 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     ],
     projectName: '智慧水务管控平台',
     home: {
-      title: '水务运行总览',
+      title: '供水运行总览',
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:water-pump', title: '供水态势', options: { items: [{ label: '日供水量', value: '86.4万m³' }, { label: '供水压力', value: '0.32MPa' }, { label: '管网漏损率', value: '8.2%' }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '供水趋势', options: { chartType: 'line', series: [{ name: '供水量', data: [72, 78, 85, 90, 86, 82, 88] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '泵站运行', options: { columns: [{ prop: 'name', label: '泵站' }, { prop: 'flow', label: '流量' }, { prop: 'status', label: '状态' }], data: [{ name: '一水厂泵站', flow: '12.4万m³', status: '正常' }, { name: '二水厂泵站', flow: '9.8万m³', status: '正常' }, { name: '加压泵站', flow: '6.2万m³', status: '告警' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:water', title: '3D 水厂', options: { industry: 'water', title: '3D 水厂', autoRotate: true } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '水质达标', options: { chartType: 'pie', series: [{ name: '水质', data: [{ name: '达标', value: 94 }, { name: '预警', value: 5 }, { name: '超标', value: 1 }] }] } },
-        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:water-pump', title: '监测点', options: { items: [{ label: '水质监测点', value: 186 }, { label: '压力监测点', value: 342 }, { label: '流量监测点', value: 218 }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '漏损预警', options: { columns: [{ prop: 'area', label: '分区' }, { prop: 'loss', label: '漏损率' }, { prop: 'level', label: '级别' }], data: [{ area: '东城分区', loss: '12.4%', level: '预警' }, { area: '西城分区', loss: '9.8%', level: '提示' }, { area: '高新分区', loss: '6.1%', level: '正常' }], scroll: true, poll: 5000 } },
-        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分区供水量', options: { chartType: 'bar', series: [{ name: '供水量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:water-pump', title: '供水态势', options: { items: [{ label: '日供水', value: '86.4万m³' }, { label: '供水压力', value: '0.32MPa' }, { label: '漏损率', value: '8.2%' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '供水趋势', options: { chartType: 'line', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: '万m³', data: [72, 78, 85, 90, 86, 82, 88] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '泵站运行', options: { variant: 'table', fontSize: 12, pageSize: 5, columns: [{ prop: 'name', label: '泵站' }, { prop: 'flow', label: '流量' }, { prop: 'press', label: '出口压力' }, { prop: 'status', label: '状态' }], data: [{ name: '城北加压站', flow: '1.24万m³', press: '0.46MPa', status: '正常' }, { name: '中环加压站', flow: '0.98万m³', press: '0.45MPa', status: '正常' }, { name: '城南加压站', flow: '0.62万m³', press: '0.43MPa', status: '正常' }, { name: '西郊泵站', flow: '0.41万m³', press: '0.38MPa', status: '告警' }, { name: '东坝泵站', flow: '0.55万m³', press: '0.44MPa', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '城市供水 · 水源 / 水厂 / 主干环 / DMA', options: { industry: 'water-overview', title: '城市供水 · 水源 / 水厂 / 主干环 / DMA' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '水质等级', options: { chartType: 'pie', series: [{ name: '点', data: [{ name: '优', value: 148 }, { name: '良', value: 32 }, { name: '合格', value: 6 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:water-check', title: '监测点', options: { items: [{ label: '水质测点', value: 186 }, { label: '压力测点', value: 342 }, { label: '流量测点', value: 218 }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '漏损预警', options: { variant: 'table', fontSize: 12, pageSize: 4, columns: [{ prop: 'area', label: '分区' }, { prop: 'loss', label: '漏损率' }, { prop: 'level', label: '级别' }], data: [{ area: '朝阳 DMA', loss: '11.3%', level: '严重' }, { area: '西城 DMA', loss: '9.8%', level: '预警' }, { area: '东城 DMA', loss: '7.4%', level: '提示' }, { area: '海淀 DMA', loss: '6.2%', level: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分区供水量', options: { chartType: 'bar', categories: ['西城', '东城', '海淀', '朝阳', '丰台', '石景山', '通州'], series: [{ name: '万m³', data: [320, 410, 380, 520, 460, 590, 540] }] } },
       ],
     },
     notes: '地图突出水厂/泵站/加压站；水质超标联动报警弹窗；漏损分区可用等值面',
@@ -157,13 +157,13 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
       title: '城市运行总览',
       regions: [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:city', title: '城市体征', options: { items: [{ label: '常住人口', value: '612万' }, { label: 'GDP增速', value: '6.8%' }, { label: '城市事件', value: 328 }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '事件趋势', options: { chartType: 'line', series: [{ name: '受理事件', data: [320, 380, 350, 420, 390, 460, 430] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '网格事件', options: { columns: [{ prop: 'grid', label: '网格' }, { prop: 'event', label: '事件' }, { prop: 'status', label: '状态' }], data: [{ grid: 'A-03网格', event: '井盖破损', status: '处理中' }, { grid: 'B-07网格', event: '占道经营', status: '已办结' }, { grid: 'C-02网格', event: '路灯故障', status: '待派单' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisCity3D', icon: 'mdi:map-marker-radius', title: '3D 城市', options: { buildings: 56, traffic: 140, autoRotate: true, color: 0x39d6f6, title: '3D 城市' } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '事件类型', options: { chartType: 'pie', series: [{ name: '类型', data: [{ name: '市容环境', value: 42 }, { name: '公共设施', value: 26 }, { name: '交通秩序', value: 18 }, { name: '其他', value: 14 }] }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '事件趋势', options: { chartType: 'line', series: [{ name: '受理事件', data: [42, 48, 45, 52, 49, 56, 36] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '网格事件', options: { columns: [{ prop: 'grid', label: '网格' }, { prop: 'event', label: '事件' }, { prop: 'status', label: '状态' }], data: [{ grid: 'A-03网格', event: '井盖破损', status: '处理中' }, { grid: 'B-07网格', event: '占道经营', status: '已办结' }, { grid: 'C-02网格', event: '路灯故障', status: '待派单' }, { grid: 'D-05网格', event: '道路积水', status: '处置中' }, { grid: 'E-01网格', event: '垃圾堆积', status: '已办结' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '城市一张图 · 快速路 / 轨道 / 街区 / 市政设施', options: { industry: 'city-overview', title: '城市一张图 · 快速路 / 轨道 / 街区 / 市政设施' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '事件类型', options: { chartType: 'pie', series: [{ name: '类型', data: [{ name: '市容环境', value: 138 }, { name: '公共设施', value: 86 }, { name: '交通秩序', value: 59 }, { name: '其他', value: 45 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:city', title: '公共服务', options: { items: [{ label: '政务服务', value: '98.2%' }, { label: '一网通办', value: 1560 }, { label: '热线办结率', value: '95.6%' }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '重点场所', options: { columns: [{ prop: 'place', label: '场所' }, { prop: 'people', label: '实时人流' }, { prop: 'level', label: '密度' }], data: [{ place: '高铁站', people: 12480, level: '较高' }, { place: '商业中心', people: 8620, level: '正常' }, { place: '景区', people: 5230, level: '正常' }], scroll: true, poll: 5000 } },
-        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '区县事件量', options: { chartType: 'bar', series: [{ name: '事件数', data: [42, 38, 45, 40, 36, 44, 41] }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '重点场所', options: { columns: [{ prop: 'place', label: '场所' }, { prop: 'people', label: '实时人流' }, { prop: 'level', label: '密度' }], data: [{ place: '高铁站', people: 12480, level: '较高' }, { place: '商业中心', people: 8620, level: '正常' }, { place: '中心景区', people: 5230, level: '正常' }, { place: '体育中心', people: 3860, level: '正常' }, { place: '大学城', people: 2640, level: '较低' }], scroll: true, poll: 5000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '区县事件量', options: { chartType: 'bar', series: [{ name: '事件数', data: [48, 44, 52, 46, 42, 51, 45] }] } },
       ],
     },
     notes: '城市一张图：地图可叠加网格/区划高亮；事件可联动处置流程弹窗',
@@ -177,11 +177,11 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     layout: 'screen-main',
     ratio: '332',
     menu: [
-      { key: 'home', label: '首页总览' },
-      { key: 'run', label: '环境监视' },
-      { key: 'video', label: '视频监视' },
-      { key: 'diagnosis', label: '设备诊断' },
-      { key: 'security', label: '综合安防' },
+      { key: 'home', label: '农场总览' },
+      { key: 'run', label: '环境监测' },
+      { key: 'video', label: '灌溉控制' },
+      { key: 'diagnosis', label: '农机作业' },
+      { key: 'security', label: '产量分析' },
     ],
     projectName: '智慧农业管控平台',
     home: {
@@ -189,11 +189,11 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
       regions: [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:sprout', title: '农田态势', options: { items: [{ label: '种植面积', value: '12.6万亩' }, { label: '墒情适宜', value: '86%' }, { label: '大棚数量', value: 326 }] } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '墒情趋势', options: { chartType: 'line', series: [{ name: '土壤湿度', data: [42, 45, 40, 38, 46, 52, 48] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '气象预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '河东基地', warn: '大风', level: '黄色' }, { area: '河西基地', warn: '霜冻', level: '蓝色' }, { area: '大棚区', warn: '高温', level: '提示' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'FreeMap', icon: 'mdi:map-marker-radius', title: '农场 GIS', options: { center: [111.6, 40.8], zoom: 8 } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '作物分布', options: { chartType: 'pie', series: [{ name: '作物', data: [{ name: '玉米', value: 42 }, { name: '小麦', value: 26 }, { name: '蔬菜', value: 18 }, { name: '水果', value: 14 }] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '气象预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '河东基地', warn: '大风', level: '黄色' }, { area: '河西基地', warn: '霜冻', level: '蓝色' }, { area: '大棚区', warn: '高温', level: '提示' }, { area: 'A-1 田块', warn: '土壤缺水', level: '黄色' }, { area: 'B-2 果园', warn: '冰雹', level: '蓝色' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '农场一张图 · 田块 / 大棚 / 机井 / 渠系', options: { industry: 'agri-overview', title: '农场一张图 · 田块 / 大棚 / 机井 / 渠系' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '作物分布', options: { chartType: 'pie', series: [{ name: '万亩', data: [{ name: '玉米', value: 5.3 }, { name: '小麦', value: 3.3 }, { name: '蔬菜', value: 2.3 }, { name: '水果', value: 1.7 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:sprout', title: '农机作业', options: { items: [{ label: '在线农机', value: 86 }, { label: '今日作业', value: '1.2万亩' }, { label: '故障待修', value: 3 }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '大棚环境', options: { columns: [{ prop: 'shed', label: '大棚' }, { prop: 'temp', label: '温度' }, { prop: 'status', label: '状态' }], data: [{ shed: '1#大棚', temp: '26.4℃', status: '正常' }, { shed: '2#大棚', temp: '31.2℃', status: '高温' }, { shed: '3#大棚', temp: '24.8℃', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '大棚环境', options: { columns: [{ prop: 'shed', label: '大棚' }, { prop: 'temp', label: '温度' }, { prop: 'status', label: '状态' }], data: [{ shed: '1#大棚', temp: '26.4℃', status: '正常' }, { shed: '2#大棚', temp: '31.2℃', status: '高温' }, { shed: '3#大棚', temp: '24.8℃', status: '正常' }, { shed: '4#大棚', temp: '25.6℃', status: '正常' }, { shed: '5#大棚', temp: '29.8℃', status: '偏高' }], scroll: true, poll: 5000 } },
         { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '灌溉用水', options: { chartType: 'bar', series: [{ name: '用水量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
       ],
     },
@@ -208,21 +208,21 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     layout: 'screen-main',
     ratio: '332',
     menu: [
-      { key: 'home', label: '首页总览' },
-      { key: 'run', label: '运行监视' },
-      { key: 'video', label: '视频监视' },
-      { key: 'diagnosis', label: '设备诊断' },
-      { key: 'security', label: '综合安防' },
+      { key: 'home', label: '电厂总览' },
+      { key: 'run', label: '机组运行' },
+      { key: 'video', label: '电网潮流' },
+      { key: 'diagnosis', label: '能耗分析' },
+      { key: 'security', label: '告警中心' },
     ],
     projectName: '智慧电厂管控平台',
     home: {
       title: '电厂运行总览',
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:sprout', title: '机组态势', options: { items: [{ label: '当前负荷', value: '2860MW' }, { label: '负荷率', value: '82.4%' }, { label: '运行机组', value: 6 }] } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:sprout', title: '机组态势', options: { items: [{ label: '当前负荷', value: '2,860MW' }, { label: '负荷率', value: '95.3%' }, { label: '运行机组', value: '6 台' }] } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '负荷曲线', options: { chartType: 'line', series: [{ name: '发电负荷', data: [2600, 2700, 2780, 2860, 2820, 2900, 2860] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '负荷' }, { prop: 'status', label: '状态' }], data: [{ unit: '1# 机组', load: '286MW', status: '正常' }, { unit: '2# 机组', load: '292MW', status: '正常' }, { unit: '3# 机组', load: '288MW', status: '正常' }, { unit: '4# 机组', load: '572MW', status: '正常' }, { unit: '5# 机组', load: '586MW', status: '正常' }, { unit: '6# 机组', load: '—', status: '检修' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 厂区', options: { title: '3D 厂区', autoRotate: true } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗占比', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '燃煤', value: 62 }, { name: '燃气', value: 24 }, { name: '厂用电', value: 14 }] }] } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '机组运行', options: { columns: [{ prop: 'unit', label: '机组' }, { prop: 'load', label: '负荷' }, { prop: 'status', label: '状态' }], data: [{ unit: '1# 300MW', load: '286MW', status: '正常' }, { unit: '2# 300MW', load: '292MW', status: '正常' }, { unit: '3# 600MW', load: '572MW', status: '正常' }, { unit: '4# 600MW', load: '568MW', status: '正常' }, { unit: '5# 600MW', load: '586MW', status: '正常' }, { unit: '6# 600MW', load: '556MW', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:map-legend', title: '厂区总平面 · 机组 / 冷却塔 / 升压站', options: { scene: 'power-plant' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '日发电量构成', options: { chartType: 'pie', series: [{ name: '万kWh', data: [{ name: '1# 机组', value: 686 }, { name: '2# 机组', value: 700 }, { name: '3# 机组', value: 1372 }, { name: '4# 机组', value: 1364 }, { name: '5# 机组', value: 1406 }, { name: '6# 机组', value: 1336 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:sprout', title: '环保指标', options: { items: [{ label: 'SO₂ mg/m³', value: '18.6' }, { label: 'NOₓ mg/m³', value: '32.4' }, { label: '达标率', value: '100%' }] } },
         { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '设备告警', options: { columns: [{ prop: 'device', label: '设备' }, { prop: 'alarm', label: '告警' }, { prop: 'level', label: '级别' }], data: [{ device: '1# 引风机', alarm: '轴承振动 7.8mm/s', level: '一级' }, { device: '发电机 G1', alarm: '轴瓦振动偏高', level: '一级' }, { device: '1# 主变', alarm: '油温 86℃', level: '二级' }, { device: '2# 凝汽器', alarm: '真空 -92kPa', level: '二级' }, { device: '空压机 1#', alarm: '出口压力低', level: '三级' }, { device: '3# 磨煤机', alarm: '电流波动', level: '三级' }], scroll: true, poll: 5000 } },
         { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '发电量', options: { chartType: 'bar', series: [{ name: '日发电量', data: [420, 450, 438, 470, 460, 485, 472] }] } },
@@ -239,27 +239,27 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     layout: 'screen-main',
     ratio: '332',
     menu: [
-      { key: 'home', label: '首页总览' },
-      { key: 'run', label: '运行监视' },
-      { key: 'video', label: '视频监视' },
-      { key: 'diagnosis', label: '设备诊断' },
-      { key: 'security', label: '综合安防' },
+      { key: 'home', label: '燃气总览' },
+      { key: 'run', label: '管网运行' },
+      { key: 'video', label: '场站监控' },
+      { key: 'work', label: '施工监护' },
+      { key: 'emerg', label: '应急指挥' },
     ],
     projectName: '智慧燃气管控平台',
     home: {
-      title: '燃气运行总览',
+      title: '城市燃气运行总览',
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gas-station', title: '供气态势', options: { items: [{ label: '日供气量', value: '286万m³' }, { label: '管网压力', value: '0.38MPa' }, { label: '调压站', value: 46 }] } },
-        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '供气趋势', options: { chartType: 'line', series: [{ name: '供气量', data: [220, 245, 260, 280, 286, 275, 290] }] } },
-        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '调压站状态', options: { columns: [{ prop: 'station', label: '调压站' }, { prop: 'pressure', label: '出口压力' }, { prop: 'status', label: '状态' }], data: [{ station: '城东调压站', pressure: '0.32MPa', status: '正常' }, { station: '城西调压站', pressure: '0.28MPa', status: '正常' }, { station: '高新调压站', pressure: '0.21MPa', status: '偏低' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 燃气场站', options: { industry: 'oilgas', title: '3D 燃气场站', autoRotate: true } },
-        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '用气结构', options: { chartType: 'pie', series: [{ name: '用气', data: [{ name: '居民', value: 48 }, { name: '商业', value: 28 }, { name: '工业', value: 24 }] }] } },
-        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gas-station', title: '安全监测', options: { items: [{ label: '泄漏监测点', value: 1280 }, { label: '阴极保护', value: '98.6%' }, { label: '巡检完成率', value: '96.2%' }] } },
-        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '泄漏预警', options: { columns: [{ prop: 'point', label: '监测点' }, { prop: 'conc', label: '浓度' }, { prop: 'level', label: '级别' }], data: [{ point: 'P-102', conc: '12%LEL', level: '预警' }, { point: 'P-238', conc: '6%LEL', level: '提示' }, { point: 'P-056', conc: '2%LEL', level: '正常' }], scroll: true, poll: 5000 } },
-        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时用气', options: { chartType: 'bar', series: [{ name: '用气量', data: [320, 410, 380, 520, 460, 590, 540] }] } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gas-station', title: '供气态势', options: { items: [{ label: '日供气量', value: '286万m³' }, { label: '高峰小时', value: '12.6万m³' }, { label: '管网压力', value: '0.38MPa' }] } },
+        { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 7 日供气量', options: { chartType: 'line', categories: ['12-02', '12-03', '12-04', '12-05', '12-06', '12-07', '12-08'], series: [{ name: '万 m³', data: [268, 274, 281, 279, 286, 283, 286] }], axisMin: 240 } },
+        { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '调压站状态', options: { variant: 'table', fontSize: 12, pageSize: 6, columns: [{ prop: 'station', label: '调压站' }, { prop: 'inp', label: '进口' }, { prop: 'out', label: '出口' }, { prop: 'status', label: '状态' }], data: [{ station: '城东', inp: '0.38', out: '0.21', status: '偏低' }, { station: '城西', inp: '0.36', out: '0.24', status: '正常' }, { station: '高新', inp: '0.37', out: '0.26', status: '正常' }, { station: '城南', inp: '0.35', out: '0.25', status: '正常' }, { station: '工业', inp: '0.42', out: '0.32', status: '正常' }, { station: '老城', inp: '0.33', out: '0.23', status: '正常' }], scroll: true, poll: 5000 } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:map-marker-radius', title: '城市燃气管网一张图', options: { industry: 'cg-city', title: '门站 / 调压站 / 阀室 / 施工点 · 点击点位调阅视频' } },
+        { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '用气结构', options: { chartType: 'pie', series: [{ name: '万 m³', data: [{ name: '居民', value: 138 }, { name: '商业', value: 82 }, { name: '工业', value: 66 }] }] } },
+        { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gas-station', title: '安全监测', options: { items: [{ label: '监测点', value: 1280 }, { label: '施工监护', value: 12 }, { label: '巡检完成率', value: '96.2%' }] } },
+        { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '数智员工 · 日报推送', options: { variant: 'table', fontSize: 12, pageSize: 6, columns: [{ prop: 'time', label: '时间' }, { prop: 'to', label: '推送对象' }, { prop: 'ch', label: '渠道' }, { prop: 'st', label: '状态' }], data: [{ time: '08:00', to: '值班长', ch: '飞书', st: '已读' }, { time: '08:00', to: '分管领导', ch: '飞书', st: '已读' }, { time: '08:00', to: '调度中心', ch: '短信', st: '已读' }, { time: '12:00', to: '值班长', ch: '飞书', st: '已读' }, { time: '18:00', to: '分管领导', ch: '飞书', st: '待读' }, { time: '18:00', to: '总经理', ch: '短信', st: '待读' }], scroll: true, poll: 8000 } },
+        { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时供气量', options: { chartType: 'bar', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'], series: [{ name: '万 m³/h', data: [6.2, 8.4, 9.6, 11.2, 12.6, 10.8, 9.4] }] } },
       ],
     },
-    notes: '管网一张图：调压站/阀室/泄漏点；泄漏联动紧急处置弹窗',
+    notes: '城市管网一张图：门站/调压站/阀室/施工点可点击调阅实时视频；施工监护与数智员工日报推送',
   },
   {
     key: 'oil',
@@ -270,11 +270,11 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
     layout: 'screen-main',
     ratio: '332',
     menu: [
-      { key: 'home', label: '首页总览' },
-      { key: 'run', label: '运行监视' },
-      { key: 'video', label: '视频监视' },
-      { key: 'diagnosis', label: '设备诊断' },
-      { key: 'security', label: '综合安防' },
+      { key: 'home', label: '油田总览' },
+      { key: 'nav1', label: '采油生产' },
+      { key: 'nav2', label: '集输管网' },
+      { key: 'nav3', label: '联合站' },
+      { key: 'nav4', label: '安全应急' },
     ],
     projectName: '智慧石油生产管控平台',
     home: {
@@ -283,7 +283,7 @@ export const INDUSTRY_TEMPLATES: IndustryTemplate[] = [
         { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:oil', title: '生产态势', options: { items: [{ label: '日产原油', value: '3.86万吨' }, { label: '开井数', value: 1268 }, { label: '综合含水率', value: '68.4%' }] } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '产量趋势', options: { chartType: 'line', series: [{ name: '日产油量', data: [3.6, 3.7, 3.8, 3.9, 3.86, 3.8, 3.9] }] } },
         { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '油井状态', options: { columns: [{ prop: 'well', label: '井号' }, { prop: 'yield', label: '日产' }, { prop: 'status', label: '状态' }], data: [{ well: 'W-102', yield: '42.6t', status: '正常' }, { well: 'W-238', yield: '38.2t', status: '正常' }, { well: 'W-056', yield: '—', status: '停机' }], scroll: true, poll: 5000 } },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: '3D 油气场站', options: { industry: 'oilgas', title: '3D 油气场站', autoRotate: true } },
+        { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '油田一张图 · 井排 / 联合站', options: { industry: 'oil-field', title: '油田一张图 · 井排 / 联合站' } },
         { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '能耗结构', options: { chartType: 'pie', series: [{ name: '能耗', data: [{ name: '电耗', value: 52 }, { name: '气耗', value: 28 }, { name: '其他', value: 20 }] }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:oil', title: '安全环保', options: { items: [{ label: '重大风险源', value: 28 }, { label: '隐患整改率', value: '94.6%' }, { label: 'VOCs排放', value: '达标' }] } },
         { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '安全预警', options: { columns: [{ prop: 'area', label: '区域' }, { prop: 'warn', label: '预警' }, { prop: 'level', label: '级别' }], data: [{ area: '联合站', warn: '可燃气体', level: '预警' }, { area: '集输站', warn: '压力波动', level: '提示' }, { area: '注水站', warn: '液位偏高', level: '提示' }], scroll: true, poll: 5000 } },
@@ -617,6 +617,9 @@ interface TplSeed {
   notes: string;
   mapTitle: string;
   kpi1: Array<[string, string | number]>;
+  kpi1Title?: string;
+  /** 指定首页主视觉使用的 2D 行业场景（IndustryScene）；不填则用三维 GisFactory3D */
+  sceneKey?: string;
   trend: { title: string; name: string; data: number[] };
   table1: { title: string; cols: Array<[string, string]>; rows: Array<Array<string | number>> };
   pie: { title: string; data: Array<{ name: string; value: number }> };
@@ -654,10 +657,12 @@ function buildIndustryTemplate(s: TplSeed): IndustryTemplate {
     home: {
       title: s.title,
       regions: [
-        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title: s.kpi1[0]?.[0] ?? '运行指标', options: { items: s.kpi1.map(([label, value]) => ({ label, value })) } },
+        { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title: s.kpi1Title ?? s.kpi1[0]?.[0] ?? '运行指标', options: { items: s.kpi1.map(([label, value]) => ({ label, value })) } },
         { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: s.trend.title, options: { chartType: 'line', series: [{ name: s.trend.name, data: s.trend.data }] } },
         { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: s.table1.title, options: tableOf(s.table1) },
-        { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: s.mapTitle, options: { industry: s.key, title: s.mapTitle, autoRotate: true } },
+        s.sceneKey
+          ? { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:map-legend', title: s.mapTitle, options: { scene: s.sceneKey } }
+          : { id: 'm4', zone: 'center', component: 'GisFactory3D', icon: 'mdi:map-marker-radius', title: s.mapTitle, options: { industry: s.key, title: s.mapTitle, autoRotate: true } },
         { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: s.pie.title, options: { chartType: 'pie', series: [{ name: s.pie.title, data: s.pie.data }] } },
         { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:gauge', title: s.kpi2[0]?.[0] ?? '设备状态', options: { items: s.kpi2.map(([label, value]) => ({ label, value })) } },
         { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: s.table2.title, options: tableOf(s.table2) },
@@ -685,30 +690,31 @@ const EXTRA_SEEDS: TplSeed[] = [
   },
   {
     key: 'mine', name: '智慧矿山', theme: 'power-amber',
-    industry: ['矿山', 'mine', '煤矿'],
-    description: '井下人员定位、瓦斯与通风监测、采掘面产量、提升运输、皮带保护',
-    projectName: '智慧矿山安全生产平台', title: '矿山生产运行总览',
-    notes: '井下人数/瓦斯/风速是最敏感三指标；地图用剖面示意，不做真实井下 3D',
-    mapTitle: '矿区总览', kpi1: [['井下人数', 186], ['瓦斯浓度', '0.42%'], ['今日产量', '3.2万吨']],
-    trend: { title: '出煤量趋势', name: '原煤产量', data: [280, 310, 295, 330, 350, 320, 340] },
-    table1: { title: '采掘面状态', cols: [['face', '工作面'], ['progress', '进度'], ['status', '状态']], rows: [['1301', '18m', '正常'], ['2305', '12m', '过断层'], ['4302', '待验收', '停产']] },
+    industry: ['矿山', 'mine', '煤矿', '露天矿'],
+    description: '露天矿台阶采剥、卡车运输调度、破碎与选煤、边坡与粉尘监测',
+    projectName: '智慧矿山安全生产平台', title: '矿区生产运行总览',
+    notes: '露天矿口径：产量/剥采比/在岗人数是核心指标；主视觉是台阶采场，不要井下巷道与瓦斯',
+    mapTitle: '矿区总览', kpi1Title: '产运指标', kpi1: [['今日产量', '3.2万t'], ['剥采比', '4.6m³/t'], ['在岗人数', 386]],
+    trend: { title: '原煤产量趋势', name: '产量(万t)', data: [2.8, 3.1, 2.95, 3.3, 3.5, 3.2, 3.4] },
+    table1: { title: '采区作业状态', cols: [['area', '采区'], ['advance', '推进'], ['status', '状态']], rows: [['北帮 +510', '18 m', '正常'], ['东帮 +510', '12 m', '过断层'], ['南帮 +495', '9 m', '正常'], ['西帮 +495', '7 m', '正常'], ['深部 +480', '待验收', '停产']] },
     pie: { title: '设备状态占比', data: [{ name: '运行', value: 42 }, { name: '待机', value: 9 }, { name: '检修', value: 6 }, { name: '故障', value: 3 }] },
-    kpi2: [['主通风机', '2/2 运行'], ['排水泵', '4/5 运行'], ['皮带保护', '全部投用']],
-    table2: { title: '人员定位告警', cols: [['name', '姓名'], ['area', '区域'], ['status', '状态']], rows: [['张工', '1301 回风巷', '超时停留'], ['李工', '2305 运输巷', '正常'], ['王工', '井底车场', '越界']] },
-    bar: { title: '班次产量', name: '产量(吨)', data: [1200, 980, 1340, 1150, 1260, 1080, 1400] },
+    kpi2: [['在运卡车', '24/28'], ['电铲', '6/6 运行'], ['边坡监测', '12/12 在线']],
+    table2: { title: '边坡监测告警', cols: [['point', '点位'], ['value', '位移'], ['status', '状态']], rows: [['G-02 北帮', '12.4 mm', '超阈'], ['G-04 西帮', '9.1 mm', '关注'], ['D-02 排土场', '渗水', '处置中']] },
+    bar: { title: '分时产量', name: '产量(吨)', data: [1200, 980, 1340, 1150, 1260, 1080, 1400] },
   },
   {
     key: 'port', name: '智慧港口', theme: 'iot-cyan',
     industry: ['港口', 'port', '码头'],
     description: '泊位计划、岸桥场桥作业、堆场占用、集卡调度、船舶在港与吞吐',
     projectName: '智慧港口生产调度平台', title: '港口生产总览',
-    notes: '地图用码头平面（泊位/堆场/闸口）；岸桥作业效率是核心 KPI',
-    mapTitle: '码头平面 3D', kpi1: [['在泊船舶', 18], ['今日吞吐', '4.6万TEU'], ['堆场占用', '73%']],
+    notes: '地图用港区平面（航道/泊位/箱区/闸口）；岸桥作业效率是核心 KPI',
+    mapTitle: '港区生产平面', sceneKey: 'port-overview', kpi1Title: '吞吐与在泊',
+    kpi1: [['在泊船舶', 5], ['今日吞吐', '4.6万TEU'], ['堆场占用', '73%']],
     trend: { title: '集装箱吞吐趋势', name: '吞吐量', data: [3200, 3600, 3100, 4200, 4500, 3900, 4400] },
-    table1: { title: '泊位作业计划', cols: [['berth', '泊位'], ['ship', '船舶'], ['status', '状态']], rows: [['B1', '中远希望', '装卸中'], ['B3', '长荣恒星', '待泊'], ['B5', '马士基', '离泊']] },
+    table1: { title: '泊位作业计划', cols: [['berth', '泊位'], ['ship', '船舶'], ['status', '状态']], rows: [['1#', '中远希望', '装卸中'], ['2#', '长荣恒星', '装卸中'], ['3#', '马士基', '待泊'], ['4#', '东方宁波', '待泊'], ['5#', '地中海莱拉', '计划']] },
     pie: { title: '货种结构', data: [{ name: '集装箱', value: 62 }, { name: '散货', value: 21 }, { name: '件杂', value: 11 }, { name: '液体', value: 6 }] },
     kpi2: [['岸桥', '32/36 作业'], ['场桥', '48/52 作业'], ['集卡平均周转', '28min']],
-    table2: { title: '集卡调度', cols: [['plate', '车牌'], ['task', '任务'], ['status', '状态']], rows: [['鲁A·8821', 'B3→堆场C', '在途'], ['鲁B·3302', '闸口→B1', '排队'], ['鲁C·9915', '堆场D→B5', '完成']] },
+    table2: { title: '集卡调度', cols: [['plate', '车牌'], ['task', '任务'], ['status', '状态']], rows: [['鲁A·8821', '3#→堆场C', '在途'], ['鲁B·3302', '闸口→1#', '排队'], ['鲁C·9915', '堆场D→5#', '完成']] },
     bar: { title: '分时集疏港', name: '集疏港量', data: [820, 640, 560, 900, 1120, 980, 860] },
   },
   {
@@ -716,13 +722,14 @@ const EXTRA_SEEDS: TplSeed[] = [
     industry: ['机场', 'airport', '民航'],
     description: '航班起降、延误分析、机位廊桥、旅客吞吐、行李分拣、安检流量',
     projectName: '智慧机场运行指挥平台', title: '机场运行总览',
-    notes: '航班正常性是核心；延误原因用饼图；地图用航站楼+机坪示意',
-    mapTitle: '航站楼机坪 3D', kpi1: [['今日航班', 486], ['放行正常率', '91%'], ['旅客吞吐', '6.8万']],
+    notes: '航班正常性是核心；延误原因用饼图；地图用机场场面平面（双跑道/航站楼/机位）',
+    mapTitle: '机场场面平面', sceneKey: 'airport-overview', kpi1Title: '航班与正常性',
+    kpi1: [['今日航班', 486], ['放行正常率', '91%'], ['旅客吞吐', '6.8万']],
     trend: { title: '航班起降趋势', name: '架次', data: [42, 56, 68, 62, 74, 86, 78] },
-    table1: { title: '延误航班', cols: [['flight', '航班'], ['delay', '延误'], ['reason', '原因']], rows: [['CA1234', '45min', '流量控制'], ['MU5678', '32min', '天气'], ['HU9012', '28min', '机务']] },
-    pie: { title: '延误原因分布', data: [{ name: '流量控制', value: 9 }, { name: '天气', value: 6 }, { name: '机务', value: 4 }, { name: '旅客', value: 2 }] },
+    table1: { title: '延误航班', cols: [['flight', '航班'], ['delay', '延误'], ['reason', '原因']], rows: [['CA1234', '45min', '流量控制'], ['MU5678', '32min', '天气'], ['HU9012', '28min', '机务'], ['CZ3102', '22min', '流量控制'], ['MF8021', '18min', '旅客']] },
+    pie: { title: '延误原因分布', data: [{ name: '流量控制', value: 11 }, { name: '天气', value: 8 }, { name: '机务', value: 5 }, { name: '旅客', value: 3 }] },
     kpi2: [['廊桥占用', '38/42'], ['远机位', '16'], ['行李分拣线', '6/6 运行']],
-    table2: { title: '行李分拣告警', cols: [['line', '分拣线'], ['code', '告警'], ['status', '状态']], rows: [['L1', '堵包', '已处理'], ['L3', '读码失败', '处理中'], ['L5', '正常', '—']] },
+    table2: { title: '行李分拣告警', cols: [['line', '分拣线'], ['code', '告警'], ['status', '状态']], rows: [['L1', '堵包', '已处理'], ['L3', '读码失败', '处理中'], ['L5', '正常', '—'], ['L2', '滑槽满', '已处理']] },
     bar: { title: '分时客流', name: '旅客人数', data: [3200, 2800, 4100, 6200, 5800, 4600, 3900] },
   },
   {
@@ -807,20 +814,24 @@ interface IndustryProfile {
 
 const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   traffic: {
-    menu: ['首页总览', '路网运行', '车辆管控', '事件处置', '视频巡检'],
-    scene: 'keep',
+    menu: ['路网总览', '交通流量', '信号控制', '事件处置', '视频卡口'],
+    scene: 'traffic-overview',
+    sceneTitle: '城市路网 · 快速路环线 / 主干道 / 高速出入口',
   },
   water: {
-    menu: ['首页总览', '供水管网', '泵站运行', '水质监测', '巡检工单'],
-    scene: 'keep',
+    menu: ['供水总览', '管网运行', '泵站调度', '水质监测', '巡检工单'],
+    scene: 'water-overview',
+    sceneTitle: '城市供水 · 水源 / 水厂 / 主干环 / DMA 分区',
   },
   city: {
-    menu: ['城市总览', '运行监测', '事件处置', '视频巡查', '应急指挥'],
-    scene: 'keep',
+    menu: ['城市总览', '运行监视', '视频监视', '设备诊断', '综合安防'],
+    scene: 'city-overview',
+    sceneTitle: '城市一张图 · 快速路 / 轨道 / 街区 / 市政设施',
   },
   agri: {
     menu: ['农场总览', '环境监测', '灌溉控制', '农机作业', '产量分析'],
-    scene: 'map',
+    scene: 'agri-overview',
+    sceneTitle: '农场一张图 · 田块 / 大棚 / 机井 / 渠系',
   },
   'power-factory': {
     menu: ['电厂总览', '机组运行', '电网潮流', '能耗分析', '告警中心'],
@@ -828,12 +839,13 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     sceneTitle: '厂区总平面 · 机组 / 冷却塔 / 升压站',
   },
   gas: {
-    menu: ['燃气总览', '管网运行', '场站监控', '泄漏监测', '巡检工单'],
-    scene: 'keep',
+    menu: ['燃气总览', '管网运行', '场站监控', '施工监护', '应急指挥'],
+    scene: 'cg-city',
   },
   oil: {
-    menu: ['油田总览', '井站运行', '管线输送', '计量交接', '应急指挥'],
-    scene: 'keep',
+    menu: ['油田总览', '采油生产', '集输管网', '联合站', '安全应急'],
+    scene: 'oil-field',
+    sceneTitle: '油田一张图 · 井排 / 联合站',
   },
   'natural-gas': {
     menu: ['管网总览', '场站监控', '输气运行', '泄漏监测', '能效分析'],
@@ -885,19 +897,19 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
     sceneTitle: '园区总平面 · 装置区 / 罐区 / 管廊',
   },
   mine: {
-    menu: ['矿山总览', '井下人员', '通风瓦斯', '采掘生产', '皮带运输'],
-    scene: 'mine',
-    sceneTitle: '矿区台阶采场',
+    menu: ['矿区总览', '采剥作业', '运输调度', '选煤生产', '安全监测'],
+    scene: 'mine-overview',
+    sceneTitle: '露天矿区 · 台阶采场 / 破碎站 / 选煤厂 / 排土场',
   },
   port: {
     menu: ['港口总览', '泊位计划', '岸桥作业', '堆场管理', '集卡调度'],
-    scene: 'port',
-    sceneTitle: '码头生产平面',
+    scene: 'port-overview',
+    sceneTitle: '港区一张图 · 航道 / 泊位 / 箱区 / 闸口',
   },
   airport: {
     menu: ['机场总览', '航班动态', '机位资源', '行李系统', '场面监视'],
-    scene: 'airport',
-    sceneTitle: '机场场面图',
+    scene: 'airport-overview',
+    sceneTitle: '空港一张图 · 跑道 / 航站楼 / 机位 / 围界',
   },
   rail: {
     menu: ['线路总览', '列车运行', '站台客流', '信号设备', '应急处置'],
@@ -911,7 +923,7 @@ const INDUSTRY_PROFILES: Record<string, IndustryProfile> = {
   },
   'new-energy': {
     menu: ['场站总览', '发电监视', '储能管理', '并网质量', '运维工单'],
-    scene: 'energy',
+    scene: 'energy-station',
     sceneTitle: '新能源场站平面',
   },
   corridor: {
@@ -1057,10 +1069,7 @@ const PORT_PAGES = [
   ] },
 ];
 
-const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {
-  airport: AIRPORT_PAGES,
-  port: PORT_PAGES,
-};
+const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {};
 
 /* ---------- 其余行业的二级页：统一骨架 + 行业名词，避免只有首页能看 ---------- */
 /** 每个行业四个业务对象名词：[对象, 对象, 对象, 对象]，用于生成各页标题与列名 */
@@ -1069,7 +1078,7 @@ const INDUSTRY_NOUNS: Record<string, [string, string, string, string]> = {
   water: ['管网', '泵站', '水质测点', '工单'],
   city: ['网格', '事件', '视频点位', '应急资源'],
   agri: ['大棚', '灌溉设备', '农机', '地块'],
-  gas: ['管线', '场站', '泄漏点', '巡检'],
+  gas: ['调压站', '管线', '施工点', '告警'],
   oil: ['井站', '管线', '计量点', '应急资源'],
   'natural-gas': ['管线', '场站', '阀室', '泄漏点'],
   forest: ['林班', '火险点位', '巡护员', '监测站'],
@@ -1082,8 +1091,9 @@ const INDUSTRY_NOUNS: Record<string, [string, string, string, string]> = {
   aerospace: ['测控站', '载荷', '发射工位', '安全区'],
   'smart-home': ['房间', '设备', '场景', '安防点'],
   chemical: ['装置', '罐区', '危化品', '报警'],
-  mine: ['采区', '巷道', '皮带', '人员'],
+  mine: ['采区', '设备', '卡车', '告警'],
   port: ['泊位', '岸桥', '堆场', '集卡'],
+  airport: ['航班', '机位', '行李', '车辆'],
   rail: ['车站', '列车', '信号设备', '客流'],
   env: ['排口', '污水站', '空气站', '执法单'],
   'new-energy': ['场站', '逆变器', '储能', '工单'],
@@ -1098,17 +1108,26 @@ const SUBPAGE_SCENE: Record<string, string> = {
   'power-factory': 'power',
   'power-energy': 'energy',
   airport: 'airport',
-  'new-energy': 'energy',
+  'new-energy': 'energy-station',
 };
 
 /** 同一行业不同页面必须换主视觉：总览看全景，能耗看馈线，安防看门禁与视频 */
 const SUBPAGE_SCENES: Record<string, string[]> = {
   park: ['park-enterprise', 'park-energy', 'park-security', 'park-investment'],
+  gas: ['cg-network', 'cg-station', 'cg-work', 'cg-emergency'],
   'natural-gas': ['gas-station', 'gas-overview', 'gas-safety', 'gas-efficiency'],
   chemical: ['chem-unit', 'chem-tank', 'chem-hazmat', 'chem-alarm'],
   forest: ['forest-fire', 'forest-patrol', 'forest-livestock', 'forest-ecology'],
   'power-factory': ['power-unit', 'power-grid', 'power-energy', 'power-alarm'],
+  traffic: ['traffic-flow', 'traffic-signal', 'traffic-incident', 'traffic-security'],
+  water: ['water-network', 'water-pump', 'water-quality', 'water-workorder'],
+  mine: ['mine-strip', 'mine-haul', 'mine-plant', 'mine-safety'],
+  airport: ['airport-flight', 'airport-stand', 'airport-baggage', 'airport-apron'],
+  port: ['port-berth', 'port-crane', 'port-yard', 'port-truck'],
   'power-energy': ['nre-array', 'nre-grid', 'nre-analysis', 'nre-alarm'],
+  city: ['city-run', 'city-video', 'city-diagnosis', 'city-security'],
+  agri: ['agri-env', 'agri-irrigation', 'agri-machine', 'agri-yield'],
+  oil: ['oil-wellsite', 'oil-gathering', 'oil-plant', 'oil-safety'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -1154,6 +1173,98 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     options: { variant: 'table', fontSize: 12, pageSize: Math.max(4, rows.length), columns: columns.map((c) => ({ prop: c, label: c })), data: fillRows(rows).map((r) => Object.fromEntries(r.map((v, i) => [columns[i], v]))), scroll: true, poll: 5000 },
   });
   const sceneRegion = (title: string, sceneId: string) => ({ id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title, options: { industry: sceneId, title } });
+
+  if (key === 'agri') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '环境总览', [{ label: '棚温（℃）', value: 26.4 }, { label: '土壤含水', value: '18.6%' }, { label: '空气湿度', value: '62%' }]),
+        chart('left-middle', 's2', '墒情趋势', 'line', [{ name: 'A-1 田块', data: [21, 20, 19, 19, 18, 19, 18.6] }, { name: '适宜下限', data: [20, 20, 20, 20, 20, 20, 20] }], { categories: cats }),
+        table('left-bottom', 's3', '环境告警', ['对象', '指标', '阈值', '状态'], [['A-1 田块', '含水 18.6%', '20%', '偏低'], ['2# 大棚', '温度 31.2℃', '30℃', '超限'], ['B-2 果园', '冰雹预警', '-', '预警'], ['3# 大棚', 'CO₂ 480ppm', '500ppm', '偏低'], ['西区', '风速 6.8m/s', '6.0', '超限']]),
+        s('环境监测 · 土壤剖面 / 大棚小气候 / 田间气象', sceneIds[0]),
+        chart('right-top', 's5', '棚区状态', 'pie', [{ name: '栋', data: [{ name: '正常', value: 286 }, { name: '高温', value: 26 }, { name: '低温', value: 14 }] }]),
+        statCard('s6', '采集质量', [{ label: '在线', value: '128/132' }, { label: '完整率', value: '99.2%' }, { label: '时延', value: '1.2 s' }]),
+        table('right-bottom', 's7', '大棚环境', ['大棚', '温度', '湿度', '状态'], [['1# 大棚', '26.4℃', '68%', '正常'], ['2# 大棚', '31.2℃', '82%', '高温'], ['3# 大棚', '24.8℃', '71%', '正常'], ['4# 大棚', '25.6℃', '66%', '正常'], ['5# 大棚', '29.8℃', '74%', '偏高']]),
+        chart('bottom', 's8', '分时棚温', 'bar', [{ name: '℃', data: [22.4, 24.6, 27.8, 30.2, 29.4, 26.8, 24.2] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '灌溉总览', [{ label: '今日用水（m³）', value: '5,860' }, { label: '机井在线', value: '124/128' }, { label: '轮灌组', value: 6 }]),
+        chart('left-middle', 's2', '用水趋势', 'line', [{ name: '东区', data: [320, 480, 620, 740, 660, 520, 380] }, { name: '西区', data: [260, 380, 520, 610, 540, 430, 320] }], { categories: cats }),
+        table('left-bottom', 's3', '灌溉工单', ['工单', '地块', '方式', '状态'], [['IR-2087', 'A-1 玉米', '畦灌 12mm', '执行中'], ['IR-2086', 'B-1 蔬菜', '滴灌 8mm', '待执行'], ['IR-2085', 'A-2 小麦', '喷灌 10mm', '已完成'], ['IR-2084', 'B-2 果园', '滴灌 6mm', '已完成'], ['IR-2083', 'C-1 大豆', '畦灌 9mm', '已取消']]),
+        s('灌溉控制 · 机井 / 干渠 / 支管 / 田块', sceneIds[1]),
+        chart('right-top', 's5', '水源构成', 'pie', [{ name: 'm³', data: [{ name: '井水', value: 3980 }, { name: '渠水', value: 1420 }, { name: '蓄水池', value: 460 }] }]),
+        statCard('s6', '灌溉效率', [{ label: '水利用系数', value: 0.68 }, { label: '亩均用水', value: '46 m³' }, { label: '同比节水', value: '9.2%' }]),
+        table('right-bottom', 's7', '机井运行', ['机井', '流量', '压力', '状态'], [['1# 井', '40 m³/h', '0.28 MPa', '运行'], ['2# 井', '36 m³/h', '0.27 MPa', '运行'], ['3# 井', '0', '0', '停机'], ['4# 井', '42 m³/h', '0.29 MPa', '运行'], ['5# 井', '38 m³/h', '0.26 MPa', '运行']]),
+        chart('bottom', 's8', '分时用水', 'bar', [{ name: 'm³', data: [420, 680, 760, 820, 740, 560, 380] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '农机总览', [{ label: '在线（台）', value: 86 }, { label: '今日作业', value: '1.2 万亩' }, { label: '故障待修', value: 3 }]),
+        chart('left-middle', 's2', '机型作业量', 'bar', [{ name: '亩', data: [4200, 3600, 2600, 1600] }], { categories: ['收割机', '拖拉机', '植保机', '运输车'] }),
+        table('left-bottom', 's3', '农机状态', ['农机', '地块', '速度', '状态'], [['收割机 03', 'A-1 玉米', '4.2 亩/h', '作业中'], ['收割机 05', 'A-1 玉米', '3.8 亩/h', '作业中'], ['拖拉机 09', 'A-2 小麦', '-', '待派'], ['打捆机 01', '牧草地', '12 捆/h', '作业中'], ['拖拉机 12', 'B-1 蔬菜', '-', '故障']]),
+        s('农机作业 · 机耕道 / 轨迹 / 地块进度', sceneIds[2]),
+        chart('right-top', 's5', '机型构成', 'pie', [{ name: '台', data: [{ name: '收割机', value: 26 }, { name: '拖拉机', value: 32 }, { name: '植保机', value: 18 }, { name: '其他', value: 10 }] }]),
+        statCard('s6', '作业效率', [{ label: '亩均油耗', value: '2.4 L' }, { label: '台均日作业', value: '139 亩' }, { label: '达标率', value: '94%' }]),
+        table('right-bottom', 's7', '作业任务', ['任务', '地块', '机具', '进度'], [['T-201', 'A-1 玉米', '收割机 ×2', '68%'], ['T-202', 'A-2 小麦', '收割机 ×2', '待开始'], ['T-203', 'B-1 蔬菜', '运输车 ×3', '100%'], ['T-204', '牧草地', '打捆机 ×1', '42%'], ['T-205', 'C-1 大豆', '拖拉机 ×2', '待派']]),
+        chart('bottom', 's8', '分时作业', 'bar', [{ name: '亩', data: [860, 1420, 1680, 1520, 1740, 1480, 1100] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '产量总览', [{ label: '总产（万 t）', value: 10.0 }, { label: '亩均', value: '794 kg' }, { label: '商品率', value: '86%' }]),
+        chart('left-middle', 's2', '产量趋势', 'line', [{ name: '总产（万 t）', data: [7.2, 7.8, 8.4, 8.9, 9.4, 9.8, 10.0] }], { categories: ['20', '21', '22', '23', '24', '25', '26'] }),
+        table('left-bottom', 's3', '地块产量', ['地块', '作物', '亩产', '分级'], [['A-1', '玉米', '680 kg', '高产'], ['A-2', '小麦', '520 kg', '高产'], ['B-1', '蔬菜', '3.2 t', '高产'], ['B-2', '果园', '2.6 t', '中产'], ['C-1', '大豆', '180 kg', '低产']]),
+        s('产量分析 · 地块分级 / 仓储 / 销售', sceneIds[3]),
+        chart('right-top', 's5', '作物产量构成', 'pie', [{ name: '万 t', data: [{ name: '玉米', value: 4.2 }, { name: '小麦', value: 2.8 }, { name: '蔬菜', value: 1.9 }, { name: '水果', value: 1.1 }] }]),
+        statCard('s6', '品质指标', [{ label: '水分', value: '13.5%' }, { label: '杂质', value: '1.2%' }, { label: '达标率', value: '96%' }]),
+        table('right-bottom', 's7', '销售订单', ['客户', '品种', '数量', '状态'], [['中粮', '玉米', '8,000 t', '已发运'], ['益海', '小麦', '4,200 t', '执行中'], ['本地商超', '蔬菜', '1,600 t', '执行中'], ['果品公司', '苹果', '900 t', '待发货'], ['饲料厂', '玉米', '2,400 t', '已签约']]),
+      ]),
+    ];
+  }
+
+  if (key === 'city') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '生命线运行', [{ label: '供水（万 t）', value: 38.6 }, { label: '用电负荷', value: '862 MW' }, { label: '供气', value: '214 万 m³' }]),
+        chart('left-middle', 's2', '供水压力趋势', 'line', [{ name: '东城', data: [0.31, 0.32, 0.33, 0.32, 0.31, 0.32, 0.32] }, { name: '西城', data: [0.29, 0.3, 0.31, 0.3, 0.29, 0.28, 0.28] }], { categories: cats }),
+        table('left-bottom', 's3', '管网告警', ['对象', '指标', '阈值', '状态'], [['西城分区', '压力 0.28MPa', '0.30', '偏低'], ['东城 DMA', '漏损 9.8%', '8.0', '预警'], ['配变 TR-118', '温度 82℃', '80', '越限'], ['内涝点 2', '液位 0.62m', '0.50', '告警'], ['燃气 GL-09', '压力 0.21MPa', '0.24', '偏低']]),
+        s('城市生命线 · 供水 / 供电 / 燃气 / 排水', sceneIds[0]),
+        chart('right-top', 's5', '能源构成', 'pie', [{ name: '占比', data: [{ name: '电力', value: 46 }, { name: '燃气', value: 28 }, { name: '供水', value: 16 }, { name: '污水', value: 10 }] }]),
+        statCard('s6', '运行质量', [{ label: '压力合格率', value: '99.1%' }, { label: '供电可靠率', value: '99.98%' }, { label: '漏损率', value: '6.2%' }]),
+        table('right-bottom', 's7', '泵站运行', ['泵站', '流量', '压力', '状态'], [['城北加压站', '1.24 万 m³', '0.46 MPa', '正常'], ['中环加压站', '0.98 万 m³', '0.45 MPa', '正常'], ['城南加压站', '0.62 万 m³', '0.43 MPa', '正常'], ['西郊提升泵站', '0.41 万 m³', '0.38 MPa', '告警'], ['东坝泵站', '0.55 万 m³', '0.44 MPa', '正常']]),
+        chart('bottom', 's8', '分时用电', 'bar', [{ name: 'MW', data: [620, 740, 810, 862, 840, 790, 720] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '视频运行', [{ label: '在线（路）', value: '2,860' }, { label: 'AI 事件', value: 1246 }, { label: '离线', value: '18 路' }]),
+        chart('left-middle', 's2', 'AI 事件趋势', 'line', [{ name: '识别事件', data: [142, 186, 224, 198, 236, 268, 242] }], { categories: cats }),
+        table('left-bottom', 's3', 'AI 事件明细', ['时间', '点位', '类型', '状态'], [['10:42', 'CAM-01 中山路口', '违停', '已复核'], ['10:18', 'CAM-08 环线匝道', '逆行', '处置中'], ['09:56', 'CAM-02 政务广场', '人群聚集', '已派单'], ['09:24', 'CAM-04 商圈东口', '占道经营', '已办结'], ['08:48', 'CAM-06 水源地', '人员闯入', '已核销']]),
+        s('视频一张屏 · 视频墙 / 路口渠化 / AI 事件', sceneIds[1]),
+        chart('right-top', 's5', '事件类型', 'pie', [{ name: '起', data: [{ name: '违停', value: 386 }, { name: '占道', value: 262 }, { name: '逆行', value: 184 }, { name: '其他', value: 414 }] }]),
+        statCard('s6', '调阅效率', [{ label: '在线率', value: '99.4%' }, { label: '平均调阅', value: '0.8 s' }, { label: '复核通过', value: '92%' }]),
+        table('right-bottom', 's7', '离线点位', ['点位', '原因', '时长', '状态'], [['CAM-05 环线匝道', '逆光', '2 h', '调试中'], ['CAM-11 老城街口', '施工遮挡', '6 h', '待处理'], ['CAM-16 产业园区', '断电', '8 h', '已派单'], ['CAM-19 大学城北门', '断电', '8 h', '已派单'], ['CAM-23 污水厂', '设备故障', '12 h', '待更换']]),
+        chart('bottom', 's8', '分时抓拍', 'bar', [{ name: '起', data: [96, 142, 186, 224, 198, 168, 132] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '设备总览', [{ label: '设备（万台）', value: 4.6 }, { label: '在线率', value: '99.2%' }, { label: '待修', value: '18 件' }]),
+        chart('left-middle', 's2', '故障趋势', 'line', [{ name: '新增工单', data: [22, 26, 18, 24, 20, 16, 19] }], { categories: cats }),
+        table('left-bottom', 's3', '故障工单', ['设备', '故障', '等级', '状态'], [['井盖 JC-2087', '盖体破损', '高', '处置中'], ['泵站 PS-03', '振动 4.6mm/s', '中', '待检修'], ['配变 TR-118', '温升 12K', '高', '降载中'], ['路灯 LD-0452', '通信失联', '低', '已派单'], ['燃气 GL-09', '压力下降', '中', '核查中']]),
+        s('设备诊断 · 设备树 / 故障清单 / 结论', sceneIds[2]),
+        chart('right-top', 's5', '故障设备构成', 'pie', [{ name: '件', data: [{ name: '路灯', value: 42 }, { name: '井盖', value: 36 }, { name: '配变', value: 18 }, { name: '泵站', value: 6 }] }]),
+        statCard('s6', '健康指标', [{ label: '完好率', value: '98.6%' }, { label: 'MTBF', value: '2,860 h' }, { label: '预测命中', value: '86%' }]),
+        table('right-bottom', 's7', '预测清单', ['设备', '征兆', '剩余寿命', '建议'], [['路灯 LD-0452', '模块失效 76%', '内 7 天', '更换模块'], ['配变 TR-118', '温升持续', '内 30 天', '降载/增容'], ['泵站 PS-03', '轴承磨损', '内 45 天', '停机检修'], ['井盖 JC-3312', '位移 6mm', '内 60 天', '复紧'], ['污水泵 WP-07', '电流波动', '内 90 天', '观察']]),
+        chart('bottom', 's8', '工单闭环', 'bar', [{ name: '件', data: [18, 22, 16, 20, 18, 14, 12] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '安防态势', [{ label: '重点单位', value: 168 }, { label: '今日事件', value: 3 }, { label: '应急资源', value: 39 }]),
+        chart('left-middle', 's2', '安防事件趋势', 'line', [{ name: '告警', data: [4, 6, 3, 5, 2, 4, 3] }], { categories: cats }),
+        table('left-bottom', 's3', '安防事件', ['时间', '位置', '类型', '状态'], [['10:26', '西门', '非法入侵', '处置中'], ['10:04', '政务广场', '人群聚集', '已疏导'], ['09:38', '库房', '消防告警', '已核查'], ['09:12', '燃气门站', '周界报警', '误报核销'], ['08:40', '水源地', '人员闯入', '已劝离']]),
+        s('综合安防 · 重点单位 / 应急资源 / 处置', sceneIds[3]),
+        chart('right-top', 's5', '事件等级', 'pie', [{ name: '起', data: [{ name: '一级', value: 1 }, { name: '二级', value: 2 }, { name: '三级', value: 6 }, { name: '误报', value: 5 }] }]),
+        statCard('s6', '处置时效', [{ label: '平均到场', value: '6.2 min' }, { label: '平均处置', value: '18 min' }, { label: '结案率', value: '98%' }]),
+        table('right-bottom', 's7', '联动处置', ['单位', '力量', '到位', '状态'], [['公安分局', '4 人', '5 min', '已到位'], ['消防中队', '2 车 10 人', '6 min', '机动'], ['急救中心', '1 车 3 人', '7 min', '待命'], ['应急管理局', '2 人', '8 min', '已到位'], ['街道办', '4 人', '10 min', '配合']]),
+      ]),
+    ];
+  }
 
   if (key === 'park') {
     const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
@@ -1247,6 +1358,236 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     ];
   }
 
+  if (key === 'traffic') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '流量总览', [{ label: '断面流量', value: '6.8万/时' }, { label: '平均车速', value: '38km/h' }, { label: '拥堵指数', value: '6.4' }]),
+        chart('left-middle', 's2', '断面流量趋势', 'line', [{ name: '快速路', data: [4600, 6200, 5800, 5400, 5600, 6800, 6400] }, { name: '主干道', data: [2800, 4100, 3600, 3300, 3500, 4400, 4200] }], { categories: cats }),
+        table('left-bottom', 's3', '断面监测', ['断面', '流量', '车速', '状态'], [['北四环 · 健翔桥', '6,820', '46km/h', '正常'], ['东三环 · 国贸', '5,640', '18km/h', '拥堵'], ['长安街 · 西单', '3,280', '32km/h', '缓行'], ['G6 · 清河', '4,860', '52km/h', '正常'], ['京通 · 四惠', '3,940', '36km/h', '正常'], ['南二环 · 陶然桥', '4,120', '40km/h', '正常']]),
+        s('断面检测 · 三类道路 · 四类检测器', sceneIds[0]),
+        chart('right-top', 's5', '车型构成', 'pie', [{ name: '辆', data: [{ name: '小客车', value: 52600 }, { name: '货车', value: 8600 }, { name: '其他', value: 6800 }] }]),
+        statCard('s6', '检测设备', [{ label: '检测器', value: '1,182' }, { label: '在线率', value: '98.6%' }, { label: '故障点位', value: 6 }]),
+        table('right-bottom', 's7', '检测器状态', ['编号', '类型', '断面', '状态'], [['JC-0142', '微波', '北四环', '正常'], ['DC-0318', '地磁', '长安街', '正常'], ['SP-0286', '视频', '东三环', '告警'], ['KK-0107', '卡口', 'G6 京藏', '故障'], ['JC-0195', '微波', '京通快速', '正常']]),
+        chart('bottom', 's8', '分时流量', 'bar', [{ name: '辆', data: [4200, 6100, 5400, 4800, 5200, 6800, 6400] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '路口指标', [{ label: '周期', value: '120s' }, { label: '绿信比', value: '64%' }, { label: '延误', value: '32s' }]),
+        chart('left-middle', 's2', '延误与排队趋势', 'line', [{ name: '延误 s', data: [38, 46, 34, 28, 30, 42, 36] }, { name: '排队 m', data: [92, 118, 86, 72, 78, 104, 88] }], { categories: cats }),
+        table('left-bottom', 's3', '关键路口', ['路口', '周期', '绿信比', '延误', '状态'], [['建国门桥', '120s', '64%', '32s', '正常'], ['国贸桥', '140s', '58%', '64s', '拥堵'], ['西单路口', '110s', '66%', '28s', '正常'], ['四惠桥', '130s', '60%', '46s', '缓行'], ['德胜门桥', '120s', '62%', '38s', '正常']]),
+        s('建国路口 · 四进口道渠化 / 相位 / 绿波', sceneIds[1]),
+        chart('right-top', 's5', '相位时长', 'pie', [{ name: 's', data: [{ name: '相位 A', value: 42 }, { name: '相位 B', value: 18 }, { name: '相位 C', value: 36 }, { name: '相位 D', value: 24 }] }]),
+        statCard('s6', '绿波协调', [{ label: '绿波路段', value: 18 }, { label: '停车次数', value: '0.6' }, { label: '带宽', value: '42s' }]),
+        table('right-bottom', 's7', '信号机状态', ['路口', '型号', '联网', '状态'], [['建国门桥', 'XHJ-2000', '在线', '正常'], ['国贸桥', 'XHJ-2000', '在线', '告警'], ['西单路口', 'XHJ-1800', '在线', '正常'], ['四惠桥', 'XHJ-1800', '在线', '正常'], ['德胜门桥', 'XHJ-2000', '在线', '正常']]),
+        chart('bottom', 's8', '分时延误', 'bar', [{ name: 's', data: [26, 42, 34, 28, 30, 46, 38] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '事件总览', [{ label: '今日事件', value: 27 }, { label: '未闭环', value: 4 }, { label: '平均响应', value: '3.2min' }]),
+        chart('left-middle', 's2', '事件趋势', 'line', [{ name: '起', data: [6, 12, 9, 7, 11, 14, 8] }], { categories: cats }),
+        table('left-bottom', 's3', '实时事件', ['时间', '位置', '类型', '状态'], [['10:42', '东三环 K12+300', '追尾事故', '处置中'], ['10:18', 'G6 清河段', '车辆故障', '处置中'], ['09:56', '京通四惠', '施工占道', '已闭环'], ['09:24', '长安街西单', '交通管制', '已闭环'], ['08:52', '南二环陶然桥', '抛洒物', '已闭环'], ['08:16', '机场高速五元桥', '追尾事故', '已闭环']]),
+        s('事件点位 · 管控 / 力量 / 流程', sceneIds[2]),
+        chart('right-top', 's5', '事件构成', 'pie', [{ name: '起', data: [{ name: '事故', value: 9 }, { name: '故障', value: 8 }, { name: '施工', value: 6 }, { name: '管制', value: 4 }] }]),
+        statCard('s6', '处置效率', [{ label: '平均响应', value: '3.2min' }, { label: '平均处置', value: '18min' }, { label: '闭环率', value: '85%' }]),
+        table('right-bottom', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['10:42', '现场警戒', '张伟', '进行中'], ['10:43', '清障派单', '李强', '进行中'], ['09:56', '撤除围挡', '王磊', '完成'], ['09:24', '解除管制', '赵敏', '完成'], ['08:52', '路面清理', '周涛', '完成']]),
+        chart('bottom', 's8', '分时事件', 'bar', [{ name: '起', data: [2, 5, 3, 2, 4, 6, 3] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '点位总览', [{ label: '点位', value: '2,186' }, { label: '在线率', value: '98.6%' }, { label: '故障', value: 6 }]),
+        chart('left-middle', 's2', '离线点位趋势', 'line', [{ name: '处', data: [12, 18, 9, 22, 15, 8, 6] }], { categories: cats }),
+        table('left-bottom', 's3', '离线点位', ['点位', '类型', '位置', '状态'], [['SP-0862', '视频杆', '东二环 K3+200', '离线'], ['KK-0147', '卡口', 'G6 清河', '告警'], ['WP-0326', '违停抓拍', '朝阳北路', '离线'], ['DG-0091', '电警', '平安大街', '告警'], ['LK-0042', '高空瞭望', '国贸桥', '离线']]),
+        s('前端点位 · 卡口 / 电警 / 违停 / 瞭望', sceneIds[3]),
+        chart('right-top', 's5', '点位类型', 'pie', [{ name: '路', data: [{ name: '视频杆', value: 862 }, { name: '电警与卡口', value: 738 }, { name: '其他', value: 586 }] }]),
+        statCard('s6', '存储与算力', [{ label: '集中存储', value: '12PB' }, { label: 'AI 解析', value: '320 路' }, { label: '留存', value: '30 天' }]),
+        table('right-bottom', 's7', '卡口过车', ['时间', '卡口', '车牌', '状态'], [['10:52', 'KK-0107', '京A·12345', '正常'], ['10:51', 'KK-0112', '京B·67890', '布控命中'], ['10:49', 'KK-0107', '京C·24680', '正常'], ['10:47', 'KK-0121', '京D·13579', '正常'], ['10:45', 'KK-0107', '京E·97531', '正常']]),
+      ]),
+    ];
+  }
+
+  if (key === 'airport') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '航班总览', [{ label: '计划', value: 486 }, { label: '已执行', value: 412 }, { label: '延误', value: 27 }]),
+        chart('left-middle', 's2', '进出港架次', 'line', [{ name: '架次', data: [54, 65, 85, 78, 93, 102, 91] }], { categories: cats }),
+        table('left-bottom', 's3', '延误航班', ['航班', '计划', '延误', '原因'], [['CA1234', '10:20', '45 min', '流量控制'], ['MU5678', '10:45', '32 min', '天气'], ['HU9012', '11:05', '28 min', '机务'], ['CZ3102', '09:12', '22 min', '流量控制'], ['MF8021', '11:40', '18 min', '旅客']]),
+        s('进近与跑道 · 起飞队列 / 航班波', sceneIds[0]),
+        chart('right-top', 's5', '延误原因', 'pie', [{ name: '班', data: [{ name: '流量控制', value: 11 }, { name: '天气', value: 8 }, { name: '机务', value: 5 }, { name: '旅客', value: 3 }] }]),
+        statCard('s6', '运行品质', [{ label: '放行正常率', value: '91%' }, { label: '靠桥率', value: '78%' }, { label: '平均滑出', value: '12 min' }]),
+        table('right-bottom', 's7', '航班动态', ['时间', '航班', '机位', '状态'], [['10:20', 'CA1234', 'A01', '延误'], ['10:45', 'MU5678', 'A02', '登机'], ['11:05', 'HU9012', 'B01', '登机'], ['11:20', 'CZ3102', 'B03', '到港'], ['11:40', 'MF8021', 'C01', '计划']]),
+        chart('bottom', 's8', '分时客流', 'bar', [{ name: '人次', data: [3200, 2800, 4100, 6200, 5800, 4600, 3900] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '机位利用', [{ label: '机位总数', value: 240 }, { label: '占用中', value: 168 }, { label: '靠桥率', value: '78%' }]),
+        chart('left-middle', 's2', '机位周转', 'line', [{ name: '周转架次', data: [142, 156, 168, 172, 165, 178, 186] }], { categories: cats }),
+        table('left-bottom', 's3', '机位占用', ['机位', '航班', '机型', '状态'], [['A01', 'CA1234', 'A330', '占用'], ['A02', 'MU5678', 'B738', '占用'], ['A03', 'HU9012', 'A321', '即将出港'], ['B01', 'CZ3102', 'A320', '占用'], ['C01', 'MF8021', 'B789', '占用']]),
+        s('机位排布 · 指廊走廊 / 卫星厅', sceneIds[1]),
+        chart('right-top', 's5', '机位类型', 'pie', [{ name: '个', data: [{ name: '近机位', value: 96 }, { name: '远机位', value: 108 }, { name: '货运', value: 36 }] }]),
+        statCard('s6', '廊桥状态', [{ label: '可用廊桥', value: '88/96' }, { label: '对接中', value: 72 }, { label: '维修', value: 8 }]),
+        table('right-bottom', 's7', '指廊占用', ['指廊', '占用', '机位', '占用率'], [['A 指廊', '28/32', '32', '88%'], ['B 指廊', '26/32', '32', '81%'], ['C 指廊', '22/28', '28', '79%'], ['卫星厅 S1', '14/18', '18', '78%'], ['远机位', '78/108', '108', '72%']]),
+        chart('bottom', 's8', '机位释放', 'bar', [{ name: '架', data: [12, 18, 22, 16, 20, 24, 19] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '行李处理', [{ label: '今日行李', value: '3.2 万件' }, { label: '分拣成功', value: '99.2%' }, { label: '堵包', value: 2 }]),
+        chart('left-middle', 's2', '行李处理量', 'line', [{ name: '件/小时', data: [1800, 2200, 2600, 3100, 2800, 3200, 2900] }], { categories: cats }),
+        table('left-bottom', 's3', '分拣告警', ['分拣线', '告警', '时长', '状态'], [['L1', '堵包', '3 min', '已处理'], ['L3', '读码失败', '8 min', '处理中'], ['L5', '正常', '—', '运行'], ['L2', '滑槽满', '2 min', '已处理'], ['L4', '正常', '—', '运行']]),
+        s('行李系统 · 值机 / 安检 / 分拣 / 转盘', sceneIds[2]),
+        chart('right-top', 's5', '行李状态', 'pie', [{ name: '占比', data: [{ name: '已装载', value: 62 }, { name: '分拣中', value: 26 }, { name: '待提取', value: 9 }, { name: '异常', value: 3 }] }]),
+        statCard('s6', '转盘占用', [{ label: '转盘', value: '12/14' }, { label: '平均等待', value: '6.4 min' }, { label: '超时行李', value: 14 }]),
+        table('right-bottom', 's7', '转盘状态', ['转盘', '航班', '行李', '状态'], [['B1', 'CA1234', '186 件', '投放中'], ['B3', 'MU5678', '142 件', '等待'], ['B5', '—', '—', '空闲'], ['B7', 'HU9012', '96 件', '投放中'], ['B9', 'CZ3102', '118 件', '等待']]),
+        chart('bottom', 's8', '分时行李量', 'bar', [{ name: '件', data: [1200, 1600, 2100, 2400, 2200, 2600, 2300] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '场面态势', [{ label: '在场航空器', value: 38 }, { label: '场内车辆', value: 126 }, { label: '机坪事件', value: 2 }]),
+        chart('left-middle', 's2', '场面流量', 'line', [{ name: '滑行架次', data: [22, 26, 31, 28, 33, 36, 30] }], { categories: cats }),
+        table('left-bottom', 's3', '车辆动态', ['车辆', '区域', '任务', '状态'], [['牵引车 12', 'T2 机坪', 'A01 推出', '作业中'], ['摆渡车 03', 'A 指廊', '远机位摆渡', '运行'], ['加油车 07', '加油位 2', 'A03 加注', '待命'], ['餐车 05', 'B 指廊', 'B01 配餐', '作业中'], ['FOD 巡检车', '跑道 18L', '例行巡检', '运行']]),
+        s('场面监视 · 机位 / 服务道 / 车辆', sceneIds[3]),
+        chart('right-top', 's5', '区域密度', 'pie', [{ name: '辆', data: [{ name: 'T2 机坪', value: 38 }, { name: 'A 指廊', value: 42 }, { name: 'B 指廊', value: 36 }, { name: '货运区', value: 10 }] }]),
+        statCard('s6', '运行效率', [{ label: '平均滑行', value: '8.6 min' }, { label: '机坪拥堵', value: '低' }, { label: '车辆准点', value: '96%' }]),
+        table('right-bottom', 's7', '机坪事件', ['时间', '事件', '位置', '状态'], [['10:42', '车辆越界', 'B 机坪', '已纠正'], ['10:16', 'FOD 报警', '跑道 18L', '处置中'], ['09:52', '违规停车', 'T2 廊桥', '已清理'], ['09:18', '超速告警', 'A 指廊', '已提醒'], ['08:46', '围界误报', '东侧围界', '已核销']]),
+        chart('bottom', 's8', '滑行时长', 'bar', [{ name: 'min', data: [7, 9, 8, 11, 8, 7, 9] }], { categories: cats }),
+      ]),
+    ];
+  }
+
+  if (key === 'port') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '泊位占用', [{ label: '在泊', value: '5 艘' }, { label: '待泊', value: '3 艘' }, { label: '平均等泊', value: '2.4 h' }]),
+        chart('left-middle', 's2', '在泊与等泊趋势', 'line', [{ name: '在泊 艘', data: [4, 5, 6, 5, 6, 5, 5] }, { name: '待泊 艘', data: [2, 3, 4, 3, 3, 4, 3] }], { categories: cats }),
+        table('left-bottom', 's3', '靠泊计划', ['泊位', '船舶', '靠泊', '状态'], [['1#', '中远希望', '08:20', '装卸中'], ['2#', '长荣恒星', '12:10', '装卸中'], ['3#', '马士基', '14:45', '待泊'], ['4#', '东方宁波', '16:30', '待泊'], ['5#', '地中海莱拉', '次日02:00', '计划']]),
+        s('泊位计划 · 靠泊窗口 / 船舶 / 取箱', sceneIds[0]),
+        chart('right-top', 's5', '船型结构', 'pie', [{ name: '艘', data: [{ name: '2 万箱级', value: 2 }, { name: '1.4 万箱级', value: 3 }, { name: '8 千箱级', value: 5 }, { name: '支线船', value: 6 }] }]),
+        statCard('s6', '作业效率', [{ label: '平均在泊', value: '8.4 h' }, { label: '台时效率', value: '28.4 箱/h' }, { label: '准班率', value: '94%' }]),
+        table('right-bottom', 's7', '锚地待泊', ['船舶', '船型', '等泊', '状态'], [['MV 长荣恒星', '1.4 万箱', '1.2 h', '待泊'], ['MV 马士基', '2 万箱', '3.6 h', '待泊'], ['MV 东方宁波', '8 千箱', '4.8 h', '待泊'], ['MV 新锦程', '支线', '0.8 h', '靠泊中'], ['MV 中谷之星', '支线', '2.2 h', '待泊']]),
+        chart('bottom', 's8', '分时靠离泊', 'bar', [{ name: '艘次', data: [2, 3, 2, 1, 3, 2, 1] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '岸桥总览', [{ label: '在役', value: '18/20' }, { label: '台时效率', value: '28.4 箱/h' }, { label: '中断', value: '1 次' }]),
+        chart('left-middle', 's2', '台时效率趋势', 'line', [{ name: 'QC 平均', data: [26.8, 27.4, 28.2, 28.6, 28.4, 29.1, 28.4] }, { name: '标杆机', data: [31.2, 31.8, 32.4, 33.1, 32.8, 33.4, 32.6] }], { categories: cats }),
+        table('left-bottom', 's3', '岸桥状态', ['岸桥', '泊位', '台时', '状态'], [['QC01', '1#', '29.6 箱/h', '作业'], ['QC04', '2#', '28.8 箱/h', '作业'], ['QC09', '3#', '27.4 箱/h', '作业'], ['QC12', '4#', '—', '待工'], ['QC15', '5#', '31.2 箱/h', '作业']]),
+        s('岸桥作业 · 船舶贝位 / 岸桥 / 集卡', sceneIds[1]),
+        chart('right-top', 's5', '作业类型', 'pie', [{ name: 'TEU', data: [{ name: '装船', value: 2860 }, { name: '卸船', value: 3120 }, { name: '中转', value: 620 }, { name: '空箱', value: 240 }] }]),
+        statCard('s6', '集卡配套', [{ label: '在途集卡', value: '128 台' }, { label: '平均周转', value: '28 min' }, { label: '空驶比', value: '22%' }]),
+        table('right-bottom', 's7', '作业异常', ['时间', '岸桥', '异常', '状态'], [['09:42', 'QC09', '大车行走限位', '已恢复'], ['10:16', 'QC12', '待工（无集卡）', '调度中'], ['11:04', 'QC15', '吊具开闭锁异常', '已处置'], ['13:28', 'QC04', '舱内作业降速', '作业中'], ['15:10', 'QC01', '电源切换', '已恢复']]),
+        chart('bottom', 's8', '分时装卸量', 'bar', [{ name: 'TEU', data: [620, 780, 860, 740, 820, 880, 760] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '堆存总览', [{ label: '总堆存', value: '6,540TEU' }, { label: '利用率', value: '73%' }, { label: '翻箱率', value: '8.6%' }]),
+        chart('left-middle', 's2', '分区利用率趋势', 'line', [{ name: 'A 区', data: [72, 74, 76, 78, 76, 74, 76] }, { name: 'B 区', data: [86, 88, 89, 88, 90, 89, 89] }, { name: 'E 区', data: [88, 90, 93, 92, 94, 93, 93] }], { categories: cats }),
+        table('left-bottom', 's3', '箱区利用', ['箱区', '堆存', '利用率', '状态'], [['A 区', '1,320TEU', '76%', '正常'], ['B 区', '1,860TEU', '89%', '偏高'], ['C 区', '980TEU', '63%', '正常'], ['D 区', '860TEU', '60%', '正常'], ['E 区', '1,520TEU', '93%', '预警']]),
+        s('堆场管理 · 箱区贝位 / 堆高 / 提箱道', sceneIds[2]),
+        chart('right-top', 's5', '箱型结构', 'pie', [{ name: 'TEU', data: [{ name: '40GP', value: 2860 }, { name: '40HC', value: 2140 }, { name: '20GP', value: 1180 }, { name: '45HC', value: 360 }] }]),
+        statCard('s6', '特殊箱', [{ label: '危险品', value: '86 TEU' }, { label: '冷藏', value: '186 台' }, { label: '超限箱', value: '24 箱' }]),
+        table('right-bottom', 's7', '提箱预约', ['预约号', '箱区', '箱量', '状态'], [['AP-2087', 'A 区', '12 箱', '已提'], ['AP-2088', 'B 区', '8 箱', '进行中'], ['AP-2089', 'E 区', '16 箱', '排队'], ['AP-2090', 'C 区', '6 箱', '已提'], ['AP-2091', 'D 区', '10 箱', '待提']]),
+        chart('bottom', 's8', '分时进出场', 'bar', [{ name: '箱', data: [420, 560, 620, 540, 680, 720, 580] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '集卡总览', [{ label: '在途', value: '128 台' }, { label: '平均周转', value: '28 min' }, { label: '超时', value: '2 台' }]),
+        chart('left-middle', 's2', '周转时间趋势', 'line', [{ name: '平均 min', data: [32, 30, 29, 31, 28, 27, 28] }, { name: '峰值 min', data: [46, 44, 42, 48, 40, 38, 41] }], { categories: cats }),
+        table('left-bottom', 's3', '车辆状态', ['车牌', '任务', '周转', '状态'], [['鲁A·8821', 'B3→堆场C', '26 min', '在途'], ['鲁B·3302', '闸口→B1', '38 min', '排队'], ['鲁C·9915', '堆场D→B5', '28 min', '完成'], ['鲁D·6677', 'B2→堆场A', '31 min', '在途'], ['鲁E·1203', '查验场→B4', '—', '加油']]),
+        s('集卡调度 · 港区路网 / 闸口 / 场桥', sceneIds[3]),
+        chart('right-top', 's5', '任务类型', 'pie', [{ name: '次', data: [{ name: '进口提箱', value: 420 }, { name: '出口送箱', value: 386 }, { name: '中转倒箱', value: 168 }, { name: '空箱调运', value: 72 }] }]),
+        statCard('s6', '闸口运行', [{ label: '通道', value: '3 条' }, { label: '通过', value: '3,240 车' }, { label: '等待', value: '5.4 min' }]),
+        table('right-bottom', 's7', '超时与异常', ['车牌', '异常', '时长', '状态'], [['鲁B·3302', '闸口排队', '38 min', '疏导中'], ['鲁F·5521', '路径偏离', '12 min', '已纠正'], ['鲁A·8821', '等待场桥', '26 min', '作业中'], ['鲁G·7788', '超速告警', '1 次', '已提醒'], ['鲁D·6677', '空驶返场', '—', '调度中']]),
+      ]),
+    ];
+  }
+
+  if (key === 'mine') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '采剥总览', [{ label: '今日穿孔', value: '1,280 m' }, { label: '爆破量', value: '12 万m³' }, { label: '铲装量', value: '18.6万m³' }]),
+        chart('left-middle', 's2', '采剥量趋势', 'line', [{ name: '剥岩', data: [10.8, 11.6, 12.4, 11.8, 12.6, 13.2, 12.4] }, { name: '出煤', data: [8.2, 8.6, 8.4, 8.8, 9.1, 8.6, 8.9] }], { categories: cats }),
+        table('left-bottom', 's3', '台阶作业面', ['台阶', '平盘宽', '推进', '状态'], [['+540', '58 m', '18 m/d', '正常'], ['+525', '62 m', '16 m/d', '正常'], ['+510', '60 m', '12 m/d', '过断层'], ['+495', '56 m', '—', '待验收'], ['+480', '64 m', '20 m/d', '正常']]),
+        s('台阶采场 · 钻爆 / 铲装 / 运输', sceneIds[0]),
+        chart('right-top', 's5', '爆破效果', 'pie', [{ name: '占比', data: [{ name: '块度合格', value: 86 }, { name: '大块率', value: 9 }, { name: '根底', value: 5 }] }]),
+        statCard('s6', '设备效率', [{ label: '电铲台效', value: '1,200 t/班' }, { label: '钻机', value: '3 台' }, { label: '综合 OEE', value: '76%' }]),
+        table('right-bottom', 's7', '设备状态', ['设备', '类型', '台时', '状态'], [['WK-10B 1#', '电铲', '18.6 h', '正常'], ['WK-10B 2#', '电铲', '17.2 h', '正常'], ['DR-01', '钻机', '19.4 h', '正常'], ['DR-02', '钻机', '16.8 h', '检修'], ['TR-100 3#', '卡车', '18.1 h', '正常']]),
+        chart('bottom', 's8', '分时穿孔进尺', 'bar', [{ name: 'm', data: [96, 128, 142, 118, 136, 120, 104] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '运力总览', [{ label: '在运卡车', value: '24 台' }, { label: '台班效率', value: '1,240 t' }, { label: '循环时间', value: '28 min' }]),
+        chart('left-middle', 's2', '日运量趋势', 'line', [{ name: '万t', data: [7.8, 8.2, 8.6, 8.4, 8.8, 8.6, 8.2] }], { categories: cats }),
+        table('left-bottom', 's3', '车辆状态', ['车号', '状态', '载重', '司机'], [['T-01', '重载', '220 t', '张强'], ['T-05', '空返', '0 t', '李伟'], ['T-09', '待装', '0 t', '王磊'], ['T-12', '重载', '216 t', '赵敏'], ['T-18', '排队', '0 t', '周涛']]),
+        s('坑内环线 · 出坑道 / 卸载点', sceneIds[1]),
+        chart('right-top', 's5', '运量去向', 'pie', [{ name: '占比', data: [{ name: '破碎站', value: 52 }, { name: '储煤场', value: 26 }, { name: '排土场', value: 18 }, { name: '外运', value: 4 }] }]),
+        statCard('s6', '道路与信控', [{ label: '路口', value: '6 处' }, { label: '信控', value: '3 处' }, { label: '平均运距', value: '3.2 km' }]),
+        table('right-bottom', 's7', '卸载点排队', ['卸载点', '排队', '平均等待'], [['破碎站', '2 台', '4.2 min'], ['储煤场', '1 台', '3.6 min'], ['排土场', '3 台', '6.8 min'], ['外运门岗', '1 台', '5.4 min'], ['装车站', '0 台', '—']]),
+        chart('bottom', 's8', '分时运量', 'bar', [{ name: '万t', data: [1.02, 1.28, 1.34, 1.18, 1.26, 1.32, 1.16] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '入选与产出', [{ label: '日入选', value: '1.2 万t' }, { label: '精煤产率', value: '68.4%' }, { label: '精煤灰分', value: '9.2%' }]),
+        chart('left-middle', 's2', '精煤产率趋势', 'line', [{ name: '精煤', data: [67.2, 68.1, 68.6, 68.4, 68.8, 68.2, 68.4] }, { name: '中煤', data: [13.8, 13.6, 13.2, 13.4, 13.1, 13.5, 13.4] }], { categories: cats }),
+        table('left-bottom', 's3', '产品仓料位', ['仓号', '产品', '料位', '状态'], [['S-01', '精煤', '76%', '正常'], ['S-02', '精煤', '82%', '正常'], ['S-03', '中煤', '64%', '正常'], ['S-04', '矸石', '58%', '正常'], ['S-05', '煤泥', '42%', '低料位']]),
+        s('选煤工艺链 · 重介 / 脱水 / 装车', sceneIds[2]),
+        chart('right-top', 's5', '产品结构', 'pie', [{ name: '占比', data: [{ name: '精煤', value: 68.4 }, { name: '中煤', value: 13.4 }, { name: '矸石', value: 18.2 }] }]),
+        statCard('s6', '介质与能耗', [{ label: '介耗', value: '0.9 kg/t' }, { label: '药耗', value: '12 g/t' }, { label: '电耗', value: '5.8 kWh/t' }]),
+        table('right-bottom', 's7', '工艺参数', ['环节', '参数', '实测', '状态'], [['重介', '密度 1.45', '1.44', '正常'], ['重介', '入料 1,200t/h', '1,186t/h', '正常'], ['脱水', '精煤水分 8.6%', '8.4%', '正常'], ['压滤', '滤饼 18%', '19%', '关注'], ['煤泥', '灰分 32%', '31.6%', '正常']]),
+        chart('bottom', 's8', '分时入选量', 'bar', [{ name: 't/h', data: [1080, 1180, 1240, 1190, 1220, 1260, 1160] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '监测总览', [{ label: '监测点', value: 48 }, { label: '超阈', value: 2 }, { label: '在线率', value: '97.9%' }]),
+        chart('left-middle', 's2', '边坡位移趋势', 'line', [{ name: '北帮 mm', data: [6.2, 7.4, 8.8, 9.6, 10.8, 11.6, 12.4] }, { name: '西帮 mm', data: [4.1, 4.8, 5.6, 6.2, 7.1, 8.2, 9.1] }], { categories: cats }),
+        table('left-bottom', 's3', '监测告警', ['点位', '类型', '数值', '状态'], [['G-02 北帮', '位移', '12.4 mm', '超阈'], ['D-02 排土场', '渗水', '—', '处置中'], ['G-04 西帮', '位移', '9.1 mm', '关注'], ['CF-02', '裂缝', '2.4 mm', '正常'], ['PM-03', '粉尘', '86 μg/m³', '正常']]),
+        s('边坡与排土场 · 监测点 / 应急资源', sceneIds[3]),
+        chart('right-top', 's5', '告警类型', 'pie', [{ name: '起', data: [{ name: '边坡位移', value: 2 }, { name: '粉尘', value: 3 }, { name: '人员越界', value: 1 }, { name: '设备', value: 2 }] }]),
+        statCard('s6', '环境与人员', [{ label: 'PM10', value: '86 μg/m³' }, { label: '噪声', value: '62 dB' }, { label: '在岗', value: '186 人' }]),
+        table('right-bottom', 's7', '处置记录', ['时间', '事件', '处置', '状态'], [['09:42', 'G-02 位移超阈', '加密监测', '进行中'], ['09:16', 'D-02 渗水', '导排 + 反压', '处置中'], ['08:52', 'PM-03 粉尘偏高', '洒水降尘', '已闭环'], ['08:30', '人员越界', '广播撤离', '已闭环'], ['07:58', '爆破警戒', '清场确认', '已闭环']]),
+      ]),
+    ];
+  }
+
+  if (key === 'water') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '管网总览', [{ label: '管网长度', value: '1,286km' }, { label: '主干压力', value: '0.34MPa' }, { label: '漏损率', value: '8.2%' }]),
+        chart('left-middle', 's2', '分区压力趋势', 'line', [{ name: '高压区', data: [0.36, 0.35, 0.37, 0.38, 0.36, 0.34, 0.35] }, { name: '中压区', data: [0.32, 0.32, 0.33, 0.33, 0.32, 0.31, 0.32] }, { name: '低压区', data: [0.28, 0.28, 0.29, 0.29, 0.28, 0.27, 0.28] }], { categories: cats }),
+        table('left-bottom', 's3', '分区漏损', ['分区', '供水量', '漏损率', '状态'], [['西城 DMA', '2.1万m³', '9.8%', '预警'], ['东城 DMA', '1.8万m³', '7.4%', '正常'], ['海淀 DMA', '1.6万m³', '6.2%', '正常'], ['朝阳 DMA', '2.4万m³', '11.3%', '严重'], ['丰台 DMA', '1.2万m³', '5.8%', '正常']]),
+        s('三级管网 · 阀门 / 流量计 / 漏点', sceneIds[0]),
+        chart('right-top', 's5', '管材构成', 'pie', [{ name: 'km', data: [{ name: '球墨铸铁', value: 620 }, { name: 'PE 管', value: 380 }, { name: '钢管', value: 180 }, { name: '水泥管', value: 106 }] }]),
+        statCard('s6', '阀门与消火栓', [{ label: '阀门井', value: '3,842' }, { label: '消火栓', value: '6,120' }, { label: '在线率', value: '98.1%' }]),
+        table('right-bottom', 's7', '漏点工单', ['编号', '位置', '口径', '状态'], [['L-07', '西三环辅路', 'DN300', '处置中'], ['L-12', '朝阳北路', 'DN200', '待派'], ['L-15', '海淀南路', 'DN400', '已修复'], ['L-19', '丰台路', 'DN150', '处置中'], ['L-22', '东直门内', 'DN300', '已修复']]),
+        chart('bottom', 's8', '分时供水量', 'bar', [{ name: 'm³/h', data: [3200, 4100, 3800, 3500, 3700, 4600, 4400] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '泵站总览', [{ label: '泵站', value: '12 座' }, { label: '开泵', value: '7 台' }, { label: '出水压力', value: '0.45MPa' }]),
+        chart('left-middle', 's2', '出水流量趋势', 'line', [{ name: 'm³/h', data: [3100, 3300, 3200, 3050, 3150, 3600, 3400] }], { categories: cats }),
+        table('left-bottom', 's3', '泵组运行', ['泵组', '流量', '扬程', '状态'], [['1# 泵', '3,200m³/h', '42m', '运行'], ['2# 泵', '3,150m³/h', '41m', '运行'], ['3# 泵', '3,280m³/h', '43m', '运行'], ['4# 泵', '—', '—', '备用'], ['5# 泵', '2,900m³/h', '38m', '检修']]),
+        s('泵站布置 · 吸水井 / 泵组 / 出水总管', sceneIds[1]),
+        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '%', data: [{ name: '泵组', value: 68 }, { name: '加药', value: 9 }, { name: '照明', value: 7 }, { name: '其他', value: 16 }] }]),
+        statCard('s6', '机组效率', [{ label: '平均效率', value: '82%' }, { label: '电耗', value: '0.42kWh/m³' }, { label: '可用率', value: '99.2%' }]),
+        table('right-bottom', 's7', '泵站状态', ['泵站', '开泵', '出水压力', '状态'], [['城北加压站', '2 台', '0.46MPa', '正常'], ['中环加压站', '3 台', '0.45MPa', '正常'], ['城南加压站', '2 台', '0.43MPa', '正常'], ['西郊泵站', '1 台', '0.38MPa', '告警'], ['东坝泵站', '2 台', '0.44MPa', '正常']]),
+        chart('bottom', 's8', '分时供水流量', 'bar', [{ name: 'm³/h', data: [2900, 3400, 3200, 3000, 3100, 3800, 3600] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '水质总览', [{ label: '出厂浊度', value: '0.12NTU' }, { label: '余氯', value: '0.42mg/L' }, { label: '达标率', value: '99.6%' }]),
+        chart('left-middle', 's2', '浊度与余氯', 'line', [{ name: '浊度 NTU', data: [0.14, 0.12, 0.11, 0.13, 0.1, 0.12, 0.11] }, { name: '余氯 mg/L', data: [0.45, 0.43, 0.42, 0.4, 0.44, 0.42, 0.41] }], { categories: cats }),
+        table('left-bottom', 's3', '在线仪表', ['点位', '指标', '数值', '状态'], [['出厂口', '浊度', '0.12NTU', '正常'], ['滤后水', '浊度', '0.15NTU', '正常'], ['清水池', '余氯', '0.45mg/L', '正常'], ['管网末梢', '余氯', '0.28mg/L', '预警'], ['原水', '耗氧量', '3.2mg/L', '正常']]),
+        s('净水工艺链 · 混凝 / 沉淀 / 过滤 / 消毒', sceneIds[2]),
+        chart('right-top', 's5', '水质等级', 'pie', [{ name: '点', data: [{ name: '优', value: 148 }, { name: '良', value: 32 }, { name: '合格', value: 6 }] }]),
+        statCard('s6', '采样与检测', [{ label: '采样点', value: 28 }, { label: '在线仪表', value: 46 }, { label: '日检项目', value: 126 }]),
+        table('right-bottom', 's7', '水质预警', ['时间', '点位', '指标', '状态'], [['09:20', '管网末梢', '余氯偏低', '处理中'], ['08:40', '滤池 3#', '浊度 0.22', '已恢复'], ['07:55', '清水池', '余氯 0.31', '已恢复'], ['06:30', '原水', '耗氧量 3.8', '关注'], ['05:10', '出厂口', 'pH 7.6', '已恢复']]),
+        chart('bottom', 's8', '工艺段停留时间', 'bar', [{ name: 'min', data: [32, 108, 18, 30] }], { categories: ['混凝', '沉淀', '过滤', '消毒'] }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '工单总览', [{ label: '今日工单', value: 147 }, { label: '待派', value: 6 }, { label: '闭环', value: 128 }]),
+        chart('left-middle', 's2', '工单趋势', 'line', [{ name: '单', data: [12, 18, 15, 22, 19, 26, 21] }], { categories: cats }),
+        table('left-bottom', 's3', '待办工单', ['工单号', '位置', '类型', '状态'], [['WO-2087', '朝阳北路', '漏点维修', '待派'], ['WO-2086', '西三环辅路', '阀门更换', '处理中'], ['WO-2085', '海淀南路', '消火栓缺失', '处理中'], ['WO-2084', '丰台路', '管段巡检', '待复核'], ['WO-2083', '东直门内', '水质投诉', '待派']]),
+        s('巡检路线 · 四片网格 / 点位 / 工单', sceneIds[3]),
+        chart('right-top', 's5', '工单类型', 'pie', [{ name: '单', data: [{ name: '巡检', value: 76 }, { name: '维修', value: 38 }, { name: '投诉', value: 21 }, { name: '隐患', value: 12 }] }]),
+        statCard('s6', '巡检绩效', [{ label: '到位率', value: '97.4%' }, { label: '平均处置', value: '42min' }, { label: '超期', value: 3 }]),
+        table('right-bottom', 's7', '巡检人员', ['姓名', '片区', '今日点位', '状态'], [['张伟', '北片', '18 个', '正常'], ['李强', '东片', '22 个', '正常'], ['王磊', '中南片', '16 个', '缺检'], ['赵敏', '西片', '20 个', '正常'], ['周涛', '北片', '14 个', '正常']]),
+      ]),
+    ];
+  }
   if (key === 'power-energy') {
     const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
     return [
@@ -1297,11 +1638,11 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
     const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
     return [
       subPage('nav1', labels[0], [
-        statCard('s1', '机组运行', [{ label: '在运机组', value: '6 台' }, { label: '总负荷', value: '2,860MW' }, { label: '负荷率', value: '82.4%' }]),
+        statCard('s1', '机组运行', [{ label: '在运机组', value: '6 台' }, { label: '总负荷', value: '2,860MW' }, { label: '负荷率', value: '95.3%' }]),
         chart('left-middle', 's2', '全厂负荷曲线', 'line', [{ name: '总负荷', data: [2600, 2700, 2780, 2860, 2820, 2900, 2860] }]),
-        table('left-bottom', 's3', '机组运行状态', ['机组', '容量', '负荷', '状态'], [['1# 机组', '300MW', '286MW', '正常'], ['2# 机组', '300MW', '292MW', '正常'], ['3# 机组', '300MW', '288MW', '正常'], ['4# 机组', '600MW', '572MW', '正常'], ['5# 机组', '600MW', '586MW', '正常'], ['6# 机组', '600MW', '—', '检修']]),
+        table('left-bottom', 's3', '机组运行状态', ['机组', '容量', '负荷', '状态'], [['1# 机组', '300MW', '286MW', '正常'], ['2# 机组', '300MW', '292MW', '正常'], ['3# 机组', '600MW', '572MW', '正常'], ['4# 机组', '600MW', '568MW', '正常'], ['5# 机组', '600MW', '586MW', '正常'], ['6# 机组', '600MW', '556MW', '正常']]),
         s('汽水流程 · 1# 机组', sceneIds[0]),
-        chart('right-top', 's5', '机组出力构成', 'pie', [{ name: 'MW', data: [{ name: '1# 机组', value: 286 }, { name: '2# 机组', value: 292 }, { name: '3# 机组', value: 288 }, { name: '4# 机组', value: 572 }, { name: '5# 机组', value: 586 }] }]),
+        chart('right-top', 's5', '机组出力构成', 'pie', [{ name: 'MW', data: [{ name: '1# 机组', value: 286 }, { name: '2# 机组', value: 292 }, { name: '3# 机组', value: 572 }, { name: '4# 机组', value: 568 }, { name: '5# 机组', value: 586 }, { name: '6# 机组', value: 556 }] }]),
         statCard('s6', '能耗指标', [{ label: '供电煤耗', value: '292g/kWh' }, { label: '厂用电率', value: '5.8%' }, { label: '发电水耗', value: '2.1kg/kWh' }]),
         table('right-middle', 's7', '主要辅机', ['辅机', '电流', '振动', '状态'], [['1# 给水泵', '486A', '2.6mm/s', '正常'], ['1# 送风机', '318A', '3.1mm/s', '正常'], ['1# 引风机', '642A', '7.8mm/s', '告警'], ['1# 磨煤机', '96A', '2.2mm/s', '正常'], ['2# 循环水泵', '284A', '3.4mm/s', '正常']]),
         chart('bottom', 's8', '分时发电量', 'bar', [{ name: 'MWh', data: [420, 450, 438, 470, 460, 485, 472] }]),
@@ -1309,7 +1650,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
       subPage('nav2', labels[1], [
         statCard('s1', '潮流监视', [{ label: '全厂出力', value: '2,860MW' }, { label: '220kV 送出', value: '2,860MW' }, { label: '功率因数', value: '0.98' }]),
         chart('left-middle', 's2', '220kV 出线潮流', 'line', [{ name: '京西 I/II', data: [1420, 1440, 1430, 1450, 1430, 1440, 1430] }, { name: '津南 I/II', data: [1400, 1410, 1420, 1430, 1410, 1430, 1420] }]),
-        table('left-bottom', 's3', '主变运行', ['主变', '容量', '负载', '油温', '状态'], [['1# 主变', '240MVA', '78%', '62℃', '正常'], ['2# 主变', '240MVA', '76%', '60℃', '正常'], ['启备变', '40MVA', '—', '48℃', '热备'], ['厂用变', '25MVA', '64%', '56℃', '正常']]),
+        table('left-bottom', 's3', '主变运行', ['主变', '容量', '负载', '油温', '状态'], [['1# 主变', '240MVA', '78%', '62℃', '正常'], ['2# 主变', '240MVA', '76%', '60℃', '正常'], ['启备变', '40MVA', '—', '48℃', '热备'], ['厂用变', '25MVA', '64%', '56℃', '正常'], ['站用变', '8MVA', '42%', '58℃', '正常']]),
         s('220kV 主接线 · 潮流方向', sceneIds[1]),
         chart('right-top', 's5', '送出潮流构成', 'pie', [{ name: 'MW', data: [{ name: '京西 I 回', value: 720 }, { name: '京西 II 回', value: 710 }, { name: '津南 I 回', value: 700 }, { name: '津南 II 回', value: 730 }] }]),
         statCard('s6', '电压质量', [{ label: '220kV 母线', value: '228.6kV' }, { label: '110kV 母线', value: '115.2kV' }, { label: '合格率', value: '100%' }]),
@@ -1321,7 +1662,7 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         chart('left-middle', 's2', '供电煤耗趋势', 'line', [{ name: 'g/kWh', data: [296, 294, 293, 292, 291, 292, 292] }]),
         table('left-bottom', 's3', '厂用电分项', ['分项', '占比', '同比'], [['给水泵', '1.6%', '+0.1'], ['磨煤机', '1.2%', '—'], ['一次风机', '0.9%', '+0.1'], ['循环水泵', '0.8%', '—'], ['照明办公', '0.7%', '—'], ['输煤除灰', '0.6%', '-0.1']]),
         s('能源计量拓扑 · 燃料 / 厂用电', sceneIds[2]),
-        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '占比', data: [{ name: '燃煤', value: 86 }, { name: '厂用电', value: 9 }, { name: '燃油', value: 2 }, { name: '水耗', value: 3 }] }]),
+        chart('right-top', 's5', '能耗构成', 'pie', [{ name: '折标煤 t/d', data: [{ name: '燃煤', value: 19240 }, { name: '厂用电', value: 620 }, { name: '燃油', value: 96 }, { name: '水耗', value: 87 }] }]),
         statCard('s6', '行业对标', [{ label: '同类先进', value: '285g/kWh' }, { label: '本厂', value: '292g/kWh' }, { label: '差距', value: '+7g' }]),
         table('right-middle', 's7', '计量表计', ['表号', '位置', '读数', '状态'], [['P-01', '关口表', '2,860MW', '正常'], ['G-01', '发电机出口', '2,884MW', '正常'], ['F-01', '入炉煤', '12,600t/d', '正常'], ['W-01', '工业水', '2.1kg/kWh', '正常']]),
         chart('bottom', 's8', '分时厂用电率', 'bar', [{ name: '%', data: [5.6, 5.8, 5.9, 5.8, 5.7, 5.9, 5.8] }]),
@@ -1335,6 +1676,100 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
         statCard('s6', '处置效率', [{ label: '平均响应', value: '3.2min' }, { label: '平均处置', value: '12min' }, { label: '闭环率', value: '88%' }]),
         table('right-middle', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['10:12', '降负荷 20MW', '王强', '进行中'], ['09:48', '切换备用泵', '李伟', '进行中'], ['09:20', '投入冷却风扇', '赵敏', '完成'], ['08:56', '清洗滤网', '周涛', '完成'], ['08:30', '启备机', '孙磊', '完成']]),
         chart('bottom', 's8', '分时告警', 'bar', [{ name: '起', data: [3, 5, 4, 6, 3, 2, 3] }]),
+      ]),
+    ];
+  }
+
+  if (key === 'gas') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '压力级制', [{ label: '次高压 A', value: '0.78MPa' }, { label: '中压 A', value: '0.38MPa' }, { label: '中压 B', value: '0.19MPa' }]),
+        chart('left-middle', 's2', '中压 A 压力趋势', 'line', [{ name: '城东', data: [0.37, 0.38, 0.39, 0.38, 0.37, 0.38, 0.38] }, { name: '城西', data: [0.35, 0.36, 0.37, 0.36, 0.35, 0.35, 0.36] }], { categories: cats, axisMin: 0.3 }),
+        table('left-bottom', 's3', '调压站出口压力', ['调压站', '进口', '出口', '户数', '状态'], [['城东', '0.38', '0.21', '8,642', '偏低'], ['城西', '0.36', '0.24', '6,318', '正常'], ['高新', '0.37', '0.26', '5,286', '正常'], ['城南', '0.35', '0.25', '7,104', '正常'], ['工业', '0.42', '0.32', '186', '正常'], ['老城', '0.33', '0.23', '4,928', '正常']]),
+        s('压力级制与调压站分布', sceneIds[0]),
+        chart('right-top', 's5', '管网里程构成', 'pie', [{ name: 'km', data: [{ name: '中压环网', value: 328 }, { name: '干管', value: 152 }, { name: '支线', value: 208 }] }]),
+        statCard('s6', '运行质量', [{ label: '压力合格率', value: '99.4%' }, { label: '漏损率', value: '1.2%' }, { label: '远控率', value: '89%' }]),
+        table('right-middle', 's7', '阀室状态', ['阀室', '阀位', '通信', '状态'], [['V-01', '全开', '光纤', '正常'], ['V-02', '全开', '光纤', '正常'], ['V-03', '全开', '4G', '正常'], ['V-04', '半开', '4G', '关注'], ['V-05', '全开', '光纤', '正常'], ['V-06', '全开', '4G', '正常']]),
+        chart('bottom', 's8', '分时供气量', 'bar', [{ name: '万 m³/h', data: [6.2, 8.4, 9.6, 11.2, 12.6, 10.8, 9.4] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '场站总览', [{ label: '门站', value: '2 座' }, { label: '储配站', value: '1 座' }, { label: '进站压力', value: '1.62MPa' }]),
+        chart('left-middle', 's2', '进出站压力趋势', 'line', [{ name: '进站（MPa）', data: [1.58, 1.6, 1.62, 1.6, 1.58, 1.61, 1.62] }, { name: '出站（MPa）', data: [0.39, 0.4, 0.4, 0.39, 0.4, 0.4, 0.4] }], { categories: cats }),
+        table('left-bottom', 's3', '工艺设备状态', ['设备', '参数', '数值', '状态'], [['计量撬 2 路', '工况流量', '12,600 m³/h', '正常'], ['调压撬 A', '出口压力', '0.40 MPa', '正常'], ['调压撬 B', '出口压力', '0.39 MPa', '备用'], ['加臭装置', '加臭量', '18 mg/m³', '正常'], ['LNG 罐 1#', '液位', '82.4 %', '正常'], ['LNG 罐 2#', '液位', '76.8 %', '正常']]),
+        s('门站工艺流程 · 过滤 / 计量 / 调压 / 加臭', sceneIds[1]),
+        chart('right-top', 's5', '场站构成', 'pie', [{ name: '座', data: [{ name: '调压站', value: 46 }, { name: '门站', value: 2 }, { name: '储配站', value: 1 }] }], { labelMin: 3 }),
+        statCard('s6', '安防资源', [{ label: '视频通道', value: '128 路' }, { label: '周界防区', value: 12 }, { label: '气体探测', value: '148 点' }]),
+        table('right-middle', 's7', '视频通道', ['通道', '位置', 'AI 事件', '状态'], [['CH-01', '门站进站', '0 起', '在线'], ['CH-05', '计量撬', '0 起', '在线'], ['CH-08', 'LNG 罐区', '1 起', '在线'], ['CH-11', '放散塔', '0 起', '在线'], ['CH-15', '东侧周界', '0 起', '在线'], ['CH-18', '西侧周界', '0 起', '离线']]),
+        chart('bottom', 's8', '分时进气量', 'bar', [{ name: '万 m³/h', data: [5.8, 7.6, 9.2, 10.4, 11.6, 10.2, 8.8] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '作业总览', [{ label: '今日作业', value: '12 项' }, { label: '一级监护', value: '3 项' }, { label: '旁站人员', value: '8 人' }]),
+        chart('left-middle', 's2', '近 7 日作业量', 'line', [{ name: '项', data: [8, 9, 11, 10, 12, 9, 12] }], { categories: ['12-02', '12-03', '12-04', '12-05', '12-06', '12-07', '12-08'] }),
+        table('left-bottom', 's3', '今日作业计划', ['作业票', '施工方', '内容', '等级', '进度'], [['JP-0871', '中铁十四局', '地铁穿越', '一级', '45%'], ['JP-0864', '市政三公司', '道路开挖', '一级', '60%'], ['JP-0879', '华燃安装', '立管改造', '二级', '30%'], ['JP-0882', '城建集团', '顶管施工', '一级', '20%'], ['JP-0886', '华燃安装', '表具更换', '一般', '80%'], ['JP-0890', '市政三公司', '回填恢复', '一般', '待开始']]),
+        s('第三方施工监护 · 作业面与管线路由', sceneIds[2]),
+        chart('right-top', 's5', '作业类型', 'pie', [{ name: '项', data: [{ name: '穿越', value: 3 }, { name: '开挖', value: 4 }, { name: '立管', value: 3 }, { name: '抢修', value: 2 }] }]),
+        statCard('s6', '监护资源', [{ label: '移动布控球', value: '6 台' }, { label: '待闭环整改', value: '3 张' }, { label: '无事故天数', value: 186 }]),
+        table('right-middle', 's7', '数智员工 · 日报推送', ['时间', '对象', '渠道', '状态'], [['08:00', '值班长', '飞书', '已读'], ['08:00', '分管领导', '飞书', '已读'], ['08:00', '调度中心', '短信', '已读'], ['12:00', '值班长', '飞书', '已读'], ['18:00', '分管领导', '飞书', '待读'], ['18:00', '总经理', '短信', '待读']]),
+        chart('bottom', 's8', '分时在监作业', 'bar', [{ name: '项', data: [4, 7, 9, 11, 12, 10, 8] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '接警信息', [{ label: '事件', value: '中压泄漏' }, { label: '接警时间', value: '15:16' }, { label: '已处置', value: '72min' }]),
+        chart('left-middle', 's2', '处置时长趋势', 'line', [{ name: '分钟', data: [96, 88, 80, 76, 72, 74, 72] }], { categories: ['12-02', '12-03', '12-04', '12-05', '12-06', '12-07', '12-08'], axisMin: 60 }),
+        table('left-bottom', 's3', '应急资源', ['资源', '数量', '位置', '状态'], [['抢修队', '2 支 18 人', '城西基地', '已到场'], ['应急库房', '1 座', '高新路', '已启用'], ['消防中队', '1 个', '建设路', '待命'], ['抢修车', '4 辆', '现场', '作业中'], ['发电机', '2 台', '现场', '备用'], ['检测仪', '6 台', '现场', '在用']]),
+        s('接警定位 · 影响范围 · 处置节点', sceneIds[3]),
+        chart('right-top', 's5', '事件分级', 'pie', [{ name: '起', data: [{ name: '一级', value: 1 }, { name: '二级', value: 2 }, { name: '三级', value: 3 }] }]),
+        statCard('s6', '数智员工播报', [{ label: '已推送', value: '7 人' }, { label: '已读', value: '5 人' }, { label: '回复', value: '2 条' }]),
+        table('right-middle', 's7', '处置记录', ['时间', '动作', '处置人', '状态'], [['15:16', '接警并定位', '值班员', '完成'], ['15:24', '关阀降压', '张强', '完成'], ['15:41', '首次应急会', '李伟', '完成'], ['16:05', '疏散 34 人', '赵敏', '完成'], ['16:28', '现场控制', '周涛', '完成']]),
+        chart('bottom', 's8', '分时告警', 'bar', [{ name: '起', data: [2, 3, 2, 4, 2, 1, 2] }], { categories: cats }),
+      ]),
+    ];
+  }
+
+  if (key === 'oil') {
+    const s = (title: string, sceneId: string) => sceneRegion(title, sceneId);
+    const cats = ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00'];
+    return [
+      subPage('nav1', labels[0], [
+        statCard('s1', '生产指标', [{ label: '日产液', value: '5,420t' }, { label: '日产油', value: '1,860t' }, { label: '综合含水', value: '65.7%' }]),
+        chart('left-middle', 's2', '单井产量趋势', 'line', [{ name: '老井（t/d）', data: [1420, 1456, 1488, 1502, 1476, 1462, 1450] }, { name: '新井（t/d）', data: [320, 352, 386, 402, 410, 416, 420] }], { categories: cats }),
+        table('left-bottom', 's3', '单井日报', ['井号', '日产液', '日产油', '含水', '泵效', '状态'], [['W-102', '86t', '42.6t', '50.5%', '64%', '正常'], ['W-104', '72t', '26.4t', '63.3%', '58%', '正常'], ['W-203', '68t', '18.6t', '72.6%', '52%', '关注'], ['W-211', '54t', '11.2t', '79.3%', '46%', '高含水'], ['W-213', '—', '—', '—', '—', '躺井'], ['W-215', '76t', '34.8t', '54.2%', '61%', '正常']]),
+        s('W-102 井场 · 抽油机 / 井口 / 计量间', sceneIds[0]),
+        chart('right-top', 's5', '举升方式', 'pie', [{ name: '口', data: [{ name: '抽油机', value: 862 }, { name: '电泵', value: 278 }, { name: '螺杆泵', value: 128 }] }], { labelMin: 3 }),
+        statCard('s6', '采油质量', [{ label: '检泵周期', value: '682d' }, { label: '平均泵效', value: '62.4%' }, { label: '躺井', value: '8 口' }]),
+        table('right-middle', 's7', '作业井动态', ['井号', '作业类型', '施工队', '进度', '状态'], [['W-213', '检泵', '作业一队', '60%', '施工中'], ['W-118', '压裂', '压裂队', '35%', '施工中'], ['W-077', '堵水', '作业二队', '80%', '施工中'], ['W-045', '换管', '作业一队', '—', '待开工'], ['W-302', '补孔', '作业三队', '20%', '施工中']]),
+        chart('bottom', 's8', '分时产油量', 'bar', [{ name: 't/h', data: [68, 74, 82, 86, 84, 78, 72] }], { categories: cats }),
+      ]),
+      subPage('nav2', labels[1], [
+        statCard('s1', '管网总览', [{ label: '转油站', value: '12 座' }, { label: '集输管线', value: '386km' }, { label: '外输量', value: '3.86万t/d' }]),
+        chart('left-middle', 's2', '外输压力趋势', 'line', [{ name: '首站（MPa）', data: [1.58, 1.6, 1.62, 1.6, 1.58, 1.6, 1.62] }, { name: '末站（MPa）', data: [0.78, 0.8, 0.82, 0.8, 0.78, 0.8, 0.82] }], { categories: cats, axisMin: 0.4 }),
+        table('left-bottom', 's3', '站间运行', ['站间', '起压', '终压', '温降', '状态'], [['1#→联合站', '1.62', '0.82', '6℃', '正常'], ['2#→联合站', '1.58', '0.78', '7℃', '正常'], ['联合站→首站', '0.82', '0.46', '4℃', '正常'], ['3#→2#', '1.46', '1.28', '5℃', '关注'], ['4#→联合站', '1.52', '0.74', '8℃', '正常']]),
+        s('集输管网 · 转油站 / 阀组 / 外输', sceneIds[1]),
+        chart('right-top', 's5', '集输方式', 'pie', [{ name: 'km', data: [{ name: '双管掺水', value: 186 }, { name: '单管环状', value: 142 }, { name: '拉油', value: 58 }] }]),
+        statCard('s6', '管网健康', [{ label: '泄漏事件', value: '1 处' }, { label: '巡线到位率', value: '96.2%' }, { label: '阀室在线', value: '24/24' }]),
+        table('right-middle', 's7', '阀组状态', ['阀组', '阀位', '压差', '状态'], [['V-01', '全开', '0.02MPa', '正常'], ['V-02', '全开', '0.03MPa', '正常'], ['V-03', '半开', '0.12MPa', '关注'], ['V-04', '全开', '0.02MPa', '正常'], ['V-05', '全开', '0.04MPa', '正常']]),
+        chart('bottom', 's8', '分时外输量', 'bar', [{ name: '万 t', data: [142, 156, 168, 176, 182, 174, 162] }], { categories: cats }),
+      ]),
+      subPage('nav3', labels[2], [
+        statCard('s1', '处理总览', [{ label: '进站量', value: '3.2万t/d' }, { label: '外输量', value: '3.86万t/d' }, { label: '脱水合格率', value: '99.6%' }]),
+        chart('left-middle', 's2', '加热炉出口温度', 'line', [{ name: '1# 炉（℃）', data: [84, 86, 88, 87, 86, 87, 86] }, { name: '2# 炉（℃）', data: [82, 84, 86, 85, 84, 85, 84] }], { categories: cats, axisMin: 70 }),
+        table('left-bottom', 's3', '设备运行', ['设备', '参数', '数值', '状态'], [['三相分离器', '出口含水', '12.4%', '正常'], ['加热炉 1#', '出口温度', '86℃', '正常'], ['电脱', '电流', '68A', '正常'], ['外输泵 A', '出口压力', '1.62MPa', '运行'], ['外输泵 B', '出口压力', '—', '备用'], ['污水泵', '流量', '186m³/h', '正常']]),
+        s('联合站 · 分离 / 加热 / 沉降 / 外输', sceneIds[2]),
+        chart('right-top', 's5', '污水去向', 'pie', [{ name: 'm³/d', data: [{ name: '回注', value: 4680 }, { name: '达标外排', value: 1320 }] }], { labelMin: 3 }),
+        statCard('s6', '能耗与药剂', [{ label: '吨油耗气', value: '12.6m³' }, { label: '破乳剂', value: '18g/t' }, { label: '罐位', value: '72%' }]),
+        table('right-middle', 's7', '储罐液位', ['罐号', '介质', '液位', '状态'], [['T-101', '净化油', '72%', '正常'], ['T-102', '净化油', '68%', '正常'], ['T-103', '净化油', '76%', '正常'], ['T-104', '净化油', '64%', '检修'], ['W-01', '污水', '82%', '高液位']]),
+        chart('bottom', 's8', '分时处理量', 'bar', [{ name: 't/h', data: [128, 132, 136, 140, 138, 134, 130] }], { categories: cats }),
+      ]),
+      subPage('nav4', labels[3], [
+        statCard('s1', '事件信息', [{ label: '事件', value: '管线穿孔' }, { label: '接警', value: '15:16' }, { label: '已控制', value: '15:58' }]),
+        chart('left-middle', 's2', '处置时长趋势', 'line', [{ name: '分钟', data: [72, 66, 58, 52, 46, 44, 42] }], { categories: ['12-02', '12-03', '12-04', '12-05', '12-06', '12-07', '12-08'], axisMin: 30 }),
+        table('left-bottom', 's3', '应急资源', ['资源', '数量', '位置', '状态'], [['抢修队', '2 支 16 人', '采油一队', '已到场'], ['消防车', '2 辆', '现场', '作业中'], ['应急物资库', '1 座', '联合站', '已启用'], ['封堵设备', '4 套', '现场', '在用'], ['监测车', '1 辆', '下风向', '监测中'], ['医疗点', '1 个', '集结点', '待命']]),
+        s('泄漏处置 · 警戒圈 / 消防 / 疏散', sceneIds[3]),
+        chart('right-top', 's5', '事件类型', 'pie', [{ name: '起', data: [{ name: '管线穿孔', value: 4 }, { name: '井口刺漏', value: 3 }, { name: '储罐冒顶', value: 1 }, { name: '其他', value: 2 }] }]),
+        statCard('s6', '处置结果', [{ label: '疏散', value: '34 人' }, { label: '关阀', value: '3 座' }, { label: '伤亡', value: '0' }]),
+        table('right-middle', 's7', '处置节点', ['时间', '动作', '处置人', '状态'], [['15:16', '接警并定位', '值班员', '完成'], ['15:24', '关阀截断', '张强', '完成'], ['15:36', '警戒 100m', '李伟', '完成'], ['15:44', '疏散 34 人', '赵敏', '完成'], ['15:58', '现场控制', '周涛', '完成']]),
+        chart('bottom', 's8', '分时告警', 'bar', [{ name: '起', data: [2, 3, 1, 4, 2, 1, 2] }], { categories: cats }),
       ]),
     ];
   }
@@ -1487,15 +1922,14 @@ function buildSubPages(key: string, menu: Array<{ key: string; label: string }>)
 type PagePattern = 'M' | 'T' | 'B' | 'D' | 'L';
 
 const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PagePattern]> = {
-  traffic: ['M', 'B', 'T', 'D'],
-  water: ['T', 'B', 'D', 'M'],
-  city: ['B', 'D', 'M', 'T'],
-  agri: ['M', 'L', 'B', 'D'],
-  gas: ['M', 'B', 'L', 'D'],
-  oil: ['B', 'M', 'D', 'T'],
+  traffic: ['M', 'M', 'M', 'T'],
+  water: ['M', 'M', 'M', 'T'],
+  city: ['M', 'M', 'M', 'T'],
+  agri: ['M', 'M', 'M', 'T'],
+  gas: ['M', 'M', 'M', 'T'],
   'natural-gas': ['T', 'B', 'M', 'M'],
   forest: ['M', 'B', 'M', 'T'],
-  'power-factory': ['M', 'B', 'M', 'T'],
+  'power-factory': ['M', 'M', 'M', 'T'],
   safety: ['D', 'M', 'B', 'T'],
   iot: ['M', 'B', 'T', 'D'],
   'power-energy': ['M', 'M', 'M', 'T'],
@@ -1504,10 +1938,13 @@ const PAGE_PATTERN: Record<string, [PagePattern, PagePattern, PagePattern, PageP
   aerospace: ['T', 'B', 'M', 'D'],
   'smart-home': ['B', 'T', 'M', 'D'],
   chemical: ['M', 'B', 'M', 'T'],
-  mine: ['B', 'M', 'T', 'D'],
+  mine: ['M', 'M', 'M', 'T'],
+  port: ['M', 'M', 'M', 'T'],
+  airport: ['M', 'M', 'M', 'T'],
   rail: ['M', 'B', 'T', 'D'],
   env: ['B', 'M', 'D', 'T'],
   'new-energy': ['M', 'B', 'T', 'D'],
+  oil: ['M', 'M', 'M', 'T'],
   corridor: ['M', 'B', 'D', 'T'],
 };
 

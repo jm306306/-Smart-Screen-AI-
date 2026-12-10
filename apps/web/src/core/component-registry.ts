@@ -24,7 +24,8 @@ reg('FreeTable', () => import('@/components/charts/FreeTable.vue'));
 reg('FreeText', () => import('@/components/charts/FreeText.vue'));
 reg('FreeImage', () => import('@/components/charts/FreeImage.vue'));
 reg('FreeMap', () => import('@/components/charts/FreeMap.vue'));
-reg('IndustryScene', () => import('@/components/scene/IndustryScene.vue'));
+reg('IndustryScene', () => import('@/components/scene/IndustrySceneView.vue'));
+reg('IndustryScene3D', () => import('@/components/scene/IndustryScene3D.vue'));
 reg('GisCanvas', () => import('@/components/gis/GisCanvas.vue'));
 reg('TrackReplay', () => import('@/components/gis/TrackReplay.vue'));
 

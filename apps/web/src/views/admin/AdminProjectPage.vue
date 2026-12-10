@@ -113,9 +113,19 @@ function setProject(p: StudioProject) {
 async function loadProjects(preferId?: string) {
   const items = await listProjects();
   projects.value = items;
-  const target = preferId || selectedId.value || items[0]?.id;
-  if (!target) return;
+  const wanted = preferId || selectedId.value;
+  // 链接里的项目可能已被删除（工作台早期只写页面不建项目）：先兜底到清单第一项，别卡在「项目不存在」
+  const target =
+    (wanted && items.some((x) => x.id === wanted) ? wanted : '') || items[0]?.id || '';
+  if (!target) {
+    project.value = null;
+    return;
+  }
   await loadProject(target);
+  if (wanted && target !== wanted) {
+    router.replace({ path: '/admin/project', query: { projectId: target } });
+    toast(`链接中的项目 ${wanted} 不存在，已切到「${project.value?.name ?? target}」`);
+  }
 }
 
 async function loadProject(id: string) {
@@ -229,9 +239,21 @@ function removeActive(row: Record<string, unknown>) {
 }
 
 function openCreate() {
-  createForm.name = '智慧林牧业';
-  createForm.template = 'forest';
+  // 默认值取模板清单第一项，避免固定成林牧业（模板源已与工作台统一）
+  const first = templates.value[0];
+  createForm.template = first?.key ?? 'forest';
+  createForm.name = first?.name ?? '智慧林牧业';
   createOpen.value = true;
+}
+
+/** 切换模板时把项目名同步成模板推荐名，减少手工输入 */
+function onCreateTemplateChange(e: Event) {
+  const key = (e.target as HTMLSelectElement).value;
+  createForm.template = key;
+  const t = templates.value.find((x) => x.key === key);
+  if (t && (!createForm.name.trim() || templates.value.some((x) => x.name === createForm.name))) {
+    createForm.name = t.name;
+  }
 }
 
 async function submitCreate() {
@@ -646,7 +668,7 @@ onMounted(async () => {
             </label>
             <label class="field">
               <span>行业模板</span>
-              <select v-model="createForm.template">
+              <select v-model="createForm.template" @change="onCreateTemplateChange">
                 <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.name }}（{{ t.pages }} 页）</option>
               </select>
             </label>

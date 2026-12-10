@@ -30,10 +30,20 @@ interface ChartOpts {
   targetField?: string;
   unit?: string;
   colors?: string[];
+  /** 数值轴最小值：趋势波动小（如供气量 268—286）时避免曲线贴顶变成直线 */
+  axisMin?: number;
+  /** 饼/环图：数值小于该阈值的扇区不显示引线标签（小扇区标签易挤成一团，可看图例） */
+  labelMin?: number;
   showLegend?: boolean;
   centerText?: string;
   color?: string;
 }
+function pieLabelFmt(p: { name?: string; value?: number }): string {
+  const v = Number(p.value ?? 0);
+  if (props.labelMin != null && v < props.labelMin) return '';
+  return `${p.name ?? ''}\n${v}`;
+}
+
 const props = withDefaults(defineProps<ChartOpts>(), {
   chartType: 'bar',
   showLegend: true,
@@ -161,6 +171,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
   const nums = (u: ChartSeries) => (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value));
   const vals = users.flatMap(nums);
   const peak = Math.max(1, ...vals);
+  const yMin = props.axisMin != null ? { min: props.axisMin } : {};
 
   // C4 堆叠柱（总量构成横向堆叠，看结构不看单值）
   if (props.chartType === 'stack') {
@@ -170,7 +181,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
       legend: { show: users.length > 1, top: 0, textStyle: { color: textColor, fontSize: 11 }, itemWidth: 8, itemHeight: 8, icon: 'circle' },
       grid: { left: 44, right: 18, top: users.length > 1 ? 34 : 24, bottom: 24, containLabel: true },
       xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
-      yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+      yAxis: { type: 'value', name: props.unit ?? '', ...axis, ...yMin },
       series: users.map((u, i) => ({
         name: u.name ?? '', type: 'bar', stack: 'total',
         ...seriesStyle('bar', colors[i % colors.length]),
@@ -253,7 +264,10 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
       typeof it === 'number'
         ? { name: `分类${i + 1}`, value: it }
         : { name: String(it.name ?? ''), value: Number(it.value ?? 0) },
-    );
+    ).map((d) => (props.labelMin != null && d.value < props.labelMin
+      // 小扇区连标签带引线一起隐藏，否则会留下两条指向空白的引线
+      ? { ...d, label: { show: false }, labelLine: { show: false } }
+      : d));
     const total = pieData.reduce((a, b) => a + b.value, 0);
     const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
     return {
@@ -291,7 +305,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
         radius: props.chartType === 'ring' ? ['32%', '46%'] : '42%',
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
-        label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
+        label: { color: textColor, fontSize: 11, formatter: pieLabelFmt },
         labelLayout: { hideOverlap: true },
         // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
         color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
@@ -311,7 +325,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
     legend: { show: showLegend, top: 0, textStyle: { color: textColor, fontSize: 11 } },
     grid: { left: 44, right: 18, top: showLegend ? 34 : 28, bottom: 26, containLabel: true },
     xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
-    yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+    yAxis: { type: 'value', name: props.unit ?? '', ...axis, ...yMin },
     series: users.map((u, i) => ({
       name: u.name ?? '',
       type,
@@ -341,6 +355,9 @@ function buildOption(): Record<string, unknown> {
   if (props.chartType === 'pie' || props.chartType === 'ring') {
     const pieData = Array.isArray(raw)
       ? raw.map((it: Record<string, unknown>) => ({ name: String(it.name ?? it[props.xField ?? 'name'] ?? ''), value: Number(it.value ?? it[props.valueField ?? 'value'] ?? 0) }))
+        .map((d: { name: string; value: number }) => (props.labelMin != null && d.value < props.labelMin
+          ? { ...d, label: { show: false }, labelLine: { show: false } }
+          : d))
       : [];
     const total = pieData.reduce((a, b) => a + b.value, 0);
     const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
@@ -379,7 +396,7 @@ function buildOption(): Record<string, unknown> {
         radius: props.chartType === 'ring' ? ['32%', '46%'] : '42%',
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
-        label: { color: textColor, fontSize: 11, formatter: '{b}\n{c}' },
+        label: { color: textColor, fontSize: 11, formatter: pieLabelFmt },
         // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
         color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
         data: pieData.every((d) => stateColorOf(d.name))

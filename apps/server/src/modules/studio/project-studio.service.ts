@@ -14,6 +14,7 @@ import {
   buildChemManifestPages,
   buildChemPages,
 } from './chem-template';
+import { INDUSTRY_TEMPLATES, type IndustryTemplate } from '../agent/templates/industry-templates';
 import {
   buildGasBusinessCollections,
   buildGasDatasets,
@@ -43,21 +44,38 @@ const TEMPLATES: Record<string, { name: string; industry: string; pages: number;
   },
 };
 
+/** 行业目录：key → 模板（工作台与后台共用同一份，唯一真源） */
+const INDUSTRY_BY_KEY = new Map<string, IndustryTemplate>(INDUSTRY_TEMPLATES.map((t) => [t.key, t]));
+/** 行业目录项目的内部模板标记：与老的 forest/gas/chem 手工模板区分，避免同名 key 互相覆盖 */
+const INDUSTRY_PREFIX = 'ind-';
+
+function isIndustryTemplateId(template: string) {
+  return template.startsWith(INDUSTRY_PREFIX);
+}
+
 function businessCollections(template: string): StudioBusinessCollection[] {
+  if (isIndustryTemplateId(template)) return [];
   if (template === 'gas') return buildGasBusinessCollections();
   if (template === 'chem') return buildChemBusinessCollections();
   if (template === 'forest') return buildForestBusinessCollections();
   return [];
 }
 
-function templateBuilders(template: string) {
-  if (template === 'gas') {
-    return { manifest: buildGasManifestPages, datasets: buildGasDatasets, pages: buildGasPages };
-  }
-  if (template === 'chem') {
-    return { manifest: buildChemManifestPages, datasets: buildChemDatasets, pages: buildChemPages };
-  }
-  return { manifest: buildForestManifestPages, datasets: buildForestDatasets, pages: buildForestPages };
+interface LegacyBuilders {
+  manifest: (id: string) => unknown;
+  datasets: () => Record<string, unknown>;
+  pages: (id: string) => unknown[];
+}
+
+const LEGACY_BUILDERS: Record<string, LegacyBuilders> = {
+  forest: { manifest: buildForestManifestPages, datasets: buildForestDatasets, pages: buildForestPages },
+  gas: { manifest: buildGasManifestPages, datasets: buildGasDatasets, pages: buildGasPages },
+  chem: { manifest: buildChemManifestPages, datasets: buildChemDatasets, pages: buildChemPages },
+};
+
+function templateBuilders(template: string): LegacyBuilders | null {
+  if (isIndustryTemplateId(template)) return null;
+  return LEGACY_BUILDERS[template] ?? null;
 }
 
 export interface StudioModuleBinding {
@@ -234,6 +252,8 @@ export class ProjectStudioService implements OnModuleInit {
   private syncTemplatePages(projects: Array<{ id: string; tenant_id: string; template: string }>) {
     for (const p of projects) {
       const builders = templateBuilders(p.template);
+      // 行业目录项目：页面由目录定义在创建时一次性生成，不参与手工模板的幂等同步（否则会串成林牧页）
+      if (!builders) continue;
       const manifest = builders.manifest(p.id) as DensityStudioPage[];
       const seedDatasets = builders.datasets();
       const pageConfigs = builders.pages(p.id) as Array<Record<string, unknown> & { id: string; regions?: Array<Record<string, unknown>> }>;
@@ -330,8 +350,21 @@ export class ProjectStudioService implements OnModuleInit {
     }
   }
 
+  /** 模板列表与工作台同源：行业目录（24 个）+ 仍在服役的老手工模板（不含已由行业目录覆盖的 forest/gas） */
   templates() {
-    return Object.entries(TEMPLATES).map(([key, t]) => ({ key, ...t }));
+    const industry = INDUSTRY_TEMPLATES.map((t) => ({
+      key: t.key,
+      name: t.name,
+      industry: t.industry.join(' / '),
+      pages: 1 + (t.subPages?.length ?? 0),
+      description: t.description,
+      theme: t.theme,
+      layout: t.layout,
+      ratio: t.ratio,
+      source: 'industry' as const,
+    }));
+    // 老手工模板不再出现在列表里（行业目录已全覆盖），但仍保留构建器以兼容历史项目
+    return industry;
   }
 
   list(tenantId = DEFAULT_TENANT) {
@@ -601,6 +634,9 @@ export class ProjectStudioService implements OnModuleInit {
     tenantId?: string;
   }): StudioProject {
     const template = String(input.template ?? 'forest');
+    // 行业目录优先：工作台与后台一键创建都走这里，页面/菜单/主题与目录完全一致
+    const catalog = INDUSTRY_BY_KEY.get(template);
+    if (catalog) return this.createIndustryProject(catalog, input);
     if (!TEMPLATES[template]) throw new BadRequestException(`未知行业模板：${template}`);
     const name = String(input.name ?? '').trim() || TEMPLATES[template].name;
     if (name.length > 32) throw new BadRequestException('项目名称不能超过 32 个字符');
@@ -612,6 +648,7 @@ export class ProjectStudioService implements OnModuleInit {
     }
 
     const builders = templateBuilders(template);
+    if (!builders) throw new BadRequestException(`未知行业模板：${template}`);
     const pages = builders.manifest(id);
     const datasets = builders.datasets();
     const pageConfigs = builders.pages(id);
@@ -638,6 +675,111 @@ export class ProjectStudioService implements OnModuleInit {
 
     this.ensureBusinessSeeded(id, tenantId, template);
     this.logger.log(`project created: ${name} (${id}) pages=${pageConfigs.length}`);
+    return this.get(id, tenantId);
+  }
+
+  /** 行业目录页定义：首页 + 二级页，统一出 pageId / 标题 / 布局 / 区域 */
+  private industryPageDefs(tpl: IndustryTemplate) {
+    const defs = [
+      {
+        pageId: `page-${tpl.key}-home`,
+        menuKey: 'home',
+        title: tpl.home.title,
+        layout: tpl.layout,
+        regions: tpl.home.regions,
+      },
+      ...(tpl.subPages ?? []).map((sp) => ({
+        pageId: `page-${tpl.key}-${sp.menuKey}`,
+        menuKey: sp.menuKey,
+        title: sp.title,
+        layout: sp.layout || tpl.layout,
+        regions: sp.regions,
+      })),
+    ];
+    return defs.filter((d) => (d.regions?.length ?? 0) > 0);
+  }
+
+  /** 由行业目录一键建项目：页配置 + manifest 一次成型，创建后后台可见、大屏可开 */
+  private createIndustryProject(
+    tpl: IndustryTemplate,
+    input: { id?: string; name?: string; industry?: string; status?: 'draft' | 'published'; tenantId?: string },
+  ): StudioProject {
+    const templateId = `${INDUSTRY_PREFIX}${tpl.key}`;
+    const name = String(input.name ?? '').trim() || tpl.projectName || tpl.name;
+    if (name.length > 32) throw new BadRequestException('项目名称不能超过 32 个字符');
+    const tenantId = input.tenantId ?? DEFAULT_TENANT;
+    const id = input.id ?? this.nextProjectId(tpl.key);
+    if (this.db.get('SELECT id FROM studio_project WHERE id = ?', id)) {
+      throw new BadRequestException(`项目标识已存在：${id}`);
+    }
+
+    const defs = this.industryPageDefs(tpl);
+    if (!defs.length) throw new BadRequestException(`行业模板没有可用页面：${tpl.key}`);
+
+    for (const d of defs) {
+      this.configs.savePage(tenantId, id, {
+        id: d.pageId,
+        title: `${name} · ${d.title}`,
+        menuKey: d.menuKey,
+        layout: d.layout,
+        theme: tpl.theme,
+        menu: tpl.menu,
+        options: { layoutRatio: tpl.ratio },
+        regions: d.regions.map((r) => ({
+          id: r.id,
+          zone: r.zone,
+          component: r.component,
+          ...(r.icon ? { icon: r.icon } : {}),
+          title: r.title,
+          options: r.options ?? {},
+        })),
+      });
+    }
+
+    const pages = defs.map((d) => ({
+      pageId: d.pageId,
+      key: d.menuKey,
+      title: d.title,
+      subtitle: '',
+      menuKey: d.menuKey,
+      route: `/screen/${tpl.key}/${d.menuKey}`,
+      modules: d.regions.map((r) => ({
+        moduleId: r.id,
+        title: r.title,
+        component: r.component,
+        zone: r.zone,
+        dataset: r.id,
+        binding: {
+          type: 'rest' as const,
+          url: `/api/mock/${tpl.key}/${d.menuKey}/${r.id}`,
+          method: 'GET',
+          poll: 15000,
+        },
+      })),
+    }));
+
+    // 每个页面模块挂一个可接管的数据源位（默认空，接入方按 dataset 键 push 真实数据）
+    const datasets: Record<string, unknown> = {};
+    for (const d of defs) {
+      for (const r of d.regions) datasets[`${d.pageId}:${r.id}`] = {};
+    }
+
+    const ts = nowDb();
+    this.db.run(
+      'INSERT INTO studio_project (id, tenant_id, name, industry, template, status, pages_json, datasets_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      id,
+      tenantId,
+      name,
+      input.industry ?? tpl.industry.join(' / '),
+      templateId,
+      input.status ?? 'draft',
+      JSON.stringify(pages),
+      JSON.stringify(datasets),
+      ts,
+      ts,
+    );
+
+    this.logger.log(`industry project created: ${name} (${id}) template=${tpl.key} pages=${defs.length}`);
     return this.get(id, tenantId);
   }
 

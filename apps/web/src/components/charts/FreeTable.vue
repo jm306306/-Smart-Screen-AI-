@@ -176,7 +176,7 @@ function pctOf(row: Record<string, unknown>): string {
 </script>
 
 <template>
-  <div ref="rootEl" class="free-table" :class="{ 'is-sparse': rows.length <= 3 }" :style="bodyStyle">
+  <div ref="rootEl" class="free-table" :class="{ 'is-sparse': rows.length <= 3, 'is-fill': rows.length >= 4 }" :style="bodyStyle">
     <!-- L1 标准数据表 -->
     <table v-if="variant === 'table'" :style="[{ fontSize: `${fontSize}px` }, tableStyle]">
       <thead>
@@ -375,6 +375,16 @@ function pctOf(row: Record<string, unknown>): string {
 .fv-kv-v em { font-style: normal; font-family: system-ui; font-size: 10.5px; color: var(--sx-text-3, #8fa6be); }
 
 .fv-card { gap: 3px; }
+/* 4 条以上时按面板高度均分，避免列表只占上半屏、下半屏空一大块 */
+.free-table.is-fill .fv-card,
+.free-table.is-fill .fv-kv,
+.free-table.is-fill .fv-prog,
+.free-table.is-fill .fv-rank { height: 100%; justify-content: space-between; }
+/* 卡片均分剩余高度，但单卡封顶 72px：面板再高也不会把 5 条撑成 5 个大空格 */
+.free-table.is-fill .fv-card-item { flex: 1 1 0; height: auto; min-height: 44px; max-height: 72px; display: flex; flex-direction: column; justify-content: center; }
+.free-table.is-fill .fv-kv-row,
+.free-table.is-fill .fv-prog-row,
+.free-table.is-fill .fv-rank-row { flex: 1 1 0; height: auto; min-height: 30px; max-height: 44px; }
 .fv-card-item {
   border: 1px solid rgba(72, 158, 244, 0.22);
   background: rgba(14, 36, 68, 0.45);
