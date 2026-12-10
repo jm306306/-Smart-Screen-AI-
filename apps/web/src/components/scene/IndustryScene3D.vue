@@ -543,6 +543,19 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
       mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, 3, b.h), bodyMat);
       mesh.position.set(cxB, 3.5, czB);
       top = 5;
+    } else if (kind === 'basin') {
+      // 水池 / 沉淀池 / 滤池：矮池壁 + 半透明水面，卫星底图上能一眼认出是水体构筑物
+      const hh = 5;
+      mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, hh, b.h), bodyMat);
+      mesh.position.set(cxB, hh / 2 + 2, czB);
+      top = hh + 2;
+      const surf = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.max(4, b.w - 6), Math.max(4, b.h - 6)),
+        new THREE.MeshBasicMaterial({ color: 0x2f8fd0, transparent: true, opacity: GEO ? 0.5 : 0.72 }),
+      );
+      surf.rotation.x = -Math.PI / 2;
+      surf.position.set(cxB, top + 0.8, czB);
+      g.add(surf);
     } else {
       const hh = kind === 'cab' ? 16 : kind === 'gate' ? 12 : Math.max(22, Math.min(CAP, (b.hgt ?? Math.min(b.w, b.h) * 0.9)));
       mesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, hh, b.h), bodyMat);
