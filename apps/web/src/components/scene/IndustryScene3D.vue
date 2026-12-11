@@ -685,6 +685,11 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
     // 标题类文字抬到统一高度，与体块标签分层，避免互相压字
     // 真实底图是 1:1 米制，抬高值必须按米给，否则标签会飘到画布上方空白处
     lb.position.set(px, t.tone === 'label' ? (GEO ? 28 : 118) : (GEO ? 9 : 34), Z(t.y));
+    // 真底图模式下建筑体块会把同高度文字挡住，文字层统一关闭深度测试，保证标注始终可读
+    if (GEO) {
+      (lb.material as THREE.SpriteMaterial).depthTest = false;
+      lb.renderOrder = 6;
+    }
     g.add(lb);
   }
 

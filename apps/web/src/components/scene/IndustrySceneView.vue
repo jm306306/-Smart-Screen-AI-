@@ -21,6 +21,8 @@ const props = defineProps<{
 
 const webgl = isWebGLUsable();
 const mode = ref<'3d' | '2d'>(webgl ? '3d' : '2d');
+/** 场景级标题块：HTML 渲染，保证字号/清晰度与三维文字避让无关 */
+const head = computed(() => SCENES[key.value]?.head ?? null);
 const key = computed(() => props.options?.industry ?? props.industry ?? 'generic');
 /** 真实地理场景：显示「地名 + 底图来源」徽标，替代场景内的示意标题 */
 const geo = computed(() => {
@@ -34,6 +36,11 @@ const geo = computed(() => {
 
 <template>
   <div class="scene-view">
+    <div v-if="head" class="sv-head">
+      <b>{{ head.title }}</b>
+      <span v-if="head.sub">{{ head.sub }}</span>
+      <em v-if="head.kpi">{{ head.kpi }}</em>
+    </div>
     <IndustryScene3D v-if="mode === '3d'" :industry="key" :options="options" :title="title" />
     <IndustryScene v-else :industry="key" :options="options" :title="title" :source="source ?? null" />
     <div v-if="geo" class="sv-geo">
@@ -54,6 +61,16 @@ const geo = computed(() => {
 
 <style scoped>
 .scene-view { position: relative; width: 100%; height: 100%; overflow: hidden; }
+.sv-head {
+  position: absolute; left: 30.2%; top: 10.2%; z-index: 30; pointer-events: none;
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 8px 14px 9px; border-left: 3px solid rgba(96, 200, 255, 0.85);
+  background: linear-gradient(90deg, rgba(4, 18, 34, 0.82), rgba(4, 18, 34, 0));
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+}
+.sv-head b { font-size: 17px; font-weight: 700; letter-spacing: 0.6px; color: #eaf7ff; }
+.sv-head span { font-size: 12px; color: #a9cbe4; letter-spacing: 0.3px; }
+.sv-head em { font-size: 12px; font-style: normal; color: #7fc4ef; letter-spacing: 0.3px; }
 .sv-geo {
   position: absolute; left: 30.2%; bottom: 27.6%; z-index: 29;
   display: flex; flex-direction: column; gap: 2px; pointer-events: none;

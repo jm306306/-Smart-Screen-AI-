@@ -52,6 +52,8 @@ export interface Scene {
   hotspots?: SHotspot[];
   /** 真实地理锚点：给了它，中心主视觉就用真实底图（1 单位 = 1 米），画的是真实位置上的园区/管线/设备 */
   geo?: GeoAnchor;
+  /** 页面级标题块（HTML 覆盖层渲染）：主标 / 副标 / 关键指标 */
+  head?: { title: string; sub?: string; kpi?: string };
   /** 围墙 / 围栏 / 管廊边界：沿折线立起的墙体，高度按米 */
   walls?: SWall[];
 }
@@ -4326,6 +4328,180 @@ const CG_EMERGENCY: Scene = {
   ],
 };
 
+// ---------- 林牧 geo（伊春 · 五营林业局）----------
+const FORESTG_OVERVIEW: Scene = {
+  geo: { center: [129.2415, 48.0955], style: 'satellite', z: 16, place: '伊春 · 五营林业局 场部与施业区' },
+  vb: '0 0 2300 1550',
+  head: { title: '林牧总览 · 施业区与场部', sub: '施业区 86 万亩 · 林班 214 个', kpi: '瞭望塔 4 座 · 养殖小区 3 处 · 火险 Ⅰ 级' },
+  areas: [
+    { d: 'M 369.3 430.5 L 2005.0 430.5 L 1975.3 1919.7 L 384.2 1897.4 Z', tone: 'forest', label: '五营林业局施业区 · 86 万亩', labelAt: { x: 466.0, y: 519.4 } },
+    { d: 'M 518.0 386.0 L 1603.5 386.0 L 1573.8 -125.2 L 532.9 -114.1 Z', tone: 'yard', label: '林业局场部', labelAt: { x: 584.9, y: -58.5 } },
+    { d: 'M -61.9 -147.4 L 317.3 -147.4 L 317.3 274.9 L -61.9 274.9 Z', tone: 'field' },
+    { d: 'M 1358.2 -136.3 L 1804.3 -136.3 L 1804.3 113.8 L 1358.2 113.8 Z', tone: 'pasture' },
+  ],
+  blocks: [
+    { x: 1149.9, y: 752.8, w: 250, h: 100, kind: 'bld', status: 'ok', hgt: 8 },
+    { x: 998.5, y: -49.6, w: 80, h: 60, kind: 'bld', status: 'ok', hgt: 24 },
+    { x: 596.9, y: 251.0, w: 110, h: 70, kind: 'platform', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 919.5 463.8 L 845.2 675.0 L 726.2 1275.1 L 622.1 1830.8', tone: 'road', w: 1.3, label: '林区干线', labelAt: { x: 1023.6, y: 1108.4 } },
+    { d: 'M 1930.7 463.8 L 1633.3 830.6 L 1410.2 1275.1 L 1127.7 1830.8', tone: 'route', w: 2.0, label: '鹤大高速', labelAt: { x: 1514.3, y: 1052.8 } },
+  ],
+  nodes: [
+    { x: 637.0, y: 1319.5, label: '1# 瞭望塔', status: 'ok', r: 6 },
+    { x: 1707.6, y: 1519.6, label: '2# 瞭望塔', status: 'ok', r: 6 },
+  ],
+  texts: [
+    { x: 1216.9, y: 652.8, text: '养殖小区 3 处', size: 15.5, tone: 'label' },
+    { x: -61.9, y: -180.7, text: '林下经济棚室区 128 栋', size: 15.5, tone: 'label' },
+    { x: 1306.1, y: -180.7, text: '饲料基地 4,200 亩', size: 15.5, tone: 'label' },
+    { x: 1038.5, y: -64.0, text: '林业局指挥中心', size: 15.5, tone: 'label' },
+    { x: 607.2, y: 247.1, text: '苗圃 320 亩', size: 15.5, tone: 'label' },
+  ],
+};
+const FORESTG_FIRE: Scene = {
+  geo: { center: [129.241, 48.093], style: 'satellite', z: 16, place: '五营林业局 · 南部重点火险区' },
+  vb: '0 0 1900 1200',
+  head: { title: '火险监测 · 隔离带与扑火资源', sub: '火险 Ⅰ 级 · 热点 0 处 · 瞭望塔 2/2', kpi: '隔离带 32 km · 蓄水 2,000 m³' },
+  areas: [
+    { d: 'M 42.9 55.5 L 1864.5 55.5 L 1834.8 1244.6 L 57.8 1222.3 Z', tone: 'forest' },
+    { d: 'M 132.1 188.8 L 660.0 188.8 L 674.9 677.8 L 147.0 677.8 Z', tone: 'forest' },
+    { d: 'M 756.7 188.8 L 1284.6 188.8 L 1269.7 677.8 L 771.6 677.8 Z', tone: 'forest' },
+    { d: 'M 1381.2 377.7 L 1797.6 377.7 L 1782.8 866.7 L 1396.1 866.7 Z', tone: 'forest' },
+  ],
+  blocks: [
+    { x: 183.5, y: 151.6, w: 46, h: 30, kind: 'basin', status: 'ok' },
+    { x: 540.2, y: 109.2, w: 76, h: 48, kind: 'bld', status: 'ok', hgt: 12 },
+  ],
+  paths: [
+    { d: 'M 756.7 11.0 L 682.3 222.2 L 563.4 822.3 L 459.3 1377.9', tone: 'road', w: 1.7, label: '林区干线', labelAt: { x: 816.2, y: 655.6 } },
+    { d: 'M 117.2 533.3 L 1842.2 533.3', tone: 'align', w: 2.4, label: '防火隔离带 32 km', labelAt: { x: 1277.2, y: 533.3 }, dashed: true },
+    { d: 'M 370.0 1022.3 L 1455.6 1022.3', tone: 'align', w: 1.8, dashed: true },
+    { d: 'M 459.3 222.2 L 533.6 466.6 L 608.0 533.3', tone: 'track', w: 1.7, label: '扑火通道', labelAt: { x: 533.6, y: 466.6 } },
+  ],
+  nodes: [
+    { x: 474.1, y: 866.7, label: '1# 瞭望塔 · 在线', status: 'ok', r: 8 },
+    { x: 1544.8, y: 1066.8, label: '2# 瞭望塔 · 在线', status: 'ok', r: 8 },
+    { x: 1515.1, y: 199.9, label: '视频监控 · 山口', status: 'ok', r: 6 },
+    { x: 1143.3, y: 888.9, label: '视频监控 · 林道', status: 'ok', r: 6 },
+    { x: 444.4, y: 155.5, label: '进山检查站', status: 'ok', r: 6 },
+    { x: 1648.9, y: 844.5, label: '可燃物 18 t/hm²', status: 'warn', r: 7 },
+  ],
+  texts: [
+    { x: 295.7, y: 444.4, text: 'Ⅰ 级火险林班 · 18 t/hm²', size: 14.67, tone: 'label' },
+    { x: 890.5, y: 822.3, text: 'Ⅱ 级火险林班 · 12 t/hm²', size: 14.67, tone: 'label' },
+    { x: 1530.0, y: 622.2, text: 'Ⅲ 级火险林班 · 9 t/hm²', size: 14.67, tone: 'label' },
+    { x: 206.5, y: 137.7, text: '蓄水池 2,000 m³', size: 13.33, tone: 'label' },
+    { x: 533.6, y: 97.7, text: '扑火队驻地 24 人', size: 13.33, tone: 'label' },
+  ],
+};
+const FORESTG_PATROL: Scene = {
+  geo: { center: [129.242, 48.093], style: 'satellite', z: 16, place: '五营林业局 · 林长制巡护网格' },
+  vb: '0 0 1800 1150',
+  head: { title: '巡护管理 · 路线与打卡点', sub: '护林员 42 人 · 今日巡护 68 人次', kpi: '里程 214 km · 事件 3 起 · 已处置 2 起' },
+  areas: [
+    { d: 'M 44.9 63.8 L 1755.1 63.8 L 1717.9 1175.1 L 59.8 1152.9 Z', tone: 'forest' },
+    { d: 'M 97.0 97.1 L 676.9 97.1 L 691.8 1119.5 L 111.9 1097.3 Z', tone: 'forest' },
+    { d: 'M 736.4 97.1 L 1271.8 97.1 L 1256.9 1119.5 L 751.3 1097.3 Z', tone: 'forest' },
+    { d: 'M 1331.2 97.1 L 1703.0 97.1 L 1688.1 1119.5 L 1346.1 1097.3 Z', tone: 'forest' },
+  ],
+  blocks: [
+    { x: 409.1, y: 108.4, w: 30, h: 22, kind: 'gate', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 632.3 -14.0 L 558.0 197.2 L 439.0 797.3 L 334.9 1352.9', tone: 'route', w: 2.4, label: '巡护主线 12.4 km', labelAt: { x: 676.9, y: 630.6 } },
+    { d: 'M 230.8 241.6 L 349.8 597.2 L 320.0 997.3', tone: 'route', w: 1.8, label: '北山支线 6.2 km', labelAt: { x: 290.3, y: 486.1 } },
+    { d: 'M 1420.5 241.6 L 1539.4 597.2 L 1494.8 997.3', tone: 'route', w: 1.8, label: '南岭支线 5.6 km', labelAt: { x: 1480.0, y: 486.1 } },
+  ],
+  nodes: [
+    { x: 543.1, y: 263.8, label: '1# 打卡点', status: 'ok', r: 7 },
+    { x: 766.2, y: 530.5, label: '2# 打卡点', status: 'ok', r: 7 },
+    { x: 914.9, y: 908.4, label: '3# 打卡点', status: 'ok', r: 7 },
+    { x: 1286.6, y: 952.8, label: '4# 打卡点', status: 'ok', r: 7 },
+    { x: 498.5, y: 775.0, label: '疑似盗伐 · 已派单', status: 'fault', r: 7 },
+    { x: 1227.2, y: 1019.5, label: '红外相机 · 狍', status: 'warn', r: 6 },
+    { x: 1628.7, y: 730.6, label: '野生动物通道', status: 'ok', r: 6 },
+  ],
+  texts: [
+    { x: 230.8, y: 286.1, text: '北山责任区 · 18 人', size: 14.06, tone: 'label' },
+    { x: 870.3, y: 286.1, text: '西源责任区 · 14 人', size: 14.06, tone: 'label' },
+    { x: 1435.3, y: 286.1, text: '南岭责任区 · 14 人', size: 14.06, tone: 'label' },
+    { x: 364.7, y: 86.0, text: '进山卡口', size: 12.78, tone: 'label' },
+  ],
+};
+const FORESTG_LIVESTOCK: Scene = {
+  geo: { center: [129.2432, 48.0952], style: 'satellite', z: 17, place: '五营 · 林下养殖小区' },
+  vb: '0 0 1500 1000',
+  head: { title: '畜牧存栏 · 棚舍与草场', sub: '存栏 12,480 头 · 棚舍 10 栋', kpi: '草场 8,400 亩 · 检疫合格 100%' },
+  areas: [
+    { d: 'M -186.8 989.0 L 1225.9 989.0 L 1211.0 55.5 L -171.9 55.5 Z', tone: 'forest' },
+    { d: 'M -142.2 300.0 L 170.1 300.0 L 170.1 677.8 L -142.2 677.8 Z', tone: 'pasture' },
+  ],
+  blocks: [
+    { x: -25.4, y: 600.1, w: 34, h: 22, kind: 'basin', status: 'ok' },
+    { x: 583.6, y: 541.4, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 715.9, y: 541.4, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 583.6, y: 513.6, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 715.9, y: 513.6, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 583.6, y: 485.8, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 715.9, y: 485.8, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 583.6, y: 458.0, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 715.9, y: 458.0, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 583.6, y: 430.3, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 715.9, y: 430.3, w: 92, h: 15, kind: 'bld', status: 'ok', hgt: 6 },
+    { x: 930.8, y: 495.9, w: 40, h: 26, kind: 'bld', status: 'ok', hgt: 14 },
+    { x: 886.7, y: 546.6, w: 24, h: 18, kind: 'gate', status: 'ok' },
+    { x: 652.2, y: 409.0, w: 32, h: 22, kind: 'basin', status: 'warn' },
+  ],
+  paths: [
+    { d: 'M 831.8 66.6 L 809.5 277.7 L 869.0 422.2 L 898.7 555.6', tone: 'road', w: 1.6 },
+    { d: 'M -82.7 366.6 L 214.7 500.0 L 474.9 544.5 L 601.3 555.6', tone: 'track', w: 1.4 },
+    { d: 'M 601.3 572.2 L 735.2 533.3 L 913.6 516.7', tone: 'track', w: 1.1 },
+  ],
+  nodes: [
+    { x: -23.2, y: 455.5, label: '机井 2 眼 · 在线', status: 'ok', r: 6 },
+  ],
+  texts: [
+    { x: -127.3, y: 280.0, text: '轮牧草场 8,400 亩', size: 12.22, tone: 'label' },
+    { x: -8.4, y: 640.0, text: '青贮窖 6 座', size: 11.11, tone: 'hint' },
+    { x: 612.5, y: 405.5, text: '育肥棚 10 栋 · 存栏 12,480 头', size: 12.22, tone: 'label' },
+    { x: 950.8, y: 477.8, text: '饲料仓', size: 11.11, tone: 'hint' },
+    { x: 898.7, y: 588.9, text: '检疫点', size: 11.11, tone: 'hint' },
+    { x: 657.1, y: 388.9, text: '粪污处理池', size: 11.11, tone: 'hint' },
+    { x: 757.5, y: 199.9, text: '进场道路 2.4 km', size: 11.11, tone: 'hint' },
+  ],
+};
+const FORESTG_ECOLOGY: Scene = {
+  geo: { center: [129.2415, 48.0906], style: 'satellite', z: 16, place: '五营林业局 · 林种结构与碳汇样地' },
+  vb: '0 0 1700 1080',
+  head: { title: '生态分析 · 林种与碳汇样地', sub: '针叶林 46% · 混交林 38%', kpi: '固定样地 12 个 · 年固碳 4.2 万 t' },
+  areas: [
+    { d: 'M 54.4 95.5 L 604.6 95.5 L 619.5 1095.7 L 69.3 1073.4 Z', tone: 'forest' },
+    { d: 'M 664.1 95.5 L 1140.0 95.5 L 1125.1 1095.7 L 679.0 1073.4 Z', tone: 'green' },
+    { d: 'M 1214.3 95.5 L 1660.5 95.5 L 1645.6 1095.7 L 1229.2 1073.4 Z', tone: 'forest' },
+    { d: 'M 307.2 673.4 L 783.1 673.4 L 768.2 1051.2 L 322.1 1029.0 Z', tone: 'pasture' },
+  ],
+  paths: [
+    { d: 'M 619.5 -315.7 L 545.1 -104.6 L 426.2 495.5 L 322.1 1051.2', tone: 'road', w: 1.6, label: '林区干线', labelAt: { x: 649.2, y: 328.8 } },
+    { d: 'M 1482.0 162.2 L 1526.6 584.5 L 1571.3 1029.0', tone: 'track', w: 1.4, label: '林道 4.6 km', labelAt: { x: 1511.8, y: 540.0 } },
+  ],
+  nodes: [
+    { x: 366.7, y: 273.3, label: 'P-01 固定样地', status: 'ok', r: 6 },
+    { x: 961.5, y: 295.5, label: 'P-02 固定样地', status: 'ok', r: 6 },
+    { x: 470.8, y: 828.9, label: 'P-03 固定样地', status: 'ok', r: 6 },
+    { x: 1377.9, y: 984.5, label: 'P-04 固定样地', status: 'ok', r: 6 },
+    { x: 946.7, y: 940.1, label: '碳通量塔 42 m', status: 'warn', r: 7 },
+    { x: 1571.3, y: 473.3, label: '水文站 · 离线', status: 'idle', r: 6 },
+  ],
+  texts: [
+    { x: 203.1, y: 340.0, text: '针叶林 46% · 红松 / 云杉', size: 13.2, tone: 'label' },
+    { x: 768.2, y: 340.0, text: '针阔混交林 38%', size: 13.2, tone: 'label' },
+    { x: 1303.6, y: 340.0, text: '阔叶林 16% · 柞 / 桦', size: 13.2, tone: 'label' },
+    { x: 381.6, y: 873.4, text: '退化林修复区 3,200 亩', size: 12.0, tone: 'label' },
+  ],
+};
+
 export const SCENES: Record<string, Scene> = {
   'agri-overview': AGRI_OVERVIEW,
   'agri-env': AGRI_ENV,
@@ -4338,14 +4514,14 @@ export const SCENES: Record<string, Scene> = {
   'city-video': CITY_VIDEO,
   'city-diagnosis': CITY_DIAGNOSIS,
   'city-security': CITY_SECURITY,
-  'forest-overview': FOREST,
+  'forest-overview': FORESTG_OVERVIEW,
   forest: FOREST,
   woodland: FOREST,
   livestock: FOREST,
-  'forest-fire': FOREST_FIRE,
-  'forest-patrol': FOREST_PATROL,
-  'forest-livestock': FOREST_LIVESTOCK,
-  'forest-ecology': FOREST_ECOLOGY,
+  'forest-fire': FORESTG_FIRE,
+  'forest-patrol': FORESTG_PATROL,
+  'forest-livestock': FORESTG_LIVESTOCK,
+  'forest-ecology': FORESTG_ECOLOGY,
   'forest-video': FOREST_VIDEO,
   airport: AIRPORT,
   power: POWER,
