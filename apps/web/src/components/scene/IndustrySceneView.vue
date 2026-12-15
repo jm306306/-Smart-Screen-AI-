@@ -19,12 +19,15 @@ const props = defineProps<{
   source?: DataSource | null;
 }>();
 
+const three = ref<InstanceType<typeof IndustryScene3D> | null>(null);
 const webgl = isWebGLUsable();
 const mode = ref<'3d' | '2d'>(webgl ? '3d' : '2d');
 /** 场景级标题块：HTML 渲染，保证字号/清晰度与三维文字避让无关 */
 const head = computed(() => SCENES[key.value]?.head ?? null);
 const key = computed(() => props.options?.industry ?? props.industry ?? 'generic');
 /** 真实地理场景：显示「地名 + 底图来源」徽标，替代场景内的示意标题 */
+/** 场景是否定义了可点击点位（2D 的提示条在 IndustryScene 内部，3D 这里补一条） */
+const hotCount = computed(() => SCENES[key.value]?.hotspots?.length ?? 0);
 const geo = computed(() => {
   const g = SCENES[key.value]?.geo;
   if (!g) return null;
@@ -45,12 +48,22 @@ const geo = computed(() => {
       <span v-if="head.sub">{{ head.sub }}</span>
       <em v-if="head.kpi">{{ head.kpi }}</em>
     </div>
-    <IndustryScene3D v-if="mode === '3d'" :industry="key" :options="options" :title="title" />
+    <IndustryScene3D v-if="mode === '3d'" ref="three" :industry="key" :options="options" :title="title" />
     <IndustryScene v-else :industry="key" :options="options" :title="title" :source="source ?? null" />
     <div v-if="geo" class="sv-geo">
       <b>{{ geo.place }}</b>
       <i>{{ geo.src }} · 视域 {{ (geo.span / 1000).toFixed(1) }}km</i>
     </div>
+    <div v-if="mode === '3d' && hotCount" class="sv-hint">点击图上点位可调阅实时画面 / 参数</div>
+    <button
+      v-if="webgl && mode === '3d'"
+      class="sv-reset"
+      type="button"
+      title="视角复位到成图机位"
+      @click="three?.resetView()"
+    >
+      复位
+    </button>
     <button
       v-if="webgl"
       class="sv-toggle"
@@ -93,5 +106,20 @@ const geo = computed(() => {
   border: 1px solid rgba(96, 186, 255, 0.35);
   border-radius: 3px;
 }
-.sv-toggle:hover { color: #eaf6ff; border-color: rgba(96, 200, 255, 0.75); background: rgba(24, 70, 110, 0.8); }
+.sv-hint {
+  position: absolute; right: 28.4%; bottom: calc(27.6% + 30px); z-index: 29;
+  font-size: 11px; letter-spacing: 0.4px; color: rgba(150, 200, 240, 0.62);
+  pointer-events: none; text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+}
+.sv-reset {
+  position: absolute; right: calc(28.4% + 68px); bottom: 27.6%; z-index: 30;
+  height: 24px; padding: 0 9px;
+  font-size: 11px; letter-spacing: 0.4px; line-height: 22px;
+  color: #9fd0f0; cursor: pointer;
+  background: rgba(8, 26, 42, 0.72);
+  border: 1px solid rgba(96, 186, 255, 0.35);
+  border-radius: 3px;
+}
+.sv-reset:hover { color: #eaf6ff; border-color: rgba(96, 200, 255, 0.75); background: rgba(24, 70, 110, 0.8); }
+.sv-toggle { color: #eaf6ff; border-color: rgba(96, 200, 255, 0.75); background: rgba(24, 70, 110, 0.8); }
 </style>

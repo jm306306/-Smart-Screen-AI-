@@ -14,7 +14,7 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { SCENES, GENERIC } from './scene-data';
-import type { Scene, SArea, SBlock, SPath, SWall, GeoAnchor } from './scene-data';
+import type { Scene, SArea, SBlock, SPath, SWall, GeoAnchor, SHotspot } from './scene-data';
 
 const props = defineProps<{
   industry?: string;
@@ -32,6 +32,17 @@ let controls: OrbitControls | null = null;
 let raf = 0;
 let ro: ResizeObserver | null = null;
 let labelSprites: THREE.Sprite[] = [];
+let pointerCleanup: (() => void) | null = null;
+
+/* ---------- 点位点击：热点可点开弹窗（与 2D 版一致的实时画面 / 参数 / 处置） ---------- */
+const activeHot = ref<SHotspot | null>(null);
+const hotAt = ref({ x: 0, y: 0 });
+const hotFlip = ref(false);
+let hotPicks: Array<{ obj: THREE.Object3D; data: SHotspot }> = [];
+const homeView = { pos: new THREE.Vector3(), target: new THREE.Vector3(), set: false };
+const HOT_LABEL: Record<string, string> = {
+  camera: '视频通道', station: '场站', valve: '阀室', work: '施工作业', alarm: '监测告警',
+};
 
 const AREA_COLOR: Record<string, number> = {
   yard: 0x0e2a44,
@@ -646,7 +657,17 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
     );
     cone.position.set(X(h.x), 9, Z(h.y));
     cone.rotation.y = Math.PI / 4;
+    cone.userData.hot = h;
     g.add(cone);
+    // 拾取用的隐形包围球：锥标本身只有几个像素，鼠标很难精确命中
+    const pad = new THREE.Mesh(
+      new THREE.SphereGeometry(Math.max(9, 16 * (GEO ? 1 : 1.4)), 10, 8),
+      new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    );
+    pad.position.copy(cone.position);
+    pad.userData.hot = h;
+    g.add(pad);
+    hotPicks.push({ obj: pad, data: h });
     const lb = makeLabel(h.title, 7.6 * LS, '#fff2d6');
     lb.userData.prio = 0;
     lb.position.set(X(h.x), 26, Z(h.y));
@@ -809,7 +830,21 @@ function init() {
       f.near = dist * 1.2;
       f.far = dist * 2.6;
     }
-    (window as any).__s3d = { labels: labelSprites.length, dist, aspect: camera.aspect, w: renderer?.domElement?.clientWidth, h: renderer?.domElement?.clientHeight, size: box.getSize(new THREE.Vector3()).toArray() };
+    (window as any).__s3d = {
+      labels: labelSprites.length, dist, aspect: camera.aspect,
+      w: renderer?.domElement?.clientWidth, h: renderer?.domElement?.clientHeight,
+      size: box.getSize(new THREE.Vector3()).toArray(),
+      // 热点在屏幕上的像素坐标（调试 / 自动化验收用）
+      hots: hotPicks.map((p) => {
+        const v = new THREE.Vector3().setFromMatrixPosition(p.obj.matrixWorld).project(camera!);
+        return {
+          t: p.data.title,
+          x: Math.round((v.x * 0.5 + 0.5) * (renderer!.domElement.clientWidth || 1)),
+          y: Math.round((-v.y * 0.5 + 0.5) * (renderer!.domElement.clientHeight || 1)),
+          z: +v.z.toFixed(3),
+        };
+      }),
+    };
   };
   // 屏幕空间标签去重：按优先级（体块标签 > 说明文字）贪心保留，重叠的隐藏
   const cullLabels = () => {
@@ -842,6 +877,44 @@ function init() {
   fitDistance();
   cullLabels();
   controls.addEventListener('end', cullLabels);
+  // 一旦开始拖拽/缩放，弹窗锚点就失效了，直接收起，避免浮在空处
+  controls.addEventListener('start', () => { activeHot.value = null; });
+
+  /* 点位拾取：按下与抬起位移小于 6px 才算点击，避免与 OrbitControls 拖拽冲突 */
+  const down = { x: 0, y: 0, t: 0 };
+  const onDown = (e: PointerEvent) => {
+    down.x = e.clientX;
+    down.y = e.clientY;
+    down.t = performance.now();
+  };
+  const onUp = (e: PointerEvent) => {
+    if (!camera || !scene3) return;
+    const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+    if (moved > 6 || performance.now() - down.t > 900 || e.button !== 0) return;
+    if (!hotPicks.length) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    const ray = new THREE.Raycaster();
+    ray.params.Points = { threshold: 4 };
+    ray.setFromCamera(new THREE.Vector2(nx, ny), camera);
+    const hit = ray.intersectObjects(hotPicks.map((p) => p.obj), false)[0];
+    const found = hit && hotPicks.find((p) => p.obj === hit.object);
+    if (!found) {
+      activeHot.value = null;
+      return;
+    }
+    const lx = e.clientX - rect.left;
+    hotAt.value = { x: lx, y: e.clientY - rect.top };
+    hotFlip.value = lx > rect.width * 0.62;
+    activeHot.value = activeHot.value?.title === found.data.title ? null : found.data;
+  };
+  el.addEventListener('pointerdown', onDown);
+  el.addEventListener('pointerup', onUp);
+  pointerCleanup = () => {
+    el.removeEventListener('pointerdown', onDown);
+    el.removeEventListener('pointerup', onUp);
+  };
 
   const resize = () => {
     if (!el || !renderer || !camera) return;
@@ -852,6 +925,12 @@ function init() {
     camera.updateProjectionMatrix();
     fitDistance();
     cullLabels();
+    // 首次真实尺寸定型后记下机位（初始 fit 时画布还是正方形，机位不准）
+    if (!homeView.set && controls) {
+      homeView.pos.copy(camera.position);
+      homeView.target.copy(controls.target);
+      homeView.set = true;
+    }
   };
   resize();
   ro = new ResizeObserver(resize);
@@ -876,12 +955,30 @@ function init() {
   loop();
 }
 
+/** 复位到初始视角（拖拽/缩放之后一键回到成图机位） */
+function resetView() {
+  if (!camera || !controls) return;
+  if (homeView.set) {
+    camera.position.copy(homeView.pos);
+    controls.target.copy(homeView.target);
+  }
+  controls.update();
+  activeHot.value = null;
+}
+
+defineExpose({ resetView });
+
 function rebuild() {
   teardown();
   init();
 }
 
 function teardown() {
+  pointerCleanup?.();
+  pointerCleanup = null;
+  hotPicks = [];
+  activeHot.value = null;
+  homeView.set = false;
   cancelAnimationFrame(raf);
   ro?.disconnect();
   ro = null;
@@ -904,7 +1001,41 @@ watch(() => [props.industry, props.options?.industry], rebuild);
 </script>
 
 <template>
-  <div ref="host" class="scene3d" />
+  <div ref="host" class="scene3d" :class="{ 'has-hot': activeHot }">
+    <!-- 点位弹窗：三维里点热点锥标，弹出与 2D 版一致的实时画面 / 参数 / 处置 -->
+    <div
+      v-if="activeHot"
+      class="hot-pop"
+      :style="{ left: hotAt.x + 'px', top: hotAt.y + 'px' }"
+      :class="{ 'is-left': hotFlip }"
+      @click.stop
+    >
+      <div class="hp-head">
+        <span class="hp-kind">{{ HOT_LABEL[activeHot.kind ?? 'station'] }}</span>
+        <span class="hp-title">{{ activeHot.title }}</span>
+        <button class="hp-close" type="button" @click="activeHot = null">×</button>
+      </div>
+      <div v-if="activeHot.channel" class="hp-video">
+        <span class="hp-scan" />
+        <span class="hp-live"><i />LIVE</span>
+        <span class="hp-ch">{{ activeHot.channel }}</span>
+        <span class="hp-play">▶</span>
+        <span class="hp-res">1080P · HLS</span>
+      </div>
+      <div v-if="activeHot.rows?.length" class="hp-rows">
+        <div v-for="(r, i) in activeHot.rows" :key="i" class="hp-row">
+          <span class="hp-k">{{ r[0] }}</span>
+          <span class="hp-v">{{ r[1] }}</span>
+        </div>
+      </div>
+      <div v-if="activeHot.note" class="hp-note">{{ activeHot.note }}</div>
+      <div class="hp-acts">
+        <span class="hp-act">详情</span>
+        <span class="hp-act">调阅回放</span>
+        <span class="hp-act is-primary">派工单</span>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -916,4 +1047,39 @@ watch(() => [props.industry, props.options?.industry], rebuild);
     linear-gradient(180deg, #04121f 0%, #020b14 100%);
   overflow: hidden;
 }
+
+/* 点位弹窗：跟随点击位置，靠近右边界时向左翻 */
+.hot-pop {
+  position: absolute; z-index: 40; width: 296px;
+  transform: translate(14px, -50%);
+  background: linear-gradient(180deg, rgba(10, 32, 52, 0.97), rgba(6, 20, 34, 0.97));
+  border: 1px solid rgba(96, 186, 255, 0.42);
+  border-radius: 4px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+}
+.hot-pop.is-left { transform: translate(calc(-100% - 14px), -50%); }
+.hp-head { display: flex; align-items: center; gap: 7px; padding: 8px 10px; border-bottom: 1px solid rgba(96, 186, 255, 0.22); }
+.hp-kind { flex: none; padding: 1px 6px; font-size: 11px; color: #8fd6ff; border: 1px solid rgba(96, 186, 255, 0.5); border-radius: 2px; }
+.hp-title { flex: 1; font-size: 13px; font-weight: 600; color: #eaf7ff; letter-spacing: 0.3px; }
+.hp-close { flex: none; width: 16px; height: 16px; padding: 0; font-size: 13px; line-height: 14px; color: #8fb8d8; background: transparent; border: 0; cursor: pointer; }
+.hp-close:hover { color: #fff; }
+.hp-video { position: relative; height: 76px; margin: 9px 10px 0; background: linear-gradient(140deg, #07182a, #0d2b45); border: 1px solid rgba(96, 186, 255, 0.22); overflow: hidden; }
+.hp-scan { position: absolute; left: 0; right: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(96, 200, 255, 0.8), transparent); animation: hp-scan 2.6s linear infinite; }
+@keyframes hp-scan { from { top: 0; } to { top: 100%; } }
+.hp-live { position: absolute; left: 7px; top: 6px; font-size: 10px; color: #7effc8; letter-spacing: 0.6px; }
+.hp-live i { display: inline-block; width: 5px; height: 5px; margin-right: 3px; border-radius: 50%; background: #4dffa8; animation: hp-blink 1.4s infinite; }
+@keyframes hp-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+.hp-ch { position: absolute; left: 7px; bottom: 6px; font-size: 10px; color: #9fc6e2; }
+.hp-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 20px; color: rgba(180, 220, 255, 0.72); }
+.hp-res { position: absolute; right: 7px; bottom: 6px; font-size: 10px; color: #7fa9c8; }
+.hp-rows { padding: 7px 10px 0; }
+.hp-row { display: flex; justify-content: space-between; gap: 10px; padding: 4px 0; font-size: 12px; border-bottom: 1px dashed rgba(96, 186, 255, 0.14); }
+.hp-k { color: #7fa9c8; }
+.hp-v { color: #dceeff; }
+.hp-note { margin: 8px 10px 0; padding: 6px 8px; font-size: 11px; line-height: 1.55; color: #a9cbe4; background: rgba(24, 70, 110, 0.3); border-left: 2px solid rgba(96, 186, 255, 0.5); }
+.hp-acts { display: flex; justify-content: flex-end; gap: 7px; padding: 9px 10px 10px; }
+.hp-act { padding: 4px 11px; font-size: 11px; color: #9fd0f0; border: 1px solid rgba(96, 186, 255, 0.35); border-radius: 2px; cursor: pointer; }
+.hp-act:hover { color: #eaf6ff; border-color: rgba(96, 200, 255, 0.75); }
+.hp-act.is-primary { color: #06182a; background: rgba(120, 210, 255, 0.85); border-color: rgba(120, 210, 255, 0.9); }
 </style>
