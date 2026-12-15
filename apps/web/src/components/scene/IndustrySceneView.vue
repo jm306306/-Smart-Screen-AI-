@@ -29,7 +29,11 @@ const geo = computed(() => {
   const g = SCENES[key.value]?.geo;
   if (!g) return null;
   const z = g.z ?? 16;
-  const span = Math.round((156543.03392 * Math.cos((g.center[1] * Math.PI) / 180) / Math.pow(2, z)) * 1024);
+  // 视域按场景实际画幅（vb 宽即米）读取，缺省时回退到瓦片足迹估算
+  const m = /^[\d.-]+\s+[\d.-]+\s+([\d.]+)/.exec(SCENES[key.value]?.vb ?? '');
+  const span = m
+    ? Math.round(parseFloat(m[1]))
+    : Math.round((156543.03392 * Math.cos((g.center[1] * Math.PI) / 180) / Math.pow(2, z)) * 1024);
   return { place: g.place ?? '', src: g.style === 'satellite' ? '高德卫星影像' : '高德矢量底图', span };
 });
 </script>
