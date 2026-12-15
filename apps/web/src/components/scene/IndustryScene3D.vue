@@ -694,7 +694,7 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
       // 字号与场景自带说明文字同一尺度（LS 已按场景跨度归一），热点略大 5% 以示区分
       const lb = makeLabel(h.title, 10.5 * LS, '#fff2d6');
       lb.userData.prio = 0;
-      lb.position.set(X(h.x), HR * 4.6, Z(h.y));
+      lb.position.set(X(h.x), HR * 6.2, Z(h.y));
       g.add(lb);
     }
   }
