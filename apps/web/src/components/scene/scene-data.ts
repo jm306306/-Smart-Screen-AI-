@@ -4715,6 +4715,144 @@ const AGRIG_YIELD: Scene = {
   ],
 };
 
+// ---------- 矿山 geo（平朔安太堡露天矿）----------
+const MINEG_OVERVIEW: Scene = {
+  geo: { center: [112.405858, 39.517462], style: 'satellite', z: 16, place: '山西朔州 · 平朔安太堡露天矿 主采坑' },
+  vb: '0 0 3072 1982',
+  head: { title: '矿区总览 · 主采坑与内排土场', sub: '矿田 40.23 km² · 年产 2,200 万 t', kpi: '坑深 210 m · 台阶 12 级 · 在籍设备 68 台' },
+  areas: [
+    { d: 'M 393.6 526.7 L 909.5 195.1 L 1388.6 55.0 L 1867.6 84.5 L 2309.8 195.1 L 2604.6 453.0 L 2733.6 895.2 L 2604.6 1337.4 L 2236.1 1632.2 L 1867.6 1853.3 L 1499.1 1927.0 L 1130.6 1890.2 L 762.1 1669.1 L 504.2 1300.6 L 338.4 895.2 Z', tone: 'pit' },
+    { d: 'M 541.0 563.6 L 983.2 711.0 L 1075.4 1521.7 L 762.1 1927.0 L 430.5 1853.3 L 349.4 1190.0 Z', tone: 'yard', label: '内排土场 · 已排 1.9 亿 m³', labelAt: { x: 791.6, y: 1602.7 } },
+    { d: 'M 1572.8 1042.6 L 2051.9 987.3 L 2236.1 1263.7 L 2015.0 1521.7 L 1609.7 1466.4 Z', tone: 'pit', label: '坑底 · 4# 煤底板 +930 m', labelAt: { x: 1860.3, y: 1392.7 } },
+  ],
+  paths: [
+    { d: 'M 393.6 526.7 L 909.5 195.1 L 1388.6 55.0 L 1867.6 84.5 L 2309.8 195.1 L 2604.6 453.0', tone: 'road', w: 1.5, label: '北帮运输干线', labelAt: { x: 1388.6, y: 55.0 } },
+    { d: 'M 2604.6 453.0 L 2733.6 895.2 L 2604.6 1337.4 L 2236.1 1632.2', tone: 'road', w: 1.3, label: '东帮端帮坡道', labelAt: { x: 2752.0, y: 1042.6 } },
+    { d: 'M 1572.8 1042.6 L 1572.8 1558.5 L 1499.1 1927.0', tone: 'track', w: 0.9, label: '内排道路', labelAt: { x: 1543.4, y: 1831.2 } },
+  ],
+  nodes: [
+    { x: 909.5, y: 711.0, label: '电铲 03 · 剥离', status: 'ok', r: 6 },
+    { x: 2033.5, y: 1153.2, label: '电铲 07 · 采煤', status: 'ok', r: 6 },
+    { x: 2199.3, y: 1558.5, label: '卡车 12 · 重载', status: 'warn', r: 6 },
+  ],
+  texts: [
+    { x: 791.6, y: 1602.7, text: '内排土场 · 已排 1.9 亿 m³', size: 24.96, tone: 'hint' },
+    { x: 1860.3, y: 1392.7, text: '坑底 · 4# 煤底板 +930 m', size: 24.96, tone: 'hint' },
+    { x: 1418.1, y: 379.3, text: '北帮 · 剥离台阶 12 级', size: 21.12, tone: 'label' },
+    { x: 1830.8, y: 1971.2, text: '南帮', size: 21.12, tone: 'hint' },
+  ],
+};
+
+const MINEG_STRIP: Scene = {
+  geo: { center: [112.409077, 39.519451], style: 'satellite', z: 17, place: '安太堡露天矿 · 北帮采剥工作面' },
+  vb: '0 0 1473 950',
+  head: { title: '采剥作业 · 北帮工作面', sub: '在籍电铲 9 台 · 钻机 3 台', kpi: '日剥离 12.6 万 m³ · 日采煤 6.1 万 t' },
+  paths: [
+    { d: 'M 165.3 128.6 L 607.5 276.0 L 1086.6 371.9', tone: 'align', w: 0.9 },
+    { d: 'M 128.5 268.7 L 570.7 416.1 L 1049.7 511.9', tone: 'align', w: 0.9 },
+    { d: 'M 91.6 416.1 L 533.8 563.5 L 1012.9 659.3', tone: 'align', w: 0.9 },
+    { d: 'M 128.5 747.7 L 644.4 880.4 L 1197.1 895.1', tone: 'road', w: 1.4, label: '坑内运煤道路', labelAt: { x: 659.1, y: 769.8 } },
+    { d: 'M 1197.1 895.1 L 1366.6 674.0 L 1381.4 416.1 L 1270.8 202.3', tone: 'road', w: 1.2, label: '端帮坡道', labelAt: { x: 1300.3, y: 401.3 } },
+    { d: 'M 408.5 172.9 L 740.2 261.3 L 777.0 416.1 L 445.4 320.3 L 408.5 172.9', tone: 'route', w: 1.0, dashed: true },
+  ],
+  nodes: [
+    { x: 445.4, y: 202.3, label: '电铲 05 · 剥离', status: 'ok', r: 6 },
+    { x: 836.0, y: 305.5, label: '电铲 06 · 剥离', status: 'ok', r: 6 },
+    { x: 998.1, y: 718.2, label: '单斗 02 · 装车', status: 'warn', r: 6 },
+    { x: 718.1, y: 54.9, label: '钻机 01 · 穿孔', status: 'idle', r: 6 },
+  ],
+  texts: [
+    { x: 467.5, y: -18.8, text: '剥离台阶 +1,470 m', size: 12.0, tone: 'label' },
+    { x: 592.8, y: 475.0, text: '爆破区 · 警戒 200 m', size: 12.0, tone: 'value' },
+    { x: 570.7, y: 1072.0, text: '采煤台阶 · 4# 煤', size: 12.0, tone: 'label' },
+  ],
+};
+
+const MINEG_HAUL: Scene = {
+  geo: { center: [112.410278, 39.516798], style: 'satellite', z: 16, place: '安太堡露天矿 · 坑内运输与排土' },
+  vb: '0 0 2044 1319',
+  head: { title: '运输调度 · 坑内路网与排土', sub: '在籍卡车 42 台 · 在线 37 台', kpi: '台班 18 车次 · 平均运距 3.4 km' },
+  areas: [
+    { d: 'M 406.6 1005.9 L 716.1 924.8 L 863.5 1116.4 L 657.2 1249.1 L 428.7 1153.3 Z', tone: 'yard', label: '内排土场 · 卸点 D2', labelAt: { x: 598.2, y: 1263.8 } },
+  ],
+  paths: [
+    { d: 'M 679.3 858.5 L 1121.5 755.3 L 1453.1 582.1 L 1637.4 335.2 L 1600.5 139.9', tone: 'road', w: 1.6, label: '重车出坑干线', labelAt: { x: 1305.7, y: 681.6 } },
+    { d: 'M 1600.5 139.9 L 1342.6 55.1 L 996.2 84.6 L 723.5 298.3', tone: 'route', w: 1.2, label: '空车回坑线', labelAt: { x: 1121.5, y: 47.8 } },
+    { d: 'M 1453.1 582.1 L 1541.6 784.8 L 1475.2 976.4', tone: 'track', w: 1.1, label: '端帮折返坡道', labelAt: { x: 1571.0, y: 799.5 } },
+    { d: 'M 782.4 932.2 L 649.8 1116.4 L 554.0 1263.8', tone: 'road', w: 1.1, label: '排土场道路', labelAt: { x: 612.9, y: 1145.9 } },
+  ],
+  nodes: [
+    { x: 1453.1, y: 582.1, label: '交叉口 J1', status: 'ok', r: 5 },
+    { x: 1600.5, y: 139.9, label: '交叉口 J2 · 出坑', status: 'ok', r: 5 },
+    { x: 782.4, y: 932.2, label: '交叉口 J3', status: 'warn', r: 5 },
+    { x: 1180.4, y: 803.2, label: '卡车 07 · 重载 220 t', status: 'ok', r: 6 },
+    { x: 1195.2, y: 62.5, label: '卡车 15 · 空载', status: 'ok', r: 6 },
+    { x: 1497.3, y: 932.2, label: '卡车 03 · 重载', status: 'ok', r: 6 },
+    { x: 568.7, y: 1234.3, label: '卸点 D2', status: 'warn', r: 6 },
+  ],
+  texts: [
+    { x: 598.2, y: 1263.8, text: '内排土场 · 卸点 D2', size: 14.05, tone: 'hint' },
+  ],
+};
+
+const MINEG_PLANT: Scene = {
+  geo: { center: [112.353511, 39.462875], style: 'satellite', z: 17, place: '安太堡选煤厂 · 储煤场与装车站' },
+  vb: '0 0 930 600',
+  head: { title: '选煤生产 · 储煤场与装车站', sub: '入洗能力 2,000 万 t/a · 精煤产率 78%', kpi: '仓容 10 万 t · 装车 5,000 t/h' },
+  blocks: [
+    { x: 216.4, y: 100.3, w: 110, h: 58, kind: 'cab', status: 'ok' },
+    { x: 279.3, y: 224.7, w: 106, h: 60, kind: 'cab', status: 'ok' },
+    { x: 416.9, y: 138.9, w: 52, h: 62, kind: 'cab', status: 'ok' },
+    { x: 455.7, y: 175.3, w: 26, h: 26, kind: 'tank', status: 'ok' },
+    { x: 490.9, y: 221.6, w: 22, h: 22, kind: 'tank', status: 'ok' },
+    { x: 490.1, y: 459.7, w: 90, h: 40, kind: 'platform', status: 'ok' },
+  ],
+  paths: [
+    { d: 'M 271.4 129.3 L 372.8 169.9 L 442.9 169.9', tone: 'flow', w: 1.2, label: '输煤栈桥', labelAt: { x: 358.1, y: 151.4 } },
+    { d: 'M 332.3 254.7 L 409.7 221.5 L 442.9 181.0', tone: 'flow', w: 1.0 },
+    { d: 'M 535.1 479.7 L 686.3 369.0 L 852.3 258.4', tone: 'road', w: 1.4, label: '铁路装车线', labelAt: { x: 726.9, y: 341.4 } },
+    { d: 'M 77.8 221.5 L 188.4 169.9 L 271.4 129.3', tone: 'road', w: 1.2, label: '原煤入场道路', labelAt: { x: 92.5, y: 251.0 } },
+  ],
+  nodes: [
+    { x: 498.2, y: 276.8, label: '浓缩池', status: 'ok', r: 5 },
+  ],
+  texts: [
+    { x: 271.4, y: 48.2, text: '1# 储煤棚 · 5 万 t', size: 10.5, tone: 'label' },
+    { x: 332.3, y: 332.2, text: '2# 储煤棚 · 5 万 t', size: 10.5, tone: 'label' },
+    { x: 442.9, y: 110.9, text: '主厂房 · 重介分选', size: 10.5, tone: 'label' },
+    { x: 535.1, y: 538.7, text: '快速装车站 · 5,000 t/h', size: 10.5, tone: 'label' },
+  ],
+};
+
+const MINEG_SAFETY: Scene = {
+  geo: { center: [112.406631, 39.520114], style: 'satellite', z: 16, place: '安太堡露天矿 · 边坡与排土场安全监测' },
+  vb: '0 0 2112 1363',
+  head: { title: '安全监测 · 边坡与排土场', sub: 'GNSS 点 18 处 · 雷达 2 台', kpi: '位移 12 mm/d · 无预警 · 粉尘 0.36 mg/m³' },
+  areas: [
+    { d: 'M 127.4 806.8 L 459.0 725.7 L 591.7 1050.0 L 363.2 1307.9 L 105.3 1138.4 Z', tone: 'yard', label: '内排土场 · 位移监测区', labelAt: { x: 326.4, y: 1212.1 } },
+  ],
+  paths: [
+    { d: 'M 326.4 202.4 L 842.3 55.0 L 1321.3 84.5 L 1763.5 202.4', tone: 'align', w: 1.0, label: '北帮监测断面', labelAt: { x: 621.2, y: 55.0 } },
+  ],
+  nodes: [
+    { x: 363.2, y: 217.2, label: 'GNSS-S1', status: 'ok', r: 5 },
+    { x: 694.9, y: 106.6, label: 'GNSS-S2', status: 'ok', r: 5 },
+    { x: 1026.5, y: 55.0, label: 'GNSS-S3', status: 'ok', r: 5 },
+    { x: 1358.2, y: 99.2, label: 'GNSS-S4', status: 'ok', r: 5 },
+    { x: 1689.8, y: 209.8, label: 'GNSS-S5', status: 'ok', r: 5 },
+    { x: 1940.4, y: 408.8, label: '边坡雷达站 R1', status: 'warn', r: 6 },
+    { x: 363.2, y: 954.2, label: '排土场雷达 R2', status: 'ok', r: 5 },
+    { x: 518.0, y: 1212.1, label: '截排水沟监测 D1', status: 'idle', r: 5 },
+    { x: 363.2, y: 696.2, label: '粉尘监测 TSP 01', status: 'ok', r: 5 },
+    { x: 1247.6, y: 696.2, label: '噪声监测 N1', status: 'ok', r: 5 },
+    { x: 2006.7, y: 806.8, label: '应急集合点', status: 'fault', r: 6 },
+  ],
+  texts: [
+    { x: 886.5, y: 386.7, text: '北帮 · 累计位移 12.4 mm/d', size: 15.84, tone: 'value' },
+    { x: 326.4, y: 1212.1, text: '内排土场 · 位移监测区', size: 15.84, tone: 'hint' },
+  ],
+};
+
 export const SCENES: Record<string, Scene> = {
   'agri-overview': AGRIG_OVERVIEW,
   'agri-env': AGRIG_ENV,
@@ -4761,11 +4899,11 @@ export const SCENES: Record<string, Scene> = {
   'airport-baggage': AIRPORT_BAGGAGE,
   'airport-apron': AIRPORT_APRON,
   mine: MINE,
-  'mine-overview': MINE_OVERVIEW,
-  'mine-strip': MINE_STRIP,
-  'mine-haul': MINE_HAUL,
-  'mine-plant': MINE_PLANT,
-  'mine-safety': MINE_SAFETY,
+  'mine-overview': MINEG_OVERVIEW,
+  'mine-strip': MINEG_STRIP,
+  'mine-haul': MINEG_HAUL,
+  'mine-plant': MINEG_PLANT,
+  'mine-safety': MINEG_SAFETY,
   rail: RAIL,
   'nre-overview': NRE_OVERVIEW,
   'nre-array': NRE_ARRAY,

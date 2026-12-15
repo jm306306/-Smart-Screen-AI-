@@ -45,6 +45,7 @@ export class BasemapController {
       try {
         const r = await fetch(url, {
           headers: { 'User-Agent': 'Mozilla/5.0 SmartScreen/1.0', Referer: 'https://www.amap.com/' },
+          signal: AbortSignal.timeout(6000),
         });
         if (!r.ok) continue;
         const type = r.headers.get('content-type') ?? 'image/png';
@@ -74,11 +75,11 @@ export class BasemapController {
         `https://t0.tianditu.gov.cn/${layer}_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${layer}&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&tk=${tdtKey}`,
       ];
     }
+    // 高德有 4 台镜像，单台偶发抽风会让整屏底图变黑，这里按顺序全试一遍
+    const order = [1, 2, 3, 4].map((i) => 1 + ((x + y + i - 1) % 4));
     if (kind === 'satellite') {
-      const s = 1 + ((x + y) % 4);
-      return [`https://webst0${s}.is.autonavi.com/appmaptile?style=6&x=${x}&y=${y}&z=${z}`];
+      return order.map((s) => `https://webst0${s}.is.autonavi.com/appmaptile?style=6&x=${x}&y=${y}&z=${z}`);
     }
-    const s = 1 + ((x + y) % 4);
-    return [`https://webrd0${s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=${x}&y=${y}&z=${z}`];
+    return order.map((s) => `https://webrd0${s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x=${x}&y=${y}&z=${z}`);
   }
 }
