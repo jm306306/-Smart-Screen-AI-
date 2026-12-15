@@ -720,8 +720,9 @@ function init() {
   scene3 = new THREE.Scene();
   scene3.fog = new THREE.Fog(0x03101d, Math.max(W, H) * 6, Math.max(W, H) * 9);
 
-  camera = new THREE.PerspectiveCamera(30, 1, 1, 8000);
+  // far 必须随场景尺度放大：米制场景跨度可到 9km，固定 8000 会把整个沙盘裁掉（全黑）
   const d = Math.max(W, H);
+  camera = new THREE.PerspectiveCamera(30, 1, 1, Math.max(8000, d * 14));
   const GEO = !!sc.geo;
   // 真实底图场景：画布底色压深，托板之外不露出页面浅色背景
   if (GEO) renderer.setClearColor(0x050f1a, 1);
