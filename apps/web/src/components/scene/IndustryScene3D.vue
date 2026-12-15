@@ -649,29 +649,46 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
   }
 
   // 热点（视频/阀室/施工/告警）：四角框 + 标注
+  // 热点锥标按场景跨度自适应：geo 场景从几百米到近十公里，固定 5.5m 的锥标在
+  // 机场/矿山这类大场景里只有一两个像素，既看不见也点不中
+  const HR = GEO ? Math.max(6, W / 95) : 6;
+  const HOT_COLOR: Record<string, number> = { ok: 0x35e0c0, warn: 0xffb43c, fault: 0xff5a6a, idle: 0x7fa9c8 };
+  // 场景里已有同名说明文字时不再重复挂标签，避免文字叠字
+  const textPool = (sc.texts ?? []).map((t) => t.text);
   for (const h of sc.hotspots ?? []) {
-    const color = STATUS_COLOR[h.status ?? 'ok'] ?? STATUS_COLOR.ok;
+    const color = (GEO ? HOT_COLOR[h.status ?? 'ok'] : STATUS_COLOR[h.status ?? 'ok']) ?? STATUS_COLOR.ok;
     const cone = new THREE.Mesh(
-      new THREE.ConeGeometry(5.5, 14, 4),
+      new THREE.ConeGeometry(HR, HR * 2.6, 4),
       new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.5, roughness: 0.4 }),
     );
-    cone.position.set(X(h.x), 9, Z(h.y));
+    cone.position.set(X(h.x), HR * 1.7, Z(h.y));
     cone.rotation.y = Math.PI / 4;
     cone.userData.hot = h;
     g.add(cone);
-    // 拾取用的隐形包围球：锥标本身只有几个像素，鼠标很难精确命中
+    // 拾取用的隐形包围球：锥标本身只有十来个像素，鼠标很难精确命中
     const pad = new THREE.Mesh(
-      new THREE.SphereGeometry(Math.max(9, 16 * (GEO ? 1 : 1.4)), 10, 8),
+      new THREE.SphereGeometry(HR * 2.1, 10, 8),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
     );
     pad.position.copy(cone.position);
     pad.userData.hot = h;
     g.add(pad);
     hotPicks.push({ obj: pad, data: h });
-    const lb = makeLabel(h.title, 7.6 * LS, '#fff2d6');
-    lb.userData.prio = 0;
-    lb.position.set(X(h.x), 26, Z(h.y));
-    g.add(lb);
+    // 贴地光环：卫星影像上最容易被一眼看到，也标出可点击范围
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(HR * 1.5, HR * 2.1, 28),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(X(h.x), 2, Z(h.y));
+    g.add(ring);
+    const dup = GEO && textPool.some((t) => t.startsWith(h.title.slice(0, 4)) || h.title.startsWith(t.slice(0, 4)));
+    if (!dup) {
+      const lb = makeLabel(h.title, 7.6 * (GEO ? Math.max(1, W / 1200) : LS), '#fff2d6');
+      lb.userData.prio = 0;
+      lb.position.set(X(h.x), HR * 4.6, Z(h.y));
+      g.add(lb);
+    }
   }
 
   // 场景文字（标题/提示/数值），跳过与体块标签重复的内容
@@ -814,7 +831,7 @@ function init() {
       const t = v.dot(VIEW_DIR);
       need = Math.max(need, t + Math.abs(v.dot(right)) / tanH, t + Math.abs(v.dot(up)) / tanV);
     }
-    const dist = need * 1.02;
+    const dist = need * 1.06;
     // 可见主视觉区在面板中偏上（下方还有分栏模块），整体上移画面
     const upShift = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
     camera.position.copy(center).add(VIEW_DIR.clone().multiplyScalar(dist));
