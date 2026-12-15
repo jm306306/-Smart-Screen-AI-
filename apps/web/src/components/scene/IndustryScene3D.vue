@@ -654,7 +654,14 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
   const HR = GEO ? Math.max(6, W / 95) : 6;
   const HOT_COLOR: Record<string, number> = { ok: 0x35e0c0, warn: 0xffb43c, fault: 0xff5a6a, idle: 0x7fa9c8 };
   // 场景里已有同名说明文字时不再重复挂标签，避免文字叠字
-  const textPool = (sc.texts ?? []).map((t) => t.text);
+  // 场景自身的说明文字与节点标注都算「已标注」，热点不再重复挂一行标签
+  const textPool = [
+    ...(sc.texts ?? []).map((t) => t.text),
+    ...(sc.nodes ?? []).map((n) => n.label ?? ''),
+    // 体块标签同样算「已标注」：密集页（电厂告警、危化库区）里体块名与热点名常常一字不差，
+    // 不并进来就会在同一位置压两行字
+    ...(sc.blocks ?? []).map((b) => b.label ?? ''),
+  ].filter(Boolean);
   for (const h of sc.hotspots ?? []) {
     const color = (GEO ? HOT_COLOR[h.status ?? 'ok'] : STATUS_COLOR[h.status ?? 'ok']) ?? STATUS_COLOR.ok;
     const cone = new THREE.Mesh(
@@ -684,7 +691,8 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
     g.add(ring);
     const dup = GEO && textPool.some((t) => t.startsWith(h.title.slice(0, 4)) || h.title.startsWith(t.slice(0, 4)));
     if (!dup) {
-      const lb = makeLabel(h.title, 7.6 * (GEO ? Math.max(1, W / 1200) : LS), '#fff2d6');
+      // 字号与场景自带说明文字同一尺度（LS 已按场景跨度归一），热点略大 5% 以示区分
+      const lb = makeLabel(h.title, 10.5 * LS, '#fff2d6');
       lb.userData.prio = 0;
       lb.position.set(X(h.x), HR * 4.6, Z(h.y));
       g.add(lb);

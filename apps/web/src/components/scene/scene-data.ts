@@ -495,6 +495,11 @@ const OIL_WELLSITE: Scene = {
     { x: 240.0, y: 18.0, text: '12 号丛式井场 · 游梁式抽油机 12 台', size: 13, tone: 'label' },
     { x: 336.0, y: 318.0, text: '去 2# 计转站', size: 11, tone: 'hint' },
   ],
+  hotspots: [
+    { x: 89, y: 140, title: '1# 抽油机 J1-1', kind: 'station', status: 'ok', rows: [['冲程', '4.2 m'], ['套压', '0.8 MPa']], note: '抽油机示功图正常，冲次与泵效按供液能力自动优化。' },
+    { x: 70, y: 79, title: '计量间', kind: 'station', status: 'ok', rows: [['单井计量', '6 路'], ['含水率', '32%']], note: '多通阀选井计量，单井产液与含水数据每小时上传一次。' },
+    { x: 430, y: 285, title: '井口阀组', kind: 'valve', status: 'ok', rows: [['阀位', '全开'], ['回压', '1.2 MPa']], note: '井口阀组远程可控，异常回压自动截断并推送巡井工单。' }
+  ],
 };
 /** 胜利油田：东营 · 现河 集输管网（真实米制坐标，要素按卫星底图道路/田块量取） */
 const OIL_GATHERING: Scene = {
@@ -526,6 +531,11 @@ const OIL_GATHERING: Scene = {
   ],
   texts: [
     { x: 370.0, y: 55.0, text: '现河采油厂 集输管网 · 干线 42.6km', size: 13, tone: 'label' },
+  ],
+  hotspots: [
+    { x: 352, y: 144, title: '1# 转油站', kind: 'station', status: 'ok', rows: [['外输', '1,860 t/d'], ['含水', '18%']], note: '转油站油气分离与加热外输正常，外输含水在考核线内。' },
+    { x: 958, y: 591, title: '2# 计转站', kind: 'station', status: 'warn', rows: [['外输', '1,240 t/d'], ['泵效', '偏低']], note: '外输泵效偏低，建议核查泵况与管线结垢情况。' },
+    { x: 362, y: 810, title: '3# 计量站', kind: 'station', status: 'ok', rows: [['计量井数', '18 口'], ['在线率', '100%']], note: '计量站覆盖 18 口井，产液与含水数据实时接入集输台账。' }
   ],
 };
 /** 胜利油田：东营 · 现河联合站（真实米制坐标，要素按卫星底图道路/田块量取） */
@@ -569,6 +579,11 @@ const OIL_PLANT: Scene = {
   walls: [
     { d: 'M 70.0 60.0 L 450.0 60.0 L 450.0 320.0 L 70.0 320.0 L 70.0 60.0', h: 3.2, tone: 'wall', label: '联合站围墙' },
   ],
+  hotspots: [
+    { x: 97, y: 146, title: '加热炉', kind: 'station', status: 'ok', rows: [['出口温度', '68 ℃'], ['燃气', '126 m³/h']], note: '加热炉温控与熄火保护正常，排烟温度偏高时提示清灰。' },
+    { x: 370, y: 90, title: 'T-2 沉降罐', kind: 'station', status: 'warn', rows: [['液位', '82%'], ['油水界面', '偏高']], note: 'T-2 油水界面偏高，建议加大脱水剂投加或降低进液量。' },
+    { x: 82, y: 261, title: '外输泵房', kind: 'station', status: 'ok', rows: [['外输量', '2,100 t/d'], ['运行泵', '2/3 台']], note: '外输泵变频运行，出口压力与下游联合站进站压力联动。' }
+  ],
 };
 /** 胜利油田：东营 · 现河 管线泄漏应急（真实米制坐标，要素按卫星底图道路/田块量取） */
 const OIL_SAFETY: Scene = {
@@ -601,6 +616,11 @@ const OIL_SAFETY: Scene = {
   ],
   texts: [
     { x: 1500.0, y: 160.0, text: 'L-07 泄漏 · 半径 500m', size: 13, tone: 'label' },
+  ],
+  hotspots: [
+    { x: 1260, y: 470, title: '泄漏点 L-07', kind: 'alarm', status: 'fault', rows: [['介质', '含水原油'], ['处置', '已关阀']], note: '管线穿孔泄漏，上下游阀室已截断，抢修队进场开展带压封堵。' },
+    { x: 920, y: 740, title: '警戒线 · 500m', kind: 'work', status: 'warn', rows: [['警戒半径', '500 m'], ['布控', '12 人']], note: '按 500m 半径布设警戒，禁止火源进入并疏散下风向人员。' },
+    { x: 1050, y: 330, title: '消防车集结点', kind: 'work', status: 'ok', rows: [['到场', '2 辆'], ['泡沫储备', '6 t']], note: '消防车在集结点待命，泡沫液储备满足初期控火需要。' }
   ],
 };
 export const GENERIC: Scene = {
@@ -1115,6 +1135,11 @@ const CHEM_UNIT: Scene = {
     { x: 340, y: 268, text: '常减压装置', size: 13, tone: 'label' },
     { x: 525, y: 252, text: '乙烯裂解', size: 13, tone: 'label' },
   ],
+  hotspots: [
+    { x: 235.0, y: 120.0, title: '常压塔 T-101 顶温', kind: 'camera', status: 'ok', channel: 'CAM-31 常压塔顶平台', rows: [['顶温', '118 ℃'], ['塔压', '0.16 MPa'], ['回流比', '2.4']], note: '顶温稳定，回流比按 2.4 控制，未见冲塔风险。' },
+    { x: 330.0, y: 222.0, title: '加热炉 F-101 炉膛', kind: 'camera', status: 'ok', channel: 'CAM-32 加热炉看火窗', rows: [['炉膛温度', '760 ℃'], ['排烟温度', '142 ℃'], ['热效率', '92.4%']], note: '四路火嘴燃烧均匀，氧含量 3.1%，热效率处于设计区间。' },
+    { x: 180.0, y: 230.0, title: '装置控制室 · DCS', kind: 'station', status: 'ok', channel: 'CAM-35 中控室', rows: [['DCS 状态', '正常'], ['操作站', '6 台在线'], ['报警抑制', '2 条']], note: '常减压与乙烯两套装置共用中控室，操作站无离线、无未确认一级报警。' }
+  ],
 };
 
 const CHEM_TANK: Scene = {
@@ -1152,6 +1177,11 @@ const CHEM_TANK: Scene = {
   ],
   texts: [
     { x: 200, y: 45, text: '球罐区（液氨 / 丙烯 / 乙烯）', size: 13, tone: 'label' },
+  ],
+  hotspots: [
+    { x: 185.0, y: 40.0, title: 'T-201 液氨球罐', kind: 'camera', status: 'ok', channel: 'CAM-41 球罐区东侧', rows: [['液位', '82%'], ['压力', '0.32 MPa'], ['罐温', '-2 ℃']], note: '液位接近高限，下一船到港前需安排外送平衡。' },
+    { x: 258.0, y: 20.0, title: '可燃气体探头 GD-12', kind: 'alarm', status: 'warn', rows: [['浓度', '12% LEL'], ['报警阈值', '25% LEL'], ['趋势', '近 1h 上升 4%']], note: '探头位于 T-201 与 T-202 之间，浓度缓慢上升，已加密巡检。' },
+    { x: 640.0, y: 170.0, title: '装车泵 P-301', kind: 'station', status: 'ok', channel: 'CAM-43 装车岛', rows: [['运行状态', '运行'], ['出口压力', '0.86 MPa'], ['今日装车', '18 车']], note: '装车鹤管 6 套在用 4 套，泵出口压力平稳。' }
   ],
 };
 
@@ -1192,6 +1222,11 @@ const CHEM_HAZMAT: Scene = {
   texts: [
     { x: 140, y: 190, text: '甲类库区（≤200 ㎡ 分区）', size: 12, tone: 'label' },
   ],
+  hotspots: [
+    { x: 365.0, y: 260.0, title: 'B-1 库可燃气体', kind: 'alarm', status: 'warn', rows: [['浓度', '18% LEL'], ['阈值', '25% LEL'], ['通风', '已联锁启动']], note: 'B-1 库丙酮存放区浓度偏高，机械通风已联锁开启，需核实包装密封。' },
+    { x: 160.0, y: 340.0, title: 'C-1 剧毒品库门禁', kind: 'alarm', status: 'fault', rows: [['异常', '单人开锁'], ['时间', '13:52'], ['处置', '已通知保卫']], note: '双人双锁被单人开启，属重大管理违章，已冻结该库当日出入库。' },
+    { x: 260.0, y: 270.0, title: 'A-2 甲类库', kind: 'camera', status: 'ok', channel: 'CAM-51 甲类库 A-2', rows: [['库温', '32 ℃'], ['湿度', '58%'], ['喷淋', '待命']], note: '库温接近 35℃ 上限，午后需加强通风降温。' }
+  ],
 };
 
 const CHEM_ALARM: Scene = {
@@ -1223,6 +1258,11 @@ const CHEM_ALARM: Scene = {
   ],
   texts: [
     { x: 150, y: 1270, text: '杭州湾', size: 15, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 1020.0, y: 980.0, title: '液氨球罐 T-201 压力高', kind: 'alarm', status: 'fault', channel: 'CAM-31 球罐区', rows: [['报警值', '1.86 MPa'], ['阈值', '1.60 MPa'], ['联锁', '喷淋已启动']], note: '压力持续 12 分钟越限，喷淋投用后回落至 1.72 MPa，建议倒罐降压。' },
+    { x: 750.0, y: 320.0, title: '乙烯装置明火报警', kind: 'alarm', status: 'fault', channel: 'CAM-34 裂解炉平台', rows: [['报警', '火焰探测 2 点'], ['视频', '已联动弹出'], ['处置', '现场确认中']], note: '与裂解炉看火窗视频联动，初判为炉膛火焰偏斜，非外溢火情。' },
+    { x: 2060.0, y: 1520.0, title: '3# 泊位泄漏报警', kind: 'alarm', status: 'warn', channel: 'CAM-46 3# 泊位', rows: [['报警', '可燃气体 22% LEL'], ['在泊船舶', '宁化 6'], ['作业', '已停泵']], note: '装卸臂接口检出可燃气，已停泵拆臂，船舶保持惰化。' }
   ],
 };
 
@@ -1555,6 +1595,11 @@ const GAS_SAFETY: Scene = {
   walls: [
     { d: 'M 434.0 310.0 L 727.0 310.0 L 727.0 612.0 L 434.0 612.0 L 434.0 310.0', h: 3.2, tone: 'wall' },
   ],
+  hotspots: [
+    { x: 820, y: 570, title: '泄漏点 L-03', kind: 'alarm', status: 'fault', rows: [['甲烷浓度', '28% LEL'], ['扩散半径', '300 m']], note: '放空联锁已动作，扩散范围按 300m 警戒布控，应急队已进场。' },
+    { x: 280, y: 490, title: '警戒线 · 300m', kind: 'work', status: 'warn', rows: [['警戒半径', '300 m'], ['布控人员', '8 人']], note: '下风向警戒线与交通管制已布设，无关人员禁止进入。' },
+    { x: 440, y: 250, title: '消防救援集结点', kind: 'work', status: 'ok', rows: [['到场车辆', '2 辆'], ['出水时间', '3 min']], note: '消防车在集合点待命，接令后 3 分钟内抵达泄漏点上风向。' }
+  ],
 };
 
 /** 天然气能效：上游计量—城市门站—分区分用户，供销差与管损/自用气 */
@@ -1584,6 +1629,11 @@ const GAS_EFFICIENCY: Scene = {
   ],
   walls: [
     { d: 'M 434.0 310.0 L 727.0 310.0 L 727.0 612.0 L 434.0 612.0 L 434.0 310.0', h: 3.2, tone: 'wall' },
+  ],
+  hotspots: [
+    { x: 630, y: 550, title: '过滤计量橇', kind: 'station', status: 'ok', rows: [['外输流量', '41.8 万m³/d'], ['计量偏差', '0.3%']], note: '过滤分离与超声计量运行正常，可与上游交接数据自动对账。' },
+    { x: 790, y: 620, title: '自耗气计量', kind: 'station', status: 'ok', rows: [['自耗气', '0.32 万m³/d'], ['占外输', '0.77%']], note: '压缩机与加热炉自耗气单独计量，超阈值自动提示能效异常。' },
+    { x: 1000, y: 610, title: '管损监测', kind: 'alarm', status: 'warn', rows: [['管损率', '0.8%'], ['阈值', '0.5%']], note: '管损高于考核阈值，建议核对计量差与阀室泄漏排查。' }
   ],
 };
 
@@ -1718,6 +1768,12 @@ const POWER_UNIT: Scene = {
     { x: 160.0, y: 100.0, text: '燃机 → 余热锅炉 → 汽机 二拖一 · 联合循环效率 59.2%', size: 10, tone: 'label' },
     { x: 160.0, y: 640.0, text: 'NOₓ 12 mg/m³ · 负荷率 76% · 供热抽汽 420 t/h', size: 10, tone: 'hint' },
   ],
+  hotspots: [
+    { x: 265, y: 455, title: '燃机 A', kind: 'station', status: 'ok', rows: [['负荷率', '78%'], ['排烟温度', '585 ℃']], note: '燃机 A 处于联合循环运行工况，排烟温度与余热锅炉入口偏差在控。' },
+    { x: 264, y: 394, title: '余热锅炉 A', kind: 'station', status: 'ok', rows: [['主汽压力', '2.6 MPa'], ['给水流量', '186 t/h']], note: '余热锅炉汽包水位与主汽温度稳定，可切换至汽机侧调负荷。' },
+    { x: 351, y: 526, title: '汽机房 · ST', kind: 'station', status: 'ok', rows: [['出力', '320 MW'], ['振动', '2.1 mm/s']], note: '汽轮发电机组振动与轴温正常，具备参与调峰能力。' },
+    { x: 435, y: 236, title: '主变 / 升压站', kind: 'station', status: 'ok', rows: [['容量', '246 MVA'], ['220kV 母线', '运行']], note: '主变油温与 220kV 母线电压正常，送出线路无越限。' }
+  ],
 };
 
 /** 电网潮流：220kV/110kV 主接线与送出方向 */
@@ -1747,6 +1803,11 @@ const POWER_GRID: Scene = {
     { x: 680.0, y: 510.0, text: '升压站 246MVA', size: 9, tone: 'label' },
     { x: 30.0, y: 30.0, text: '220kV 4 回 + 110kV 6 回送出 · 年上网 42.6 亿 kWh', size: 10, tone: 'label' },
     { x: 30.0, y: 845.0, text: 'AGC 调节 12 次/d · 无功 0.98 · 黑启动电源 1# 燃机', size: 10, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 1002, y: 423, title: '双桥 220kV 变', kind: 'station', status: 'ok', rows: [['负载率', '68%'], ['母线电压', '228 kV']], note: '双桥变负载与母线电压正常，可承接机组增出力。' },
+    { x: 1082, y: 583, title: '王四营 220kV 变', kind: 'station', status: 'warn', rows: [['负载率', '71%'], ['N-1 裕度', '不足']], note: '王四营变负载偏高，N-1 方式下存在过载风险，建议转移部分负荷。' },
+    { x: 942, y: 783, title: '垡头 110kV 变', kind: 'station', status: 'ok', rows: [['负载率', '83%'], ['出线', '6 回']], note: '垡头变接近满载，迎峰时段需重点关注主变油温与出线潮流。' }
   ],
 };
 
@@ -1784,6 +1845,11 @@ const POWER_ENERGY: Scene = {
   texts: [
     { x: 50.0, y: 50.0, text: '联合循环效率 59.2% · 供电气耗 0.185 m³/kWh', size: 10, tone: 'label' },
     { x: 50.0, y: 475.0, text: '排烟 88℃ · 真空 -94 kPa · 综合厂用电率 4.8%', size: 10, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 112, y: 100, title: '气量计量间', kind: 'station', status: 'ok', rows: [['耗气', '1.86 万m³/d'], ['单位气耗', '0.42 kWh']], note: '燃料气计量与机组出力联合核算，单位气耗偏离基线自动提示。' },
+    { x: 243, y: 101, title: '调压站', kind: 'station', status: 'ok', rows: [['进口压力', '2.6 MPa'], ['出口压力', '1.8 MPa']], note: '调压橇双路自动切换，超压切断与放空联锁正常。' },
+    { x: 542, y: 171, title: '供热首站', kind: 'station', status: 'ok', rows: [['供热量', '420 t/h'], ['回水温度', '58 ℃']], note: '供热首站按热负荷曲线调阀，抽汽量与发电负荷协同优化。' }
   ],
 };
 
@@ -1836,6 +1902,11 @@ const POWER_ALARM: Scene = {
   ],
   walls: [
     { d: 'M 200.0 60.0 L 1285.0 60.0 L 1285.0 895.0 L 200.0 895.0 L 200.0 60.0', h: 4.2, tone: 'wall' },
+  ],
+  hotspots: [
+    { x: 427.5, y: 521.5, title: '锅炉房', kind: 'alarm', status: 'fault', rows: [['告警', '热水锅炉超压'], ['处置', '已联锁停炉']], note: '锅炉汽包压力越限触发联锁停炉，已推送集控并隔离主汽门。' },
+    { x: 960, y: 562, title: '余热锅炉', kind: 'alarm', status: 'warn', rows: [['告警', '汽包水位低'], ['处置', '加泵上水']], note: '余热锅炉水位低告警，给水泵已切至备用并加大上水。' },
+    { x: 715, y: 741, title: '冷却塔区', kind: 'camera', status: 'ok', channel: 'CAM-27 冷却塔区', rows: [['码流', '1080P · 在线'], ['录像', '7 天循环']], note: '冷却塔风机与淋水填料视频在线，可辅助判断塔温异常。' }
   ],
 };
 
@@ -2211,7 +2282,11 @@ const TRAFFIC_FLOW: Scene = {
     { x: gx(116.47), y: gy(39.9138), label: '断面 G 2.2k', status: 'ok', r: 4 },
     { x: gx(116.4578), y: gy(39.9152), label: '断面 H 1.8k', status: 'ok', r: 4 },
   ],
-  
+  hotspots: [
+    { x: 1276.7, y: 800, title: '断面 C · 三环北进口', kind: 'camera', status: 'warn', channel: 'CAM-03 国贸桥北断面', rows: [['断面流量', '3,826 辆/h'], ['平均车速', '26 km/h'], ['时间占有率', '32%']], note: '晚高峰北进口排队溢出至光华路，已联动上游诱导屏分流。' },
+    { x: 1890.1, y: 800, title: '断面 F · 建国路东进口', kind: 'camera', status: 'ok', channel: 'CAM-06 建国路东断面', rows: [['断面流量', '3,412 辆/h'], ['平均车速', '41 km/h'], ['时间占有率', '24%']], note: '东进口运行平稳，绿信比按 42s 维持。' },
+    { x: 2128.7, y: 322.7, title: '断面 G · 大望路北', kind: 'camera', status: 'ok', channel: 'CAM-07 大望路北断面', rows: [['断面流量', '2,214 辆/h'], ['平均车速', '47 km/h'], ['时间占有率', '18%']], note: '大望路北向断面，作为国贸片区分流校核点。' }
+  ],
 };
 
 /** 信号控制：国贸桥路口渠化（约 700m × 520m 近景） */
@@ -2232,6 +2307,11 @@ const TRAFFIC_SIGNAL: Scene = {
     { x: gx(116.4632, 1100), y: gy(39.90918, 740), label: '相位 B 西行 18s', status: 'ok', r: 4 },
     { x: gx(116.4606, 1100), y: gy(39.9076, 740), label: '相位 C 南行 36s', status: 'warn', r: 4 },
     { x: gx(116.4594, 1100), y: gy(39.9114, 740), label: '相位 D 北行 24s', status: 'ok', r: 4 },
+  ],
+  hotspots: [
+    { x: 677.8, y: 580.9, title: '相位 C · 南行 36s', kind: 'camera', status: 'warn', channel: 'CAM-12 国贸桥南进口', rows: [['相位时长', '南行 36s'], ['排队长度', '220 m'], ['饱和度', '0.94']], note: '南进口二次排队，建议南行绿延长 6s、西行压缩 4s。' },
+    { x: 354.0, y: 334.5, title: '相位 A · 东行 42s', kind: 'camera', status: 'ok', channel: 'CAM-10 建国路东进口', rows: [['相位时长', '东行 42s'], ['排队长度', '96 m'], ['饱和度', '0.68']], note: '东进口放行充分，可作为南行延长的绿信比来源。' },
+    { x: 899.3, y: 405.5, title: '相位 B · 西行 18s', kind: 'camera', status: 'ok', channel: 'CAM-11 建国路西进口', rows: [['相位时长', '西行 18s'], ['排队长度', '64 m'], ['饱和度', '0.71']], note: '西进口饱和度 0.71，压缩空间有限，建议只做 2s 微调。' }
   ],
 };
 
@@ -2264,6 +2344,11 @@ const TRAFFIC_INCIDENT: Scene = {
     { x: gx(116.4542, 1600), y: gy(39.9122, 1100), label: '管控圈 500m', status: 'ok', r: 3 },
     { x: gx(116.4646, 1600), y: gy(39.9070, 1100), label: '现场封控组', status: 'ok', r: 4 },
   ],
+  hotspots: [
+    { x: 689.2, y: 516.7, title: '事故点 · 两车追尾', kind: 'alarm', status: 'fault', channel: 'CAM-21 事故点球机', rows: [['事件类型', '两车追尾'], ['占用车道', '内侧 2 条'], ['处置状态', '清障中']], note: '14:02 接报，救援车 8 分钟到场，预计 20 分钟恢复通行。' },
+    { x: 1268.6, y: 827.5, title: '现场封控组 · 500m 圈', kind: 'work', status: 'warn', channel: '单兵 04', rows: [['封控范围', '500 m'], ['锥桶', '已布设 42 只'], ['到场力量', '交警 4 / 路政 2']], note: '封控圈按预案设于事故点下游，预留救援通道。' },
+    { x: 1098.2, y: 592.2, title: '上游分流点 A', kind: 'station', status: 'ok', rows: [['分流方向', '光华路 → 建国路'], ['诱导屏', '2 块已发布'], ['分流率', '31%']], note: '上游 1.2km 诱导屏已切换，分流率较上一时段提升 9 个百分点。' }
+  ],
 };
 
 /** 视频卡口：卡口 / 电警 / 违停 / 瞭望 点位 */
@@ -2287,7 +2372,11 @@ const TRAFFIC_SECURITY: Scene = {
     { x: gx(116.4602), y: gy(39.9108), label: '高空瞭望', status: 'ok', r: 4 },
     { x: gx(116.4636), y: gy(39.908), label: '人脸抓拍', status: 'ok', r: 4 },
   ],
-  
+  hotspots: [
+    { x: 1719.7, y: 211.7, title: '视频杆 06 金桐东路', kind: 'camera', status: 'fault', channel: 'CAM-06 金桐东路球机', rows: [['设备', '球机 32 倍'], ['在线状态', '离线 12 min'], ['最近心跳', '14:08:31']], note: '离线超 10 分钟，已派单至运维，影响金桐路口东侧视频巡查。' },
+    { x: 1276.7, y: 245.0, title: '卡口 01 三环北', kind: 'camera', status: 'ok', channel: 'CAM-01 三环北卡口', rows: [['今日过车', '48,216 辆'], ['号牌识别率', '98.6%'], ['布控命中', '3 次']], note: '卡口过车量居片区首位，识别率稳定在 98% 以上。' },
+    { x: 1583.4, y: 966.5, title: '人脸抓拍 · 三环南辅路', kind: 'camera', status: 'ok', channel: 'CAM-09 人脸抓拍', rows: [['今日抓拍', '12,408 张'], ['比对命中', '37 人'], ['误报率', '0.8%']], note: '抓拍点位覆盖南辅路步行通道，命中记录已推送属地派出所。' }
+  ],
 };
 
 const WATER_OVERVIEW: Scene = {
@@ -2374,6 +2463,11 @@ const WATER_NETWORK: Scene = {
     { x: 430.0, y: 860.0, text: 'DMA-02 南湖 0.86 km²', size: 10, tone: 'hint' },
     { x: 210.0, y: 260.0, text: '出厂干管沿厂前路东行，经北环 / 南环双环供水', size: 10, tone: 'label' },
   ],
+  hotspots: [
+    { x: 659, y: 494, title: '厂内送水泵房', kind: 'station', status: 'ok', rows: [['出厂压力', '0.42 MPa'], ['运行机组', '3/4 台']], note: '送水泵房变频机组按需调压，出口压力与管网最不利点联动。' },
+    { x: 761, y: 456, title: '北苑加压站', kind: 'station', status: 'ok', rows: [['进口压力', '0.33 MPa'], ['出水', '1.8 万m³/d']], note: '加压站高位水池液位正常，夜间低谷时段自动降频节能。' },
+    { x: 921, y: 810, title: '东坝加压站', kind: 'station', status: 'ok', rows: [['进口压力', '0.26 MPa'], ['出水', '1.2 万m³/d']], note: '东坝片区末端压力偏低，已纳入管网调压与补压改造清单。' }
+  ],
 };
 
 /** 泵站运行：吸水井 / 泵组 / 出水总管 / 变配电 */
@@ -2416,6 +2510,11 @@ const WATER_PUMP: Scene = {
   walls: [
     { d: 'M 270.0 210.0 L 850.0 210.0 L 850.0 700.0 L 270.0 700.0 L 270.0 210.0', h: 3.2, tone: 'wall' },
   ],
+  hotspots: [
+    { x: 480, y: 323, title: '吸水井前池', kind: 'station', status: 'ok', rows: [['前池水位', '3.6 m'], ['进水流量', '4,200 m³/h']], note: '前池水位与进水流量联动，低水位自动降频并提示减机。' },
+    { x: 550, y: 248, title: '送水泵房', kind: 'station', status: 'ok', rows: [['运行机组', '4/5 台'], ['出口压力', '0.42 MPa']], note: '5 台变频机组并联运行，按管网压力自动增减开机台数。' },
+    { x: 706, y: 394, title: '北苑加压站', kind: 'station', status: 'ok', rows: [['出水', '1.8 万m³/d'], ['水池液位', '82%']], note: '加压站按片区需水量调压，夜间低谷自动切换小泵运行。' }
+  ],
 };
 
 /** 水质监测：取水 / 混凝 / 沉淀 / 过滤 / 消毒 / 出厂 */
@@ -2448,6 +2547,11 @@ const WATER_QUALITY: Scene = {
     { x: 320.0, y: 250.0, text: '平流沉淀池', size: 10, tone: 'label' },
     { x: 10.0, y: 168.0, text: '停留 4.2 h', size: 10, tone: 'hint' },
     { x: 54.0, y: 416.0, text: '7 个在线监测点 · 每日抽检 106 项', size: 9, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 165, y: 183, title: '预臭氧接触池', kind: 'station', status: 'ok', rows: [['臭氧投加', '1.2 mg/L'], ['接触时间', '12 min']], note: '预臭氧投加按原水有机物与色度自动调节，控制溴酸盐生成。' },
+    { x: 233, y: 212, title: 'V 型滤池', kind: 'station', status: 'ok', rows: [['滤后浊度', '0.12 NTU'], ['滤速', '8.4 m/h']], note: '滤池按水头损失与运行时长自动反冲洗，滤后浊度稳定达标。' },
+    { x: 455, y: 218, title: '加氯间', kind: 'station', status: 'ok', rows: [['出厂余氯', '0.42 mg/L'], ['在线点', '26 个']], note: '次氯酸钠投加与管网余氯联动，末端余氯低于 0.2 自动加投。' }
   ],
 };
 
@@ -2484,6 +2588,11 @@ const WATER_WORKORDER: Scene = {
   ],
   walls: [
     { d: 'M 70.0 120.0 L 640.0 120.0 L 640.0 605.0 L 70.0 605.0 L 70.0 120.0', h: 3.4, tone: 'wall' },
+  ],
+  hotspots: [
+    { x: 427, y: 544, title: '沉淀池排泥', kind: 'work', status: 'ok', rows: [['工单号', 'WO-2317'], ['在岗', '4 人']], note: '排泥阀检修工单执行中，已布设围挡并完成有限空间气体检测。' },
+    { x: 423, y: 403, title: '滤池车间', kind: 'work', status: 'warn', rows: [['工单号', 'WO-2319'], ['超时', '1.5 h']], note: '滤池反冲洗泵检修超时未完工，建议调度增派支援。' },
+    { x: 639, y: 288, title: '送水泵房', kind: 'work', status: 'ok', rows: [['工单号', 'WO-2321'], ['进度', '70%']], note: '机组轴承更换按计划推进，备用泵已投入保证供水不中断。' }
   ],
 };
 
@@ -2976,6 +3085,11 @@ const PORT_BERTH: Scene = {
     { d: 'M 386.5 342.9 L 401.0 307.8 L 548.7 369.5 L 576.5 388.5 L 592.3 407.8 L 567.5 410.2 L 534.4 403.9 L 386.5 342.9', h: 16, tone: 'wall' },
     { d: 'M 644.5 447.8 L 657.5 416.4 L 791.3 472.3 L 819.4 490.6 L 835.7 508.8 L 811.3 510.1 L 778.5 503.1 L 644.5 447.8', h: 16, tone: 'wall' },
   ],
+  hotspots: [
+    { x: 279.6, y: 319.3, title: '12# 泊位 · QC11', kind: 'station', status: 'ok', rows: [['在泊船', '中远希望'], ['台时效率', '28.4 箱/h']], note: '岸桥 QC11 作业中，计划完船时间与引桥集卡供给匹配。' },
+    { x: 479.1, y: 402.1, title: '15# 泊位 · QC14', kind: 'station', status: 'warn', rows: [['在泊船', '长荣恒星'], ['台时效率', '21.6 箱/h']], note: 'QC14 台时效率低于泊位均值，建议核查舱内作业面与集卡等待。' },
+    { x: 678.6, y: 484.9, title: '18# 泊位 · QC17', kind: 'station', status: 'ok', rows: [['在泊船', '待靠'], ['计划船期', '20:30']], note: '18# 泊位空闲，可按船期预排岸桥与堆场箱区。' }
+  ],
 };
 
 /** 岸桥作业：船舶贝位 / 岸桥 / 集卡 / 落箱区 */
@@ -3016,6 +3130,10 @@ const PORT_CRANE: Scene = {
   ],
   walls: [
     { d: 'M 393.4 326.4 L 407.9 291.3 L 555.6 352.9 L 583.4 371.9 L 599.2 391.2 L 574.4 393.7 L 541.3 387.3 L 393.4 326.4', h: 16, tone: 'wall' },
+  ],
+  hotspots: [
+    { x: 402.9, y: 370.2, title: '岸桥 QC09', kind: 'station', status: 'ok', rows: [['当前贝位', '07'], ['循环', '1.9 min']], note: 'QC09 单机循环稳定，与集卡配比 1:4 满足作业节拍。' },
+    { x: 546.9, y: 430, title: '岸桥 QC11', kind: 'station', status: 'warn', rows: [['当前贝位', '12'], ['等待', '4.5 min']], note: 'QC11 出现等车，建议调度向该岸桥倾斜 2 台集卡。' }
   ],
 };
 
@@ -3082,6 +3200,11 @@ const PORT_YARD: Scene = {
     { x: 132.0, y: 126.0, text: '总堆存 6,540 TEU · 利用率 73% · 平均堆存 4.2 天 · 翻箱率 8.6%', size: 10, tone: 'hint' },
     { x: 132.0, y: 664.0, text: 'A—E 区 6,540 TEU · 危险品 86 TEU · 冷藏 240 插位 · 提箱等待 26 min', size: 10, tone: 'value' },
   ],
+  hotspots: [
+    { x: 178, y: 513, title: '箱区 RTG01', kind: 'station', status: 'ok', rows: [['堆存', '1,860 TEU'], ['堆高', '4 层']], note: 'RTG01 箱区堆存与堆高正常，提箱道保持畅通。' },
+    { x: 618, y: 513, title: '箱区 RTG05', kind: 'station', status: 'warn', rows: [['堆存', '2,240 TEU'], ['堆存率', '92%']], note: 'RTG05 堆存率偏高，建议优先安排疏港或转堆。' },
+    { x: 965, y: 625, title: '堆场调度', kind: 'work', status: 'ok', rows: [['在岗', '6 人'], ['任务', '18 项']], note: '堆场中控按船期与提箱预约排程，可下发转堆与翻箱指令。' }
+  ],
 };
 
 /** 集卡调度：港区路网 / 闸口 / 场桥 */
@@ -3111,6 +3234,11 @@ const PORT_TRUCK: Scene = {
     { x: 143.0, y: 108.0, text: '集卡调度 · 前沿路 / 引桥 / 闸口', size: 12, tone: 'label' },
     { x: 143.0, y: 138.0, text: '在途 128 台 · 平均周转 28 min · 超时 2 台', size: 10, tone: 'hint' },
     { x: 143.0, y: 747.0, text: '闸口 3 通道 · 单通道 220 车/h · 排队 6 台 · 今日任务 1,046 次', size: 10, tone: 'value' },
+  ],
+  hotspots: [
+    { x: 271.9, y: 292.4, title: '集卡 T-102', kind: 'station', status: 'ok', rows: [['位置', '前沿路'], ['下一任务', 'QC11']], note: '集卡 T-102 空载返回前沿，按调度指令接 QC11 卸船箱。' },
+    { x: 567.4, y: 415.1, title: '集卡 T-120', kind: 'station', status: 'warn', rows: [['位置', '引桥'], ['等待', '6.2 min']], note: 'T-120 在引桥排队，建议启用第二通道分流。' },
+    { x: 863, y: 537.7, title: '集卡 T-138', kind: 'station', status: 'ok', rows: [['位置', '闸口'], ['今日趟次', '14']], note: 'T-138 通过闸口，箱号与预约信息自动核验放行。' }
   ],
 };
 /* ============================================================
@@ -4282,6 +4410,12 @@ const FORESTG_FIRE: Scene = {
     { x: 206.5, y: 137.7, text: '蓄水池 2,000 m³', size: 13.33, tone: 'label' },
     { x: 533.6, y: 97.7, text: '扑火队驻地 24 人', size: 13.33, tone: 'label' },
   ],
+  hotspots: [
+    { x: 474.1, y: 866.7, title: '1# 瞭望塔 · 在线', kind: 'camera', status: 'ok', channel: 'CAM-31 1# 瞭望塔', rows: [['可视半径', '12 km'], ['烟点识别', '已开启']], note: '瞭望塔双光谱云台在线，烟点识别与热源告警可自动推送到指挥中心。' },
+    { x: 444.4, y: 155.5, title: '进山检查站', kind: 'work', status: 'ok', rows: [['入山登记', '126 人'], ['火种收缴', '0 件']], note: '高火险期进山登记与火种检查执行到位，可调阅卡口过车记录。' },
+    { x: 206.5, y: 137.7, title: '蓄水池 2,000 m³', kind: 'station', status: 'ok', rows: [['蓄水量', '1,860 m³'], ['取水点', '2 处']], note: '防火蓄水池水位正常，扑火取水半径覆盖南部重点林班。' },
+    { x: 1648.9, y: 844.5, title: '可燃物 18 t/hm²', kind: 'alarm', status: 'warn', rows: [['载量', '18 t/hm²'], ['火险等级', 'Ⅰ 级']], note: '可燃物载量超阈值，建议在防火隔离带两侧开展计划烧除与清理。' }
+  ],
 };
 const FORESTG_PATROL: Scene = {
   geo: { center: [129.242, 48.093], style: 'satellite', z: 16, place: '五营林业局 · 林长制巡护网格' },
@@ -4315,6 +4449,11 @@ const FORESTG_PATROL: Scene = {
     { x: 870.3, y: 286.1, text: '西源责任区 · 14 人', size: 14.06, tone: 'label' },
     { x: 1435.3, y: 286.1, text: '南岭责任区 · 14 人', size: 14.06, tone: 'label' },
     { x: 364.7, y: 86.0, text: '进山卡口', size: 12.78, tone: 'label' },
+  ],
+  hotspots: [
+    { x: 543.1, y: 263.8, title: '1# 打卡点', kind: 'work', status: 'ok', rows: [['今日打卡', '18 人'], ['完成率', '100%']], note: '护林员按巡护主线打卡，轨迹与责任区边界自动比对。' },
+    { x: 498.5, y: 775, title: '疑似盗伐 · 已派单', kind: 'alarm', status: 'warn', rows: [['发现方式', '红外触发'], ['处置', '已派单']], note: '红外相机触发疑似盗伐，就近护林员已接单前往核查取证。' },
+    { x: 1227.2, y: 1019.5, title: '红外相机 · 狍', kind: 'camera', status: 'ok', channel: 'CAM-44 红外相机', rows: [['触发', '野生动物'], ['电量', '76%']], note: '红外相机布设在兽道，可用于野生动物活动监测与盗猎预警。' }
   ],
 };
 const FORESTG_LIVESTOCK: Scene = {
@@ -4358,6 +4497,11 @@ const FORESTG_LIVESTOCK: Scene = {
     { x: 657.1, y: 388.9, text: '粪污处理池', size: 11.11, tone: 'hint' },
     { x: 757.5, y: 199.9, text: '进场道路 2.4 km', size: 11.11, tone: 'hint' },
   ],
+  hotspots: [
+    { x: 612.5, y: 405.5, title: '育肥棚 10 栋 · 存栏 12,480 头', kind: 'station', status: 'ok', rows: [['存栏', '12,480 头'], ['棚舍', '10 栋']], note: '育肥棚温湿度与环境监测接入，存栏与出栏计划按批次管理。' },
+    { x: 898.7, y: 588.9, title: '检疫点', kind: 'station', status: 'ok', rows: [['今日检疫', '86 头'], ['异常', '0 头']], note: '入场与出场检疫记录上链，异常个体自动隔离并上报兽医站。' },
+    { x: 657.1, y: 388.9, title: '粪污处理池', kind: 'station', status: 'ok', rows: [['液位', '68%'], ['日处理', '120 t']], note: '粪污资源化处理运行正常，沼液还田与消纳地块台账可追溯。' }
+  ],
 };
 const FORESTG_ECOLOGY: Scene = {
   geo: { center: [129.2415, 48.0906], style: 'satellite', z: 16, place: '五营林业局 · 林种结构与碳汇样地' },
@@ -4386,6 +4530,11 @@ const FORESTG_ECOLOGY: Scene = {
     { x: 768.2, y: 340.0, text: '针阔混交林 38%', size: 13.2, tone: 'label' },
     { x: 1303.6, y: 340.0, text: '阔叶林 16% · 柞 / 桦', size: 13.2, tone: 'label' },
     { x: 381.6, y: 873.4, text: '退化林修复区 3,200 亩', size: 12.0, tone: 'label' },
+  ],
+  hotspots: [
+    { x: 946.7, y: 940.1, title: '碳通量塔 42 m', kind: 'station', status: 'ok', rows: [['通量', '-2.6 μmol'], ['数据完整率', '98%']], note: '涡度相关系统连续观测林分碳通量，可输出月尺度碳汇核算。' },
+    { x: 1571.3, y: 473.3, title: '水文站 · 离线', kind: 'alarm', status: 'fault', rows: [['在线状态', '离线 3 h'], ['处置', '已派单']], note: '水文站通信中断，已派员现场核查供电与遥测终端。' },
+    { x: 366.7, y: 273.3, title: 'P-01 固定样地', kind: 'station', status: 'ok', rows: [['样地面积', '0.06 hm²'], ['复测周期', '5 年']], note: '固定样地每木检尺数据入库，支撑林分生长量与碳储量核算。' }
   ],
 };
 
@@ -4491,6 +4640,11 @@ const AGRIG_ENV: Scene = {
     { x: 743.3, y: 45.8, text: '土壤墒情 5 站 · 10/20/40 cm 三层', size: 9.72, tone: 'hint' },
     { x: 727.1, y: 836.4, text: '空气温 24.6℃ · 湿度 78% · 日照 8.2 h', size: 8.75, tone: 'hint' },
   ],
+  hotspots: [
+    { x: 629.9, y: 131.7, title: '1# 墒情站', kind: 'station', status: 'ok', rows: [['土壤含水率', '24.6%'], ['埋深', '20 cm']], note: '墒情站按 10/20/40cm 三层监测，含水率低于阈值自动提示灌溉。' },
+    { x: 824.3, y: 272.6, title: '虫情测报灯', kind: 'station', status: 'warn', rows: [['今日诱虫', '386 头'], ['优势种', '二化螟']], note: '诱虫量较昨日上升，建议结合积温模型研判防治窗口。' },
+    { x: 743.3, y: 771.6, title: '5# 墒情站', kind: 'station', status: 'ok', rows: [['土壤含水率', '19.2%'], ['埋深', '40 cm']], note: '深层含水率偏低，需关注该地块灌溉排程与渠首供水匹配。' }
+  ],
 };
 const AGRIG_IRRIGATION: Scene = {
   geo: { center: [132.584072, 47.229684], style: 'satellite', z: 17, place: '七星农场 · 干渠—支渠—斗渠灌溉系统' },
@@ -4528,6 +4682,11 @@ const AGRIG_IRRIGATION: Scene = {
     { x: 788.2, y: 23.2, text: '渠首泵站 · 4 台 630 kW', size: 11.17, tone: 'label' },
     { x: 567.9, y: 933.7, text: '渠系水利用系数 0.68 · 轮灌 6 组 · 今日供水 3.2 万 m³', size: 10.05, tone: 'hint' },
   ],
+  hotspots: [
+    { x: 584.1, y: 201.4, title: '1# 分水闸', kind: 'valve', status: 'ok', rows: [['开度', '45%'], ['过流', '1.62 m³/s']], note: '分水闸按渠系配水计划远程调节，开度与量水堰数据联动校核。' },
+    { x: 820.6, y: 836.5, title: '量水堰 · 1.86 m³/s', kind: 'station', status: 'ok', rows: [['流量', '1.86 m³/s'], ['计量误差', '1.2%']], note: '量水堰为渠系水量结算依据，可导出分时段用水台账。' },
+    { x: 810.9, y: 528.7, title: '水位站 · 1.42 m', kind: 'station', status: 'ok', rows: [['水位', '1.42 m'], ['警戒', '2.10 m']], note: '干渠水位低于警戒值，运行平稳，可结合闸门调度预判渠末供水。' }
+  ],
 };
 const AGRIG_MACHINE: Scene = {
   geo: { center: [132.575822, 47.229347], style: 'satellite', z: 17, place: '七星农场 · 农机库区与作业调度' },
@@ -4564,6 +4723,11 @@ const AGRIG_MACHINE: Scene = {
     { x: 563.3, y: 325.8, text: '加油罐 2×20 t', size: 10.27, tone: 'hint' },
     { x: 1241.5, y: 437.4, text: '秋翻地块 · 2,600 亩', size: 10.84, tone: 'hint' },
     { x: 1047.1, y: 907.2, text: '在线 118/128 · 今日作业 1.2 万亩 · 故障 2 台', size: 10.27, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 1111.9, y: 417.9, title: '收割机 03 · 作业', kind: 'work', status: 'ok', rows: [['作业亩数', '186 亩'], ['速度', '5.2 km/h']], note: '收割机按规划路径作业，割台损失率与亩产实时回传。' },
+    { x: 1435.9, y: 793.8, title: '深松机 08 · 待派', kind: 'work', status: 'warn', rows: [['状态', '待派单'], ['等待', '2.5 h']], note: '深松机闲置待派，建议按地块作业优先级补派任务。' },
+    { x: 1047.1, y: 810, title: '故障车 02 · 返场', kind: 'alarm', status: 'warn', rows: [['故障码', 'P0217'], ['处置', '返场维修']], note: '故障车已脱线返场，需同步调整该地块作业计划避免误农时。' }
   ],
 };
 const AGRIG_YIELD: Scene = {
@@ -4604,6 +4768,11 @@ const AGRIG_YIELD: Scene = {
     { x: 332.9, y: 46.9, text: '粮仓 3.2 万 t', size: 9.28, tone: 'hint' },
     { x: 231.7, y: 101.9, text: '晒场 / 地磅', size: 9.28, tone: 'hint' },
     { x: 796.5, y: 808.1, text: '平均单产 615 kg/亩 · 总产 7.7 万 t · 优质稻 68%', size: 9.28, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 666.9, y: 241.1, title: 'S-01 测产样点', kind: 'station', status: 'ok', rows: [['理论亩产', '612 kg/亩'], ['含水量', '16.8%']], note: '样点实割实测数据用于校核遥感估产模型，误差控制在 3% 以内。' },
+    { x: 699.3, y: 448.4, title: 'S-03 测产样点', kind: 'station', status: 'ok', rows: [['理论亩产', '598 kg/亩'], ['含水量', '17.2%']], note: '样点长势与周边地块一致，可作为该管理区产量基准点。' },
+    { x: 1104.3, y: 633.1, title: 'S-04 测产样点', kind: 'station', status: 'warn', rows: [['理论亩产', '546 kg/亩'], ['同比', '-6.4%']], note: '该样点单产同比下降，建议核查播期、施肥与病害发生情况。' }
   ],
 };
 
@@ -4663,6 +4832,11 @@ const MINEG_STRIP: Scene = {
     { x: 592.8, y: 475.0, text: '爆破区 · 警戒 200 m', size: 12.0, tone: 'value' },
     { x: 570.7, y: 1072.0, text: '采煤台阶 · 4# 煤', size: 12.0, tone: 'label' },
   ],
+  hotspots: [
+    { x: 445.4, y: 202.3, title: '电铲 05 · 剥离', kind: 'station', status: 'ok', rows: [['台效', '1,860 m³/班'], ['状态', '作业中']], note: '电铲 05 在东部剥离台阶作业，铲斗循环与卡车供给匹配良好。' },
+    { x: 836, y: 305.5, title: '电铲 06 · 剥离', kind: 'station', status: 'warn', rows: [['台效', '1,420 m³/班'], ['等待', '偏高']], note: '电铲 06 等车时间偏长，建议调整卡车调度或临时降台。' },
+    { x: 998.1, y: 718.2, title: '单斗 02 · 装车', kind: 'station', status: 'ok', rows: [['装载', '220 t/斗'], ['车次', '36 车/班']], note: '单斗在破碎站受料口装车，可核对车型与额定载重防止超载。' }
+  ],
 };
 
 const MINEG_HAUL: Scene = {
@@ -4689,6 +4863,11 @@ const MINEG_HAUL: Scene = {
   ],
   texts: [
     { x: 598.2, y: 1263.8, text: '内排土场 · 卸点 D2', size: 14.05, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 1180.4, y: 803.2, title: '卡车 07 · 重载 220 t', kind: 'station', status: 'ok', rows: [['载重', '220 t'], ['车速', '18 km/h']], note: '重载卡车按运输主干道行驶，超速与偏航自动告警。' },
+    { x: 1453.1, y: 582.1, title: '交叉口 J1', kind: 'station', status: 'warn', rows: [['小时车流', '62 车'], ['冲突', '3 次']], note: 'J1 交叉口车流密集且出现会车冲突，建议优化信号与行车组织。' },
+    { x: 1600.5, y: 139.9, title: '交叉口 J2 · 出坑', kind: 'station', status: 'ok', rows: [['小时车流', '48 车'], ['排队', '1.2 min']], note: '出坑口通行顺畅，可承接剥离台阶增量运输。' }
   ],
 };
 
@@ -4719,6 +4898,11 @@ const MINEG_PLANT: Scene = {
     { x: 442.9, y: 110.9, text: '主厂房 · 重介分选', size: 10.5, tone: 'label' },
     { x: 535.1, y: 538.7, text: '快速装车站 · 5,000 t/h', size: 10.5, tone: 'label' },
   ],
+  hotspots: [
+    { x: 442.9, y: 110.9, title: '主厂房 · 重介分选', kind: 'station', status: 'ok', rows: [['入洗量', '1,850 t/h'], ['精煤产率', '68%']], note: '重介分选密度闭环控制，精煤灰分稳定在 9.8% 以内。' },
+    { x: 498.2, y: 276.8, title: '浓缩池', kind: 'station', status: 'warn', rows: [['底流浓度', '38%'], ['溢流水浊度', '偏高']], note: '浓缩池溢流水浊度偏高，建议加大絮凝剂投加并核查耙架扭矩。' },
+    { x: 535.1, y: 538.7, title: '快速装车站 · 5,000 t/h', kind: 'station', status: 'ok', rows: [['装车能力', '5,000 t/h'], ['今日装车', '4 列']], note: '快速装车站按列车计划定量装车，偏载检测与超载联锁正常。' }
+  ],
 };
 
 const MINEG_SAFETY: Scene = {
@@ -4747,6 +4931,11 @@ const MINEG_SAFETY: Scene = {
   texts: [
     { x: 886.5, y: 386.7, text: '北帮 · 累计位移 12.4 mm/d', size: 15.84, tone: 'value' },
     { x: 326.4, y: 1212.1, text: '内排土场 · 位移监测区', size: 15.84, tone: 'hint' },
+  ],
+  hotspots: [
+    { x: 1940.4, y: 408.8, title: '边坡雷达站 R1', kind: 'station', status: 'ok', rows: [['监测范围', '1.2 km²'], ['位移速率', '0.8 mm/h']], note: '边坡雷达连续监测东帮，位移速率在阈值内，雨季加密观测频次。' },
+    { x: 363.2, y: 954.2, title: '排土场雷达 R2', kind: 'station', status: 'warn', rows: [['位移速率', '3.6 mm/h'], ['阈值', '3.0 mm/h']], note: '排土场位移速率超阈值，已限制下部作业并安排现场复核。' },
+    { x: 2006.7, y: 806.8, title: '应急集合点', kind: 'work', status: 'ok', rows: [['可容纳', '300 人'], ['演练', '本季 2 次']], note: '应急集合点位于稳定区，撤离路线与广播联动已演练验证。' }
   ],
 };
 
