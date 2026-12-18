@@ -19,6 +19,7 @@ reg('ScreenMainInner', () => import('@/components/business/ScreenMainInner.vue')
 
 /* ---------- 自由设计通用渲染器（AI 自由设计模式，不依赖业务组件） ---------- */
 reg('FreeChart', () => import('@/components/charts/ChartBase.vue'));
+reg('MedicalLiveStat', () => import('@/components/charts/MedicalLiveStat.vue'));
 reg('FreeStatCard', () => import('@/components/charts/FreeStatCard.vue'));
 reg('FreeTable', () => import('@/components/charts/FreeTable.vue'));
 reg('FreeText', () => import('@/components/charts/FreeText.vue'));

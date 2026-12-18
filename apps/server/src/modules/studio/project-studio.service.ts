@@ -749,7 +749,8 @@ export class ProjectStudioService implements OnModuleInit {
         component: r.component,
         zone: r.zone,
         dataset: r.id,
-        binding: {
+        // 模板可显式指定 binding（实时接口 / 自有网关），未指定才回落到 mock 源
+        binding: (r as { binding?: unknown }).binding ?? {
           type: 'rest' as const,
           url: `/api/mock/${tpl.key}/${d.menuKey}/${r.id}`,
           method: 'GET',

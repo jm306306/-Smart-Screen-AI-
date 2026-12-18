@@ -812,7 +812,8 @@ const MEDICAL_TEMPLATE: IndustryTemplate = {
   home: {
     title: '智慧医疗 · 互联网医院运行总览',
     regions: [
-      { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:hospital-building', title: '运营态势', options: { items: [{ label: '在线问诊', value: '2,860 单' }, { label: '今日门诊', value: '8,642 人次' }, { label: '在院患者', value: '1,728 人' }] } },
+      // 运营态势直接吃患者端实时事件（/api/medical/live/cards），挂号/问诊/报告一落地此卡即跳动
+      { id: 'm1', zone: 'left-top', component: 'MedicalLiveStat', icon: 'mdi:hospital-building', title: '运营态势 · 实时', options: {} },
       { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 7 日业务量', options: { chartType: 'line', categories: ['12-12', '12-13', '12-14', '12-15', '12-16', '12-17', '12-18'], series: [{ name: '在线问诊', data: [2412, 2568, 2480, 2716, 2684, 2540, 2860] }, { name: '门诊量', data: [7820, 8064, 7920, 8412, 8586, 8320, 8642] }] } },
       { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '科室接诊 TOP', options: { variant: 'table', fontSize: 12, columns: [{ prop: 'dept', label: '科室' }, { prop: 'online', label: '在线问诊' }, { prop: 'offline', label: '门诊量' }, { prop: 'wait', label: '候诊' }], data: [{ dept: '呼吸内科', online: 296, offline: 1268, wait: '46 分钟' }, { dept: '心血管内科', online: 412, offline: 1086, wait: '38 分钟' }, { dept: '儿科', online: 264, offline: 968, wait: '42 分钟' }, { dept: '内分泌科', online: 368, offline: 786, wait: '22 分钟' }, { dept: '全科医学', online: 486, offline: 642, wait: '14 分钟' }, { dept: '皮肤科', online: 218, offline: 386, wait: '12 分钟' }], scroll: true, poll: 5000 } },
       { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '院区总览 · 门诊 / 急诊 / 医技 / 住院 / 互联网医院', options: { industry: 'med-overview', title: '院区总览 · 门诊 / 急诊 / 医技 / 住院 / 互联网医院' } },

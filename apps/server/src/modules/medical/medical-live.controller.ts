@@ -78,6 +78,22 @@ export class MedicalLiveController {
     };
   }
 
+  /** 供 FreeStatCard 直接消费：{ items }（大屏首页「运营态势 · 实时」绑定此接口） */
+  @Get('live/cards')
+  cards() {
+    const c = state.counters;
+    return {
+      code: 200,
+      data: {
+        items: [
+          { label: '今日门诊', value: c.outpatient.toLocaleString('zh-CN'), unit: '人次', decor: 'glow' },
+          { label: '在线问诊', value: c.consult.toLocaleString('zh-CN'), unit: '单', decor: 'glow' },
+          { label: 'AI 报告解读', value: c.aiRead.toLocaleString('zh-CN'), unit: '份', decor: 'glow' },
+        ],
+      },
+    };
+  }
+
   /** 供 FreeTable 类组件直接消费：{ list, rows } */
   @Get('live/queue')
   queue() {
