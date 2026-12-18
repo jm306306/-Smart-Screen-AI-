@@ -9,15 +9,27 @@ import MobileConsult from './MobileConsult.vue';
 import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
 import MobileRegister from './MobileRegister.vue';
+import MobileImaging from './MobileImaging.vue';
+import MobileNotice from './MobileNotice.vue';
+import MobileHospital from './MobileHospital.vue';
+import MobileMine from './MobileMine.vue';
+import MobileTabBar from './MobileTabBar.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'triage' | 'consult' | 'report' | 'register';
+type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['triage', 'consult', 'report', 'register'].includes(initial ?? '') ? (initial as View) : 'home',
+  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging'].includes(initial ?? '')
+    ? (initial as View)
+    : 'home',
 );
 const back = () => (view.value = 'home');
+/** 底部 Tab / 站内跳转统一入口：切页后回到顶部，避免残留滚动位置 */
+const go = (next: View) => {
+  view.value = next;
+  window.scrollTo({ top: 0, behavior: 'auto' });
+};
 
 const quick = [
   { label: '预约挂号', desc: '按科室 / 专家', icon: 'mdi:calendar-month-outline', tone: 'teal' },
@@ -62,6 +74,10 @@ const orders = [
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
+  <MobileImaging v-else-if="view === 'imaging'" :on-back="back" />
+  <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
+  <MobileHospital v-else-if="view === 'hospital'" :on-open="go" :on-tab="go" />
+  <MobileMine v-else-if="view === 'mine'" :on-open="go" :on-tab="go" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">
@@ -125,7 +141,7 @@ const orders = [
           v-for="s in services"
           :key="s.label"
           class="mp-service"
-          @click="['报告查询', '检验结果', '影像报告'].includes(s.label) ? (view = 'report') : null"
+          @click="s.label === '影像报告' || s.label === '影像CT' ? (view = 'imaging') : ['报告查询', '检验结果'].includes(s.label) ? (view = 'report') : null"
         >
           <span class="mp-service-icon" :style="{ color: s.color, background: s.color + '14' }">
             <SvgIcon :icon="s.icon" :size="21" />
@@ -154,7 +170,7 @@ const orders = [
             v-for="a in aiSkills"
             :key="a.title"
             class="mp-ai-item"
-            @click="a.title === 'AI 报告解读' ? (view = 'report') : view = 'triage'"
+            @click="a.title === 'AI 报告解读' ? (view = 'report') : a.title === '影像初筛' ? (view = 'imaging') : view = 'triage'"
           >
             <SvgIcon :icon="a.icon" :size="20" color="#0FA3A3" />
             <strong>{{ a.title }}</strong>
@@ -202,12 +218,7 @@ const orders = [
       <p class="mp-foot">互联网诊疗仅限常见病、慢性病复诊 · 急危重症请拨打 120</p>
     </div>
 
-    <nav class="mp-tabbar">
-      <div class="mp-tab on"><SvgIcon icon="mdi:home-variant-outline" :size="21" /><small>首页</small></div>
-      <div class="mp-tab"><SvgIcon icon="mdi:message-text-outline" :size="21" /><small>消息</small></div>
-      <div class="mp-tab"><SvgIcon icon="mdi:hospital-building" :size="21" /><small>医院</small></div>
-      <div class="mp-tab"><SvgIcon icon="mdi:account-outline" :size="21" /><small>我的</small></div>
-    </nav>
+    <MobileTabBar active="home" :unread="3" @select="go" />
   </div>
 </template>
 
@@ -366,16 +377,4 @@ const orders = [
 
 .mp-foot { margin: 14px 18px 4px; font-size: 10px; color: #9aa6b2; text-align: center; line-height: 1.6; }
 
-.mp-tabbar {
-  position: fixed; bottom: 0; left: 50%; transform: translateX(-50%);
-  width: 100%; max-width: 430px;
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
-  background: rgba(255, 255, 255, 0.96);
-  border-top: 1px solid #e8edf2;
-  padding: 8px 0 10px;
-  backdrop-filter: blur(8px);
-}
-.mp-tab { display: flex; flex-direction: column; align-items: center; gap: 3px; color: #97a3b0; }
-.mp-tab.on { color: #0b8f96; }
-.mp-tab small { font-size: 10.5px; }
 </style>
