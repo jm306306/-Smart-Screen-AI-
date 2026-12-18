@@ -2,7 +2,7 @@
  * 患者端动作 → 大屏联动的埋点通道
  * 任何一次真实动作都会 POST 到 /api/medical/events，大屏与联动页轮询同一份计数。
  */
-export type MedicalEventType = 'register' | 'consult' | 'report' | 'triage' | 'pay';
+export type MedicalEventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead';
 
 export function emitMedicalEvent(
   type: MedicalEventType,
