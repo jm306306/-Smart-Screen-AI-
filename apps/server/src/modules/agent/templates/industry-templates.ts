@@ -792,6 +792,41 @@ const EXTRA_SEEDS: TplSeed[] = [
 
 INDUSTRY_TEMPLATES.push(...EXTRA_SEEDS.map(buildIndustryTemplate));
 
+/* 智慧医疗 · 互联网医院：首页总览（院区场景 + 数智员工辅助诊疗任务） */
+const MEDICAL_TEMPLATE: IndustryTemplate = {
+  key: 'medical',
+  name: '智慧医疗',
+  industry: ['医疗', 'medical', '互联网医院', '智慧医院', 'healthcare'],
+  description: '互联网医院与智慧医院：在线诊疗、门诊住院、AI 辅助诊疗（影像分析 / 报告解读）、慢病随访',
+  theme: 'medical-teal',
+  layout: 'screen-main',
+  ratio: '332',
+  menu: [
+    { key: 'home', label: '运行总览' },
+    { key: 'run', label: '在线诊疗' },
+    { key: 'video', label: '门诊住院' },
+    { key: 'diagnosis', label: 'AI 辅助诊疗' },
+    { key: 'security', label: '慢病随访' },
+  ],
+  projectName: '智慧医疗 · 互联网医院平台',
+  home: {
+    title: '智慧医疗 · 互联网医院运行总览',
+    regions: [
+      { id: 'm1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:hospital-building', title: '运营态势', options: { items: [{ label: '在线问诊', value: '2,860 单' }, { label: '今日门诊', value: '8,642 人次' }, { label: '在院患者', value: '1,728 人' }] } },
+      { id: 'm2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 7 日业务量', options: { chartType: 'line', categories: ['12-12', '12-13', '12-14', '12-15', '12-16', '12-17', '12-18'], series: [{ name: '在线问诊', data: [2412, 2568, 2480, 2716, 2684, 2540, 2860] }, { name: '门诊量', data: [7820, 8064, 7920, 8412, 8586, 8320, 8642] }] } },
+      { id: 'm3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '科室接诊 TOP', options: { variant: 'table', fontSize: 12, columns: [{ prop: 'dept', label: '科室' }, { prop: 'online', label: '在线问诊' }, { prop: 'offline', label: '门诊量' }, { prop: 'wait', label: '候诊' }], data: [{ dept: '呼吸内科', online: 296, offline: 1268, wait: '46 分钟' }, { dept: '心血管内科', online: 412, offline: 1086, wait: '38 分钟' }, { dept: '儿科', online: 264, offline: 968, wait: '42 分钟' }, { dept: '内分泌科', online: 368, offline: 786, wait: '22 分钟' }, { dept: '全科医学', online: 486, offline: 642, wait: '14 分钟' }, { dept: '皮肤科', online: 218, offline: 386, wait: '12 分钟' }], scroll: true, poll: 5000 } },
+      { id: 'm4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '院区总览 · 门诊 / 急诊 / 医技 / 住院 / 互联网医院', options: { industry: 'med-overview', title: '院区总览 · 门诊 / 急诊 / 医技 / 住院 / 互联网医院' } },
+      { id: 'm5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '线上服务构成', options: { chartType: 'pie', series: [{ name: '单', data: [{ name: '在线问诊', value: 2860 }, { name: '预约挂号', value: 4120 }, { name: '报告查询', value: 1860 }, { name: '在线续方', value: 412 }] }] } },
+      { id: 'm6', zone: 'right-middle', component: 'FreeStatCard', icon: 'hud:quality', title: 'AI 辅助能力', options: { items: [{ label: '影像分析', value: '1,286 例' }, { label: '报告解读', value: '1,204 份' }, { label: '建议采纳率', value: '86%' }] } },
+      { id: 'm7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:robot', title: '数智员工 · 今日任务', options: { columns: [{ prop: 'time', label: '时间' }, { prop: 'task', label: '任务' }, { prop: 'scope', label: '覆盖' }, { prop: 'status', label: '状态' }], data: [{ time: '08:20', task: '影像 AI 初筛', scope: '1,204 例', status: '已完成' }, { time: '09:40', task: '检验结果异常解读', scope: '386 份', status: '进行中' }, { time: '10:15', task: '危急值闭环提醒', scope: '9 例', status: '已通知' }, { time: '14:10', task: '病历内涵质控', scope: '218 份', status: '进行中' }, { time: '16:30', task: '慢病 AI 外呼随访', scope: '1,286 次', status: '已完成' }], scroll: true, poll: 5000 } },
+      { id: 'm8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时业务量', options: { chartType: 'bar', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '门诊', data: [1268, 1586, 1086, 862, 796, 328, 96] }, { name: '在线问诊', data: [186, 342, 268, 396, 452, 386, 268] }] } },
+    ],
+  },
+  notes: '院区用 bld 块做门诊/医技/住院楼、gate 做院区主入口；线上链路与 AI 影像用 block 卡片 + flow 连线；慢病随访用 nodes 做社区网点、dashed flow 做网格连线',
+};
+
+INDUSTRY_TEMPLATES.push(MEDICAL_TEMPLATE);
+
 /* ============================================================
  * 行业首页档案（2026-11-27）
  *
@@ -1069,7 +1104,56 @@ const PORT_PAGES = [
   ] },
 ];
 
+/* ============================================================
+ * 智慧医疗 · 互联网医院（2026-12-18）
+ * 四个二级页：在线诊疗 / 门诊住院 / AI 辅助诊疗 / 慢病随访
+ * 中区主视觉分别用 med-net / med-clinic / med-ai / med-follow 四套场景
+ * ============================================================ */
+const MED_PAGES = [
+  subPage('nav1', '在线诊疗', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:stethoscope', title: '在线问诊态势', options: { items: [{ label: '今日问诊', value: '2,860 单' }, { label: '在线医生', value: '128 人' }, { label: '平均响应', value: '3.2 分钟' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '分时问诊量', options: { chartType: 'line', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '图文问诊', data: [186, 342, 268, 396, 452, 386, 268] }, { name: '视频问诊', data: [42, 86, 64, 112, 138, 96, 58] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '科室接诊量', options: { columns: [{ prop: 'dept', label: '科室' }, { prop: 'count', label: '问诊量' }, { prop: 'resp', label: '平均响应' }, { prop: 'rate', label: '好评率' }], data: [{ dept: '全科医学', count: 486, resp: '2.1 分钟', rate: '98.6%' }, { dept: '心血管内科', count: 412, resp: '3.6 分钟', rate: '97.2%' }, { dept: '内分泌科', count: 368, resp: '4.2 分钟', rate: '96.8%' }, { dept: '呼吸内科', count: 296, resp: '4.8 分钟', rate: '95.4%' }, { dept: '儿科', count: 264, resp: '2.8 分钟', rate: '98.1%' }, { dept: '皮肤科', count: 218, resp: '3.4 分钟', rate: '97.6%' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '互联网医院线上链路', options: { industry: 'med-net', title: '患者端 → 平台 → 医生 / 药师 / 配送' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '问诊类型', options: { chartType: 'pie', series: [{ name: '单', data: [{ name: '图文', value: 1658 }, { name: '视频', value: 772 }, { name: '电话', value: 430 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:prescription', title: '处方与药品', options: { items: [{ label: '电子处方', value: '412 张' }, { label: '药师审方', value: '412 张' }, { label: '配送发药', value: '386 单' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '待接诊队列', options: { columns: [{ prop: 'patient', label: '患者' }, { prop: 'dept', label: '科室' }, { prop: 'wait', label: '等待' }, { prop: 'status', label: '状态' }], data: [{ patient: '王**', dept: '心血管内科', wait: '6 分钟', status: '待接诊' }, { patient: '李**', dept: '呼吸内科', wait: '4 分钟', status: '待接诊' }, { patient: '张**', dept: '内分泌科', wait: '2 分钟', status: '接诊中' }, { patient: '刘**', dept: '皮肤科', wait: '5 分钟', status: '待接诊' }, { patient: '陈**', dept: '儿科', wait: '1 分钟', status: '接诊中' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时处方量', options: { chartType: 'bar', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '处方', data: [26, 58, 42, 76, 92, 68, 50] }] } },
+  ]),
+  subPage('nav2', '门诊住院', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:hospital-building', title: '门诊态势', options: { items: [{ label: '今日门诊', value: '8,642 人次' }, { label: '预约就诊率', value: '76%' }, { label: '平均等候', value: '23 分钟' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 7 日门诊量', options: { chartType: 'line', categories: ['12-12', '12-13', '12-14', '12-15', '12-16', '12-17', '12-18'], series: [{ name: '门诊量', data: [7820, 8064, 7920, 8412, 8586, 8320, 8642] }], axisMin: 7600 } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '科室门诊 TOP', options: { variant: 'table', fontSize: 12, columns: [{ prop: 'dept', label: '科室' }, { prop: 'count', label: '门诊量' }, { prop: 'appt', label: '预约率' }, { prop: 'wait', label: '候诊' }], data: [{ dept: '呼吸内科', count: 1268, appt: '82%', wait: '46 分钟' }, { dept: '心血管内科', count: 1086, appt: '79%', wait: '38 分钟' }, { dept: '儿科', count: 968, appt: '74%', wait: '42 分钟' }, { dept: '骨科', count: 842, appt: '76%', wait: '28 分钟' }, { dept: '消化内科', count: 786, appt: '81%', wait: '24 分钟' }, { dept: '眼科', count: 642, appt: '72%', wait: '18 分钟' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '门诊住院平面', options: { industry: 'med-clinic', title: '门诊大厅 / 诊区 / 检验 / 日间手术 / 住院病区' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '挂号渠道', options: { chartType: 'pie', series: [{ name: '人次', data: [{ name: '手机端', value: 5012 }, { name: '自助机', value: 1748 }, { name: '人工窗口', value: 1542 }, { name: '诊间加号', value: 340 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:bed', title: '住院运行', options: { items: [{ label: '开放床位', value: '1,860 张' }, { label: '使用率', value: '92.4%' }, { label: '平均住院日', value: '6.8 天' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '病区床位动态', options: { columns: [{ prop: 'ward', label: '病区' }, { prop: 'bed', label: '床位' }, { prop: 'used', label: '使用率' }, { prop: 'status', label: '状态' }], data: [{ ward: '心内科 A 区', bed: '50', used: '100%', status: '满床' }, { ward: '神内科 B 区', bed: '50', used: '96%', status: '加床' }, { ward: '呼吸科 C 区', bed: '50', used: '92%', status: '正常' }, { ward: '普外科 D 区', bed: '50', used: '84%', status: '正常' }, { ward: '骨科 E 区', bed: '50', used: '88%', status: '正常' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时门诊量', options: { chartType: 'bar', categories: ['08:00', '09:00', '10:00', '11:00', '14:00', '15:00', '16:00'], series: [{ name: '人次', data: [1268, 1642, 1586, 1086, 862, 796, 622] }] } },
+  ]),
+  subPage('nav3', 'AI 辅助诊疗', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'hud:quality', title: 'AI 能力态势', options: { items: [{ label: '今日影像推理', value: '1,286 例' }, { label: '报告解读', value: '1,204 份' }, { label: '建议采纳率', value: '86%' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: 'AI 调用趋势', options: { chartType: 'line', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '影像分析', data: [186, 268, 242, 296, 312, 226, 96] }, { name: '报告解读', data: [142, 206, 188, 246, 268, 186, 84] }] } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: 'AI 辅助诊断建议', options: { columns: [{ prop: 'case', label: '病例' }, { prop: 'concl', label: 'AI 结论' }, { prop: 'conf', label: '置信度' }, { prop: 'adopt', label: '医生处置' }], data: [{ case: 'CT-2086', concl: '肺结节 6mm', conf: '0.94', adopt: '已采纳' }, { case: 'CT-2071', concl: '钙化 312 CTA', conf: '0.88', adopt: '已采纳' }, { case: 'MR-1042', concl: '腰突 L4-L5', conf: '0.91', adopt: '已采纳' }, { case: 'DR-3368', concl: '桡骨骨折', conf: '0.76', adopt: '人工复核' }, { case: 'CT-2069', concl: '未见明显异常', conf: '0.97', adopt: '已采纳' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: 'AI 影像中心', options: { industry: 'med-ai', title: 'CT / MR / PACS / AI 推理 / 阅片 / 报告' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: 'AI 调用构成', options: { chartType: 'pie', series: [{ name: '次', data: [{ name: '影像分析', value: 1286 }, { name: '报告解读', value: 1204 }, { name: '辅助诊断', value: 486 }, { name: '病历质控', value: 218 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'hud:gauge', title: '模型质量', options: { items: [{ label: '敏感度', value: '96.8%' }, { label: '特异度', value: '91.2%' }, { label: '平均耗时', value: '6.4 秒' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '待人工复核', options: { columns: [{ prop: 'no', label: '检查号' }, { prop: 'item', label: '检查' }, { prop: 'hint', label: 'AI 提示' }, { prop: 'status', label: '状态' }], data: [{ no: 'CT-2086', item: '胸部 CT', hint: '肺结节 6mm', status: '复核中' }, { no: 'DR-3368', item: '左腕 DR', hint: '骨折待排', status: '待复核' }, { no: 'MR-1046', item: '头颅 MR', hint: '腔隙灶', status: '复核中' }, { no: 'CT-2092', item: '腹部 CT', hint: '胆囊结石', status: '待复核' }, { no: 'US-1180', item: '甲状腺超声', hint: 'TI-RADS 3', status: '已复核' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时 AI 调用', options: { chartType: 'bar', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '次', data: [328, 474, 430, 542, 580, 412, 180] }] } },
+  ]),
+  subPage('nav4', '慢病随访', [
+    { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:heart-pulse', title: '慢病管理态势', options: { items: [{ label: '在管患者', value: '12,470 人' }, { label: '血压达标率', value: '78.6%' }, { label: '血糖达标率', value: '64.2%' }] } },
+    { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 6 月达标率', options: { chartType: 'line', categories: ['7月', '8月', '9月', '10月', '11月', '12月'], series: [{ name: '血压达标', data: [72.4, 73.8, 75.2, 76.4, 77.6, 78.6] }, { name: '血糖达标', data: [58.6, 59.8, 61.2, 62.4, 63.4, 64.2] }], axisMin: 50 } },
+    { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '今日随访任务', options: { columns: [{ prop: 'patient', label: '患者' }, { prop: 'disease', label: '病种' }, { prop: 'plan', label: '随访方式' }, { prop: 'status', label: '状态' }], data: [{ patient: '赵**', disease: '高血压', plan: 'AI 外呼 + 血压复测', status: '已完成' }, { patient: '孙**', disease: '2 型糖尿病', plan: '家庭医生上门', status: '进行中' }, { patient: '周**', disease: '冠心病', plan: '门诊复诊提醒', status: '待执行' }, { patient: '吴**', disease: 'COPD', plan: '肺功能复查提醒', status: '待执行' }, { patient: '郑**', disease: '高血压', plan: '用药依从性回访', status: '已完成' }], scroll: true, poll: 5000 } },
+    { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '慢病随访网格', options: { industry: 'med-follow', title: '慢病中心 / 社区网点 / 家庭医生 / AI 外呼' } },
+    { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '病种构成', options: { chartType: 'pie', series: [{ name: '人', data: [{ name: '高血压', value: 5736 }, { name: '糖尿病', value: 3990 }, { name: '冠心病', value: 1746 }, { name: 'COPD', value: 998 }] }] } },
+    { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:phone-in-talk', title: '随访效率', options: { items: [{ label: 'AI 外呼', value: '1,286 次/日' }, { label: '接通率', value: '68%' }, { label: '闭环率', value: '92%' }] } },
+    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '失访与处置', options: { columns: [{ prop: 'community', label: '社区' }, { prop: 'lost', label: '失访' }, { prop: 'reason', label: '原因' }, { prop: 'action', label: '处置' }], data: [{ community: '丰台社区', lost: 38, reason: '电话变更', action: '网格员上门' }, { community: '朝阳社区', lost: 12, reason: '多次未接', action: '短信 + 复呼' }, { community: '通州社区', lost: 9, reason: '外出务工', action: '家属代管' }, { community: '西城社区', lost: 6, reason: '拒绝随访', action: '转门诊沟通' }], scroll: true, poll: 5000 } },
+    { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时外呼量', options: { chartType: 'bar', categories: ['09:00', '10:00', '11:00', '14:00', '15:00', '16:00', '17:00'], series: [{ name: '次', data: [186, 268, 242, 216, 198, 168, 108] }] } },
+  ]),
+];
+
 const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {};
+SUB_PAGES.medical = MED_PAGES;
 
 /* ---------- 其余行业的二级页：统一骨架 + 行业名词，避免只有首页能看 ---------- */
 /** 每个行业四个业务对象名词：[对象, 对象, 对象, 对象]，用于生成各页标题与列名 */

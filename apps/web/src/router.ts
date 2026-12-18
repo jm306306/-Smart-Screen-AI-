@@ -37,6 +37,12 @@ const router = createRouter({
       ],
     },
     {
+      path: '/m',
+      name: 'mobile-patient',
+      component: () => import('./views/mobile/MobilePatient.vue'),
+      meta: { title: '患者端 · 互联网医院' },
+    },
+    {
       path: '/help',
       name: 'help',
       component: () => import('./views/help/HelpPage.vue'),

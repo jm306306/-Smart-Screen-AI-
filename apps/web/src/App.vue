@@ -8,7 +8,7 @@ import { useScreenStore } from '@/stores/screen';
 const route = useRoute();
 const router = useRouter();
 const screenStore = useScreenStore();
-const standalone = computed(() => route.path.startsWith('/admin') || route.path.startsWith('/help'));
+const standalone = computed(() => route.path.startsWith('/admin') || route.path.startsWith('/help') || route.path.startsWith('/m'));
 const tabs = [
   { path: '/', label: '大屏预览' },
   { path: '/assemble', label: '对话装配' },
