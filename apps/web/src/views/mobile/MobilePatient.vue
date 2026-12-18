@@ -5,9 +5,18 @@
  * 服务图标矩阵、在线问诊与推荐医生、底部四 Tab。
  */
 import { ref } from 'vue';
+import MobileConsult from './MobileConsult.vue';
+import MobileReport from './MobileReport.vue';
+import MobileTriage from './MobileTriage.vue';
 
 type Tab = 'outpatient' | 'inpatient';
+type View = 'home' | 'triage' | 'consult' | 'report';
 const tab = ref<Tab>('outpatient');
+const initial = new URLSearchParams(window.location.search).get('view');
+const view = ref<View>(
+  initial === 'triage' || initial === 'consult' || initial === 'report' ? initial : 'home',
+);
+const back = () => (view.value = 'home');
 
 const quick = [
   { label: '预约挂号', desc: '按科室 / 专家', icon: 'mdi:calendar-month-outline', tone: 'teal' },
@@ -48,7 +57,11 @@ const orders = [
 </script>
 
 <template>
-  <div class="mp-page">
+  <MobileTriage v-if="view === 'triage'" :on-back="back" />
+  <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
+  <MobileReport v-else-if="view === 'report'" :on-back="back" />
+
+  <div v-else class="mp-page">
     <div class="mp-shell">
       <header class="mp-head">
         <div class="mp-head-top">
@@ -79,7 +92,13 @@ const orders = [
       </header>
 
       <section class="mp-quick">
-        <div v-for="q in quick" :key="q.label" class="mp-quick-item" :class="q.tone">
+        <div
+          v-for="q in quick"
+          :key="q.label"
+          class="mp-quick-item"
+          :class="q.tone"
+          @click="q.label === '在线问诊' ? (view = 'consult') : null"
+        >
           <span class="mp-quick-icon"><SvgIcon :icon="q.icon" :size="22" /></span>
           <b>{{ q.label }}</b>
           <small>{{ q.desc }}</small>
@@ -100,12 +119,26 @@ const orders = [
       </section>
 
       <section class="mp-card mp-services">
-        <div v-for="s in services" :key="s.label" class="mp-service">
+        <div
+          v-for="s in services"
+          :key="s.label"
+          class="mp-service"
+          @click="['报告查询', '检验结果', '影像报告'].includes(s.label) ? (view = 'report') : null"
+        >
           <span class="mp-service-icon" :style="{ color: s.color, background: s.color + '14' }">
             <SvgIcon :icon="s.icon" :size="21" />
           </span>
           <small>{{ s.label }}</small>
         </div>
+      </section>
+
+      <section class="mp-guide" @click="view = 'triage'">
+        <span class="mp-guide-icon"><SvgIcon icon="mdi:stethoscope" :size="20" color="#0b8f96" /></span>
+        <div>
+          <b>AI 智能导诊</b>
+          <small>说说哪里不舒服，帮你挂对科室</small>
+        </div>
+        <span class="mp-guide-btn">开始</span>
       </section>
 
       <section class="mp-card mp-ai">
@@ -115,7 +148,12 @@ const orders = [
           <em>今日已服务 1,286 人次</em>
         </div>
         <div class="mp-ai-grid">
-          <div v-for="a in aiSkills" :key="a.title" class="mp-ai-item">
+          <div
+            v-for="a in aiSkills"
+            :key="a.title"
+            class="mp-ai-item"
+            @click="a.title === 'AI 报告解读' ? (view = 'report') : view = 'triage'"
+          >
             <SvgIcon :icon="a.icon" :size="20" color="#0FA3A3" />
             <strong>{{ a.title }}</strong>
             <small>{{ a.desc }}</small>
@@ -257,6 +295,21 @@ const orders = [
 .mp-service { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .mp-service-icon { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; }
 .mp-service small { font-size: 11px; color: #43505f; }
+
+.mp-guide {
+  margin: 10px 12px 0; display: flex; align-items: center; gap: 10px; cursor: pointer;
+  background: linear-gradient(120deg, #ffffff 0%, #f1fbf9 100%);
+  border: 1px solid #d9efeb; border-radius: 14px; padding: 12px 14px;
+  box-shadow: 0 4px 14px rgba(16, 60, 80, 0.06);
+}
+.mp-guide-icon {
+  width: 34px; height: 34px; border-radius: 10px; flex: none;
+  background: #e3f6f4; display: flex; align-items: center; justify-content: center;
+}
+.mp-guide div { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.mp-guide b { font-size: 13px; }
+.mp-guide small { font-size: 10.5px; color: #7f8c9b; }
+.mp-guide-btn { font-size: 11.5px; color: #fff; background: #0fa3a3; border-radius: 12px; padding: 5px 13px; }
 
 .mp-ai-head { display: flex; align-items: center; gap: 8px; }
 .mp-ai-badge {
