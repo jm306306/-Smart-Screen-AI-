@@ -11,6 +11,7 @@ import MobileTriage from './MobileTriage.vue';
 import MobilePrevisit from './MobilePrevisit.vue';
 import MobileRefill from './MobileRefill.vue';
 import MobilePay from './MobilePay.vue';
+import MobileRecord from './MobileRecord.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
 import MobileNotice from './MobileNotice.vue';
@@ -19,11 +20,11 @@ import MobileMine from './MobileMine.vue';
 import MobileTabBar from './MobileTabBar.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay';
+type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay' | 'record';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay'].includes(initial ?? '')
+  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay', 'record'].includes(initial ?? '')
     ? (initial as View)
     : 'home',
 );
@@ -77,6 +78,7 @@ const orders = [
   <MobilePrevisit v-else-if="view === 'previsit'" :on-back="back" :on-open="go" />
   <MobileRefill v-else-if="view === 'refill'" :on-back="back" :on-open="go" />
   <MobilePay v-else-if="view === 'pay'" :on-back="back" />
+  <MobileRecord v-else-if="view === 'record'" :on-back="back" />
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
