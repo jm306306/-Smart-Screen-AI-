@@ -5,7 +5,7 @@
  * 医生看到的是"已整理好的主诉+体征+红旗筛查"，而不是从零问病史。
  * 关键动作：AI 建议可采纳/可改写，处方必须医生签名，AI 不落笔。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { emitMedicalEvent } from './live';
 
 interface Queue {
@@ -48,7 +48,61 @@ const queue: Queue[] = [
   },
 ];
 
+interface Archive {
+  bp: string;
+  bpNote: string;
+  bpTrend: string;
+  meds: string;
+  allergy: string;
+  flags: { k: string; v: string; tone: 'warn' | 'ok' }[];
+  visits: { d: string; dept: string; txt: string }[];
+  syncedAt: string;
+}
+
+/** 按患者挂"来诊前档案"：首诊有历史档案的才给，急诊新患者没有 */
+const records: Record<string, Archive | null> = {
+  q1: {
+    bp: '143.7 / 86',
+    bpNote: '近 14 天 7 次 · 最高 152/96',
+    bpTrend: '较上月下降 8 mmHg',
+    meds: '2 种在用（阿司匹林 2026-11 停用）',
+    allergy: '青霉素（已拦截）',
+    flags: [
+      { k: '同型半胱氨酸', v: '13.5 ↑', tone: 'warn' },
+      { k: '体重 / BMI', v: '83.2 · 26.2', tone: 'warn' },
+      { k: '血脂 LDL-C', v: '3.4', tone: 'ok' },
+    ],
+    visits: [
+      { d: '12-18', dept: '心血管内科', txt: '本次复诊 · 心电图待做' },
+      { d: '11-20', dept: '检验科', txt: '血常规异常（WBC 11.2↑）' },
+      { d: '10-12', dept: '影像科', txt: '肺结节 6.2mm · Lung-RADS 3' },
+      { d: '08-05', dept: '内分泌科', txt: '糖耐量异常 · 生活方式干预' },
+    ],
+    syncedAt: '12-18 15:54',
+  },
+  q2: {
+    bp: '152 / 92',
+    bpNote: '近 3 月 12 次 · 晨峰明显',
+    bpTrend: '波动 150–165/90',
+    meds: '氨氯地平 5mg qd（依从性 68%）',
+    allergy: '否认药物过敏',
+    flags: [
+      { k: '尿微量白蛋白', v: '32 mg/g ↑', tone: 'warn' },
+      { k: 'eGFR', v: '78', tone: 'ok' },
+      { k: '颈动脉超声', v: '内膜增厚', tone: 'warn' },
+    ],
+    visits: [
+      { d: '11-02', dept: '心血管内科', txt: '调药为 5mg qd' },
+      { d: '09-18', dept: '检验科', txt: '尿微量白蛋白升高' },
+      { d: '06-10', dept: '超声科', txt: '颈动脉内膜增厚' },
+    ],
+    syncedAt: '12-18 15:42',
+  },
+  q3: null,
+};
+
 const active = ref<Queue | null>(null);
+const showArchive = ref(false);
 const adopted = ref(false);
 const submitted = ref(false);
 const signed = ref(false);
@@ -62,11 +116,30 @@ const summary = [
   ['用药', '未服降压药；否认药物过敏'],
 ];
 
+const summaryBy: Record<string, [string, string][]> = {
+  q3: [
+    ['主诉', '胸闷 1 小时 · 压榨感，向左肩放射'],
+    ['伴随', '大汗、恶心；无晕厥 / 无发热'],
+    ['既往', '吸烟 15 年，否认高血压、糖尿病'],
+    ['体征', '心率 102 · 血压 138/86 · 末梢湿冷'],
+    ['红旗', '胸痛 + 出汗 + 放射痛：ACS 待排，红色通道已触发'],
+    ['用药', '无长期用药；否认药物过敏'],
+  ],
+};
+
 const aiPlan = [
   { t: '原发性高血压 2 级（中危）', c: 86, why: '多次 ≥150/95 + 未规律服药 + 家族史' },
   { t: '颈源性 / 前庭性头晕（待排）', c: 62, why: '体位相关，需查颈椎与耳石症' },
   { t: '焦虑相关血压升高', c: 34, why: '连续加班，但静息血压仍偏高' },
 ];
+
+const planBy: Record<string, { t: string; c: number; why: string }[]> = {
+  q3: [
+    { t: '急性冠脉综合征（ACS）', c: 91, why: '压榨性胸痛 + 出汗 + 放射痛，符合高危特征' },
+    { t: '主动脉夹层（待排）', c: 46, why: '需双上肢血压差与 D-二聚体排除' },
+    { t: '胃食管反流（可能性低）', c: 12, why: '症状不随体位改变，无烧心' },
+  ],
+};
 
 const checks = [
   { name: '动态血压监测（24h）', why: '确认非白大衣高血压' },
@@ -79,8 +152,22 @@ const rx = [
   { name: '阿托伐他汀钙片 20mg', dose: '1 片 / 晚服', days: '28 天' },
 ];
 
+const checksBy: Record<string, { name: string; why: string }[]> = {
+  q3: [
+    { name: '心电图（即刻）+ 肌钙蛋白', why: '10 分钟内完成，判断是否 STEMI' },
+    { name: '床旁胸片 + D-二聚体', why: '排除夹层与肺栓塞' },
+    { name: '急诊留观 / 呼叫 120 转运', why: '不满足线上处置条件' },
+  ],
+};
+
+const curSummary = computed(() => summaryBy[active.value?.id ?? ''] ?? summary);
+const curPlan = computed(() => planBy[active.value?.id ?? ''] ?? aiPlan);
+const curChecks = computed(() => checksBy[active.value?.id ?? ''] ?? checks);
+const isEmergency = computed(() => active.value?.id === 'q3');
+
 const open = (q: Queue) => {
   active.value = q;
+  showArchive.value = false;
   adopted.value = false;
   submitted.value = false;
   signed.value = false;
@@ -139,6 +226,7 @@ const submit = () => {
           {{ q.ai }}
         </div>
         <div class="dr-card-foot">
+          <span v-if="records[q.id]" class="dr-has-archive">档案已同步</span>
           <span>接诊 →</span>
         </div>
       </div>
@@ -164,10 +252,59 @@ const submit = () => {
         <span>AI 预问诊摘要已同步 · 采集耗时 1 分 12 秒 · 患者未补充新症状</span>
       </div>
 
+      <section class="dr-block dr-archive">
+        <div class="dr-sec">
+          <b>健康档案</b>
+          <small v-if="records[active.id]">已同步 {{ records[active.id]!.syncedAt }}</small>
+          <small v-else>无既往档案</small>
+        </div>
+
+        <template v-if="records[active.id]">
+          <div class="ar-metrics">
+            <div>
+              <small>血压（14 天均值）</small>
+              <b>{{ records[active.id]!.bp }}</b>
+              <em>{{ records[active.id]!.bpNote }}</em>
+            </div>
+            <div>
+              <small>用药</small>
+              <b class="sm">{{ records[active.id]!.meds }}</b>
+              <em>{{ records[active.id]!.bpTrend }}</em>
+            </div>
+          </div>
+
+          <div class="ar-allergy">
+            <SvgIcon icon="mdi:alert-outline" :size="14" color="#c0261a" />
+            <span>过敏史：<b>{{ records[active.id]!.allergy }}</b></span>
+          </div>
+
+          <div class="ar-flags">
+            <span v-for="f in records[active.id]!.flags" :key="f.k" :class="f.tone">
+              {{ f.k }} <b>{{ f.v }}</b>
+            </span>
+          </div>
+
+          <div class="ar-toggle" @click="showArchive = !showArchive">
+            {{ showArchive ? '收起就诊记录' : '展开近 ' + records[active.id]!.visits.length + ' 次就诊记录' }}
+            <SvgIcon :icon="showArchive ? 'mdi:chevron-up' : 'mdi:chevron-down'" :size="15" color="#6d7d86" />
+          </div>
+
+          <div v-if="showArchive" class="ar-visits">
+            <div v-for="v in records[active.id]!.visits" :key="v.d + v.txt" class="ar-visit">
+              <b>{{ v.d }}</b>
+              <span>{{ v.dept }}</span>
+              <small>{{ v.txt }}</small>
+            </div>
+            <p class="ar-note">档案由患者端同步，含自测血压、检验、影像与用药记录</p>
+          </div>
+        </template>
+        <p v-else class="ar-empty">该患者无历史档案，按急诊流程先行处置，不做常规问诊。</p>
+      </section>
+
       <section class="dr-block">
         <div class="dr-sec"><b>预问诊摘要</b><small>AI 整理 · 可直接写入病历</small></div>
         <dl>
-          <div v-for="s in summary" :key="s[0]">
+          <div v-for="s in curSummary" :key="s[0]">
             <dt>{{ s[0] }}</dt>
             <dd>{{ s[1] }}</dd>
           </div>
@@ -179,7 +316,7 @@ const submit = () => {
           <b>AI 诊断建议</b>
           <small>按置信度排序 · 仅供参考</small>
         </div>
-        <div v-for="(a, i) in aiPlan" :key="a.t" class="dr-plan" :class="{ top: i === 0 }">
+        <div v-for="(a, i) in curPlan" :key="a.t" class="dr-plan" :class="{ top: i === 0 }">
           <div class="dr-plan-line">
             <b>{{ a.t }}</b>
             <em>{{ a.c }}%</em>
@@ -188,14 +325,14 @@ const submit = () => {
           <small>{{ a.why }}</small>
         </div>
         <button type="button" class="dr-adopt" :class="{ done: adopted }" @click="adopt">
-          {{ adopted ? '已采纳主要诊断，将写入病历' : '采纳 AI 主要诊断' }}
+          {{ adopted ? '已采纳主要诊断，将写入病历' : isEmergency ? '采纳并转急诊绿色通道' : '采纳 AI 主要诊断' }}
         </button>
       </section>
 
       <section class="dr-block">
         <div class="dr-sec"><b>建议检查</b><small>按危险分层</small></div>
-        <div v-for="c in checks" :key="c.name" class="dr-check">
-          <span class="dr-check-ic"><SvgIcon icon="mdi:flask-outline" :size="14" color="#0d7f8c" /></span>
+        <div v-for="c in curChecks" :key="c.name" class="dr-check">
+          <span class="dr-check-ic">{{ isEmergency ? "急" : "检" }}</span>
           <div>
             <b>{{ c.name }}</b>
             <small>{{ c.why }}</small>
@@ -204,7 +341,7 @@ const submit = () => {
         </div>
       </section>
 
-      <section class="dr-block">
+      <section v-if="!isEmergency" class="dr-block">
         <div class="dr-sec"><b>电子处方</b><small>需医生签名后生效</small></div>
         <div v-for="r in rx" :key="r.name" class="dr-rx">
           <div>
@@ -219,6 +356,14 @@ const submit = () => {
             {{ signed ? '已签名' : '签名并提交' }}
           </button>
         </div>
+      </section>
+
+      <section v-else class="dr-block dr-emg">
+        <div class="dr-sec"><b>急诊处置</b><small>线上不开方，先救命</small></div>
+        <p class="emg-line">已通知急诊科预留抢救单元，预计 6 分钟到院。院前处置：</p>
+        <div class="emg-item"><b>嚼服阿司匹林 300mg</b><span>无过敏史，符合 STEMI 院前方案</span></div>
+        <div class="emg-item"><b>静卧、禁食、持续心电监护</b><span>勿自行驾车，家属陪同或 120 转运</span></div>
+        <div class="emg-item warn"><b>不在此开长期处方</b><span>线上问诊不满足急危重症处置条件</span></div>
       </section>
 
       <div v-if="submitted" class="dr-toast">
@@ -579,6 +724,9 @@ const submit = () => {
   height: 24px;
   border-radius: 6px;
   background: #eff8f8;
+  color: #0d7f8c;
+  font-size: 11px;
+  font-weight: 600;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -680,4 +828,151 @@ const submit = () => {
   color: #0b5d63;
   line-height: 1.5;
 }
+
+/* 来诊前档案：先看纵向数据，再看本次主诉 */
+.dr-archive {
+  border: 1px solid #e3eff0;
+  background: #fbfefe;
+}
+.ar-metrics {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.ar-metrics > div {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: #f2f9f9;
+}
+.ar-metrics small {
+  display: block;
+  font-size: 9.5px;
+  color: #7b8895;
+}
+.ar-metrics b {
+  display: block;
+  margin-top: 2px;
+  font-size: 17px;
+  line-height: 1.15;
+  color: #123b42;
+}
+.ar-metrics b.sm {
+  font-size: 11px;
+  line-height: 1.45;
+  font-weight: 600;
+  color: #1b2a33;
+  white-space: normal;
+}
+.ar-metrics em {
+  display: block;
+  margin-top: 2px;
+  font-style: normal;
+  font-size: 9px;
+  color: #8b97a4;
+}
+.ar-allergy {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: #fdeeee;
+  font-size: 10.5px;
+  color: #8c2f27;
+}
+.ar-allergy b {
+  color: #c0261a;
+}
+.ar-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 8px;
+}
+.ar-flags span {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 9.5px;
+  background: #f2f6f7;
+  color: #55676f;
+}
+.ar-flags span.warn {
+  background: #fdf3e6;
+  color: #a2711f;
+}
+.ar-flags span b {
+  font-weight: 600;
+}
+.ar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6eeef;
+  font-size: 10.5px;
+  color: #0b7f86;
+  cursor: pointer;
+}
+.ar-visits {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.ar-visit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 4px 0;
+  font-size: 10px;
+  border-bottom: 1px dashed #f0f4f5;
+}
+.ar-visit b {
+  flex: 0 0 38px;
+  font-size: 10px;
+  color: #37474f;
+}
+.ar-visit span {
+  flex: 0 0 72px;
+  color: #0b7f86;
+}
+.ar-visit small {
+  flex: 1;
+  color: #6d7d86;
+}
+.ar-note {
+  margin: 6px 0 0;
+  font-size: 9px;
+  color: #a9b4bd;
+}
+.ar-empty {
+  margin: 8px 0 0;
+  padding: 8px;
+  border-radius: 7px;
+  background: #fdf6ec;
+  font-size: 10px;
+  line-height: 1.5;
+  color: #a2711f;
+}
+
+.dr-has-archive {
+  margin-right: 8px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #eef8f7;
+  color: #0b7f86 !important;
+  font-size: 9.5px;
+}
+
+.dr-emg { border: 1px solid #f3d3cf; background: #fdf7f6; }
+.emg-line { margin: 8px 0 4px; font-size: 10.5px; line-height: 1.6; color: #8c2f27; }
+.emg-item { display: flex; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px dashed #f0dcd9; }
+.emg-item:last-child { border-bottom: none; }
+.emg-item b { flex: 0 0 132px; font-size: 11px; color: #1b2a33; }
+.emg-item span { flex: 1; font-size: 9.5px; color: #7d6a68; line-height: 1.5; }
+.emg-item.warn b { color: #c0261a; }
 </style>
