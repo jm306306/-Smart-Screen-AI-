@@ -3,7 +3,8 @@
  * 患者端 · 预约挂号
  * 科室切选 → 医生号源时段 → 费用确认 → 预约成功（就诊码）
  */
-import { ref, computed } from 'vue';
+import { ref, computed, watch, onMounted } from 'vue';
+import { emitMedicalEvent } from './live';
 
 const props = defineProps<{ onBack: () => void }>();
 
@@ -36,6 +37,23 @@ const doctors = computed(() => [
 
 const picked = ref(0);
 const slotText = computed(() => (activeSlot.value === 'am' ? '12-19 09:30' : '12-19 14:40'));
+
+/** 预约成功即向大屏推送一条「预约挂号」事件（含直达成功页的演示路径） */
+function reportBooked(): void {
+  const doc = doctors.value[picked.value];
+  if (!doc) return;
+  emitMedicalEvent('register', {
+    patient: '李*明',
+    dept: activeDept.value,
+    detail: `${doc.name} · ${slotText.value} 预约成功`,
+  });
+}
+watch(step, (v) => {
+  if (v === 'success') reportBooked();
+});
+onMounted(() => {
+  if (step.value === 'success') reportBooked();
+});
 const fee = computed(() => doctors.value[picked.value].fee);
 const insured = computed(() => Math.min(30, fee.value));
 const selfPay = computed(() => fee.value - insured.value);

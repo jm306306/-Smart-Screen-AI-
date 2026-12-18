@@ -11,6 +11,7 @@ import { ProjectsModule } from './modules/projects/projects.module';
 import { ProjectStudioModule } from './modules/studio/project-studio.module';
 import { SecurityModule } from './modules/security/security.module';
 import { MockModule } from './modules/mock/mock.module';
+import { MedicalModule } from './modules/medical/medical.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { MockModule } from './modules/mock/mock.module';
     ProjectStudioModule,
     SecurityModule,
     MockModule,
+    MedicalModule,
   ],
 })
 export class AppModule {}

@@ -5,6 +5,10 @@
  */
 defineProps<{ onBack: () => void }>();
 
+import { onMounted } from 'vue';
+import { emitMedicalEvent } from './live';
+onMounted(() => emitMedicalEvent('report', { patient: '李*明', dept: '检验科', detail: '打开血常规报告 AI 解读' }));
+
 const abilities = [
   { icon: 'mdi:file-import-outline', label: '自动读取解析' },
   { icon: 'mdi:brain', label: '智能分析解读' },

@@ -5,6 +5,10 @@
  */
 defineProps<{ onBack: () => void }>();
 
+import { onMounted } from 'vue';
+import { emitMedicalEvent } from './live';
+onMounted(() => emitMedicalEvent('consult', { patient: '李*明', dept: '心血管内科', detail: '图文问诊接入，已同步 AI 预问诊摘要' }));
+
 const doctor = { name: '李慧敏', title: '主任医师', dept: '心血管内科', good: '高血压、冠心病、心律失常' };
 
 const chips = ['上传检查报告', '用药提醒', '申请转诊'];

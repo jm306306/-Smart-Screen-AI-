@@ -5,6 +5,10 @@
  */
 defineProps<{ onBack: () => void }>();
 
+import { onMounted } from 'vue';
+import { emitMedicalEvent } from './live';
+onMounted(() => emitMedicalEvent('triage', { patient: '李*明', dept: '心血管内科', detail: '智能导诊完成，推荐心血管内科 92%' }));
+
 const answers = [
   { q: '是否伴胸闷、心慌？', a: '偶尔心慌' },
   { q: '最近是否熬夜或应酬较多？', a: '连续加班一周' },

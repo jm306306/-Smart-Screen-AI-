@@ -43,6 +43,12 @@ const router = createRouter({
       meta: { title: '患者端 · 互联网医院' },
     },
     {
+      path: '/live',
+      name: 'medical-live',
+      component: () => import('./views/mobile/LiveLink.vue'),
+      meta: { title: '医疗联动演示' },
+    },
+    {
       path: '/help',
       name: 'help',
       component: () => import('./views/help/HelpPage.vue'),
