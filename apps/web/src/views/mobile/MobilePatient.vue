@@ -8,13 +8,14 @@ import { ref } from 'vue';
 import MobileConsult from './MobileConsult.vue';
 import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
+import MobileRegister from './MobileRegister.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'triage' | 'consult' | 'report';
+type View = 'home' | 'triage' | 'consult' | 'report' | 'register';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  initial === 'triage' || initial === 'consult' || initial === 'report' ? initial : 'home',
+  ['triage', 'consult', 'report', 'register'].includes(initial ?? '') ? (initial as View) : 'home',
 );
 const back = () => (view.value = 'home');
 
@@ -57,7 +58,8 @@ const orders = [
 </script>
 
 <template>
-  <MobileTriage v-if="view === 'triage'" :on-back="back" />
+  <MobileRegister v-if="view === 'register'" :on-back="back" />
+  <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
 
@@ -97,7 +99,7 @@ const orders = [
           :key="q.label"
           class="mp-quick-item"
           :class="q.tone"
-          @click="q.label === '在线问诊' ? (view = 'consult') : null"
+          @click="q.label === '在线问诊' ? (view = 'consult') : ['预约挂号', '当日挂号'].includes(q.label) ? (view = 'register') : null"
         >
           <span class="mp-quick-icon"><SvgIcon :icon="q.icon" :size="22" /></span>
           <b>{{ q.label }}</b>
@@ -189,7 +191,11 @@ const orders = [
             <small class="mp-doc-dept">{{ d.dept }} · 擅长：{{ d.good }}</small>
             <em>{{ d.reply }}</em>
           </div>
-          <span class="mp-doc-btn" :class="{ ghost: !d.online }">{{ d.online ? '问诊' : '预约' }}</span>
+          <span
+            class="mp-doc-btn"
+            :class="{ ghost: !d.online }"
+            @click="view = d.online ? 'consult' : 'register'"
+          >{{ d.online ? '问诊' : '预约' }}</span>
         </div>
       </section>
 
