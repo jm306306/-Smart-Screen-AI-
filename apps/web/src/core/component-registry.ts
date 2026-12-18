@@ -23,6 +23,7 @@ reg('MedicalCtViewer', () => import('@/components/charts/MedicalCtViewer.vue'));
 reg('MedicalAiLoop', () => import('@/components/charts/MedicalAiLoop.vue'));
 reg('MedicalBedOps', () => import('@/components/charts/MedicalBedOps.vue'));
 reg('MedicalFollowLoop', () => import('@/components/charts/MedicalFollowLoop.vue'));
+reg('MedicalBpControl', () => import('@/components/charts/MedicalBpControl.vue'));
 reg('MedicalLiveStat', () => import('@/components/charts/MedicalLiveStat.vue'));
 reg('FreeStatCard', () => import('@/components/charts/FreeStatCard.vue'));
 reg('FreeTable', () => import('@/components/charts/FreeTable.vue'));
