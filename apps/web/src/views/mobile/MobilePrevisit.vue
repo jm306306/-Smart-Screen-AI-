@@ -50,6 +50,10 @@ const done = ref(false);
 const emergency = ref(false);
 const picked = ref<Record<string, string>>({});
 const draft = ref('');
+const recording = ref(false);
+const recSec = ref(0);
+const recTimer = ref<number | null>(null);
+const voiceText = '这两天早上起来头晕，自己量血压 152/96，平时没吃过药';
 const area = ref<HTMLElement | null>(null);
 
 const scrollToEnd = () => {
@@ -126,6 +130,34 @@ const send = () => {
   draft.value = '';
   stepIdx.value = Math.min(stepIdx.value + 1, steps.length - 1);
   pushAi('收到，我记下来了。为了分诊准确，还是请您选一个更接近的选项。');
+};
+
+const startRec = () => {
+  if (done.value || recording.value) return;
+  recording.value = true;
+  recSec.value = 0;
+  recTimer.value = window.setInterval(() => {
+    recSec.value += 1;
+    if (recSec.value >= 6) stopRec();
+  }, 1000);
+};
+
+const stopRec = () => {
+  if (!recording.value) return;
+  recording.value = false;
+  if (recTimer.value) window.clearInterval(recTimer.value);
+  recTimer.value = null;
+  if (recSec.value < 1) return;
+  // 演示用：固定返回一段与"头晕"主诉匹配的转写结果
+  const t = voiceText;
+  msgs.value.push({ role: 'me', text: `（语音）${t}` });
+  if (stepIdx.value === 0) {
+    picked.value.chief = '头晕、头痛';
+    stepIdx.value = 1;
+    pushAi('听到您说头晕、血压 152/96，我先按“头晕”来分诊，后面两个问题和它相关。');
+  } else {
+    pushAi('收到您补充的描述，我已记入病史。');
+  }
 };
 
 const restart = () => {
@@ -207,8 +239,24 @@ onMounted(() => emitMedicalEvent('consult', { patient: '李*明', detail: '进�
     </div>
 
     <footer class="pv-foot">
+      <transition name="pv-up">
+        <div v-if="recording" class="pv-rec">
+          <div class="pv-wave">
+            <i v-for="n in 5" :key="n" :style="{ animationDelay: `${n * 0.12}s` }"></i>
+          </div>
+          <div class="pv-rec-txt">
+            <b>正在听…</b>
+            <small>口述症状即可，如“这两天头晕，血压 152/96”</small>
+          </div>
+          <em>{{ String(Math.floor(recSec / 60)).padStart(2, '0') }}:{{ String(recSec % 60).padStart(2, '0') }}</em>
+          <button type="button" class="pv-rec-stop" @click="stopRec">结束</button>
+        </div>
+      </transition>
       <div class="pv-composer">
-        <input v-model="draft" type="text" placeholder="补充描述（可跳过，直接点选项）" @keyup.enter="send" />
+        <button type="button" class="pv-mic" :disabled="done" @click="startRec" aria-label="语音输入">
+          <SvgIcon icon="mdi:microphone" :size="18" color="#0d7f8c" />
+        </button>
+        <input v-model="draft" type="text" placeholder="补充描述，或点左侧麦克风说话" @keyup.enter="send" />
         <button type="button" :disabled="done" @click="send">发送</button>
       </div>
       <p class="pv-note">AI 预问诊仅用于分诊，不提供诊断与处方 · 急危重症请拨 120</p>
@@ -504,7 +552,101 @@ onMounted(() => emitMedicalEvent('consult', { patient: '李*明', detail: '进�
 }
 .pv-composer {
   display: flex;
+  align-items: center;
   gap: 8px;
+}
+.pv-composer .pv-mic {
+  flex: 0 0 auto;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid #dbe7ea;
+  border-radius: 50%;
+  background: #f2f9f8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.pv-composer .pv-mic:disabled {
+  opacity: 0.5;
+}
+.pv-rec {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #0d7f8c, #16b0a4);
+  color: #fff;
+}
+.pv-wave {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: 0 0 auto;
+}
+.pv-wave i {
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.9);
+  animation: pvwave 0.9s infinite ease-in-out;
+}
+.pv-wave i:nth-child(2) {
+  height: 20px;
+}
+.pv-wave i:nth-child(4) {
+  height: 18px;
+}
+@keyframes pvwave {
+  0%, 100% { transform: scaleY(0.4); opacity: 0.6; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+.pv-rec-txt {
+  flex: 1;
+  min-width: 0;
+}
+.pv-rec-txt b {
+  display: block;
+  font-size: 12px;
+}
+.pv-rec-txt small {
+  display: block;
+  margin-top: 2px;
+  font-size: 9.5px;
+  opacity: 0.82;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-rec em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.9;
+  flex: 0 0 auto;
+}
+.pv-rec-stop {
+  flex: 0 0 auto;
+  padding: 5px 11px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.9);
+  color: #0d7f8c;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pv-up-enter-active,
+.pv-up-leave-active {
+  transition: all 0.18s ease;
+}
+.pv-up-enter-from,
+.pv-up-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
 }
 .pv-composer input {
   flex: 1;
