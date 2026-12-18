@@ -10,6 +10,7 @@ import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
 import MobilePrevisit from './MobilePrevisit.vue';
 import MobileRefill from './MobileRefill.vue';
+import MobilePay from './MobilePay.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
 import MobileNotice from './MobileNotice.vue';
@@ -18,11 +19,11 @@ import MobileMine from './MobileMine.vue';
 import MobileTabBar from './MobileTabBar.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill';
+type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill'].includes(initial ?? '')
+  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay'].includes(initial ?? '')
     ? (initial as View)
     : 'home',
 );
@@ -75,6 +76,7 @@ const orders = [
   <MobileRegister v-if="view === 'register'" :on-back="back" />
   <MobilePrevisit v-else-if="view === 'previsit'" :on-back="back" :on-open="go" />
   <MobileRefill v-else-if="view === 'refill'" :on-back="back" :on-open="go" />
+  <MobilePay v-else-if="view === 'pay'" :on-back="back" />
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
@@ -119,7 +121,7 @@ const orders = [
           :key="q.label"
           class="mp-quick-item"
           :class="q.tone"
-          @click="q.label === '在线问诊' ? (view = 'consult') : ['预约挂号', '当日挂号'].includes(q.label) ? (view = 'register') : null"
+          @click="q.label === '在线问诊' ? (view = 'consult') : ['预约挂号', '当日挂号'].includes(q.label) ? (view = 'register') : q.label === '诊间支付' ? go('pay') : null"
         >
           <span class="mp-quick-icon"><SvgIcon :icon="q.icon" :size="22" /></span>
           <b>{{ q.label }}</b>
