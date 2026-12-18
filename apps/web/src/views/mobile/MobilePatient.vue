@@ -8,6 +8,7 @@ import { ref } from 'vue';
 import MobileConsult from './MobileConsult.vue';
 import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
+import MobilePrevisit from './MobilePrevisit.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
 import MobileNotice from './MobileNotice.vue';
@@ -16,11 +17,11 @@ import MobileMine from './MobileMine.vue';
 import MobileTabBar from './MobileTabBar.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging';
+type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging'].includes(initial ?? '')
+  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit'].includes(initial ?? '')
     ? (initial as View)
     : 'home',
 );
@@ -71,6 +72,7 @@ const orders = [
 
 <template>
   <MobileRegister v-if="view === 'register'" :on-back="back" />
+  <MobilePrevisit v-else-if="view === 'previsit'" :on-back="back" :on-open="go" />
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
@@ -150,11 +152,11 @@ const orders = [
         </div>
       </section>
 
-      <section class="mp-guide" @click="view = 'triage'">
+      <section class="mp-guide" @click="go('previsit')">
         <span class="mp-guide-icon"><SvgIcon icon="mdi:stethoscope" :size="20" color="#0b8f96" /></span>
         <div>
           <b>AI 智能导诊</b>
-          <small>说说哪里不舒服，帮你挂对科室</small>
+          <small>AI 多轮问诊 · 1 分钟出分诊建议</small>
         </div>
         <span class="mp-guide-btn">开始</span>
       </section>
@@ -170,7 +172,7 @@ const orders = [
             v-for="a in aiSkills"
             :key="a.title"
             class="mp-ai-item"
-            @click="a.title === 'AI 报告解读' ? (view = 'report') : a.title === '影像初筛' ? (view = 'imaging') : view = 'triage'"
+            @click="a.title === 'AI 报告解读' ? (view = 'report') : a.title === '影像初筛' ? (view = 'imaging') : go('previsit')"
           >
             <SvgIcon :icon="a.icon" :size="20" color="#0FA3A3" />
             <strong>{{ a.title }}</strong>
