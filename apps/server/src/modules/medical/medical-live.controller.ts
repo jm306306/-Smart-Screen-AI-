@@ -7,7 +7,7 @@ import { Body, Controller, Get, Post } from '@nestjs/common';
  * 大屏与联动演示页轮询 GET /api/medical/live 拿到最新计数与事件流。
  * 内存态即可满足演示：进程重启回到种子值，不落库、不影响其它业务数据。
  */
-type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay';
+type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead';
 
 interface MedicalEvent {
   id: number;
@@ -24,6 +24,7 @@ const TYPE_LABEL: Record<EventType, string> = {
   report: '报告解读',
   triage: '智能导诊',
   pay: '诊间支付',
+  aiRead: '检验 AI 解读',
 };
 
 const state = {
@@ -102,7 +103,7 @@ export class MedicalLiveController {
       patient: e.patient,
       dept: e.dept,
       action: TYPE_LABEL[e.type],
-      status: e.type === 'report' ? '已解读' : e.type === 'consult' ? '接诊中' : '已完成',
+      status: e.type === 'report' || e.type === 'aiRead' ? '已解读' : e.type === 'consult' ? '接诊中' : '已完成',
     }));
     return { code: 200, data: { list: rows, rows } };
   }
@@ -124,6 +125,9 @@ export class MedicalLiveController {
       c.aiRead += 1;
     } else if (type === 'triage') {
       c.triage += 1;
+    } else if (type === 'aiRead') {
+      // 检验报告经 AI 初审后发布，计一次「AI 解读」
+      c.aiRead += 1;
     }
 
     const patient = body?.patient ?? '匿名患者';
