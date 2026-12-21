@@ -7,7 +7,7 @@
 import { ref } from 'vue';
 import { emitMedicalEvent } from './live';
 
-defineProps<{ onBack: () => void }>();
+const props = defineProps<{ onBack: () => void; onOpen?: (v: 'lab') => void }>();
 
 type Stage = 'bill' | 'paying' | 'done';
 const stage = ref<Stage>('bill');
@@ -39,7 +39,7 @@ const pay = () => {
   <div class="py">
     <header class="py-head">
       <div class="py-nav">
-        <span class="py-back" @click="onBack"><SvgIcon icon="mdi:chevron-left" :size="22" color="#fff" /></span>
+        <span class="py-back" @click="props.onBack"><SvgIcon icon="mdi:chevron-left" :size="22" color="#fff" /></span>
         <div>
           <b>诊间支付</b>
           <small>就诊号 2026-12-18-0842 · 心血管内科 张医生</small>
@@ -121,7 +121,7 @@ const pay = () => {
           <b>支付成功</b>
           <span class="py-amount">¥{{ selfPay.toFixed(2) }}</span>
           <small>医保统筹支付 148.82 元 · 个人账户支付 63.78 元</small>
-          <p class="py-code">检验科取号 <b>A 1 0 4 2</b></p>
+          <p class="py-code" @click="props.onOpen?.('lab')">检验科取号 <b>A 1 0 4 2</b> <i>查看进度 ›</i></p>
         </div>
 
         <div class="py-card">
@@ -134,8 +134,8 @@ const pay = () => {
         </div>
 
         <div class="py-actions">
-          <button type="button" class="ghost" @click="onBack">返回首页</button>
-          <button type="button" class="primary" @click="onBack">查看电子票据</button>
+          <button type="button" class="ghost" @click="props.onBack">返回首页</button>
+          <button type="button" class="primary" @click="props.onBack">查看电子票据</button>
         </div>
       </section>
     </template>
@@ -451,12 +451,19 @@ const pay = () => {
   color: #8b97a4;
 }
 .py-code {
+  cursor: pointer;
   margin: 6px 0 0;
   padding: 6px 14px;
   border-radius: 8px;
   background: #f0f9f8;
   font-size: 11px;
   color: #0b5d63;
+}
+.py-code i {
+  font-style: normal;
+  font-size: 10px;
+  color: #0b8f96;
+  margin-left: 4px;
 }
 .py-code b {
   font-size: 14px;

@@ -11,6 +11,7 @@ import MobileTriage from './MobileTriage.vue';
 import MobilePrevisit from './MobilePrevisit.vue';
 import MobileRefill from './MobileRefill.vue';
 import MobilePay from './MobilePay.vue';
+import MobileLab from './MobileLab.vue';
 import MobileRecord from './MobileRecord.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
@@ -20,11 +21,11 @@ import MobileMine from './MobileMine.vue';
 import MobileTabBar from './MobileTabBar.vue';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay' | 'record';
+type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay' | 'record' | 'lab';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay', 'record'].includes(initial ?? '')
+  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay', 'record', 'lab'].includes(initial ?? '')
     ? (initial as View)
     : 'home',
 );
@@ -77,7 +78,8 @@ const orders = [
   <MobileRegister v-if="view === 'register'" :on-back="back" />
   <MobilePrevisit v-else-if="view === 'previsit'" :on-back="back" :on-open="go" />
   <MobileRefill v-else-if="view === 'refill'" :on-back="back" :on-open="go" />
-  <MobilePay v-else-if="view === 'pay'" :on-back="back" />
+  <MobilePay v-else-if="view === 'pay'" :on-back="back" :on-open="go" />
+  <MobileLab v-else-if="view === 'lab'" :on-back="back" :on-open="go" />
   <MobileRecord v-else-if="view === 'record'" :on-back="back" />
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
@@ -149,7 +151,7 @@ const orders = [
           v-for="s in services"
           :key="s.label"
           class="mp-service"
-          @click="s.label === '影像报告' || s.label === '影像CT' ? (view = 'imaging') : ['报告查询', '检验结果'].includes(s.label) ? (view = 'report') : s.label === '慢病续方' ? go('refill') : null"
+          @click="s.label === '影像报告' || s.label === '影像CT' ? (view = 'imaging') : s.label === '检验结果' ? go('lab') : s.label === '报告查询' ? (view = 'report') : s.label === '慢病续方' ? go('refill') : null"
         >
           <span class="mp-service-icon" :style="{ color: s.color, background: s.color + '14' }">
             <SvgIcon :icon="s.icon" :size="21" />
@@ -193,7 +195,7 @@ const orders = [
 
       <section class="mp-card mp-orders">
         <div class="mp-sec-head"><b>进行中</b><span>全部 ›</span></div>
-        <div v-for="o in orders" :key="o.title" class="mp-order">
+        <div v-for="o in orders" :key="o.title" class="mp-order" @click="o.title.includes('检验') ? go('lab') : go('consult')">
           <div>
             <strong>{{ o.title }}</strong>
             <small>{{ o.meta }}</small>
