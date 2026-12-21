@@ -7,7 +7,20 @@
 import MobileTabBar from './MobileTabBar.vue';
 import type { TabKey } from './MobileTabBar.vue';
 
-type Target = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'record';
+type Target =
+  | 'home'
+  | 'notice'
+  | 'hospital'
+  | 'mine'
+  | 'triage'
+  | 'consult'
+  | 'report'
+  | 'register'
+  | 'imaging'
+  | 'record'
+  | 'orders'
+  | 'inpatient'
+  | 'family';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
 const stats: { label: string; value: number; view: Target }[] = [
@@ -22,11 +35,11 @@ const services: { label: string; icon: string; view: Target }[] = [
   { label: '检查报告', icon: 'mdi:file-document-outline', view: 'report' },
   { label: '影像资料', icon: 'mdi:radiology-box-outline', view: 'imaging' },
   { label: '电子处方', icon: 'mdi:pill', view: 'consult' },
-  { label: '住院记录', icon: 'mdi:bed-outline', view: 'register' },
-  { label: '缴费票据', icon: 'mdi:receipt-text-outline', view: 'home' },
+  { label: '住院记录', icon: 'mdi:bed-outline', view: 'inpatient' },
+  { label: '缴费票据', icon: 'mdi:receipt-text-outline', view: 'orders' },
   { label: '健康档案', icon: 'mdi:folder-heart-outline', view: 'record' },
   { label: '我的收藏', icon: 'mdi:bookmark-outline', view: 'home' },
-  { label: '家庭医生签约', icon: 'mdi:account-heart-outline', view: 'consult' },
+  { label: '家庭医生签约', icon: 'mdi:account-heart-outline', view: 'family' },
   { label: '设置', icon: 'mdi:cog-outline', view: 'home' },
 ];
 

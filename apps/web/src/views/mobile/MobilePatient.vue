@@ -18,15 +18,52 @@ import MobileImaging from './MobileImaging.vue';
 import MobileNotice from './MobileNotice.vue';
 import MobileHospital from './MobileHospital.vue';
 import MobileMine from './MobileMine.vue';
+import MobileOrders from './MobileOrders.vue';
+import MobileInpatient from './MobileInpatient.vue';
+import MobileFamily from './MobileFamily.vue';
 import MobileTabBar from './MobileTabBar.vue';
 import { fetchNotices } from './live';
 
 type Tab = 'outpatient' | 'inpatient';
-type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay' | 'record' | 'lab';
+type View =
+  | 'home'
+  | 'notice'
+  | 'hospital'
+  | 'mine'
+  | 'triage'
+  | 'consult'
+  | 'report'
+  | 'register'
+  | 'imaging'
+  | 'previsit'
+  | 'refill'
+  | 'pay'
+  | 'record'
+  | 'lab'
+  | 'orders'
+  | 'inpatient'
+  | 'family';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
-  ['notice', 'hospital', 'mine', 'triage', 'consult', 'report', 'register', 'imaging', 'previsit', 'refill', 'pay', 'record', 'lab'].includes(initial ?? '')
+  [
+    'notice',
+    'hospital',
+    'mine',
+    'triage',
+    'consult',
+    'report',
+    'register',
+    'imaging',
+    'previsit',
+    'refill',
+    'pay',
+    'record',
+    'lab',
+    'orders',
+    'inpatient',
+    'family',
+  ].includes(initial ?? '')
     ? (initial as View)
     : 'home',
 );
@@ -104,6 +141,9 @@ const orders = [
   <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
   <MobileHospital v-else-if="view === 'hospital'" :on-open="go" :on-tab="go" />
   <MobileMine v-else-if="view === 'mine'" :on-open="go" :on-tab="go" />
+  <MobileOrders v-else-if="view === 'orders'" :on-back="back" :on-open="go" />
+  <MobileInpatient v-else-if="view === 'inpatient'" :on-back="back" :on-open="go" />
+  <MobileFamily v-else-if="view === 'family'" :on-back="back" :on-open="go" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">
