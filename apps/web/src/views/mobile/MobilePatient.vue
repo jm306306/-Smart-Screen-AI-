@@ -4,7 +4,7 @@
  * 形态对标：医院公众号小程序首页 —— 顶部医院名、四宫格入口、门诊/住院双 Tab、
  * 服务图标矩阵、在线问诊与推荐医生、底部四 Tab。
  */
-import { onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import MobileConsult from './MobileConsult.vue';
 import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
@@ -25,8 +25,10 @@ import MobileFavorites from './MobileFavorites.vue';
 import MobileSettings from './MobileSettings.vue';
 import MobileCode from './MobileCode.vue';
 import MobileResults from './MobileResults.vue';
+import MobilePrescription from './MobilePrescription.vue';
 import MobileTabBar from './MobileTabBar.vue';
-import { fetchNotices } from './live';
+import { fetchNotices, fetchPrescription } from './live';
+import type { RxStage } from './live';
 
 type Tab = 'outpatient' | 'inpatient';
 type View =
@@ -50,7 +52,8 @@ type View =
   | 'fav'
   | 'settings'
   | 'code'
-  | 'results';
+  | 'results'
+  | 'rx';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
@@ -75,6 +78,7 @@ const view = ref<View>(
     'settings',
     'code',
     'results',
+    'rx',
   ].includes(initial ?? '')
     ? (initial as View)
     : 'home',
@@ -83,10 +87,22 @@ const back = () => (view.value = 'home');
 
 /** 消息 Tab 未读：原有 3 条 + 医生端新回传的提醒（每 3 s 同步一次） */
 const unread = ref(3);
+/** 首页「电子处方」入口与进行中列表跟随真实处方环节，避免首页写死"待支付"与实际不同步 */
+const rxStage = ref<RxStage | null>(null);
+const RX_HOME: Record<RxStage, { tile: string; status: string }> = {
+  unpaid: { tile: '待支付 1 张', status: '待支付药费' },
+  reviewing: { tile: '审方中 1 张', status: '药师审方中' },
+  dispensing: { tile: '配药中 1 张', status: '药房配药中' },
+  shipped: { tile: '在途 1 单', status: '已发货 · 配送中' },
+  delivering: { tile: '派送中 1 单', status: '派送中 · 今日 18:00 前送达' },
+  done: { tile: '已签收 1 单', status: '已签收' },
+};
+const rxHome = computed(() => (rxStage.value ? RX_HOME[rxStage.value] : RX_HOME.unpaid));
 let noticeTimer: ReturnType<typeof setInterval> | null = null;
 const syncUnread = async () => {
-  const list = await fetchNotices();
+  const [list, rx] = await Promise.all([fetchNotices(), fetchPrescription()]);
   unread.value = 3 + list.length;
+  if (rx) rxStage.value = rx.stage;
 };
 onMounted(() => {
   void syncUnread();
@@ -109,7 +125,7 @@ const quick: (Entry & { tone: string })[] = [
   { label: '在线问诊', desc: '2,860 单/日', icon: 'mdi:chat-processing-outline', tone: 'purple', view: 'consult' },
 ];
 
-const services: (Entry & { color: string })[] = [
+const services = computed<(Entry & { color: string })[]>(() => [
   { label: '就诊人', icon: 'mdi:account-plus-outline', color: '#0FA3A3', desc: '3 位就诊人', view: 'mine' },
   { label: '就诊码', icon: 'mdi:qrcode', color: '#2E8BEA', desc: '亮码通行', view: 'code' },
   { label: '报告查询', icon: 'mdi:file-document-outline', color: '#48B368', desc: '12 份报告', view: 'results' },
@@ -118,9 +134,9 @@ const services: (Entry & { color: string })[] = [
   { label: '健康档案', icon: 'mdi:folder-heart-outline', color: '#E2618B', desc: '血压 · 血糖', view: 'record' },
   { label: '慢病续方', icon: 'mdi:pill', color: '#0FA3A3', desc: '最长 12 周', view: 'refill' },
   { label: '检验结果', icon: 'mdi:flask-outline', color: '#3F9BD8', desc: '血常规已出', view: 'lab' },
-  { label: '影像报告', icon: 'mdi:image-outline', color: '#5AA469', desc: 'CT 已初筛', view: 'results' },
+  { label: '电子处方', icon: 'mdi:pill', color: '#5AA469', desc: rxHome.value.tile, view: 'rx' },
   { label: '护理上门', icon: 'mdi:home-heart', color: '#D9822B', desc: '换药 · 抽血', view: 'family' },
-];
+]);
 
 const aiSkills = [
   { title: 'AI 报告解读', desc: '异常项释义 + 复查建议', icon: 'mdi:file-search-outline' },
@@ -134,10 +150,11 @@ const doctors = [
   { name: '陈晓彤', title: '主治医师', dept: '内分泌科', good: '糖尿病、甲状腺、体重管理', reply: '今日 14:00 出诊', online: false },
 ];
 
-const orders = [
-  { title: '在线复诊 · 高血压续方', meta: '李慧敏 · 图文问诊 · 12:40', status: '待医生接诊' },
-  { title: '检验报告 · 血常规 12 项', meta: '检验科 · 10:26', status: 'AI 已解读' },
-];
+const orders = computed<{ title: string; meta: string; status: string; view: View }[]>(() => [
+  { title: '在线复诊 · 高血压续方', meta: '李慧敏 · 图文问诊 · 12:40', status: '待医生接诊', view: 'consult' },
+  { title: '电子处方 · 氨氯地平片 28 片', meta: '心血管内科 · 12:41', status: rxHome.value.status, view: 'rx' },
+  { title: '检验报告 · 血常规 12 项', meta: '检验科 · 10:26', status: 'AI 已解读', view: 'lab' },
+]);
 </script>
 
 <template>
@@ -148,7 +165,7 @@ const orders = [
   <MobileLab v-else-if="view === 'lab'" :on-back="back" :on-open="go" />
   <MobileRecord v-else-if="view === 'record'" :on-back="back" />
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
-  <MobileConsult v-else-if="view === 'consult'" :on-back="back" />
+  <MobileConsult v-else-if="view === 'consult'" :on-back="back" :on-open="go" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
   <MobileImaging v-else-if="view === 'imaging'" :on-back="back" />
   <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
@@ -161,6 +178,7 @@ const orders = [
   <MobileSettings v-else-if="view === 'settings'" :on-back="back" />
   <MobileCode v-else-if="view === 'code'" :on-back="back" :on-open="go" />
   <MobileResults v-else-if="view === 'results'" :on-back="back" :on-open="go" />
+  <MobilePrescription v-else-if="view === 'rx'" :on-back="back" :on-open="go" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">
@@ -271,7 +289,7 @@ const orders = [
 
       <section class="mp-card mp-orders">
         <div class="mp-sec-head"><b>进行中</b><span class="link" @click="go('consult')">全部 ›</span></div>
-        <div v-for="o in orders" :key="o.title" class="mp-order" @click="o.title.includes('检验') ? go('lab') : go('consult')">
+        <div v-for="o in orders" :key="o.title" class="mp-order" @click="go(o.view)">
           <div>
             <strong>{{ o.title }}</strong>
             <small>{{ o.meta }}</small>

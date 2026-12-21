@@ -3,7 +3,7 @@
  * 患者端 · 在线问诊（图文）
  * 医生接诊 → AI 预问诊摘要 → 处方开立 → 药师审方 → 药品配送
  */
-defineProps<{ onBack: () => void }>();
+const props = defineProps<{ onBack: () => void; onOpen?: (v: 'rx' | 'pay') => void }>();
 
 import { onMounted } from 'vue';
 import { emitMedicalEvent } from './live';
@@ -93,10 +93,10 @@ const chips = ['上传检查报告', '用药提醒', '申请转诊'];
         </div>
       </div>
 
-      <div class="cs-rx">
+      <div class="cs-rx" @click="props.onOpen?.('rx')">
         <div class="cs-rx-head">
           <b>电子处方</b>
-          <span class="cs-rx-state">药师已审方</span>
+          <span class="cs-rx-state">待支付 · 查看详情 ›</span>
         </div>
         <div class="cs-rx-item">
           <div>
@@ -114,7 +114,7 @@ const chips = ['上传检查报告', '用药提醒', '申请转诊'];
         </div>
         <div class="cs-rx-foot">
           <span>合计 <b>¥ 212.60</b> · 医保可报 96.40</span>
-          <span class="cs-rx-btn">去支付</span>
+          <span class="cs-rx-btn" @click.stop="props.onOpen?.('pay')">去支付</span>
         </div>
       </div>
 

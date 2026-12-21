@@ -9,7 +9,17 @@ import MobileTabBar from './MobileTabBar.vue';
 import type { TabKey } from './MobileTabBar.vue';
 import { fetchNotices } from './live';
 
-type Target = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging';
+type Target =
+  | 'home'
+  | 'notice'
+  | 'hospital'
+  | 'mine'
+  | 'triage'
+  | 'consult'
+  | 'report'
+  | 'register'
+  | 'imaging'
+  | 'rx';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
 type Kind = 'report' | 'rx' | 'follow' | 'sys';
@@ -58,7 +68,7 @@ const baseMessages: {
     time: '09:48',
     unread: true,
     action: '查看处方',
-    to: 'consult',
+    to: 'rx',
   },
   {
     kind: 'follow' as Kind,
@@ -104,20 +114,31 @@ const live = ref<Msg[]>([]);
 let timer: ReturnType<typeof setInterval> | null = null;
 const seen = new Set<number>();
 
+/** 医生端回传的标题 → 落地页：影像回影像页，处方/配送回处方页，其余回报告解读 */
+const routeOf = (title: string): { kind: Kind; action: string; to: Target } => {
+  if (title.includes('影像')) return { kind: 'report', action: '查看影像', to: 'imaging' };
+  if (/处方|药品|配送|签收|发货|派送/.test(title)) {
+    if (title.includes('签收')) return { kind: 'rx', action: '查看订单', to: 'rx' };
+    if (/发货|配送|派送/.test(title)) return { kind: 'rx', action: '查看配送', to: 'rx' };
+    return { kind: 'rx', action: '查看处方', to: 'rx' };
+  }
+  return { kind: 'report', action: '查看解读', to: 'report' };
+};
+
 const pull = async () => {
   const notices = await fetchNotices();
   for (const n of notices) {
     if (seen.has(n.id)) continue;
     seen.add(n.id);
-    const isImaging = n.title.includes('影像');
+    const r = routeOf(n.title);
     live.value.push({
-      kind: 'report' as Kind,
+      kind: r.kind,
       title: n.title,
       desc: n.desc,
       time: n.at,
       unread: true,
-      action: isImaging ? '查看影像' : '查看解读',
-      to: isImaging ? 'imaging' : 'report',
+      action: r.action,
+      to: r.to,
       critical: n.level === 'critical',
     } as Msg);
   }

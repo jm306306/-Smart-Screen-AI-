@@ -23,13 +23,14 @@ type Target =
   | 'family'
   | 'fav'
   | 'settings'
-  | 'results';
+  | 'results'
+  | 'rx';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
 const stats: { label: string; value: number; view: Target }[] = [
   { label: '待就诊', value: 2, view: 'register' },
   { label: '报告', value: 5, view: 'report' },
-  { label: '处方', value: 3, view: 'consult' },
+  { label: '处方', value: 3, view: 'rx' },
   { label: '随访', value: 1, view: 'consult' },
 ];
 
@@ -37,7 +38,7 @@ const services: { label: string; icon: string; view: Target }[] = [
   { label: '我的挂号', icon: 'mdi:calendar-check-outline', view: 'register' },
   { label: '检查报告', icon: 'mdi:file-document-outline', view: 'results' },
   { label: '影像资料', icon: 'mdi:radiology-box-outline', view: 'results' },
-  { label: '电子处方', icon: 'mdi:pill', view: 'consult' },
+  { label: '电子处方', icon: 'mdi:pill', view: 'rx' },
   { label: '住院记录', icon: 'mdi:bed-outline', view: 'inpatient' },
   { label: '缴费票据', icon: 'mdi:receipt-text-outline', view: 'orders' },
   { label: '健康档案', icon: 'mdi:folder-heart-outline', view: 'record' },

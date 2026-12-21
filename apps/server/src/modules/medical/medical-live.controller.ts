@@ -7,7 +7,7 @@ import { Body, Controller, Get, Post } from '@nestjs/common';
  * 大屏与联动演示页轮询 GET /api/medical/live 拿到最新计数与事件流。
  * 内存态即可满足演示：进程重启回到种子值，不落库、不影响其它业务数据。
  */
-type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead' | 'critical';
+type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead' | 'critical' | 'rx';
 
 interface MedicalEvent {
   id: number;
@@ -26,7 +26,110 @@ const TYPE_LABEL: Record<EventType, string> = {
   pay: '诊间支付',
   aiRead: '检验 AI 解读',
   critical: '危急值处置',
+  rx: '处方流转',
 };
+
+/**
+ * 电子处方 → 药品配送
+ *
+ * 一张处方在「医生开方 → 支付药费 → 药师审方 → 药房配药 → 发货 → 派送 → 签收」之间流转，
+ * 每次推进都落一条患者提醒 + 一条大屏事件，患者端 / 医生端 / 大屏看到的是同一份状态。
+ */
+type RxStage = 'unpaid' | 'reviewing' | 'dispensing' | 'shipped' | 'delivering' | 'done';
+
+interface RxDrug {
+  name: string;
+  spec: string;
+  usage: string;
+  qty: number;
+  days: number;
+  price: number;
+}
+
+interface RxLogistics {
+  carrier: string;
+  waybill: string;
+  courier: string;
+  phone: string;
+  eta: string;
+  address: string;
+}
+
+interface RxNode {
+  stage: RxStage;
+  at: string;
+  name: string;
+  note: string;
+}
+
+interface Prescription {
+  id: string;
+  no: string;
+  patient: string;
+  genderAge: string;
+  doctor: string;
+  dept: string;
+  dx: string;
+  stage: RxStage;
+  drugFee: number;
+  insureFee: number;
+  selfFee: number;
+  deliveryFee: number;
+  issuedAt: string;
+  validUntil: string;
+  drugs: RxDrug[];
+  logistics: RxLogistics;
+  timeline: RxNode[];
+}
+
+const RX_STAGES: RxStage[] = ['unpaid', 'reviewing', 'dispensing', 'shipped', 'delivering', 'done'];
+
+const RX_NODE: Record<RxStage, { name: string; note: string }> = {
+  unpaid: { name: '医生开方', note: '心血管内科 张* 医师电子签名' },
+  reviewing: { name: '药师审方', note: '双人复核 · 配伍禁忌与剂量校验' },
+  dispensing: { name: '药房配药', note: '药品拣选 · 条码复核出库' },
+  shipped: { name: '已发货', note: '顺丰同城 已揽收 · 全程 15–25 ℃ 温控' },
+  delivering: { name: '派送中', note: '骑手 陈师傅 · 距您 2.4 km' },
+  done: { name: '已签收', note: '本人签收 · 用药提醒已开启' },
+};
+
+/** 重新开方时清掉上一轮的处方/配送提醒，消息中心只保留一条完整时间线 */
+const RX_TITLES = new Set<string>([
+  '电子处方已开具 · 待支付药费',
+  '处方已提交药师审方',
+  '处方审核通过 · 药房配药中',
+  '药品已发货 · 顺丰同城',
+  '药品派送中',
+  '药品已签收',
+]);
+
+const RX_NOTICE: Partial<Record<RxStage, { title: string; desc: string }>> = {
+  unpaid: {
+    title: '电子处方已开具 · 待支付药费',
+    desc: '苯磺酸氨氯地平片 5mg × 28 片，药师将在支付后开始审方，处方 48 小时内有效。',
+  },
+  reviewing: {
+    title: '处方已提交药师审方',
+    desc: '审方药师 王* · 双人复核配伍禁忌与剂量，预计 10 分钟内完成。',
+  },
+  dispensing: {
+    title: '处方审核通过 · 药房配药中',
+    desc: '药师已双签，药房开始调配，预计 15 分钟出库，出库后短信通知运单号。',
+  },
+  shipped: {
+    title: '药品已发货 · 顺丰同城',
+    desc: '运单 SF 7482 0193 6621，全程温控，预计今日 18:00 前送达。',
+  },
+  delivering: {
+    title: '药品派送中',
+    desc: '骑手 陈师傅 距您 2.4 km，预计 30 分钟内送达，请保持电话畅通。',
+  },
+  done: {
+    title: '药品已签收',
+    desc: '签收人 李*明 本人 · 包装完好、常温核验通过，用药提醒已开启。',
+  },
+};
+
 
 interface LiveNotice {
   id: number;
@@ -35,6 +138,60 @@ interface LiveNotice {
   desc: string;
   patient: string;
   at: string;
+}
+
+/** 演示用处方：与患者端问诊页、缴费页同金额口径（药费 32.60 = 医保 19.56 + 自付 13.04） */
+/** 处方号按当日日期生成，避免演示时出现与"今天"不符的历史处方号 */
+function rxNo(): { id: string; no: string } {
+  const d = new Date();
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  return { id: `rx-${ymd}-0086`, no: `RX ${ymd} 0086` };
+}
+
+/** 处方有效期：开方后 48 小时 */
+function validUntilText(hours = 48): string {
+  const d = new Date(Date.now() + hours * 3600 * 1000);
+  const p2 = (v: number) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+function makePrescription(at: string = nowHm()): Prescription {
+  const { id, no } = rxNo();
+  return {
+    id,
+    no,
+    patient: '李*明',
+    genderAge: '男 · 42 岁',
+    doctor: '李慧敏 · 主任医师',
+    dept: '心血管内科',
+    dx: '原发性高血压 1 级（中危）',
+    stage: 'unpaid',
+    drugFee: 32.6,
+    insureFee: 19.56,
+    selfFee: 13.04,
+    deliveryFee: 0,
+    issuedAt: at,
+    validUntil: validUntilText(),
+    drugs: [
+      {
+        name: '苯磺酸氨氯地平片',
+        spec: '5mg × 28 片 / 盒',
+        usage: '口服 · 每日 1 次 · 每次 1 片 · 晨起服用',
+        qty: 1,
+        days: 28,
+        price: 32.6,
+      },
+    ],
+    logistics: {
+      carrier: '顺丰同城 · 医药专送',
+      waybill: 'SF 7482 0193 6621',
+      courier: '陈师傅',
+      phone: '138****6621',
+      eta: '今日 18:00 前送达',
+      address: '北京市朝阳区 **** 小区 3 号楼 2 单元 502（门牌已隐藏）',
+    },
+    timeline: [{ stage: 'unpaid', at, name: RX_NODE.unpaid.name, note: RX_NODE.unpaid.note }],
+  };
 }
 
 const state = {
@@ -48,6 +205,7 @@ const state = {
     triage: 986,
   },
   notices: [] as LiveNotice[],
+  prescription: makePrescription(),
   events: [
     { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: '15:54' },
     { id: 5, type: 'consult' as EventType, text: '图文问诊接入，医生 3 分钟内接诊', patient: '王**', dept: '心血管内科', at: '15:51' },
@@ -63,6 +221,18 @@ const state = {
     { id: -5, type: 'report' as EventType, text: '检验结果异常解读：白细胞 11.2', patient: '何**', dept: '检验科', at: '14:37' },
   ] as MedicalEvent[],
 };
+
+/** "HH:mm" → 当日分钟数 */
+function hmToMin(hm: string): number {
+  const [h, m] = hm.split(':').map((v) => Number(v));
+  return h * 60 + m;
+}
+
+/** 当日分钟数 → "HH:mm" */
+function minToHm(min: number): string {
+  const v = ((min % 1440) + 1440) % 1440;
+  return `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
+}
 
 function nowHm(): string {
   const d = new Date();
@@ -135,6 +305,76 @@ export class MedicalLiveController {
     return { code: 200, data: { notices: state.notices.length } };
   }
 
+  /** 处方 + 配送状态：患者端处方页、医生端处方卡、大屏处方流转读同一份 */
+  @Get('prescriptions')
+  prescriptions() {
+    return { code: 200, data: { list: [state.prescription], rows: [state.prescription] } };
+  }
+
+  /** 支付药费 / 审方 / 配药 / 发货 / 派送 / 签收：每推进一步都落一条患者提醒 + 一条大屏事件 */
+  @Post('prescriptions/advance')
+  advance(@Body() body: { to?: RxStage }) {
+    const rx = state.prescription;
+    const idx = RX_STAGES.indexOf(rx.stage);
+    const target =
+      body?.to && RX_STAGES.includes(body.to)
+        ? body.to
+        : RX_STAGES[Math.min(idx + 1, RX_STAGES.length - 1)];
+    if (target === rx.stage) return { code: 200, data: { prescription: rx } };
+
+    rx.stage = target;
+    const ti = RX_STAGES.indexOf(target);
+    // 演示中连续推进会在同一分钟，落库时间至少比上一环节晚 1 分钟，保证时间线单调
+    const prev = rx.timeline.reduce((mx, n) => Math.max(mx, hmToMin(n.at)), 0);
+    const at = minToHm(prev + 1);
+    // 演示回退或重开方时，清掉目标环节之后的节点时间，避免"未到达却已盖章"
+    rx.timeline = rx.timeline.filter((n) => RX_STAGES.indexOf(n.stage) <= ti);
+    // 跨环节推进（演示直跳）时补齐中间节点，避免时间线出现"待流转"的空档
+    for (let i = idx + 1; i <= RX_STAGES.indexOf(target); i += 1) {
+      const s = RX_STAGES[i];
+      if (rx.timeline.some((n) => n.stage === s)) continue;
+      rx.timeline.push({ stage: s, at, name: RX_NODE[s].name, note: RX_NODE[s].note });
+    }
+    this.announce(target, rx, at);
+    return { code: 200, data: { prescription: rx } };
+  }
+
+  /** 医生端「签名并开方」：重建一张待支付处方，整条链路可反复演示 */
+  @Post('prescriptions/issue')
+  issue() {
+    // 开方时间回推 5 分钟，走到签收刚好落在当前时刻，演示时时间线不会出现"未来时间"
+    const at = minToHm(hmToMin(nowHm()) - 5);
+    state.notices = state.notices.filter((n) => !RX_TITLES.has(n.title));
+    state.prescription = makePrescription(at);
+    this.announce('unpaid', state.prescription, at);
+    return { code: 200, data: { prescription: state.prescription } };
+  }
+
+  private announce(stage: RxStage, rx: Prescription, at: string) {
+    const n = RX_NOTICE[stage];
+    if (!n) return;
+    state.seq += 1;
+    state.notices.unshift({
+      id: state.seq,
+      level: 'info',
+      title: n.title,
+      desc: n.desc,
+      patient: rx.patient,
+      at,
+    });
+    state.notices = state.notices.slice(0, 20);
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'rx',
+      text: `${n.title} · ${rx.no}`,
+      patient: rx.patient,
+      dept: rx.dept,
+      at,
+    });
+    state.events = state.events.slice(0, 40);
+  }
+
   /** 供 FreeTable 类组件直接消费：{ list, rows } */
   @Get('live/queue')
   queue() {
@@ -150,7 +390,9 @@ export class MedicalLiveController {
             ? '已解读'
             : e.type === 'consult'
               ? '接诊中'
-              : '已完成',
+              : e.type === 'rx'
+                ? '已流转'
+                : '已完成',
     }));
     return { code: 200, data: { list: rows, rows } };
   }

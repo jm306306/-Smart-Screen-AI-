@@ -2,7 +2,15 @@
  * 患者端动作 → 大屏联动的埋点通道
  * 任何一次真实动作都会 POST 到 /api/medical/events，大屏与联动页轮询同一份计数。
  */
-export type MedicalEventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead' | 'critical';
+export type MedicalEventType =
+  | 'register'
+  | 'consult'
+  | 'report'
+  | 'triage'
+  | 'pay'
+  | 'aiRead'
+  | 'critical'
+  | 'rx';
 
 export function emitMedicalEvent(
   type: MedicalEventType,
@@ -76,5 +84,91 @@ export async function pushNotice(payload: {
     return Number(j?.data?.notices ?? 0);
   } catch {
     return 0;
+  }
+}
+
+/* ---------------- 电子处方 → 药品配送 ---------------- */
+
+export type RxStage = 'unpaid' | 'reviewing' | 'dispensing' | 'shipped' | 'delivering' | 'done';
+
+export interface RxDrug {
+  name: string;
+  spec: string;
+  usage: string;
+  qty: number;
+  days: number;
+  price: number;
+}
+
+export interface RxLogistics {
+  carrier: string;
+  waybill: string;
+  courier: string;
+  phone: string;
+  eta: string;
+  address: string;
+}
+
+export interface RxNode {
+  stage: RxStage;
+  at: string;
+  name: string;
+  note: string;
+}
+
+export interface Prescription {
+  id: string;
+  no: string;
+  patient: string;
+  genderAge: string;
+  doctor: string;
+  dept: string;
+  dx: string;
+  stage: RxStage;
+  drugFee: number;
+  insureFee: number;
+  selfFee: number;
+  deliveryFee: number;
+  issuedAt: string;
+  validUntil: string;
+  drugs: RxDrug[];
+  logistics: RxLogistics;
+  timeline: RxNode[];
+}
+
+/** 处方当前状态：患者端、医生端共读同一张处方 */
+export async function fetchPrescription(): Promise<Prescription | null> {
+  try {
+    const r = await fetch('/api/medical/prescriptions', { cache: 'no-store' });
+    const j = await r.json();
+    return (j?.data?.list?.[0] ?? null) as Prescription | null;
+  } catch {
+    return null;
+  }
+}
+
+/** 推进一步（支付 / 审方 / 配药 / 发货 / 派送 / 签收） */
+export async function advancePrescription(to?: RxStage): Promise<Prescription | null> {
+  try {
+    const r = await fetch('/api/medical/prescriptions/advance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(to ? { to } : {}),
+    });
+    const j = await r.json();
+    return (j?.data?.prescription ?? null) as Prescription | null;
+  } catch {
+    return null;
+  }
+}
+
+/** 医生端签名开方：重置为一张待支付处方 */
+export async function issuePrescription(): Promise<Prescription | null> {
+  try {
+    const r = await fetch('/api/medical/prescriptions/issue', { method: 'POST' });
+    const j = await r.json();
+    return (j?.data?.prescription ?? null) as Prescription | null;
+  } catch {
+    return null;
   }
 }

@@ -6,8 +6,14 @@
  * 关键动作：AI 建议可采纳/可改写，处方必须医生签名，AI 不落笔。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { emitMedicalEvent, fetchLiveQueue, pushNotice } from './live';
-import type { LiveQueueRow } from './live';
+import {
+  emitMedicalEvent,
+  fetchLiveQueue,
+  fetchPrescription,
+  issuePrescription,
+  pushNotice,
+} from './live';
+import type { LiveQueueRow, Prescription, RxStage } from './live';
 
 interface Queue {
   id: string;
@@ -27,11 +33,56 @@ const pullLive = async () => {
 };
 onMounted(() => {
   void pullLive();
+  void pullRx();
   liveTimer = setInterval(pullLive, 3000);
+  rxTimer = setInterval(pullRx, 3000);
 });
 onUnmounted(() => {
   if (liveTimer) clearInterval(liveTimer);
+  if (rxTimer) clearInterval(rxTimer);
 });
+
+/* ---------------- 处方与配送：与患者端、大屏同源 ---------------- */
+const rxState = ref<Prescription | null>(null);
+let rxTimer: ReturnType<typeof setInterval> | null = null;
+
+const RX_STEPS: { stage: RxStage; label: string }[] = [
+  { stage: 'unpaid', label: '开方' },
+  { stage: 'reviewing', label: '审方' },
+  { stage: 'dispensing', label: '配药' },
+  { stage: 'shipped', label: '发货' },
+  { stage: 'delivering', label: '派送' },
+  { stage: 'done', label: '签收' },
+];
+
+const RX_LABEL: Record<RxStage, { text: string; color: string }> = {
+  unpaid: { text: '待患者支付', color: '#d9822b' },
+  reviewing: { text: '药师审方中', color: '#0b8f96' },
+  dispensing: { text: '药房配药中', color: '#0b8f96' },
+  shipped: { text: '已发货', color: '#2e8bea' },
+  delivering: { text: '派送中', color: '#2e8bea' },
+  done: { text: '已签收', color: '#48b368' },
+};
+
+const rxIndex = computed(() => {
+  const st = rxState.value?.stage;
+  if (!st) return -1;
+  return RX_STEPS.findIndex((s) => s.stage === st);
+});
+const rxMeta = computed(() => (rxState.value ? RX_LABEL[rxState.value.stage] : null));
+const rxShipped = computed(() => ['shipped', 'delivering', 'done'].includes(rxState.value?.stage ?? ''));
+
+const pullRx = async () => {
+  const next = await fetchPrescription();
+  if (next) rxState.value = next;
+};
+
+/** 医师签名即开方：服务端重建一张待支付处方，患者端立刻见到「待支付」 */
+const sign = async () => {
+  const next = await issuePrescription();
+  if (next) rxState.value = next;
+  signed.value = true;
+};
 
 const queue: Queue[] = [
   {
@@ -196,10 +247,8 @@ const checks = [
   { name: '心电图 + 心脏超声', why: '排查左室肥厚与心律失常' },
 ];
 
-const rx = [
-  { name: '苯磺酸氨氯地平片 5mg', dose: '1 片 / 日 · 晨服', days: '28 天' },
-  { name: '阿托伐他汀钙片 20mg', dose: '1 片 / 晚服', days: '28 天' },
-];
+/** 首诊只开降压药 1 种（他汀待血脂结果再定），与患者端处方笺金额 32.60 一致 */
+const rx = [{ name: '苯磺酸氨氯地平片 5mg', dose: '1 片 / 日 · 晨服', days: '28 天' }];
 
 const checksBy: Record<string, { name: string; why: string }[]> = {
   q3: [
@@ -624,9 +673,36 @@ const submit = () => {
         </div>
         <div class="dr-sign">
           <span>医师签名：张*（心血管内科）</span>
-          <button type="button" :class="{ ok: signed }" @click="signed = true">
+          <button type="button" :class="{ ok: signed }" @click="sign">
             {{ signed ? '已签名' : '签名并提交' }}
           </button>
+        </div>
+
+        <div v-if="signed" class="dr-rxf">
+          <div class="dr-rxf-head">
+            <b>处方流转</b>
+            <em
+              v-if="rxMeta"
+              :style="{ color: rxMeta.color, borderColor: rxMeta.color + '55', background: rxMeta.color + '14' }"
+            >{{ rxMeta.text }}</em>
+            <em v-else class="wait">同步中…</em>
+          </div>
+          <div class="dr-rxf-steps">
+            <span v-for="(s, i) in RX_STEPS" :key="s.stage" :class="{ done: i <= rxIndex, cur: i === rxIndex }">
+              {{ s.label }}
+            </span>
+          </div>
+          <div v-if="rxState" class="dr-rxf-meta">
+            <span>{{ rxState.no }}</span>
+            <span v-if="rxShipped">{{ rxState.logistics.waybill }} · {{ rxState.logistics.courier }}</span>
+            <span v-else-if="rxState.stage === 'unpaid'">待患者支付 ¥{{ rxState.selfFee.toFixed(2) }}</span>
+            <span v-else>药品：{{ rxState.drugs[0]?.name }}</span>
+          </div>
+          <p class="dr-rxf-note">
+            <template v-if="rxState?.stage === 'unpaid'">患者支付后药师开始审方；患者端已收到待支付提醒。</template>
+            <template v-else-if="rxShipped">已推送运单号与配送进度给患者，签收后自动开启用药提醒。</template>
+            <template v-else>审方、配药进度与患者端消息中心同步，每 3 s 刷新。</template>
+          </p>
         </div>
       </section>
 
@@ -1074,6 +1150,75 @@ const submit = () => {
 .dr-sign button.ok {
   background: #cfe9e6;
   color: #0b5d63;
+}
+
+/* 处方流转：医生开方后，患者支付 / 审方 / 配药 / 配送进度回读同一条链路 */
+.dr-rxf {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 9px;
+  background: #f4fbfa;
+  border: 1px dashed #b9e5df;
+}
+.dr-rxf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dr-rxf-head b {
+  font-size: 12px;
+  color: #0b5d63;
+}
+.dr-rxf-head em {
+  font-style: normal;
+  font-size: 10px;
+  border: 1px solid;
+  border-radius: 7px;
+  padding: 2px 7px;
+}
+.dr-rxf-head em.wait {
+  color: #8b97a4;
+  border-color: #dfe6ea;
+}
+.dr-rxf-steps {
+  display: flex;
+  gap: 4px;
+  margin-top: 9px;
+}
+.dr-rxf-steps span {
+  flex: 1;
+  text-align: center;
+  font-size: 9.5px;
+  color: #9aa6b2;
+  padding: 4px 0;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid #e8eff0;
+}
+.dr-rxf-steps span.done {
+  color: #0b8f96;
+  border-color: #b7e5df;
+  background: #eef9f7;
+}
+.dr-rxf-steps span.cur {
+  color: #fff;
+  background: #14a8a0;
+  border-color: #14a8a0;
+  font-weight: 600;
+}
+.dr-rxf-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 10px;
+  color: #6b7b86;
+}
+.dr-rxf-note {
+  margin: 6px 0 0;
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: #8b97a4;
 }
 .dr-submit {
   margin-top: 2px;
