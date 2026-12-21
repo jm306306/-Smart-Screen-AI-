@@ -23,6 +23,7 @@ import MobileInpatient from './MobileInpatient.vue';
 import MobileFamily from './MobileFamily.vue';
 import MobileFavorites from './MobileFavorites.vue';
 import MobileSettings from './MobileSettings.vue';
+import MobileCode from './MobileCode.vue';
 import MobileTabBar from './MobileTabBar.vue';
 import { fetchNotices } from './live';
 
@@ -46,7 +47,8 @@ type View =
   | 'inpatient'
   | 'family'
   | 'fav'
-  | 'settings';
+  | 'settings'
+  | 'code';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
@@ -69,6 +71,7 @@ const view = ref<View>(
     'family',
     'fav',
     'settings',
+    'code',
   ].includes(initial ?? '')
     ? (initial as View)
     : 'home',
@@ -95,24 +98,25 @@ const go = (next: View) => {
   window.scrollTo({ top: 0, behavior: 'auto' });
 };
 
-const quick = [
-  { label: '预约挂号', desc: '按科室 / 专家', icon: 'mdi:calendar-month-outline', tone: 'teal' },
-  { label: '当日挂号', desc: '余号 1,246', icon: 'mdi:clock-outline', tone: 'green' },
-  { label: '诊间支付', desc: '待缴 1 笔', icon: 'mdi:wallet-outline', tone: 'blue' },
-  { label: '在线问诊', desc: '2,860 单/日', icon: 'mdi:chat-processing-outline', tone: 'purple' },
+type Entry = { label: string; desc: string; icon: string; view: View };
+const quick: (Entry & { tone: string })[] = [
+  { label: '预约挂号', desc: '按科室 / 专家', icon: 'mdi:calendar-month-outline', tone: 'teal', view: 'register' },
+  { label: '当日挂号', desc: '余号 1,246', icon: 'mdi:clock-outline', tone: 'green', view: 'register' },
+  { label: '诊间支付', desc: '待缴 1 笔', icon: 'mdi:wallet-outline', tone: 'blue', view: 'pay' },
+  { label: '在线问诊', desc: '2,860 单/日', icon: 'mdi:chat-processing-outline', tone: 'purple', view: 'consult' },
 ];
 
-const services = [
-  { label: '就诊人', icon: 'mdi:account-plus-outline', color: '#0FA3A3' },
-  { label: '就诊码', icon: 'mdi:qrcode', color: '#2E8BEA' },
-  { label: '报告查询', icon: 'mdi:file-document-outline', color: '#48B368' },
-  { label: '缴费记录', icon: 'mdi:receipt-text-outline', color: '#F2A33C' },
-  { label: '挂号记录', icon: 'mdi:calendar-check-outline', color: '#7A6BE8' },
-  { label: '健康档案', icon: 'mdi:folder-heart-outline', color: '#E2618B' },
-  { label: '慢病续方', icon: 'mdi:pill', color: '#0FA3A3' },
-  { label: '检验结果', icon: 'mdi:flask-outline', color: '#3F9BD8' },
-  { label: '影像报告', icon: 'mdi:image-outline', color: '#5AA469' },
-  { label: '护理上门', icon: 'mdi:home-heart', color: '#D9822B' },
+const services: (Entry & { color: string })[] = [
+  { label: '就诊人', icon: 'mdi:account-plus-outline', color: '#0FA3A3', desc: '3 位就诊人', view: 'mine' },
+  { label: '就诊码', icon: 'mdi:qrcode', color: '#2E8BEA', desc: '亮码通行', view: 'code' },
+  { label: '报告查询', icon: 'mdi:file-document-outline', color: '#48B368', desc: '12 份报告', view: 'report' },
+  { label: '缴费记录', icon: 'mdi:receipt-text-outline', color: '#F2A33C', desc: '1 笔待缴', view: 'orders' },
+  { label: '挂号记录', icon: 'mdi:calendar-check-outline', color: '#7A6BE8', desc: '今日 A 1042', view: 'register' },
+  { label: '健康档案', icon: 'mdi:folder-heart-outline', color: '#E2618B', desc: '血压 · 血糖', view: 'record' },
+  { label: '慢病续方', icon: 'mdi:pill', color: '#0FA3A3', desc: '最长 12 周', view: 'refill' },
+  { label: '检验结果', icon: 'mdi:flask-outline', color: '#3F9BD8', desc: '血常规已出', view: 'lab' },
+  { label: '影像报告', icon: 'mdi:image-outline', color: '#5AA469', desc: 'CT 已初筛', view: 'imaging' },
+  { label: '护理上门', icon: 'mdi:home-heart', color: '#D9822B', desc: '换药 · 抽血', view: 'family' },
 ];
 
 const aiSkills = [
@@ -152,6 +156,7 @@ const orders = [
   <MobileFamily v-else-if="view === 'family'" :on-back="back" :on-open="go" />
   <MobileFavorites v-else-if="view === 'fav'" :on-back="back" :on-open="go" />
   <MobileSettings v-else-if="view === 'settings'" :on-back="back" />
+  <MobileCode v-else-if="view === 'code'" :on-back="back" :on-open="go" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">
@@ -165,9 +170,11 @@ const orders = [
             </div>
           </div>
           <div class="mp-head-actions">
-            <SvgIcon icon="mdi:magnify" :size="20" color="#fff" />
-            <span class="mp-dot"></span>
-            <SvgIcon icon="mdi:message-text-outline" :size="20" color="#fff" />
+            <span class="mp-head-btn" @click="go('settings')"><SvgIcon icon="mdi:headset" :size="20" color="#fff" /></span>
+            <span class="mp-head-btn" @click="go('notice')">
+              <SvgIcon icon="mdi:message-text-outline" :size="20" color="#fff" />
+              <i v-if="unread > 0" class="mp-dot" />
+            </span>
           </div>
         </div>
 
@@ -189,7 +196,7 @@ const orders = [
           :key="q.label"
           class="mp-quick-item"
           :class="q.tone"
-          @click="q.label === '在线问诊' ? (view = 'consult') : ['预约挂号', '当日挂号'].includes(q.label) ? (view = 'register') : q.label === '诊间支付' ? go('pay') : null"
+          @click="go(q.view)"
         >
           <span class="mp-quick-icon"><SvgIcon :icon="q.icon" :size="22" /></span>
           <b>{{ q.label }}</b>
@@ -215,12 +222,13 @@ const orders = [
           v-for="s in services"
           :key="s.label"
           class="mp-service"
-          @click="s.label === '影像报告' || s.label === '影像CT' ? (view = 'imaging') : s.label === '检验结果' ? go('lab') : s.label === '报告查询' ? (view = 'report') : s.label === '慢病续方' ? go('refill') : null"
+          @click="go(s.view)"
         >
           <span class="mp-service-icon" :style="{ color: s.color, background: s.color + '14' }">
             <SvgIcon :icon="s.icon" :size="21" />
           </span>
           <small>{{ s.label }}</small>
+          <em>{{ s.desc }}</em>
         </div>
       </section>
 
@@ -258,7 +266,7 @@ const orders = [
       </section>
 
       <section class="mp-card mp-orders">
-        <div class="mp-sec-head"><b>进行中</b><span>全部 ›</span></div>
+        <div class="mp-sec-head"><b>进行中</b><span class="link" @click="go('consult')">全部 ›</span></div>
         <div v-for="o in orders" :key="o.title" class="mp-order" @click="o.title.includes('检验') ? go('lab') : go('consult')">
           <div>
             <strong>{{ o.title }}</strong>
@@ -330,8 +338,16 @@ const orders = [
 .mp-brand-text { display: flex; flex-direction: column; gap: 2px; }
 .mp-brand-text strong { font-size: 16px; color: #fff; letter-spacing: 0.3px; }
 .mp-brand-text small { font-size: 11px; color: rgba(255, 255, 255, 0.72); }
-.mp-head-actions { display: flex; align-items: center; gap: 12px; opacity: 0.9; }
-.mp-dot { width: 6px; height: 6px; border-radius: 50%; background: #a6f0dd; }
+.mp-head-actions { display: flex; align-items: center; gap: 6px; opacity: 0.95; }
+.mp-head-btn {
+  position: relative; display: flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 10px; cursor: pointer;
+}
+.mp-head-btn:active { background: rgba(255, 255, 255, 0.16); }
+.mp-dot {
+  position: absolute; top: 5px; right: 5px; width: 6px; height: 6px;
+  border-radius: 50%; background: #ffd9a8; border: 1px solid rgba(11, 143, 150, 0.5);
+}
 
 .mp-case {
   margin-top: 16px; display: flex; align-items: center; justify-content: space-between;
@@ -386,6 +402,8 @@ const orders = [
 .mp-service { display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .mp-service-icon { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; }
 .mp-service small { font-size: 11px; color: #43505f; }
+.mp-service em { font-style: normal; font-size: 9px; color: #98a4b1; margin-top: -2px; }
+.mp-sec-head span.link { color: #0b8f96; font-weight: 600; cursor: pointer; }
 
 .mp-guide {
   margin: 10px 12px 0; display: flex; align-items: center; gap: 10px; cursor: pointer;

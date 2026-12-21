@@ -5,8 +5,9 @@
  * 医生看到的是"已整理好的主诉+体征+红旗筛查"，而不是从零问病史。
  * 关键动作：AI 建议可采纳/可改写，处方必须医生签名，AI 不落笔。
  */
-import { computed, ref } from 'vue';
-import { emitMedicalEvent, pushNotice } from './live';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { emitMedicalEvent, fetchLiveQueue, pushNotice } from './live';
+import type { LiveQueueRow } from './live';
 
 interface Queue {
   id: string;
@@ -17,6 +18,20 @@ interface Queue {
   risk: '普通' | '关注' | '紧急';
   ai: string;
 }
+
+/** 实时到达：与患者端、大屏 nav1 共用 /api/medical/live/queue，医生看到的是同一份事件 */
+const liveRows = ref<LiveQueueRow[]>([]);
+let liveTimer: ReturnType<typeof setInterval> | null = null;
+const pullLive = async () => {
+  liveRows.value = await fetchLiveQueue();
+};
+onMounted(() => {
+  void pullLive();
+  liveTimer = setInterval(pullLive, 3000);
+});
+onUnmounted(() => {
+  if (liveTimer) clearInterval(liveTimer);
+});
 
 const queue: Queue[] = [
   {
@@ -354,6 +369,21 @@ const submit = () => {
     </header>
 
     <section v-if="!active" class="dr-list">
+      <div class="dr-live">
+        <div class="dr-live-head">
+          <b>实时到达</b>
+          <small>患者端动作同源 · 每 3 s 同步</small>
+        </div>
+        <div v-if="liveRows.length" class="dr-live-list">
+          <div v-for="(r, i) in liveRows.slice(0, 3)" :key="i" class="dr-live-row">
+            <span class="dr-live-time">{{ r.time }}</span>
+            <span class="dr-live-name">{{ r.patient }}</span>
+            <span class="dr-live-act">{{ r.action }}</span>
+            <em class="dr-live-state" :class="{ crit: r.status === '已通报' }">{{ r.status }}</em>
+          </div>
+        </div>
+        <small v-else class="dr-live-empty">暂无新事件 · 患者端发起挂号、预问诊或缴费后会实时出现在这里</small>
+      </div>
       <div class="dr-sec">
         <b>待接诊队列</b>
         <small>危急值患者自动置顶 · 点击接诊</small>
@@ -1506,5 +1536,78 @@ const submit = () => {
   border-color: #cfe0d6;
   background: #f2f8f4;
   color: #48b368;
+}
+.dr-live {
+  color: #17202b;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid #e0eee9;
+  box-shadow: 0 4px 12px rgba(16, 60, 80, 0.05);
+}
+.dr-live-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.dr-live-head b {
+  font-size: 13px;
+  color: #17202b;
+}
+.dr-live-head small {
+  margin-left: auto;
+  font-size: 9.5px;
+  color: #93a1ad;
+}
+.dr-live-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  border-top: 1px dashed #eef4f2;
+}
+.dr-live-time {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  color: #9aa6b2;
+  font-variant-numeric: tabular-nums;
+}
+.dr-live-name {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #17202b;
+}
+.dr-live-act {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 10px;
+  color: #6d7c89;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dr-live-state {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-style: normal;
+  font-size: 9.5px;
+  color: #2a9d63;
+  background: #f0f8f3;
+  border: 1px solid #cfe6d6;
+}
+.dr-live-state.crit {
+  color: #c0261a;
+  background: #fdecea;
+  border-color: #f3c2bb;
+}
+.dr-live-empty {
+  display: block;
+  padding: 2px 0 4px;
+  font-size: 10px;
+  color: #98a4b1;
 }
 </style>

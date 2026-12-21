@@ -29,6 +29,25 @@ export interface LiveNotice {
   at: string;
 }
 
+export interface LiveQueueRow {
+  time: string;
+  patient: string;
+  dept: string;
+  action: string;
+  status: string;
+}
+
+/** 医生端接诊台：拉取同一条事件流的最近到达记录（与大屏 nav1 队列同源） */
+export async function fetchLiveQueue(): Promise<LiveQueueRow[]> {
+  try {
+    const r = await fetch('/api/medical/live/queue', { cache: 'no-store' });
+    const j = await r.json();
+    return (j?.data?.list ?? []) as LiveQueueRow[];
+  } catch {
+    return [];
+  }
+}
+
 /** 患者端消息中心：拉取医生端回传的提醒（危急值处置等） */
 export async function fetchNotices(): Promise<LiveNotice[]> {
   try {
