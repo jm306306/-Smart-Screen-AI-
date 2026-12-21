@@ -97,7 +97,8 @@ const tone = (s: string) => {
   overflow: hidden;
 }
 .mlq-row {
-  height: 28px;
+  /* 固定行高、自上而下排列：把右下角留给数智员工悬浮球，避免压住最后一行状态 */
+  height: 30px;
   border-bottom: 1px dashed rgba(45, 212, 191, 0.13);
 }
 .mlq-row.is-crit {
