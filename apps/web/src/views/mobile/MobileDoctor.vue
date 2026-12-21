@@ -118,6 +118,24 @@ const notifyCritical = async () => {
     desc: `${lab.critical.name} ${lab.critical.v}（参考 ${lab.critical.ref}），急诊与导管室已响应，预计 6 分钟到院，请保持电话畅通。`,
   });
 };
+/** 已通知患者查看影像 */
+const imgNotified = ref<Record<string, string>>({});
+const imgAdopted = ref(false);
+
+const notifyImaging = async () => {
+  const q = active.value;
+  const im = curImaging.value;
+  if (!q || !im || imgNotified.value[q.id]) return;
+  const at = new Date().toTimeString().slice(0, 5);
+  imgNotified.value[q.id] = at;
+  await pushNotice({
+    level: 'info',
+    patient: q.name,
+    title: '影像 AI 初筛报告已可查看',
+    desc: `胸部 CT 平扫（${im.no}）AI 初筛提示右肺上叶磨玻璃结节 6.2 mm，${im.category}，建议 6 个月后复查；影像科医师已复核签发。`,
+  });
+};
+
 const showArchive = ref(false);
 const adopted = ref(false);
 const submitted = ref(false);
@@ -245,11 +263,46 @@ const labBy: Record<string, Lab | null> = {
   },
 };
 
+interface Imaging {
+  no: string;
+  at: string;
+  source: string;
+  modality: string;
+  finding: string;
+  category: string;
+  risk: string;
+  plan: string;
+  ruler: string;
+  img: string;
+  /** 标注框在缩略图上的位置（百分比） */
+  mark: { x: number; y: number; size: number };
+}
+
+/** 按患者挂"本次影像初筛"：与患者端影像页、大屏 PACS 阅片台同号同值 */
+const imagingBy: Record<string, Imaging | null> = {
+  q1: {
+    no: 'CT-2086',
+    at: '11:58',
+    source: '外院 CT 平扫（11-28）',
+    modality: '胸部 CT 平扫 · 64 层 · 层厚 1 mm',
+    finding: '右肺上叶纯磨玻璃结节 6.2 × 5.4 mm，边界清楚，无实性成分、无胸膜牵拉',
+    category: 'Lung-RADS 3',
+    risk: '可能良性 · 恶性概率 1–2%',
+    plan: '6 个月后复查薄层 CT 比对生长（若增大或出现实性成分再评估穿刺），暂不穿刺、不手术',
+    ruler: 'AI 初筛 1.2 s · 影像科医师复核已签发 · 与患者端影像页同源',
+    img: '/medical/ct-lung-gw.png',
+    mark: { x: 24.1, y: 40.5, size: 18 },
+  },
+  q2: null,
+  q3: null,
+};
+
 const curSummary = computed(() => summaryBy[active.value?.id ?? ''] ?? summary);
 const curPlan = computed(() => planBy[active.value?.id ?? ''] ?? aiPlan);
 const curChecks = computed(() => checksBy[active.value?.id ?? ''] ?? checks);
 const isEmergency = computed(() => active.value?.id === 'q3');
 const curLab = computed(() => labBy[active.value?.id ?? ''] ?? null);
+const curImaging = computed(() => imagingBy[active.value?.id ?? ''] ?? null);
 /** 危急值患者置顶，其余保持原等待顺序 */
 const sortedQueue = computed(() => {
   const rank = (q: Queue) => (q.risk === '紧急' ? 0 : q.risk === '关注' ? 1 : 2);
@@ -259,6 +312,7 @@ const sortedQueue = computed(() => {
 const open = (q: Queue) => {
   active.value = q;
   showArchive.value = false;
+  imgAdopted.value = false;
   adopted.value = false;
   submitted.value = false;
   signed.value = false;
@@ -445,6 +499,57 @@ const submit = () => {
         <div class="lab-ruler">
           <SvgIcon icon="mdi:robot-outline" :size="13" color="#0d7f8c" />
           {{ curLab.ruler }}
+        </div>
+      </section>
+
+      <section v-if="curImaging" class="dr-block dr-img">
+        <div class="dr-sec">
+          <b>影像结果</b>
+          <small>{{ curImaging.at }} 上传 · {{ curImaging.source }}</small>
+        </div>
+
+        <div class="img-card">
+          <div class="img-thumb">
+            <img :src="curImaging.img" alt="胸部 CT 轴位" />
+            <i
+              class="img-mark"
+              :style="{
+                left: curImaging.mark.x + '%',
+                top: curImaging.mark.y + '%',
+                width: curImaging.mark.size + '%',
+                height: curImaging.mark.size + '%',
+              }"
+            />
+            <em class="img-chip">AI 已标注</em>
+          </div>
+          <div class="img-body">
+            <div class="img-kv"><span>检查号</span><b>{{ curImaging.no }}</b></div>
+            <div class="img-kv"><span>部位</span><b>{{ curImaging.modality }}</b></div>
+            <div class="img-kv"><span>分类</span><b class="warn">{{ curImaging.category }}</b></div>
+            <div class="img-kv"><span>倾向</span><b>{{ curImaging.risk }}</b></div>
+          </div>
+        </div>
+
+        <p class="img-find"><b>AI 所见</b>{{ curImaging.finding }}</p>
+        <p class="img-plan"><b>建议</b>{{ curImaging.plan }}</p>
+
+        <div class="img-act">
+          <button type="button" class="ghost" :class="{ done: imgAdopted }" @click="imgAdopted = true">
+            {{ imgAdopted ? '已采纳 AI 结论' : '采纳 AI 结论' }}
+          </button>
+          <button
+            type="button"
+            class="primary"
+            :class="{ done: !!imgNotified[active.id] }"
+            @click="notifyImaging"
+          >
+            {{ imgNotified[active.id] ? '已通知患者 · ' + imgNotified[active.id] : '通知患者查看影像' }}
+          </button>
+        </div>
+
+        <div class="lab-ruler">
+          <SvgIcon icon="mdi:robot-outline" :size="13" color="#0d7f8c" />
+          {{ curImaging.ruler }}
         </div>
       </section>
 
@@ -1286,5 +1391,120 @@ const submit = () => {
   font-size: 9.5px;
   line-height: 1.4;
   color: #a86a60;
+}
+.dr-img .img-card {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+}
+.dr-img .img-thumb {
+  position: relative;
+  flex: 0 0 96px;
+  height: 96px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0d1b1d;
+}
+.dr-img .img-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dr-img .img-mark {
+  position: absolute;
+  border: 1.5px solid #ff6b5a;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px rgba(255, 107, 90, 0.35);
+}
+.dr-img .img-chip {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  font-style: normal;
+  font-size: 8px;
+  color: #fff;
+  background: rgba(255, 107, 90, 0.92);
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+.dr-img .img-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 2px;
+}
+.dr-img .img-kv {
+  display: flex;
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+.dr-img .img-kv span {
+  flex: 0 0 34px;
+  color: #8aa0a6;
+}
+.dr-img .img-kv b {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-weight: 500;
+  color: #22323a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr-img .img-kv b.warn {
+  color: #c0261a;
+  font-weight: 700;
+}
+.dr-img .img-find,
+.dr-img .img-plan {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #46595f;
+}
+.dr-img .img-find b,
+.dr-img .img-plan b {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #eaf6f6;
+  color: #0d7f8c;
+  font-size: 10px;
+  font-weight: 600;
+}
+.dr-img .img-act {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.dr-img .img-act button {
+  flex: 1 1 0;
+  padding: 8px 0;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.dr-img .img-act .ghost {
+  border: 1px solid #cfe0e2;
+  background: #fff;
+  color: #0d7f8c;
+}
+.dr-img .img-act .ghost.done {
+  border-color: #cfe0d6;
+  background: #f2f8f4;
+  color: #48b368;
+}
+.dr-img .img-act .primary {
+  border: 1px solid #0d7f8c;
+  background: #0d7f8c;
+  color: #fff;
+}
+.dr-img .img-act .primary.done {
+  border-color: #cfe0d6;
+  background: #f2f8f4;
+  color: #48b368;
 }
 </style>

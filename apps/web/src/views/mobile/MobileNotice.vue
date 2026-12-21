@@ -34,13 +34,13 @@ const baseMessages: {
   critical?: boolean;
 }[] = [
   {
-    kind: 'report' as Kind,
-    title: '影像 AI 初筛已完成',
-    desc: '胸部 CT 平扫发现右肺上叶 6.2 mm 磨玻璃结节，Lung-RADS 3，建议 3 个月复查。',
+    kind: 'follow' as Kind,
+    title: '胸部 CT 复查可预约',
+    desc: '距上次 CT 已 3 个月，结节按 Lung-RADS 3 需 6 个月复查薄层 CT，可预约影像科 12 月 28 日后号源。',
     time: '10:26',
     unread: true,
-    action: '查看影像',
-    to: 'imaging',
+    action: '去预约',
+    to: 'register',
   },
   {
     kind: 'report' as Kind,
@@ -109,14 +109,15 @@ const pull = async () => {
   for (const n of notices) {
     if (seen.has(n.id)) continue;
     seen.add(n.id);
+    const isImaging = n.title.includes('影像');
     live.value.push({
       kind: 'report' as Kind,
       title: n.title,
       desc: n.desc,
       time: n.at,
       unread: true,
-      action: '查看解读',
-      to: 'report',
+      action: isImaging ? '查看影像' : '查看解读',
+      to: isImaging ? 'imaging' : 'report',
       critical: n.level === 'critical',
     } as Msg);
   }
