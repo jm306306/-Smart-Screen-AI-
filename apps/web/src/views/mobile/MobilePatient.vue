@@ -24,6 +24,7 @@ import MobileFamily from './MobileFamily.vue';
 import MobileFavorites from './MobileFavorites.vue';
 import MobileSettings from './MobileSettings.vue';
 import MobileCode from './MobileCode.vue';
+import MobileResults from './MobileResults.vue';
 import MobileTabBar from './MobileTabBar.vue';
 import { fetchNotices } from './live';
 
@@ -48,7 +49,8 @@ type View =
   | 'family'
   | 'fav'
   | 'settings'
-  | 'code';
+  | 'code'
+  | 'results';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
@@ -72,6 +74,7 @@ const view = ref<View>(
     'fav',
     'settings',
     'code',
+    'results',
   ].includes(initial ?? '')
     ? (initial as View)
     : 'home',
@@ -109,13 +112,13 @@ const quick: (Entry & { tone: string })[] = [
 const services: (Entry & { color: string })[] = [
   { label: '就诊人', icon: 'mdi:account-plus-outline', color: '#0FA3A3', desc: '3 位就诊人', view: 'mine' },
   { label: '就诊码', icon: 'mdi:qrcode', color: '#2E8BEA', desc: '亮码通行', view: 'code' },
-  { label: '报告查询', icon: 'mdi:file-document-outline', color: '#48B368', desc: '12 份报告', view: 'report' },
+  { label: '报告查询', icon: 'mdi:file-document-outline', color: '#48B368', desc: '12 份报告', view: 'results' },
   { label: '缴费记录', icon: 'mdi:receipt-text-outline', color: '#F2A33C', desc: '1 笔待缴', view: 'orders' },
   { label: '挂号记录', icon: 'mdi:calendar-check-outline', color: '#7A6BE8', desc: '今日 A 1042', view: 'register' },
   { label: '健康档案', icon: 'mdi:folder-heart-outline', color: '#E2618B', desc: '血压 · 血糖', view: 'record' },
   { label: '慢病续方', icon: 'mdi:pill', color: '#0FA3A3', desc: '最长 12 周', view: 'refill' },
   { label: '检验结果', icon: 'mdi:flask-outline', color: '#3F9BD8', desc: '血常规已出', view: 'lab' },
-  { label: '影像报告', icon: 'mdi:image-outline', color: '#5AA469', desc: 'CT 已初筛', view: 'imaging' },
+  { label: '影像报告', icon: 'mdi:image-outline', color: '#5AA469', desc: 'CT 已初筛', view: 'results' },
   { label: '护理上门', icon: 'mdi:home-heart', color: '#D9822B', desc: '换药 · 抽血', view: 'family' },
 ];
 
@@ -157,6 +160,7 @@ const orders = [
   <MobileFavorites v-else-if="view === 'fav'" :on-back="back" :on-open="go" />
   <MobileSettings v-else-if="view === 'settings'" :on-back="back" />
   <MobileCode v-else-if="view === 'code'" :on-back="back" :on-open="go" />
+  <MobileResults v-else-if="view === 'results'" :on-back="back" :on-open="go" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">

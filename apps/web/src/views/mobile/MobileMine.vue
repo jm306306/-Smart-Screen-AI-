@@ -22,7 +22,8 @@ type Target =
   | 'inpatient'
   | 'family'
   | 'fav'
-  | 'settings';
+  | 'settings'
+  | 'results';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
 const stats: { label: string; value: number; view: Target }[] = [
@@ -34,8 +35,8 @@ const stats: { label: string; value: number; view: Target }[] = [
 
 const services: { label: string; icon: string; view: Target }[] = [
   { label: '我的挂号', icon: 'mdi:calendar-check-outline', view: 'register' },
-  { label: '检查报告', icon: 'mdi:file-document-outline', view: 'report' },
-  { label: '影像资料', icon: 'mdi:radiology-box-outline', view: 'imaging' },
+  { label: '检查报告', icon: 'mdi:file-document-outline', view: 'results' },
+  { label: '影像资料', icon: 'mdi:radiology-box-outline', view: 'results' },
   { label: '电子处方', icon: 'mdi:pill', view: 'consult' },
   { label: '住院记录', icon: 'mdi:bed-outline', view: 'inpatient' },
   { label: '缴费票据', icon: 'mdi:receipt-text-outline', view: 'orders' },
