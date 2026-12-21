@@ -21,6 +21,7 @@ reg('ScreenMainInner', () => import('@/components/business/ScreenMainInner.vue')
 reg('FreeChart', () => import('@/components/charts/ChartBase.vue'));
 reg('MedicalCtViewer', () => import('@/components/charts/MedicalCtViewer.vue'));
 reg('MedicalAiLoop', () => import('@/components/charts/MedicalAiLoop.vue'));
+reg('MedicalWardFlow', () => import('@/components/charts/MedicalWardFlow.vue'));
 reg('MedicalBedOps', () => import('@/components/charts/MedicalBedOps.vue'));
 reg('MedicalFollowLoop', () => import('@/components/charts/MedicalFollowLoop.vue'));
 reg('MedicalAiFunnel', () => import('@/components/charts/MedicalAiFunnel.vue'));
