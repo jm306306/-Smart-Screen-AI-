@@ -160,10 +160,85 @@ const checksBy: Record<string, { name: string; why: string }[]> = {
   ],
 };
 
+interface LabItem {
+  name: string;
+  v: string;
+  unit: string;
+  ref: string;
+  tone: 'critical' | 'high' | 'low';
+  note: string;
+}
+
+interface Lab {
+  no: string;
+  at: string;
+  panel: string;
+  source: string;
+  items: LabItem[];
+  normalCount: number;
+  critical?: { name: string; v: string; ref: string; acted: string };
+  ruler: string;
+}
+
+/** 按患者挂"本次检验结果"：数据与患者端报告页、大屏 LIS 流水线同源 */
+const labBy: Record<string, Lab | null> = {
+  q1: {
+    no: 'A 1042',
+    at: '12:26',
+    panel: '血常规 24 项 + CRP',
+    source: '门诊采血室 · 紫帽 / 黄帽',
+    items: [
+      { name: '白细胞计数 WBC', v: '11.2', unit: '10⁹/L', ref: '3.5 – 9.5', tone: 'high', note: '超上限 18%，与中性粒同步升高，提示细菌感染早期' },
+      { name: '中性粒细胞比例', v: '78.4', unit: '%', ref: '40 – 75', tone: 'high', note: '急性炎症表现，与主诉乏力、低热相符' },
+      { name: '血红蛋白 HGB', v: '118', unit: 'g/L', ref: '130 – 175', tone: 'low', note: '低 9%，多为慢性炎症或营养因素，暂不处理，1 月后复查' },
+    ],
+    normalCount: 9,
+    ruler: 'AI 初审 0.6 s · 医师复核未改写 · TAT 2.4 h',
+  },
+  q2: {
+    no: 'A 0871',
+    at: '11-02 09:14',
+    panel: '尿微量白蛋白 + 肾功 + 糖化',
+    source: '慢病门诊 · 晨尿',
+    items: [
+      { name: '尿微量白蛋白', v: '32', unit: 'mg/g', ref: '< 30', tone: 'high', note: '连续 2 次升高，提示高血压肾损害早期，建议加 ACEI/ARB' },
+      { name: '糖化血红蛋白', v: '6.4', unit: '%', ref: '4.0 – 6.0', tone: 'high', note: '糖尿病前期，合并高血压后心血管风险进一步升高' },
+      { name: 'eGFR', v: '78', unit: 'mL/min', ref: '> 90', tone: 'low', note: '轻度下降，需避免肾毒性药物并 3 月复查' },
+    ],
+    normalCount: 14,
+    ruler: '门诊常规检验 · 医师已复核并记入慢病档案',
+  },
+  q3: {
+    no: 'POCT 2031',
+    at: '刚刚',
+    panel: '肌钙蛋白 T + CK-MB + 血气',
+    source: '急诊 POCT · 床旁 8 分钟',
+    items: [
+      { name: '肌钙蛋白 T hs-cTnT', v: '0.62', unit: 'ng/mL', ref: '< 0.014', tone: 'critical', note: '超上限 44 倍，符合急性心肌损伤，结合症状高度提示 STEMI' },
+      { name: 'CK-MB', v: '48', unit: 'U/L', ref: '0 – 24', tone: 'high', note: '同步升高，支持急性心肌坏死' },
+      { name: '血气 pO₂', v: '82', unit: 'mmHg', ref: '83 – 108', tone: 'low', note: '轻度低氧，与末梢湿冷、组织灌注不足一致' },
+    ],
+    normalCount: 0,
+    critical: {
+      name: '肌钙蛋白 T',
+      v: '0.62 ng/mL',
+      ref: '< 0.014',
+      acted: '已按危急值 30 min 内电话通报急诊与导管室，绿色通道激活，预计 6 分钟到院',
+    },
+    ruler: 'POCT 8 min 出结果 · 危急值自动上报，无需等待医师点击',
+  },
+};
+
 const curSummary = computed(() => summaryBy[active.value?.id ?? ''] ?? summary);
 const curPlan = computed(() => planBy[active.value?.id ?? ''] ?? aiPlan);
 const curChecks = computed(() => checksBy[active.value?.id ?? ''] ?? checks);
 const isEmergency = computed(() => active.value?.id === 'q3');
+const curLab = computed(() => labBy[active.value?.id ?? ''] ?? null);
+/** 危急值患者置顶，其余保持原等待顺序 */
+const sortedQueue = computed(() => {
+  const rank = (q: Queue) => (q.risk === '紧急' ? 0 : q.risk === '关注' ? 1 : 2);
+  return [...queue].sort((a, b) => rank(a) - rank(b));
+});
 
 const open = (q: Queue) => {
   active.value = q;
@@ -211,12 +286,13 @@ const submit = () => {
     <section v-if="!active" class="dr-list">
       <div class="dr-sec">
         <b>待接诊队列</b>
-        <small>AI 预问诊摘要已就绪，点击接诊</small>
+        <small>危急值患者自动置顶 · 点击接诊</small>
       </div>
-      <div v-for="q in queue" :key="q.id" class="dr-card" @click="open(q)">
+      <div v-for="q in sortedQueue" :key="q.id" class="dr-card" @click="open(q)">
         <div class="dr-card-top">
           <span class="dr-name">{{ q.name }}</span>
           <em class="dr-risk" :class="q.risk === '紧急' ? 'high' : q.risk === '关注' ? 'mid' : ''">{{ q.risk }}</em>
+          <span v-if="labBy[q.id]?.critical" class="dr-crit-tag">危急值</span>
           <span class="dr-wait">{{ q.wait }}</span>
         </div>
         <small class="dr-meta">{{ q.meta }}</small>
@@ -309,6 +385,45 @@ const submit = () => {
             <dd>{{ s[1] }}</dd>
           </div>
         </dl>
+      </section>
+
+      <section v-if="curLab" class="dr-block dr-lab">
+        <div class="dr-sec">
+          <b>检验结果</b>
+          <small>{{ curLab.at }} 发布 · {{ curLab.source }}</small>
+        </div>
+
+        <div class="lab-head">
+          <span class="lab-no">{{ curLab.no }}</span>
+          <span class="lab-panel">{{ curLab.panel }}</span>
+          <em>{{ curLab.items.length }} 项异常 / 共 {{ curLab.items.length + curLab.normalCount }} 项</em>
+        </div>
+
+        <div v-if="curLab.critical" class="lab-crit">
+          <div class="lab-crit-top">
+            <b>危急值</b>
+            <span>{{ curLab.critical.name }}</span>
+            <em>{{ curLab.critical.v }}</em>
+          </div>
+          <p>{{ curLab.critical.acted }}</p>
+        </div>
+
+        <div v-for="it in curLab.items" :key="it.name" class="lab-item" :class="it.tone">
+          <div class="lab-item-top">
+            <b>{{ it.name }}</b>
+            <span>{{ it.v }}<small>{{ it.unit }}</small></span>
+          </div>
+          <div class="lab-item-foot">
+            <em>参考 {{ it.ref }}</em>
+            <small>{{ it.note }}</small>
+          </div>
+        </div>
+
+        <div v-if="curLab.normalCount > 0" class="lab-more">其余 {{ curLab.normalCount }} 项在参考范围内，未做展开</div>
+        <div class="lab-ruler">
+          <SvgIcon icon="mdi:robot-outline" :size="13" color="#0d7f8c" />
+          {{ curLab.ruler }}
+        </div>
       </section>
 
       <section class="dr-block">
@@ -975,4 +1090,153 @@ const submit = () => {
 .emg-item b { flex: 0 0 132px; font-size: 11px; color: #1b2a33; }
 .emg-item span { flex: 1; font-size: 9.5px; color: #7d6a68; line-height: 1.5; }
 .emg-item.warn b { color: #c0261a; }
+.lab-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.lab-no {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #0b5d63;
+  background: #eaf7f6;
+  border-radius: 5px;
+  padding: 2px 7px;
+}
+.lab-panel {
+  font-size: 11.5px;
+  color: #1b2a33;
+}
+.lab-head em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: #c0261a;
+  margin-left: auto;
+}
+.lab-crit {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  border: 1px solid #f3c2bb;
+  background: #fdf2f0;
+}
+.lab-crit-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.lab-crit-top b {
+  flex: 0 0 auto;
+  font-size: 9.5px;
+  color: #fff;
+  background: #c0261a;
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+.lab-crit-top span {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7a1d14;
+}
+.lab-crit-top em {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #c0261a;
+  margin-left: auto;
+}
+.lab-crit p {
+  margin: 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: #8d4238;
+}
+.lab-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border-radius: 8px;
+  background: #f8fafb;
+  border-left: 2px solid #e0b34a;
+}
+.lab-item.critical {
+  background: #fdf5f4;
+  border-left-color: #c0261a;
+}
+.lab-item.low {
+  border-left-color: #3f8fd8;
+}
+.lab-item-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lab-item-top b {
+  font-size: 12px;
+  font-weight: 600;
+  color: #12232b;
+}
+.lab-item-top span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 700;
+  color: #b8801f;
+}
+.lab-item.critical .lab-item-top span {
+  color: #c0261a;
+}
+.lab-item.low .lab-item-top span {
+  color: #2f7ec4;
+}
+.lab-item-top small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: #8b98a3;
+  margin-left: 2px;
+}
+.lab-item-foot {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.lab-item-foot em {
+  flex: 0 0 auto;
+  font-style: normal;
+  font-size: 9.5px;
+  color: #9aa6b1;
+}
+.lab-item-foot small {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: #5b6a76;
+}
+.lab-more {
+  font-size: 10.5px;
+  color: #8b98a3;
+}
+.lab-ruler {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: #6d7d86;
+  background: #f2f7f8;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.dr-crit-tag {
+  font-size: 9.5px;
+  color: #c0261a;
+  background: #fdecea;
+  border: 1px solid #f3c2bb;
+  border-radius: 5px;
+  padding: 1px 5px;
+}
 </style>
