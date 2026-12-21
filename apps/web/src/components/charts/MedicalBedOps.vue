@@ -13,8 +13,8 @@ withDefaults(
   }>(),
   {
     usage: 92.4,
-    openBeds: '1,860',
-    inBed: '1,719',
+    openBeds: '1,870',
+    inBed: '1,728',
     metrics: () => [
       { label: '平均住院日', value: '6.8', unit: '天', tone: 'ok' },
       { label: '床位周转', value: '4.2', unit: '次/月', tone: 'ok' },

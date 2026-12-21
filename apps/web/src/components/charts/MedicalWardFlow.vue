@@ -16,8 +16,8 @@ withDefaults(
   }>(),
   {
     usage: 92.4,
-    openBeds: '1,860',
-    inBed: '1,719',
+    openBeds: '1,870',
+    inBed: '1,728',
     steps: () => [
       { label: '门诊', value: '8,642' },
       { label: '到诊', value: '7,724', rate: '89.4%' },
