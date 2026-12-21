@@ -4,9 +4,10 @@
  * 业务语义：互联网医院的每条消息都对应一个"可办动作"，不做纯通知墙。
  * 分类 = 报告 / 处方 / 复诊 / 系统，点进去直接落到对应业务页。
  */
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import MobileTabBar from './MobileTabBar.vue';
 import type { TabKey } from './MobileTabBar.vue';
+import { fetchNotices } from './live';
 
 type Target = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
@@ -21,7 +22,7 @@ const filters: { key: 'all' | Kind; label: string }[] = [
 ];
 const filter = ref<'all' | Kind>('all');
 
-const messages: {
+const baseMessages: {
   kind: Kind;
   title: string;
   desc: string;
@@ -29,6 +30,8 @@ const messages: {
   unread: boolean;
   action: string;
   to: Target | '';
+  /** 危急值类提醒：红色图标 + 角标 */
+  critical?: boolean;
 }[] = [
   {
     kind: 'report' as Kind,
@@ -95,6 +98,38 @@ const messages: {
   },
 ];
 
+/** 医生端回传的实时提醒（危急值处置等）沉淀到这里，置顶展示 */
+type Msg = (typeof baseMessages)[number];
+const live = ref<Msg[]>([]);
+let timer: ReturnType<typeof setInterval> | null = null;
+const seen = new Set<number>();
+
+const pull = async () => {
+  const notices = await fetchNotices();
+  for (const n of notices) {
+    if (seen.has(n.id)) continue;
+    seen.add(n.id);
+    live.value.push({
+      kind: 'report' as Kind,
+      title: n.title,
+      desc: n.desc,
+      time: n.at,
+      unread: true,
+      action: '查看解读',
+      to: 'report',
+      critical: n.level === 'critical',
+    } as Msg);
+  }
+};
+
+onMounted(() => {
+  void pull();
+  timer = setInterval(pull, 3000);
+});
+onUnmounted(() => {
+  if (timer) clearInterval(timer);
+});
+
 const iconOf: Record<Kind, { icon: string; color: string; bg: string }> = {
   report: { icon: 'mdi:file-document-outline', color: '#0f8f86', bg: '#e8f7f4' },
   rx: { icon: 'mdi:pill', color: '#2e8bea', bg: '#eaf3fd' },
@@ -102,16 +137,17 @@ const iconOf: Record<Kind, { icon: string; color: string; bg: string }> = {
   sys: { icon: 'mdi:bell-outline', color: '#7a6be8', bg: '#f0edfd' },
 };
 
+const all = computed<Msg[]>(() => [...live.value, ...baseMessages]);
 const list = computed(() =>
-  filter.value === 'all' ? messages : messages.filter((m) => m.kind === filter.value),
+  filter.value === 'all' ? all.value : all.value.filter((m) => m.kind === filter.value),
 );
-const unreadCount = computed(() => messages.filter((m) => m.unread).length);
-const readAll = () => messages.forEach((m) => (m.unread = false));
+const unreadCount = computed(() => all.value.filter((m) => m.unread).length);
+const readAll = () => all.value.forEach((m) => (m.unread = false));
 const countOf = (k: 'all' | Kind) =>
-  k === 'all' ? messages.length : messages.filter((m) => m.kind === k).length;
+  k === 'all' ? all.value.length : all.value.filter((m) => m.kind === k).length;
 
 /** 点消息 → 落业务页；无动作的系统消息只做展开（此处给轻提示） */
-const open = (m: (typeof messages)[number]) => {
+const open = (m: Msg) => {
   m.unread = false;
   if (m.to) props.onOpen(m.to);
 };
@@ -143,12 +179,21 @@ const open = (m: (typeof messages)[number]) => {
 
     <section class="nt-list">
       <article v-for="m in list" :key="m.title" class="nt-item" :class="{ unread: m.unread }" @click="open(m)">
-        <span class="nt-ic" :style="{ background: iconOf[m.kind].bg, color: iconOf[m.kind].color }">
-          <SvgIcon :icon="iconOf[m.kind].icon" :size="18" />
+        <span
+          class="nt-ic"
+          :style="{
+            background: m.critical ? '#fdecea' : iconOf[m.kind].bg,
+            color: m.critical ? '#c0261a' : iconOf[m.kind].color,
+          }"
+        >
+          <SvgIcon :icon="m.critical ? 'mdi:alert-octagon-outline' : iconOf[m.kind].icon" :size="18" />
         </span>
         <div class="nt-main">
           <div class="nt-line">
-            <b><i v-if="m.unread" class="nt-dot" />{{ m.title }}</b>
+            <b>
+              <i v-if="m.unread" class="nt-dot" />{{ m.title }}
+              <em v-if="m.critical" class="nt-crit">危急值</em>
+            </b>
             <small>{{ m.time }}</small>
           </div>
           <p>{{ m.desc }}</p>
@@ -333,5 +378,16 @@ const open = (m: (typeof messages)[number]) => {
   color: #9aa6b2;
   text-align: center;
   line-height: 1.6;
+}
+.nt-crit {
+  font-style: normal;
+  font-size: 9px;
+  color: #c0261a;
+  background: #fdecea;
+  border: 1px solid #f3c2bb;
+  border-radius: 4px;
+  padding: 0 4px;
+  margin-left: 4px;
+  font-weight: 500;
 }
 </style>

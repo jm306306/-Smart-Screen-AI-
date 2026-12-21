@@ -1118,7 +1118,7 @@ const MED_PAGES = [
     { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '互联网医院线上链路', options: { industry: 'med-net', title: '患者端 → 平台 → 医生 / 药师 / 配送' } },
     { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '问诊类型', options: { chartType: 'pie', series: [{ name: '单', data: [{ name: '图文', value: 1658 }, { name: '视频', value: 772 }, { name: '电话', value: 430 }] }] } },
     { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:prescription', title: '处方与药品', options: { items: [{ label: '电子处方', value: '412 张' }, { label: '药师审方', value: '412 张' }, { label: '配送发药', value: '386 单' }] } },
-    { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '待接诊队列', options: { columns: [{ prop: 'patient', label: '患者' }, { prop: 'dept', label: '科室' }, { prop: 'wait', label: '等待' }, { prop: 'status', label: '状态' }], data: [{ patient: '王**', dept: '心血管内科', wait: '6 分钟', status: '待接诊' }, { patient: '李**', dept: '呼吸内科', wait: '4 分钟', status: '待接诊' }, { patient: '张**', dept: '内分泌科', wait: '2 分钟', status: '接诊中' }, { patient: '刘**', dept: '皮肤科', wait: '5 分钟', status: '待接诊' }, { patient: '陈**', dept: '儿科', wait: '1 分钟', status: '接诊中' }], scroll: true, poll: 5000 } },
+    { id: 's7', zone: 'right-bottom', component: 'MedicalLiveQueue', icon: 'mdi:bell-ring', title: '实时诊疗事件 · 患者端 / 医生端联动', options: {} },
     { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时处方量', options: { chartType: 'bar', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '处方', data: [26, 58, 42, 76, 92, 68, 50] }] } },
   ]),
   subPage('nav2', '门诊住院', [

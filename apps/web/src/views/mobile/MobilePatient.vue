@@ -4,7 +4,7 @@
  * 形态对标：医院公众号小程序首页 —— 顶部医院名、四宫格入口、门诊/住院双 Tab、
  * 服务图标矩阵、在线问诊与推荐医生、底部四 Tab。
  */
-import { ref } from 'vue';
+import { onMounted, onUnmounted, ref } from 'vue';
 import MobileConsult from './MobileConsult.vue';
 import MobileReport from './MobileReport.vue';
 import MobileTriage from './MobileTriage.vue';
@@ -19,6 +19,7 @@ import MobileNotice from './MobileNotice.vue';
 import MobileHospital from './MobileHospital.vue';
 import MobileMine from './MobileMine.vue';
 import MobileTabBar from './MobileTabBar.vue';
+import { fetchNotices } from './live';
 
 type Tab = 'outpatient' | 'inpatient';
 type View = 'home' | 'notice' | 'hospital' | 'mine' | 'triage' | 'consult' | 'report' | 'register' | 'imaging' | 'previsit' | 'refill' | 'pay' | 'record' | 'lab';
@@ -30,6 +31,21 @@ const view = ref<View>(
     : 'home',
 );
 const back = () => (view.value = 'home');
+
+/** 消息 Tab 未读：原有 3 条 + 医生端新回传的提醒（每 3 s 同步一次） */
+const unread = ref(3);
+let noticeTimer: ReturnType<typeof setInterval> | null = null;
+const syncUnread = async () => {
+  const list = await fetchNotices();
+  unread.value = 3 + list.length;
+};
+onMounted(() => {
+  void syncUnread();
+  noticeTimer = setInterval(syncUnread, 3000);
+});
+onUnmounted(() => {
+  if (noticeTimer) clearInterval(noticeTimer);
+});
 /** 底部 Tab / 站内跳转统一入口：切页后回到顶部，避免残留滚动位置 */
 const go = (next: View) => {
   view.value = next;
@@ -228,7 +244,7 @@ const orders = [
       <p class="mp-foot">互联网诊疗仅限常见病、慢性病复诊 · 急危重症请拨打 120</p>
     </div>
 
-    <MobileTabBar active="home" :unread="3" @select="go" />
+    <MobileTabBar active="home" :unread="unread" @select="go" />
   </div>
 </template>
 

@@ -7,7 +7,7 @@ import { Body, Controller, Get, Post } from '@nestjs/common';
  * 大屏与联动演示页轮询 GET /api/medical/live 拿到最新计数与事件流。
  * 内存态即可满足演示：进程重启回到种子值，不落库、不影响其它业务数据。
  */
-type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead';
+type EventType = 'register' | 'consult' | 'report' | 'triage' | 'pay' | 'aiRead' | 'critical';
 
 interface MedicalEvent {
   id: number;
@@ -25,7 +25,17 @@ const TYPE_LABEL: Record<EventType, string> = {
   triage: '智能导诊',
   pay: '诊间支付',
   aiRead: '检验 AI 解读',
+  critical: '危急值处置',
 };
+
+interface LiveNotice {
+  id: number;
+  level: 'critical' | 'info';
+  title: string;
+  desc: string;
+  patient: string;
+  at: string;
+}
 
 const state = {
   seq: 6,
@@ -37,6 +47,7 @@ const state = {
     register: 4120,
     triage: 986,
   },
+  notices: [] as LiveNotice[],
   events: [
     { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: '15:54' },
     { id: 5, type: 'consult' as EventType, text: '图文问诊接入，医生 3 分钟内接诊', patient: '王**', dept: '心血管内科', at: '15:51' },
@@ -74,7 +85,7 @@ export class MedicalLiveController {
           { label: '待接诊队列', value: String(c.queue), unit: '人' },
         ],
         totals: c,
-        events: state.events.slice(0, 12),
+        events: state.events.slice(0, 9),
       },
     };
   }
@@ -95,15 +106,51 @@ export class MedicalLiveController {
     };
   }
 
+  /** 患者端消息中心：医生处置危急值后回传的提醒 */
+  @Get('notices')
+  notices() {
+    return { code: 200, data: { notices: state.notices.slice(0, 20) } };
+  }
+
+  /** 医生端处置危急值 → 生成患者提醒 + 记一条事件，大屏与患者端同时可见 */
+  @Post('notify')
+  notify(@Body() body: { level?: 'critical' | 'info'; title?: string; desc?: string; patient?: string }) {
+    const level = body?.level ?? 'info';
+    const patient = body?.patient ?? '匿名患者';
+    const title = body?.title ?? '诊疗提醒';
+    const at = nowHm();
+    state.seq += 1;
+    state.notices.unshift({ id: state.seq, level, title, desc: body?.desc ?? '', patient, at });
+    state.notices = state.notices.slice(0, 20);
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'critical',
+      text: title,
+      patient,
+      dept: '急诊 / 检验科',
+      at,
+    });
+    state.events = state.events.slice(0, 40);
+    return { code: 200, data: { notices: state.notices.length } };
+  }
+
   /** 供 FreeTable 类组件直接消费：{ list, rows } */
   @Get('live/queue')
   queue() {
-    const rows = state.events.slice(0, 8).map((e) => ({
+    const rows = state.events.slice(0, 9).map((e) => ({
       time: e.at,
       patient: e.patient,
       dept: e.dept,
       action: TYPE_LABEL[e.type],
-      status: e.type === 'report' || e.type === 'aiRead' ? '已解读' : e.type === 'consult' ? '接诊中' : '已完成',
+      status:
+        e.type === 'critical'
+          ? '已通报'
+          : e.type === 'report' || e.type === 'aiRead'
+            ? '已解读'
+            : e.type === 'consult'
+              ? '接诊中'
+              : '已完成',
     }));
     return { code: 200, data: { list: rows, rows } };
   }

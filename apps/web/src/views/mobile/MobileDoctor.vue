@@ -6,7 +6,7 @@
  * 关键动作：AI 建议可采纳/可改写，处方必须医生签名，AI 不落笔。
  */
 import { computed, ref } from 'vue';
-import { emitMedicalEvent } from './live';
+import { emitMedicalEvent, pushNotice } from './live';
 
 interface Queue {
   id: string;
@@ -102,6 +102,22 @@ const records: Record<string, Archive | null> = {
 };
 
 const active = ref<Queue | null>(null);
+/** 已回传患者的危急值（按患者 id 记，避免重复通知） */
+const notified = ref<Record<string, string>>({});
+
+const notifyCritical = async () => {
+  const q = active.value;
+  const lab = curLab.value;
+  if (!q || !lab?.critical || notified.value[q.id]) return;
+  const at = new Date().toTimeString().slice(0, 5);
+  notified.value[q.id] = at;
+  await pushNotice({
+    level: 'critical',
+    patient: q.name,
+    title: '检验危急值已加急处理',
+    desc: `${lab.critical.name} ${lab.critical.v}（参考 ${lab.critical.ref}），急诊与导管室已响应，预计 6 分钟到院，请保持电话畅通。`,
+  });
+};
 const showArchive = ref(false);
 const adopted = ref(false);
 const submitted = ref(false);
@@ -406,6 +422,12 @@ const submit = () => {
             <em>{{ curLab.critical.v }}</em>
           </div>
           <p>{{ curLab.critical.acted }}</p>
+          <div class="lab-crit-act">
+            <button type="button" :class="{ done: !!notified[active.id] }" @click="notifyCritical">
+              {{ notified[active.id] ? '已通知患者 · ' + notified[active.id] : '已处置 · 通知患者' }}
+            </button>
+            <span>同步至患者消息中心与大屏事件流</span>
+          </div>
         </div>
 
         <div v-for="it in curLab.items" :key="it.name" class="lab-item" :class="it.tone">
@@ -1238,5 +1260,31 @@ const submit = () => {
   border: 1px solid #f3c2bb;
   border-radius: 5px;
   padding: 1px 5px;
+}
+.lab-crit-act {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.lab-crit-act button {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  border: 1px solid #c0261a;
+  border-radius: 7px;
+  background: #fff;
+  color: #c0261a;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.lab-crit-act button.done {
+  border-color: #cfe0d6;
+  background: #f2f8f4;
+  color: #48b368;
+}
+.lab-crit-act span {
+  font-size: 9.5px;
+  line-height: 1.4;
+  color: #a86a60;
 }
 </style>
