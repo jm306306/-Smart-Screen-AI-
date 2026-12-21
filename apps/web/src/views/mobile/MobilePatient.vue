@@ -21,6 +21,8 @@ import MobileMine from './MobileMine.vue';
 import MobileOrders from './MobileOrders.vue';
 import MobileInpatient from './MobileInpatient.vue';
 import MobileFamily from './MobileFamily.vue';
+import MobileFavorites from './MobileFavorites.vue';
+import MobileSettings from './MobileSettings.vue';
 import MobileTabBar from './MobileTabBar.vue';
 import { fetchNotices } from './live';
 
@@ -42,7 +44,9 @@ type View =
   | 'lab'
   | 'orders'
   | 'inpatient'
-  | 'family';
+  | 'family'
+  | 'fav'
+  | 'settings';
 const tab = ref<Tab>('outpatient');
 const initial = new URLSearchParams(window.location.search).get('view');
 const view = ref<View>(
@@ -63,6 +67,8 @@ const view = ref<View>(
     'orders',
     'inpatient',
     'family',
+    'fav',
+    'settings',
   ].includes(initial ?? '')
     ? (initial as View)
     : 'home',
@@ -144,6 +150,8 @@ const orders = [
   <MobileOrders v-else-if="view === 'orders'" :on-back="back" :on-open="go" />
   <MobileInpatient v-else-if="view === 'inpatient'" :on-back="back" :on-open="go" />
   <MobileFamily v-else-if="view === 'family'" :on-back="back" :on-open="go" />
+  <MobileFavorites v-else-if="view === 'fav'" :on-back="back" :on-open="go" />
+  <MobileSettings v-else-if="view === 'settings'" :on-back="back" />
 
   <div v-else class="mp-page">
     <div class="mp-shell">

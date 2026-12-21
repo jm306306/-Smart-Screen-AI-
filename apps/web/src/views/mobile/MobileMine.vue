@@ -20,7 +20,9 @@ type Target =
   | 'record'
   | 'orders'
   | 'inpatient'
-  | 'family';
+  | 'family'
+  | 'fav'
+  | 'settings';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
 const stats: { label: string; value: number; view: Target }[] = [
@@ -38,9 +40,9 @@ const services: { label: string; icon: string; view: Target }[] = [
   { label: '住院记录', icon: 'mdi:bed-outline', view: 'inpatient' },
   { label: '缴费票据', icon: 'mdi:receipt-text-outline', view: 'orders' },
   { label: '健康档案', icon: 'mdi:folder-heart-outline', view: 'record' },
-  { label: '我的收藏', icon: 'mdi:bookmark-outline', view: 'home' },
+  { label: '我的收藏', icon: 'mdi:bookmark-outline', view: 'fav' },
   { label: '家庭医生签约', icon: 'mdi:account-heart-outline', view: 'family' },
-  { label: '设置', icon: 'mdi:cog-outline', view: 'home' },
+  { label: '设置', icon: 'mdi:cog-outline', view: 'settings' },
 ];
 
 const family = [
