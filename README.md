@@ -20,19 +20,19 @@
 
 ### 一、技术架构
 
-![技术架构](https://github.com/user-attachments/assets/814972eb-0da6-4e48-b4aa-24285bb34f3e)
+![技术架构](docs/diagrams/01-tech-architecture.png)
 
 ### 二、Agent 设计架构
 
-![Agent 设计架构](https://github.com/user-attachments/assets/c8bd2020-7b9f-48cd-a08a-9b81d29f853f)
+![Agent 设计架构](docs/diagrams/02-agent-design.png)
 
 ### 三、技术流程
 
-![技术流程](https://github.com/user-attachments/assets/e4eb291d-ccda-47fd-97c3-3d9fb7d0ded1)
+![技术流程](docs/diagrams/03-tech-flow.png)
 
 ### 四、能力全景
 
-![能力全景](https://github.com/user-attachments/assets/b5d74071-67a5-4a8c-bc43-9c607fbc4182)
+![能力全景](docs/diagrams/04-mindmap.png)
 
 ---
 
