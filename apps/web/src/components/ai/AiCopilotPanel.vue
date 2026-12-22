@@ -3,6 +3,7 @@ import { computed, nextTick, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import { askCopilot, recordTrace } from './ai-api';
 import type { CopilotAnswer } from './ai-types';
+import ClawDuty from './ClawDuty.vue';
 import AiAvatar from './AiAvatar.vue';
 import { personaSuggestions, resolvePersona } from './copilot-persona';
 import ReportExportBar from './ReportExportBar.vue';
@@ -36,6 +37,8 @@ interface Msg {
   suggestions?: string[];
 }
 
+const duty = ref(false);
+const enabled = import.meta.env.VITE_CLAW_ENABLED === '1';
 const mode = ref<Mode>('knowledge');
 const messages = ref<Msg[]>([]);
 const input = ref('');
@@ -128,6 +131,11 @@ function onKey(e: KeyboardEvent): void {
       <button class="collapse" title="收起" @click="emit('close')">⟨</button>
     </header>
 
+    <ClawDuty v-if="enabled && duty && props.projectId && props.pageId"
+      :key="JSON.stringify([props.tenantId,props.projectId,props.pageId])"
+      :tenant-id="props.tenantId" :project-id="props.projectId" :page-id="props.pageId"
+      @back="duty = false" />
+    <template v-else>
     <div ref="bodyRef" class="panel-body">
       <!-- 欢迎态 -->
       <div v-if="!messages.length" class="welcome">
@@ -175,6 +183,7 @@ function onKey(e: KeyboardEvent): void {
         >
           {{ label }}
         </button>
+        <button v-if="enabled && props.projectId && props.pageId" class="tab" @click="duty = true">岗位提醒</button>
       </div>
 
       <div class="input-row">
@@ -197,6 +206,7 @@ function onKey(e: KeyboardEvent): void {
         <ReportExportBar v-else :tenant-id="props.tenantId" />
       </div>
     </footer>
+    </template>
   </aside>
 </template>
 

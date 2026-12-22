@@ -1,3 +1,4 @@
+import { ClawController } from './claw.controller';
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AdminModule } from './modules/admin/admin.module';
@@ -14,6 +15,7 @@ import { MockModule } from './modules/mock/mock.module';
 import { MedicalModule } from './modules/medical/medical.module';
 
 @Module({
+  controllers: [ClawController],
   imports: [
     // 加载 apps/server/.env（LLM_PROVIDER / DOUBAO_API_KEY / KIMI_API_KEY 等）
     ConfigModule.forRoot({ isGlobal: true }),
