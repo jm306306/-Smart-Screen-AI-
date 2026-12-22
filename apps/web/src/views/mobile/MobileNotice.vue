@@ -29,6 +29,9 @@ const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey)
 const RPT_NO = 'RPT20261218026-01';
 const RPT_DIGEST = '2B4A C1BF D3A5 3E43';
 const REPORT_PDF = '/api/medical/imaging-report.pdf';
+const ABPM_NO = 'RPT20261222007-01';
+const ABPM_PDF = '/api/medical/study-report.pdf?no=ABPM20261222007';
+const pdfName = (to: string) => (to === 'abpm' ? `动态血压报告-${ABPM_NO}.pdf` : REPORT_PDF_NAME);
 const REPORT_PDF_NAME = '影像诊断报告-RPT20261218026-01.pdf';
 const reportVerifyHref = () =>
   `/?view=verify&no=${RPT_NO}&d=${RPT_DIGEST.replace(/\s/g, '')}#/m`;
@@ -242,11 +245,12 @@ const open = (m: Msg) => {
           </div>
           <p>{{ m.desc }}</p>
           <span v-if="m.action" class="nt-act">{{ m.action }} ›</span>
-          <!-- 影像报告消息给两条二次入口：直接下 A4 PDF、直接扫摘要验真，不必先进报告页再找 -->
-          <span v-if="m.to === 'imreport'" class="nt-sub">
-            <a :href="REPORT_PDF" :download="REPORT_PDF_NAME">下载 PDF</a>
+          <!-- 报告类消息给两条二次入口：直接下 A4 PDF、直接扫摘要验真，不必先进报告页再找 -->
+          <span v-if="m.to === 'imreport' || m.to === 'abpm'" class="nt-sub">
+            <a :href="m.to === 'abpm' ? ABPM_PDF : REPORT_PDF" :download="pdfName(m.to)">下载 PDF</a>
             <a :href="reportVerifyHref()">报告验真</a>
-            <em>报告号 {{ RPT_NO }} · 摘要 {{ RPT_DIGEST }}</em>
+            <em v-if="m.to === 'imreport'">报告号 {{ RPT_NO }} · 摘要 {{ RPT_DIGEST }}</em>
+            <em v-else>报告号 {{ ABPM_NO }}</em>
           </span>
         </div>
       </article>

@@ -7,21 +7,42 @@
  */
 const props = defineProps<{ onBack: () => void }>();
 
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { emitMedicalEvent } from './live';
 
-/** 按小时（0–23）排列的读数，与医生端签发时的测量值一致 */
-const sys = [151, 150, 148, 144, 140, 136, 161, 165, 155, 149, 146, 144, 148, 152, 154, 150, 146, 148, 152, 154, 148, 144, 133, 142];
-const dia = [93, 92, 91, 89, 87, 84, 102, 104, 99, 97, 95, 92, 95, 98, 99, 96, 93, 95, 98, 99, 96, 93, 82, 86];
+/**
+ * 曲线读数由服务端随报告一起下发（report.series），与 PDF 里画的是同一组数；
+ * 这里的常量只在接口未返回时兜底，不进 PDF。
+ */
+const FALLBACK = {
+  sys: [151, 150, 148, 144, 140, 136, 161, 165, 155, 149, 146, 144, 148, 152, 154, 150, 146, 148, 152, 154, 148, 144, 133, 142],
+  dia: [93, 92, 91, 89, 87, 84, 102, 104, 99, 97, 95, 92, 95, 98, 99, 96, 93, 95, 98, 99, 96, 93, 82, 86],
+};
 
-const report = ref<{
+interface AbpmReport {
   reportNo: string;
   issuedAt: string;
   doctor: string;
   impression: string;
   finding: string;
   digest: string;
-} | null>(null);
+  series?: { sys: number[]; dia: number[] };
+  plan?: string[];
+}
+
+const report = ref<AbpmReport | null>(null);
+const series = computed(() => report.value?.series ?? FALLBACK);
+const DEFAULT_PLAN = [
+  '降压方案需覆盖夜间：目前氨氯地平 5 mg 晨服，可评估改为晚间服药或联合用药（由主诊医师决定）。',
+  '2 周后复诊，复诊前连续 7 天记录家庭自测血压（早晚各 1 次）。',
+  '限盐 < 5 g/d、减重、规律有氧运动；如出现头痛、视物模糊、胸痛须及时就诊。',
+];
+const plan = computed(() => (report.value?.plan?.length ? report.value.plan : DEFAULT_PLAN));
+
+/** 报告原件下载：与页面同源的 A4 PDF（含二维码），未签发时后端直接 404，不会给出半成品 */
+const pdfHref = computed(() =>
+  report.value ? `/api/medical/study-report.pdf?no=${encodeURIComponent(report.value.reportNo)}` : '',
+);
 
 onMounted(async () => {
   emitMedicalEvent('report', { patient: '李*明', dept: '心血管内科', detail: '查看动态血压监测报告' });
@@ -48,8 +69,8 @@ const Y_MAX = 175;
 const xOf = (h: number) => PAD_L + ((VW - PAD_L - PAD_R) * h) / 23;
 const yOf = (v: number) => PAD_T + ((H - PAD_T - PAD_B) * (Y_MAX - v)) / (Y_MAX - Y_MIN);
 const pathOf = (arr: number[]) => arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
-const sysPath = pathOf(sys);
-const diaPath = pathOf(dia);
+const sysPath = computed(() => pathOf(series.value.sys));
+const diaPath = computed(() => pathOf(series.value.dia));
 
 const ticks = [90, 110, 130, 150, 170];
 
@@ -58,7 +79,11 @@ const bands = [
   { from: 22, to: 23.2 },
 ];
 
-const maxPoint = { h: sys.indexOf(Math.max(...sys)), s: Math.max(...sys), d: dia[sys.indexOf(Math.max(...sys))] };
+const maxPoint = computed(() => {
+  const arr = series.value.sys;
+  const h = arr.indexOf(Math.max(...arr));
+  return { h, s: arr[h], d: series.value.dia[h] };
+});
 
 function group(hex: string) {
   return (hex ?? '').replace(/\s/g, '').replace(/(.{4})/g, '$1 ').trim();
@@ -164,9 +189,7 @@ const verifyHref = () =>
       <div class="bp-sec"><b>检查结论</b><small>医师判定 · 已签发</small></div>
       <p class="bp-imp-txt">{{ report?.impression ?? '非杓型高血压（夜间下降率 < 10%），全天血压负荷增高' }}</p>
       <ul class="bp-plan">
-        <li>降压方案需覆盖夜间：目前氨氯地平 5 mg 晨服，可评估改为晚间服药或联合用药（由主诊医师决定）。</li>
-        <li>2 周后复诊，复诊前连续 7 天记录家庭自测血压（早晚各 1 次）。</li>
-        <li>限盐 &lt; 5 g/d、减重、规律有氧运动；如出现头痛、视物模糊、胸痛须及时就诊。</li>
+        <li v-for="(p, i) in plan" :key="i">{{ p }}</li>
       </ul>
     </section>
 
@@ -199,9 +222,11 @@ const verifyHref = () =>
     </p>
 
     <div class="bp-bar">
+      <a v-if="report" class="bp-bar-btn solid" :href="pdfHref" :download="`动态血压报告-${report.reportNo}.pdf`">下载报告</a>
+      <span v-else class="bp-bar-btn solid off">下载报告</span>
       <a v-if="report" class="bp-bar-btn ghost" :href="verifyHref()">报告验真</a>
       <span v-else class="bp-bar-btn ghost off">报告验真</span>
-      <button class="bp-bar-btn solid" @click="props.onBack()">返回</button>
+      <button class="bp-bar-btn ghost" @click="props.onBack()">返回</button>
     </div>
   </div>
 </template>

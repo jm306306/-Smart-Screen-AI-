@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { renderImagingReportPdf } from './imaging-report.pdf';
+import { renderStudyReportPdf } from './study-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
 import { checkSignable, digestOf, makeReports, nowText, reportNoOf } from './report-workflow';
 import QRCode = require('qrcode');
@@ -331,6 +332,32 @@ export class MedicalLiveController {
       const buf = await renderImagingReportPdf();
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="CT20261218026-report.pdf"');
+      res.setHeader('Content-Length', String(buf.length));
+      res.end(buf);
+    } catch (e) {
+      res.status(500).json({ code: 500, message: (e as Error).message });
+    }
+  }
+
+  /** 签发类报告 PDF：动态血压这类项目也能下载带二维码的 A4 原件，与影像报告一个规格 */
+  @Get('study-report.pdf')
+  async studyReportPdf(
+    @Query('no') no: string | undefined,
+    @Res() res: { setHeader(k: string, v: string): void; end(b: Buffer): void; status(n: number): { json(o: unknown): void } },
+  ) {
+    const asked = (no ?? '').trim().toUpperCase();
+    const r = asked
+      ? state.reports.find((it) => it.reportNo?.toUpperCase() === asked || it.studyNo.toUpperCase() === asked)
+      : undefined;
+    // 未签发就没有报告号与摘要，不能出一份"看起来像报告"的 PDF
+    if (!r || r.status !== 'issued') {
+      res.status(404).json({ code: 404, message: r ? 'REPORT_NOT_ISSUED' : 'REPORT_NOT_FOUND', data: null });
+      return;
+    }
+    try {
+      const buf = await renderStudyReportPdf(r);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${r.reportNo ?? r.studyNo}-report.pdf"`);
       res.setHeader('Content-Length', String(buf.length));
       res.end(buf);
     } catch (e) {

@@ -33,6 +33,10 @@ export interface StudyReport {
   issuedAt?: string;
   doctor?: string;
   digest?: string;
+  /** 动态血压这类有时间序列的项目，曲线数据与患者端同源，避免 PDF 与页面画的不一样 */
+  series?: { sys: number[]; dia: number[] };
+  /** 签发时给出的处置建议，跟着报告一起出具 */
+  plan?: string[];
 }
 
 /** 报告号：项目前缀 + 日期 + 流水，与检查号同源（ABPM20261222007 → RPT20261222007-01） */
@@ -57,6 +61,12 @@ export function nowText(): string {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
 }
 
+/** 24 h 逐小时读数（0–23 时）：均值、下降率都从这组数算出来，写法见下方 assert */
+export const ABPM_SERIES = {
+  sys: [151, 150, 148, 144, 140, 136, 161, 165, 155, 149, 146, 144, 148, 152, 154, 150, 146, 148, 152, 154, 148, 144, 133, 142],
+  dia: [93, 92, 91, 89, 87, 84, 102, 104, 99, 97, 95, 92, 95, 98, 99, 96, 93, 95, 98, 99, 96, 93, 82, 86],
+};
+
 const ABPM_DRAFT =
   '24 h 平均 148/94 mmHg（日间 151/97、夜间 143/88），夜间血压下降率 5.3%，有效读数 92%（88/96），最高 165/104（07:42 起床后 30 min 内），心率均值 78 次/分，未见明显心律失常；全天血压负荷 100%。';
 
@@ -79,6 +89,12 @@ export function makeReports(): StudyReport[] {
       ],
       finding: ABPM_DRAFT,
       impression: '',
+      series: ABPM_SERIES,
+      plan: [
+        '降压方案需覆盖夜间：目前氨氯地平 5 mg 晨服，可评估改为晚间服药或联合用药（由主诊医师决定）。',
+        '2 周后复诊，复诊前连续 7 天记录家庭自测血压（早晚各 1 次）。',
+        '限盐 < 5 g/d、减重、规律有氧运动；如出现头痛、视物模糊、胸痛须及时就诊。',
+      ],
     },
     {
       studyNo: 'CT20261218026',
