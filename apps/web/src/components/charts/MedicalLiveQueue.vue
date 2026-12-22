@@ -33,9 +33,9 @@ onUnmounted(() => {
 const critCount = computed(() => rows.value.filter((r) => r.status === '已通报').length);
 
 const tone = (s: string) => {
-  if (s === '已通报') return 'crit';
+  if (s === '已通报' || s === '已撤回') return 'crit';
   if (s === '接诊中') return 'busy';
-  if (s === '已解读' || s === '已签发') return 'ok';
+  if (s === '已解读' || s === '已签发' || s === '已修订') return 'ok';
   return 'done';
 };
 </script>

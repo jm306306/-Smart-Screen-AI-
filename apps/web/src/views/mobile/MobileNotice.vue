@@ -31,7 +31,14 @@ const RPT_DIGEST = '2B4A C1BF D3A5 3E43';
 const REPORT_PDF = '/api/medical/imaging-report.pdf';
 const ABPM_NO = 'RPT20261222007-01';
 const ABPM_PDF = '/api/medical/study-report.pdf?no=ABPM20261222007';
-const pdfName = (to: string) => (to === 'abpm' ? `动态血压报告-${ABPM_NO}.pdf` : REPORT_PDF_NAME);
+/** 动态血压报告会被修订：号码与摘要按服务端现行版本显示，别把 -01 写死在消息里 */
+const abpmNo = ref(ABPM_NO);
+const abpmDigest = ref('4932 C4C2 5FD5 55CC');
+const abpmVersion = ref(1);
+const abpmPrevNo = ref('');
+const abpmVerifyHref = () =>
+  `/?view=verify&no=${encodeURIComponent(abpmNo.value)}&d=${encodeURIComponent(abpmDigest.value.replace(/\s/g, ''))}#/m`;
+const pdfName = (to: string) => (to === 'abpm' ? `动态血压报告-${abpmNo.value}.pdf` : REPORT_PDF_NAME);
 const REPORT_PDF_NAME = '影像诊断报告-RPT20261218026-01.pdf';
 const reportVerifyHref = () =>
   `/?view=verify&no=${RPT_NO}&d=${RPT_DIGEST.replace(/\s/g, '')}#/m`;
@@ -169,9 +176,29 @@ const pull = async () => {
   }
 };
 
+const pullReport = async () => {
+  try {
+    const res = await fetch('/api/medical/reports');
+    const json = await res.json();
+    const hit = (json?.data?.list ?? []).find((r: { studyNo: string }) => r.studyNo === 'ABPM20261222007');
+    if (hit?.reportNo) {
+      abpmNo.value = hit.reportNo;
+      abpmDigest.value = hit.digest ?? '';
+      abpmVersion.value = hit.version ?? 1;
+      abpmPrevNo.value = hit.history?.[0]?.reportNo ?? '';
+    }
+  } catch {
+    /* 后端未起时保留兜底口径 */
+  }
+};
+
 onMounted(() => {
   void pull();
-  timer = setInterval(pull, 3000);
+  void pullReport();
+  timer = setInterval(() => {
+    void pull();
+    void pullReport();
+  }, 3000);
 });
 onUnmounted(() => {
   if (timer) clearInterval(timer);
@@ -248,9 +275,12 @@ const open = (m: Msg) => {
           <!-- 报告类消息给两条二次入口：直接下 A4 PDF、直接扫摘要验真，不必先进报告页再找 -->
           <span v-if="m.to === 'imreport' || m.to === 'abpm'" class="nt-sub">
             <a :href="m.to === 'abpm' ? ABPM_PDF : REPORT_PDF" :download="pdfName(m.to)">下载 PDF</a>
-            <a :href="reportVerifyHref()">报告验真</a>
+            <a :href="m.to === 'abpm' ? abpmVerifyHref() : reportVerifyHref()">报告验真</a>
             <em v-if="m.to === 'imreport'">报告号 {{ RPT_NO }} · 摘要 {{ RPT_DIGEST }}</em>
-            <em v-else>报告号 {{ ABPM_NO }}</em>
+            <em v-else>
+              报告号 {{ abpmNo }}<template v-if="abpmVersion > 1"> · 第 {{ abpmVersion }} 版</template>
+            </em>
+            <em v-if="m.to === 'abpm' && abpmPrevNo && m.desc.includes(abpmPrevNo)" class="nt-sup">该版已作废</em>
           </span>
         </div>
       </article>
@@ -412,6 +442,7 @@ const open = (m: Msg) => {
   padding: 3px 9px;
 }
 .nt-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.nt-sup { color: #b3715f !important; }
 .nt-sub a { font-size: 10px; color: #0b8f96; text-decoration: none; border-bottom: 1px dashed #a8d8d5; }
 .nt-sub em { font-style: normal; font-size: 9px; color: #a3b0bb; letter-spacing: 0.2px; }
 .nt-dot {

@@ -52,7 +52,7 @@ interface StudyReport {
   patient: string;
   genderAge: string;
   at: string;
-  status: 'pending' | 'issued';
+  status: 'pending' | 'issued' | 'voided';
   aiDraft: string;
   options: string[];
   finding: string;
@@ -61,6 +61,11 @@ interface StudyReport {
   issuedAt?: string;
   doctor?: string;
   digest?: string;
+  /** 版本号与修订史：签发即锁定，改内容只能出下一版 */
+  version?: number;
+  history?: { version: number; reportNo: string; issuedAt: string; supersededAt: string; reason: string; doctor: string }[];
+  voidedAt?: string;
+  voidReason?: string;
 }
 
 const reports = ref<StudyReport[]>([]);
@@ -80,28 +85,80 @@ const curReports = computed(() =>
 );
 
 const signTarget = ref<StudyReport | null>(null);
+const signMode = ref<'sign' | 'revise'>('sign');
 const draftFinding = ref('');
 const draftImpression = ref('');
+const draftReason = ref('');
 const confirmed = ref(false);
 const signing = ref(false);
 const signToast = ref('');
+
+/** 撤回单独一个抽屉：撤回不产生新版，只留下原因与时间 */
+const voidTarget = ref<StudyReport | null>(null);
+const voidReason = ref('');
+const voiding = ref(false);
 
 /** 建议检查里已经开出并出报告的项目，不再显示"开具" */
 function checkState(name: string): string | null {
   const hit = reports.value.find((r) => name.includes(r.exam.replace(' 24 h', '')) || r.exam.includes(name.replace('（', '').replace('）', '')));
   if (!hit) return null;
-  return hit.status === 'issued' ? '报告已出' : '待签发';
+  if (hit.status === 'issued') return '报告已出';
+  return hit.status === 'voided' ? '报告已撤回' : '待签发';
 }
 
 const canSign = computed(
-  () => confirmed.value && draftFinding.value.trim().length >= 20 && !!draftImpression.value,
+  () =>
+    confirmed.value &&
+    draftFinding.value.trim().length >= 20 &&
+    !!draftImpression.value &&
+    (signMode.value === 'sign' || draftReason.value.trim().length >= 8),
 );
 
 function openSign(r: StudyReport) {
+  signMode.value = 'sign';
   signTarget.value = r;
   draftFinding.value = r.finding;
   draftImpression.value = r.impression;
+  draftReason.value = '';
   confirmed.value = false;
+}
+
+function openRevise(r: StudyReport) {
+  signMode.value = 'revise';
+  signTarget.value = r;
+  draftFinding.value = r.finding;
+  draftImpression.value = r.impression;
+  draftReason.value = '';
+  confirmed.value = false;
+}
+
+function openVoid(r: StudyReport) {
+  voidTarget.value = r;
+  voidReason.value = '';
+}
+
+async function doVoid() {
+  const r = voidTarget.value;
+  if (!r || voidReason.value.trim().length < 8 || voiding.value) return;
+  voiding.value = true;
+  try {
+    const res = await fetch('/api/medical/reports/void', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studyNo: r.studyNo, reason: voidReason.value.trim() }),
+    });
+    const json = await res.json();
+    if (json?.code !== 200) {
+      signToast.value = json?.message ?? '撤回失败';
+      return;
+    }
+    await pullReports();
+    voidTarget.value = null;
+    signToast.value = `${r.reportNo} 已撤回 · 患者消息已推送`;
+    setTimeout(() => (signToast.value = ''), 3200);
+  } finally {
+    voiding.value = false;
+  }
 }
 
 function closeSign() {
@@ -113,24 +170,32 @@ async function doSign() {
   if (!r || !canSign.value || signing.value) return;
   signing.value = true;
   try {
-    const res = await fetch('/api/medical/reports/sign', {
+    const revise = signMode.value === 'revise';
+    const res = await fetch(revise ? '/api/medical/reports/revise' : '/api/medical/reports/sign', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        studyNo: r.studyNo,
-        finding: draftFinding.value,
-        impression: draftImpression.value,
-      }),
+      body: JSON.stringify(
+        revise
+          ? {
+              studyNo: r.studyNo,
+              finding: draftFinding.value,
+              impression: draftImpression.value,
+              reason: draftReason.value.trim(),
+            }
+          : { studyNo: r.studyNo, finding: draftFinding.value, impression: draftImpression.value },
+      ),
     });
     const json = await res.json();
     if (json?.code !== 200) {
-      signToast.value = json?.message ?? '签发失败';
+      signToast.value = json?.message ?? (revise ? '修订失败' : '签发失败');
       return;
     }
     await pullReports();
     signTarget.value = null;
-    // 事件与患者提醒由服务端签发时统一发出，这里不再二次上报，避免大屏出现两条同义事件
-    signToast.value = `已签发 ${json.data.report.reportNo} · 患者消息已推送`;
+    // 事件与患者提醒由服务端统一发出，这里不再二次上报，避免大屏出现两条同义事件
+    signToast.value = revise
+      ? `已出第 ${json.data.report.version} 版 ${json.data.report.reportNo} · 原 ${json.data.previousReportNo} 作废`
+      : `已签发 ${json.data.report.reportNo} · 患者消息已推送`;
     setTimeout(() => (signToast.value = ''), 3200);
   } finally {
     signing.value = false;
@@ -736,7 +801,10 @@ const submit = () => {
         <div v-for="r in curReports" :key="r.studyNo" class="rpt-item">
           <div class="rpt-top">
             <b>{{ r.exam }}</b>
-            <em :class="r.status">{{ r.status === 'pending' ? '待签发' : '已签发' }}</em>
+            <span class="rpt-tags">
+              <i v-if="(r.version ?? 1) > 1" class="rpt-ver">第 {{ r.version }} 版</i>
+              <em :class="r.status">{{ r.status === 'pending' ? '待签发' : r.status === 'voided' ? '已撤回' : '已签发' }}</em>
+            </span>
           </div>
           <div class="rpt-meta">{{ r.studyNo }} · {{ r.at }}</div>
           <div class="rpt-meta sub">申请 {{ r.dept }} · {{ r.performer }}</div>
@@ -749,11 +817,29 @@ const submit = () => {
             <button type="button" class="rpt-sign" @click="openSign(r)">写报告并签发</button>
           </template>
 
+          <template v-else-if="r.status === 'voided'">
+            <div class="rpt-void">
+              <b>{{ r.reportNo }} 已作废</b>
+              <span>{{ r.voidedAt }} · {{ r.voidReason }}</span>
+              <span>患者端下载与验真已失效，需重新开具检查后签发</span>
+            </div>
+          </template>
+
           <div v-else class="rpt-signed">
             <div><span>报告号</span><b>{{ r.reportNo }}</b></div>
             <div><span>签发</span><b>{{ r.issuedAt }} · {{ r.doctor }}</b></div>
             <div><span>结论</span><b>{{ r.impression }}</b></div>
             <div v-if="r.digest"><span>摘要</span><b class="mono">{{ r.digest }}</b></div>
+          </div>
+
+          <div v-if="r.history?.length" class="rpt-hist">
+            <em class="rpt-hist-lb">修订史</em>
+            <span v-for="h in r.history" :key="h.reportNo">{{ h.reportNo }} · {{ h.supersededAt }} 作废 · {{ h.reason }}</span>
+          </div>
+
+          <div v-if="r.status === 'issued'" class="rpt-ops">
+            <button type="button" @click="openRevise(r)">修订报告</button>
+            <button type="button" class="danger" @click="openVoid(r)">撤回报告</button>
           </div>
         </div>
       </section>
@@ -762,9 +848,25 @@ const submit = () => {
         <div v-if="signTarget" class="rpt-mask" @click.self="closeSign">
           <div class="rpt-sheet">
             <div class="rpt-sh-head">
-              <b>出具检查报告</b>
-              <span>{{ signTarget.exam }} · {{ signTarget.studyNo }}</span>
+              <b>{{ signMode === 'revise' ? '修订报告' : '出具检查报告' }}</b>
+              <span v-if="signMode === 'revise'">
+                {{ signTarget.reportNo }} → 第 {{ (signTarget.version ?? 1) + 1 }} 版 · 原版作废留档
+              </span>
+              <span v-else>{{ signTarget.exam }} · {{ signTarget.studyNo }}</span>
             </div>
+
+            <template v-if="signMode === 'revise'">
+              <label class="rpt-lb">
+                修订原因
+                <em class="rpt-req">必填 · 至少 8 字，写入修订史</em>
+              </label>
+              <textarea
+                v-model="draftReason"
+                class="rpt-ta sm"
+                rows="2"
+                placeholder="如：首版漏记晨峰出现时间与收缩压、舒张压下降率的差异"
+              />
+            </template>
 
             <label class="rpt-lb">检查所见</label>
             <textarea v-model="draftFinding" class="rpt-ta" rows="5" />
@@ -789,13 +891,46 @@ const submit = () => {
 
             <label class="rpt-check">
               <input v-model="confirmed" type="checkbox" />
-              已复核原始测量值与 24 h 曲线，所见与结论一致
+              {{ signMode === 'revise' ? '已复核原始测量值，修订内容与 24 h 曲线一致' : '已复核原始测量值与 24 h 曲线，所见与结论一致' }}
             </label>
 
             <button type="button" class="rpt-submit" :disabled="!canSign" @click="doSign">
-              {{ signing ? '签发中…' : '签名并签发' }}
+              {{ signing ? (signMode === 'revise' ? '修订中…' : '签发中…') : signMode === 'revise' ? '签名并出第 ' + ((signTarget.version ?? 1) + 1) + ' 版' : '签名并签发' }}
             </button>
-            <p class="rpt-foot">签发后自动生成报告号与内容摘要，患者端消息、检查结果页同步更新</p>
+            <p class="rpt-foot">
+              {{
+                signMode === 'revise'
+                  ? '新版生成后，原报告号在查验页显示"已作废"并指向本版，患者消息收到报告已更新'
+                  : '签发后自动生成报告号与内容摘要，患者端消息、检查结果页同步更新'
+              }}
+            </p>
+          </div>
+        </div>
+      </transition>
+
+      <transition name="dr-fade">
+        <div v-if="voidTarget" class="rpt-mask" @click.self="voidTarget = null">
+          <div class="rpt-sheet">
+            <div class="rpt-sh-head">
+              <b>撤回报告</b>
+              <span>{{ voidTarget.reportNo }} · {{ voidTarget.exam }}</span>
+            </div>
+            <div class="rpt-warn">
+              撤回是整份作废，不产生新版本：患者端报告页转为"已撤回"，已下载的 PDF 扫码显示"报告已撤回"，下载接口返回不可用。
+            </div>
+            <label class="rpt-lb">
+              撤回原因
+              <em class="rpt-req">必填 · 至少 8 字</em>
+            </label>
+            <textarea v-model="voidReason" class="rpt-ta sm" rows="3" placeholder="如：袖带规格不符，测量值不可靠，需重新佩戴后出具" />
+            <button
+              type="button"
+              class="rpt-submit danger"
+              :disabled="voidReason.trim().length < 8 || voiding"
+              @click="doVoid"
+            >
+              {{ voiding ? '撤回中…' : '确认撤回并通知患者' }}
+            </button>
           </div>
         </div>
       </transition>
@@ -1940,6 +2075,22 @@ const submit = () => {
 .rpt-signed span { flex: none; width: 40px; font-size: 9px; color: #9db4b7; }
 .rpt-signed b { font-size: 10px; color: #2c4f55; font-weight: 500; line-height: 1.5; }
 .rpt-signed b.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.5px; }
+.rpt-tags { display: flex; align-items: center; gap: 5px; flex: none; }
+.rpt-hist-lb { display: block; font-size: 8.5px; color: #b0c2c4; font-style: normal; letter-spacing: 0.5px; margin-bottom: 1px; }
+.rpt-ver { margin-left: 0; padding: 0 5px; border-radius: 6px; background: #eaf6f4; color: #0d7f8c; font-size: 8.5px; font-style: normal; line-height: 14px; }
+.rpt-ops { display: flex; gap: 6px; margin-top: 8px; }
+.rpt-ops button { flex: 1; height: 28px; border: 1px solid #cfe3e2; border-radius: 7px; background: #f6fbfb; color: #0d7f8c; font-size: 10.5px; cursor: pointer; }
+.rpt-ops button.danger { border-color: #f0cfcd; background: #fff7f6; color: #c0503f; }
+.rpt-hist { margin-top: 7px; padding-top: 6px; border-top: 1px dashed #e8efef; }
+.rpt-hist span { display: block; font-size: 9px; color: #94aaad; line-height: 1.55; }
+.rpt-void { margin-top: 6px; padding: 8px 9px; border-radius: 8px; background: #fff6f5; border: 1px solid #f2d6d3; }
+.rpt-void b { display: block; font-size: 10.5px; color: #b34b3c; font-weight: 600; }
+.rpt-void span { display: block; margin-top: 2px; font-size: 9px; color: #a9766d; line-height: 1.5; }
+.rpt-warn { margin: 2px 0 10px; padding: 8px 9px; border-radius: 8px; background: #fff6f5; border: 1px solid #f2d6d3; font-size: 9.5px; color: #a3605a; line-height: 1.6; }
+.rpt-req { margin-left: 4px; font-size: 8.5px; color: #b0866a; font-style: normal; }
+.rpt-ta.sm { height: 56px; }
+.rpt-submit.danger { background: linear-gradient(90deg, #c85a49, #d9755f); }
+.rpt-submit:disabled { opacity: 0.45; }
 
 .rpt-mask { position: fixed; inset: 0; background: rgba(10, 32, 36, 0.42); display: flex; align-items: flex-end; justify-content: center; z-index: 60; }
 .rpt-sheet { width: 100%; max-width: 430px; max-height: 88vh; overflow-y: auto; background: #fff; border-radius: 18px 18px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); box-sizing: border-box; }

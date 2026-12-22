@@ -95,7 +95,11 @@ export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
   doc.moveTo(x, 56).lineTo(x + w, 56).lineWidth(0.8).strokeColor('#cfe0e1').stroke();
 
   doc.fontSize(18).fillColor(ink).text(`${r.exam}报告`, x, 68, { width: w, align: 'center' });
-  doc.fontSize(9).fillColor(subText).text(`${r.dept} · 电子签发报告`, x, 94, { width: w, align: 'center' });
+  // 修订版必须在纸面上留下痕迹：拿到旧 PDF 的人一眼能看出"这不是现行版本"
+  const ver = r.version ?? 1;
+  const prevNo = r.history?.[0]?.reportNo;
+  const verNote = ver > 1 ? ` · 第 ${ver} 版${prevNo ? `（替代 ${prevNo}）` : ''}` : '';
+  doc.fontSize(9).fillColor(subText).text(`${r.dept} · 电子签发报告${verNote}`, x, 94, { width: w, align: 'center' });
 
   // ── 患者与检查信息：检查时间是"佩戴 · 摘机"的长句，单独占整行，否则会把卡片撑破
   let y = 114;

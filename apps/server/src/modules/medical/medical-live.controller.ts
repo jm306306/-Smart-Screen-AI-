@@ -2,7 +2,7 @@ import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { renderImagingReportPdf } from './imaging-report.pdf';
 import { renderStudyReportPdf } from './study-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
-import { checkSignable, digestOf, makeReports, nowText, reportNoOf } from './report-workflow';
+import { checkRevisable, checkSignable, digestOf, makeReports, nowText, reportNoOf, reviseReport, voidReport } from './report-workflow';
 import QRCode = require('qrcode');
 
 /**
@@ -22,6 +22,16 @@ interface MedicalEvent {
   dept: string;
   at: string;
 }
+
+const REVISE_MSG: Record<string, string> = {
+  STUDY_NOT_FOUND: '未找到该检查号',
+  REPORT_VOIDED: '该报告已撤回，不能修订；请重新出具',
+  NOT_ISSUED: '报告尚未签发，先签发再修订',
+  REASON_TOO_SHORT: '修订原因至少 8 个字，需记录在案',
+  FINDING_TOO_SHORT: '检查所见不足 20 字',
+  IMPRESSION_REQUIRED: '请选择检查结论',
+  NO_CHANGE: '所见与结论均未改动，无需出新版本',
+};
 
 const TYPE_LABEL: Record<EventType, string> = {
   register: '预约挂号',
@@ -365,6 +375,80 @@ export class MedicalLiveController {
     }
   }
 
+  /** 报告修订：签发后写错不能改字，只能出下一版，旧版标作废（历史可查） */
+  @Post('reports/revise')
+  revise(@Body() body: { studyNo?: string; finding?: string; impression?: string; reason?: string; doctor?: string }) {
+    const r = state.reports.find((it) => it.studyNo === body?.studyNo);
+    const finding = body?.finding ?? '';
+    const impression = body?.impression ?? '';
+    const reason = body?.reason ?? '';
+    const err = checkRevisable(r, finding, impression, reason);
+    if (err || !r) return { code: 400, message: REVISE_MSG[err ?? 'STUDY_NOT_FOUND'], data: null };
+
+    const prevNo = r.reportNo ?? '';
+    const doctor = body?.doctor?.trim() || r.doctor || '张建军 · 主治医师 · 心血管内科';
+    reviseReport(r, { finding, impression, reason, doctor });
+
+    const at = nowText();
+    const hm = at.slice(11, 16);
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'report',
+      text: `${r.exam} 报告修订至第 ${r.version} 版（${r.reportNo}），原 ${prevNo} 作废`,
+      patient: r.patient,
+      dept: r.dept,
+      at: hm,
+    });
+    state.events = state.events.slice(0, 40);
+    state.notices.unshift({
+      id: state.seq,
+      level: 'info',
+      title: `${r.exam} 报告已更新（第 ${r.version} 版）`,
+      desc: `原 ${prevNo} 已作废，最新报告号 ${r.reportNo}。修订原因：${reason.trim()}。点击查看最新报告。`,
+      patient: r.patient,
+      at: hm,
+    });
+    state.notices = state.notices.slice(0, 20);
+    return { code: 200, data: { report: r, previousReportNo: prevNo } };
+  }
+
+  /** 报告撤回：整份作废，不产生新版；患者端下载与验真随之失效 */
+  @Post('reports/void')
+  voidOne(@Body() body: { studyNo?: string; reason?: string }) {
+    const r = state.reports.find((it) => it.studyNo === body?.studyNo);
+    const reason = (body?.reason ?? '').trim();
+    if (!r) return { code: 400, message: '未找到该检查号', data: null };
+    if (r.status === 'voided') return { code: 400, message: '该报告已撤回，无需重复操作', data: null };
+    if (r.status !== 'issued') return { code: 400, message: '报告尚未签发，无需撤回', data: null };
+    if (reason.length < 8) return { code: 400, message: '撤回原因至少 8 个字，需记录在案', data: null };
+
+    voidReport(r, reason);
+
+    const at = nowText();
+    const hm = at.slice(11, 16);
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'report',
+      text: `${r.exam} 报告已撤回（${r.reportNo}）`,
+      patient: r.patient,
+      dept: r.dept,
+      at: hm,
+    });
+    state.events = state.events.slice(0, 40);
+    state.notices.unshift({
+      id: state.seq,
+      level: 'critical',
+      title: `${r.exam} 报告已撤回`,
+      desc: `${r.reportNo} 已作废，原因：${reason}。如需报告请联系主诊医师重新出具。`,
+      patient: r.patient,
+      at: hm,
+    });
+    state.notices = state.notices.slice(0, 20);
+    return { code: 200, data: { report: r } };
+  }
+
   /** 医技报告列表：待签发 / 已签发，医生端工作台与患者端结果页读同一份 */
   @Get('reports')
   reports() {
@@ -404,7 +488,8 @@ export class MedicalLiveController {
     r.status = 'issued';
     r.finding = finding.trim();
     r.impression = impression.trim();
-    r.reportNo = reportNoOf(r.studyNo);
+    r.version = r.version ?? 1;
+    r.reportNo = reportNoOf(r.studyNo, r.version);
     r.issuedAt = at;
     r.doctor = body?.doctor ?? '张建军 · 主治医师 · 心血管内科';
     r.digest = digestOf(r.studyNo, r.finding, r.impression);
@@ -443,20 +528,33 @@ export class MedicalLiveController {
     const given = (d ?? '').replace(/\s/g, '').toUpperCase();
     const asked = (no ?? '').trim().toUpperCase();
 
-    // 影像报告走影像数据源，其余（动态血压等）走签发工作流——两类报告都能被同一页查验
-    const study = asked ? state.reports.find((r) => r.reportNo?.toUpperCase() === asked || r.studyNo.toUpperCase() === asked) : null;
-    const expect = (study ? study.digest ?? '' : reportDigest()).replace(/\s/g, '').toUpperCase();
-    const noOk = !asked || asked === RPT.rpt.toUpperCase() || !!study;
+    // 三类来源：当前签发的报告、被替代的历史版本、影像报告（固定数据源）
+    const study = asked
+      ? state.reports.find((r) => r.reportNo?.toUpperCase() === asked || r.studyNo.toUpperCase() === asked)
+      : null;
+    const past = study
+      ? null
+      : state.reports.flatMap((r) => (r.history ?? []).map((h) => ({ owner: r, h }))).find((it) => it.h.reportNo.toUpperCase() === asked);
+
+    const expect = (study ? study.digest ?? '' : past ? past.h.digest : reportDigest()).replace(/\s/g, '').toUpperCase();
+    const noOk = !asked || asked === RPT.rpt.toUpperCase() || !!study || !!past;
     // 摘要为空一律视为未通过：链接里不带摘要就不该被判为"真实有效"，否则任何人都能伪造一个空 d
     const digestOk = !!given && given === expect;
-    const valid = noOk && digestOk && (study ? study.status === 'issued' : true);
+    const valid = noOk && digestOk && (study ? study.status === 'issued' : past ? false : true);
 
     if (study) {
+      const voided = study.status === 'voided';
       return {
         code: 200,
         data: {
           valid,
-          reason: valid ? null : study.status !== 'issued' ? 'REPORT_NOT_ISSUED' : 'DIGEST_MISMATCH',
+          reason: valid
+            ? null
+            : voided
+              ? 'REPORT_VOIDED'
+              : study.status !== 'issued'
+                ? 'REPORT_NOT_ISSUED'
+                : 'DIGEST_MISMATCH',
           reportNo: study.reportNo ?? '',
           examNo: study.studyNo,
           hospital: RPT.hospital,
@@ -471,9 +569,46 @@ export class MedicalLiveController {
           digest: study.digest ?? '',
           checkDigest: expect,
           verifyUrl: '',
+          version: study.version ?? 1,
+          latestReportNo: voided ? '' : study.reportNo ?? '',
+          latestDigest: voided ? '' : study.digest ?? '',
+          voidedAt: study.voidedAt ?? '',
+          voidReason: study.voidReason ?? '',
         },
       };
     }
+
+    if (past) {
+      // 旧版 PDF 已发到患者手里：扫码必须明确告知"已作废、现行为哪一版"，不能装作没问题
+      const owner = past.owner;
+      return {
+        code: 200,
+        data: {
+          valid: false,
+          reason: 'SUPERSEDED',
+          reportNo: past.h.reportNo,
+          examNo: owner.studyNo,
+          hospital: RPT.hospital,
+          dept: owner.dept,
+          patient: `${owner.patient}　${owner.genderAge}`,
+          examAt: owner.at,
+          issuedAt: past.h.issuedAt,
+          device: owner.performer,
+          part: owner.exam,
+          reportDoctor: past.h.doctor,
+          reviewDoctor: '',
+          digest: past.h.digest,
+          checkDigest: past.h.digest,
+          verifyUrl: '',
+          version: past.h.version,
+          latestReportNo: owner.status === 'voided' ? '' : owner.reportNo ?? '',
+          latestDigest: owner.status === 'voided' ? '' : owner.digest ?? '',
+          voidedAt: owner.status === 'voided' ? owner.voidedAt ?? '' : '',
+          voidReason: owner.status === 'voided' ? owner.voidReason ?? '' : '',
+        },
+      };
+    }
+
     return {
       code: 200,
       data: {
@@ -493,6 +628,11 @@ export class MedicalLiveController {
         digest: reportDigest(),
         checkDigest: expect,
         verifyUrl: reportVerifyUrl(),
+        version: 1,
+        latestReportNo: RPT.rpt,
+        latestDigest: reportDigest(),
+        voidedAt: '',
+        voidReason: '',
       },
     };
   }
@@ -594,25 +734,32 @@ export class MedicalLiveController {
       .sort((a, b) => hmToMin(b.at) - hmToMin(a.at) || b.id - a.id)
       .slice(0, 9)
       .map((e) => {
-        // 医师签发和 AI 解读都是 report 类，但业务语义不同：签发写"已签发"，解读才是"已解读"
-        const signed = e.text.includes('签发');
+        // report 类事件有五种语义：出具签发、报告解读、修订出下一版、整份撤回、患者查看——
+        // 全压成"报告解读"会让大屏看不出报告已经改过，必须按文案分开
+        const revised = e.text.includes('修订');
+        const revoked = e.text.includes('撤回');
+        const signed = e.text.includes('签发') && !revised;
         return {
           time: e.at,
           patient: e.patient,
           dept: e.dept,
-          action: signed ? '报告签发' : TYPE_LABEL[e.type],
+          action: revised ? '报告修订' : revoked ? '报告撤回' : signed ? '报告签发' : TYPE_LABEL[e.type],
           status:
             e.type === 'critical'
               ? '已通报'
-              : signed
-                ? '已签发'
-                : e.type === 'report' || e.type === 'aiRead'
-                  ? '已解读'
-                  : e.type === 'consult'
-                    ? '接诊中'
-                    : e.type === 'rx'
-                      ? '已流转'
-                      : '已完成',
+              : revised
+                ? '已修订'
+                : revoked
+                  ? '已撤回'
+                  : signed
+                    ? '已签发'
+                    : e.type === 'report' || e.type === 'aiRead'
+                      ? '已解读'
+                      : e.type === 'consult'
+                        ? '接诊中'
+                        : e.type === 'rx'
+                          ? '已流转'
+                          : '已完成',
         };
       });
     return { code: 200, data: { list: rows, rows } };

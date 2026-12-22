@@ -28,9 +28,19 @@ interface AbpmReport {
   digest: string;
   series?: { sys: number[]; dia: number[] };
   plan?: string[];
+  /** 版本与修订史：报告被改过要留痕，患者手里旧 PDF 与现行版本的差异必须说清楚 */
+  status?: 'pending' | 'issued' | 'voided';
+  version?: number;
+  history?: { version: number; reportNo: string; issuedAt: string; supersededAt: string; reason: string }[];
+  voidedAt?: string;
+  voidReason?: string;
 }
 
 const report = ref<AbpmReport | null>(null);
+const voided = computed(() => report.value?.status === 'voided');
+const version = computed(() => report.value?.version ?? 1);
+/** 只有生效版本才有下载与验真入口：撤回报告的 PDF 服务端会 404，不给按钮更诚实 */
+const live = computed(() => !!report.value && !voided.value);
 const series = computed(() => report.value?.series ?? FALLBACK);
 const DEFAULT_PLAN = [
   '降压方案需覆盖夜间：目前氨氯地平 5 mg 晨服，可评估改为晚间服药或联合用药（由主诊医师决定）。',
@@ -50,7 +60,7 @@ onMounted(async () => {
     const res = await fetch('/api/medical/reports');
     const json = await res.json();
     const hit = (json?.data?.list ?? []).find((r: { studyNo: string }) => r.studyNo === 'ABPM20261222007');
-    if (hit && hit.status === 'issued') report.value = hit;
+    if (hit && (hit.status === 'issued' || hit.status === 'voided')) report.value = hit;
   } catch {
     /* 离线时用页面内置口径兜底，不影响阅读 */
   }
@@ -107,11 +117,21 @@ const verifyHref = () =>
       </div>
     </header>
 
-    <div class="bp-status">
-      <template v-if="report">
+    <div class="bp-status" :class="{ voided }">
+      <template v-if="voided">
+        <span class="bp-badge void"><SvgIcon icon="mdi:close-octagon-outline" :size="13" color="#fff" />已撤回</span>
+        <div>
+          <b>{{ report?.reportNo }} 已作废</b>
+          <small>{{ report?.voidedAt }} 撤回 · {{ report?.voidReason }}</small>
+        </div>
+      </template>
+      <template v-else-if="report">
         <span class="bp-badge"><SvgIcon icon="mdi:check-decagram" :size="13" color="#fff" />已签发</span>
         <div>
-          <b>{{ report.reportNo }}</b>
+          <b>
+            {{ report.reportNo }}
+            <i v-if="version > 1" class="bp-ver">第 {{ version }} 版</i>
+          </b>
           <small>{{ report.issuedAt }} 出具 · 24 h 有效读数 88/96（92%）</small>
         </div>
       </template>
@@ -186,7 +206,7 @@ const verifyHref = () =>
     </section>
 
     <section class="bp-card bp-imp">
-      <div class="bp-sec"><b>检查结论</b><small>医师判定 · 已签发</small></div>
+      <div class="bp-sec"><b>检查结论</b><small>{{ voided ? '医师判定 · 已撤回' : '医师判定 · 已签发' }}</small></div>
       <p class="bp-imp-txt">{{ report?.impression ?? '非杓型高血压（夜间下降率 < 10%），全天血压负荷增高' }}</p>
       <ul class="bp-plan">
         <li v-for="(p, i) in plan" :key="i">{{ p }}</li>
@@ -211,10 +231,26 @@ const verifyHref = () =>
         <div class="bp-signer"><em>签发时间</em><b>{{ report?.issuedAt ?? '—' }}</b></div>
         <div class="bp-signer"><em>报告摘要</em><b class="mono">{{ report ? group(report.digest) : '—' }}</b></div>
       </div>
-      <div class="bp-stamp">
-        <b>心血管内科</b>
-        <span>电子签发</span>
+      <div class="bp-stamp" :class="{ void: voided }">
+        <b>{{ voided ? '已作废' : '心血管内科' }}</b>
+        <span>{{ voided ? '不作诊疗依据' : '电子签发' }}</span>
       </div>
+    </section>
+
+    <section v-if="report?.history?.length" class="bp-card bp-hist">
+      <div class="bp-sec">
+        <b>修订记录</b>
+        <small>{{ report.history.length }} 次 · 旧版作废留档</small>
+      </div>
+      <div v-for="h in report.history" :key="h.reportNo" class="bp-hist-row">
+        <div class="bp-hist-head">
+          <b>{{ h.reportNo }}</b>
+          <em>第 {{ h.version }} 版 · 已作废</em>
+        </div>
+        <small>{{ h.issuedAt }} 出具 · {{ h.supersededAt }} 被本版替代</small>
+        <p>{{ h.reason }}</p>
+      </div>
+      <small class="bp-hist-tip">旧版 PDF 若仍在手机里，扫码查验会显示"已作废"并指向当前版本，不会再判为真实有效。</small>
     </section>
 
     <p class="bp-note">
@@ -222,9 +258,9 @@ const verifyHref = () =>
     </p>
 
     <div class="bp-bar">
-      <a v-if="report" class="bp-bar-btn solid" :href="pdfHref" :download="`动态血压报告-${report.reportNo}.pdf`">下载报告</a>
+      <a v-if="live" class="bp-bar-btn solid" :href="pdfHref" :download="`动态血压报告-${report?.reportNo}.pdf`">下载报告</a>
       <span v-else class="bp-bar-btn solid off">下载报告</span>
-      <a v-if="report" class="bp-bar-btn ghost" :href="verifyHref()">报告验真</a>
+      <a v-if="live" class="bp-bar-btn ghost" :href="verifyHref()">报告验真</a>
       <span v-else class="bp-bar-btn ghost off">报告验真</span>
       <button class="bp-bar-btn ghost" @click="props.onBack()">返回</button>
     </div>
@@ -232,7 +268,7 @@ const verifyHref = () =>
 </template>
 
 <style scoped>
-.bp-page { min-height: 100vh; background: #f2f7f7; padding-bottom: 74px; }
+.bp-page { min-height: 100vh; background: #f2f7f7; /* 底栏固定：留出按钮 + 安全区，别让修订记录最后一行被压住 */ padding-bottom: 96px; }
 .bp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 14px; background: linear-gradient(135deg, #0d6f68, #12a294); color: #eafcf8; }
 .bp-back { border: 0; background: rgba(255, 255, 255, 0.12); width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .bp-head-txt b { display: block; font-size: 14px; }
@@ -242,6 +278,17 @@ const verifyHref = () =>
 .bp-badge.wait { background: linear-gradient(90deg, #b98a3c, #d0a052); }
 .bp-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; background: linear-gradient(90deg, #12a294, #0f8f86); color: #fff; font-size: 9.5px; }
 .bp-status b { display: block; font-size: 11px; color: #17343c; letter-spacing: 0.3px; }
+.bp-status.voided { box-shadow: 0 6px 16px rgba(179, 75, 60, 0.12); }
+.bp-badge.void { background: #c0503f; }
+.bp-ver { margin-left: 5px; padding: 0 5px; border-radius: 5px; background: #eaf6f4; color: #0d7f8c; font-size: 8.5px; font-style: normal; line-height: 13px; }
+.bp-hist-row { padding: 7px 0; border-bottom: 1px dashed #ecf2f2; }
+.bp-hist-row:last-of-type { border-bottom: 0; }
+.bp-hist-head { display: flex; align-items: center; justify-content: space-between; }
+.bp-hist-head b { font-size: 10px; color: #7d8f93; font-weight: 600; text-decoration: line-through; }
+.bp-hist-head em { font-size: 8.5px; color: #b3715f; font-style: normal; }
+.bp-hist-row small { display: block; margin-top: 2px; font-size: 8.5px; color: #a3b6b9; }
+.bp-hist-row p { margin: 4px 0 0; font-size: 9.5px; color: #6f878c; line-height: 1.55; }
+.bp-hist-tip { display: block; margin-top: 8px; padding-top: 7px; border-top: 1px solid #eef4f4; font-size: 8.5px; color: #9db0b3; line-height: 1.55; }
 .bp-status small { font-size: 9px; color: #8aa3a8; }
 
 .bp-card { margin: 10px 12px 0; padding: 12px 13px; background: #fff; border-radius: 14px; box-shadow: 0 2px 10px rgba(13, 111, 104, 0.05); }
@@ -278,6 +325,8 @@ const verifyHref = () =>
 .bp-signer b { font-size: 10.5px; color: #24474d; font-weight: 500; }
 .bp-signer b.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.4px; font-size: 10px; }
 .bp-stamp { flex: none; width: 66px; height: 66px; border-radius: 50%; border: 1.5px solid rgba(201, 63, 63, 0.55); color: rgba(197, 56, 56, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transform: rotate(-8deg); }
+.bp-stamp.void { border-color: rgba(120, 132, 136, 0.6); color: rgba(110, 122, 126, 0.9); }
+.bp-stamp.void b { font-size: 10px; letter-spacing: 0.5px; }
 .bp-stamp b { font-size: 8.5px; font-weight: 600; }
 .bp-stamp span { font-size: 6.5px; }
 
