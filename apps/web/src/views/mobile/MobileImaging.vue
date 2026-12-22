@@ -2,32 +2,77 @@
 /**
  * 患者端 · 影像 AI 初筛（胸部 CT）
  * 对标小荷健康 / 联影智能：原始影像 + AI 病灶标注 + 结构化结论 + 历史对比 + 随访建议
+ * 阅片能力：多序列（平扫 / 增强双期）切换、窗宽窗位预设、按层滑动浏览、随访体积与倍增时间
  */
 defineProps<{ onBack: () => void }>();
 
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { emitMedicalEvent } from './live';
 onMounted(() => emitMedicalEvent('report', { patient: '李*明', dept: '影像科', detail: '打开胸部 CT 影像 AI 初筛' }));
 
 /** 病灶标注（按影像百分比定位，便于随容器缩放） */
 const lesion = { x: 24.1, y: 40.5, size: 4.6 };
 
-/** 序列缩略图：同一轴位的邻近层面，用亮度/缩放差异表现层间距 */
-const slices = [
-  { no: 24, bright: 0.78, zoom: 1.12 },
-  { no: 25, bright: 0.9, zoom: 1.06 },
-  { no: 26, bright: 1, zoom: 1 },
-  { no: 27, bright: 1.06, zoom: 1.06 },
-  { no: 28, bright: 0.86, zoom: 1.12 },
-];
-const activeSlice = ref(26);
+const exam = {
+  no: 'CT20261218026',
+  at: '2026-12-18 10:26',
+  device: 'SOMATOM go.Top 64 排',
+  thick: 1,
+  layers: 64,
+  dose: 'CTDIvol 3.2 mGy · 有效剂量 1.7 mSv',
+  contrast: '平扫未用对比剂；增强静脉期碘普罗胺 80 mL',
+};
+
+/** 同一次检查的三个序列：平扫 + 增强双期，层厚与层数一致，差别在重建算法与对比剂 */
+const seqs = [
+  { key: 'plain', label: '平扫', note: '标准算法 · 10:26', filter: 'brightness(1)' },
+  { key: 'art', label: '增强·动脉期', note: '碘剂 35 s · 10:41', filter: 'brightness(1.06) contrast(1.12) saturate(0.85)' },
+  { key: 'ven', label: '增强·静脉期', note: '碘剂 70 s · 10:46', filter: 'brightness(1.12) contrast(1.22) saturate(0.72)' },
+] as const;
+const activeSeq = ref<'plain' | 'art' | 'ven'>('plain');
+const curSeq = computed(() => seqs.find((s) => s.key === activeSeq.value)!);
+
+/** 窗宽窗位预设：肺窗看磨玻璃、纵隔窗看血管与淋巴结、骨窗看骨质破坏 */
+const wins = [
+  { key: 'lung', label: '肺窗', ww: 1500, wl: -600, filter: 'none' },
+  { key: 'medi', label: '纵隔窗', ww: 350, wl: 40, filter: 'brightness(1.02) contrast(1.62) saturate(0.95)' },
+  { key: 'bone', label: '骨窗', ww: 2000, wl: 400, filter: 'brightness(0.72) contrast(2.6) saturate(0.35)' },
+] as const;
+const activeWin = ref<'lung' | 'medi' | 'bone'>('lung');
+const curWin = computed(() => wins.find((w) => w.key === activeWin.value)!);
+
+/** 磨玻璃病灶只在肺窗可见，切到纵隔窗 / 骨窗时给说明，而不是继续画框 */
+const showLesion = computed(() => activeWin.value === 'lung');
+const stageFilter = computed(() => {
+  const f = [curSeq.value.filter, curWin.value.filter].filter((v) => v && v !== 'none');
+  return f.length ? f.join(' ') : 'none';
+});
+
+/** 层号 1–64 连续可滑，缩略图只展示当前层邻近 5 层 */
+const slice = ref(26);
+const slices = computed(() =>
+  [-2, -1, 0, 1, 2].map((d) => {
+    const no = Math.min(exam.layers, Math.max(1, slice.value + d));
+    return { no, bright: 1 - Math.abs(d) * 0.09, zoom: 1 + Math.abs(d) * 0.05 };
+  }),
+);
 
 const findings = [
   { k: '位置', v: '右肺上叶尖段（S1）' },
-  { k: '大小', v: '6.2 × 5.4 mm（层厚 1 mm）' },
-  { k: '密度', v: '纯磨玻璃（平均 CT 值 −612 HU）' },
-  { k: '边缘', v: '边界清，未见分叶与毛刺' },
+  { k: '长径', v: '6.2 mm（层厚 1 mm 薄层测量）' },
+  { k: '短径', v: '5.4 mm' },
+  { k: '体积', v: '106.9 mm³（AI 三维勾画）' },
+  { k: '密度', v: '纯磨玻璃，平均 CT 值 −612 HU' },
+  { k: '边缘', v: '边界清，无分叶、无毛刺、无胸膜牵拉' },
 ];
+
+/** 随访两点：2026-03-12 与本次，体积增幅与倍增时间由三维勾画换算 */
+const trend = [
+  { d: '2026-03-12', mm: 6.1, vol: 101.3 },
+  { d: '2026-12-18', mm: 6.2, vol: 106.9, now: true },
+];
+/** 柱高按 8 mm 报警线归一，直观看出离阈值还有多少 */
+const trendMax = 8;
 </script>
 
 <template>
@@ -37,7 +82,7 @@ const findings = [
         <span class="im-back" @click="onBack"><SvgIcon icon="mdi:chevron-left" :size="22" color="#fff" /></span>
         <div class="im-nav-title">
           <b>影像 AI 初筛</b>
-          <small>胸部 CT 平扫 · 肺窗 · 12 月 18 日 10:26</small>
+          <small>胸部 CT · {{ curSeq.label }} · {{ curWin.label }} · 12 月 18 日 10:26</small>
         </div>
         <span class="im-nav-ic"><SvgIcon icon="mdi:cloud-download-outline" :size="18" color="#fff" /></span>
       </div>
@@ -45,7 +90,7 @@ const findings = [
         <span class="im-avatar">李</span>
         <div class="im-pinfo">
           <b>李 * 明 <i>男 · 42 岁</i></b>
-          <small>检查号 CT20261218026 · 64 层 · 层厚 1 mm</small>
+          <small>检查号 {{ exam.no }} · {{ exam.layers }} 层 · 层厚 {{ exam.thick }} mm</small>
         </div>
         <span class="im-ai-chip"><SvgIcon icon="mdi:robot-outline" :size="13" color="#0d6f68" />AI 已阅片</span>
       </div>
@@ -53,13 +98,14 @@ const findings = [
 
     <section class="im-card im-viewer">
       <div class="im-viewer-top">
-        <b>AI 标注 · 1 处可疑病灶</b>
-        <small>置信度 92%</small>
+        <b>{{ showLesion ? 'AI 标注 · 1 处可疑病灶' : '当前窗位未见确切实性病灶' }}</b>
+        <small>{{ showLesion ? '置信度 92%' : '磨玻璃需切回肺窗观察' }}</small>
       </div>
 
       <div class="im-stage">
-        <img class="im-ct" src="/medical/ct-lung-gw.png" alt="胸部 CT 轴位肺窗" />
+        <img class="im-ct" src="/medical/ct-lung-gw.png" alt="胸部 CT 轴位" :style="{ filter: stageFilter }" />
         <div
+          v-if="showLesion"
           class="im-box"
           :style="{
             left: `${lesion.x - lesion.size / 2}%`,
@@ -72,15 +118,48 @@ const findings = [
           <span class="im-cross-h" /><span class="im-cross-v" />
         </div>
         <span
+          v-if="showLesion"
           class="im-callout"
           :style="{ left: `${lesion.x + lesion.size / 2 + 1.5}%`, top: `${lesion.y - lesion.size}%` }"
         >
           磨玻璃结节 6.2 mm
         </span>
         <div class="im-hud">
-          <span>轴位 · 窗宽 1500 / 窗位 −600</span>
-          <span>层 26 / 64</span>
+          <span>窗宽 {{ curWin.ww }} / 窗位 {{ curWin.wl }}</span>
+          <span>层 {{ slice }}/{{ exam.layers }} · {{ exam.thick }} mm</span>
         </div>
+      </div>
+
+      <div class="im-wins">
+        <button
+          v-for="w in wins"
+          :key="w.key"
+          class="im-win"
+          :class="{ on: activeWin === w.key }"
+          @click="activeWin = w.key"
+        >
+          <b>{{ w.label }}</b>
+          <small>{{ w.ww }} / {{ w.wl }}</small>
+        </button>
+      </div>
+
+      <div class="im-seqs">
+        <button
+          v-for="s in seqs"
+          :key="s.key"
+          class="im-seq"
+          :class="{ on: activeSeq === s.key }"
+          @click="activeSeq = s.key"
+        >
+          <b>{{ s.label }}</b>
+          <small>{{ s.note }}</small>
+        </button>
+      </div>
+
+      <div class="im-slider">
+        <span class="im-slider-ic"><SvgIcon icon="mdi:layers-triple-outline" :size="14" color="#0d6f68" /></span>
+        <input v-model.number="slice" type="range" min="1" :max="exam.layers" step="1" aria-label="层面" />
+        <b>{{ slice }}</b>
       </div>
 
       <div class="im-slices">
@@ -88,14 +167,18 @@ const findings = [
           v-for="s in slices"
           :key="s.no"
           class="im-slice"
-          :class="{ on: activeSlice === s.no }"
-          @click="activeSlice = s.no"
+          :class="{ on: slice === s.no }"
+          @click="slice = s.no"
         >
-          <img src="/medical/ct-lung-gw.png" :style="{ filter: `brightness(${s.bright})`, transform: `scale(${s.zoom})` }" alt="" />
+          <img
+            src="/medical/ct-lung-gw.png"
+            :style="{ filter: `brightness(${s.bright})`, transform: `scale(${s.zoom})` }"
+            alt=""
+          />
           <small>#{{ s.no }}</small>
         </button>
         <div class="im-slice-more">
-          <b>64</b>
+          <b>{{ exam.layers }}</b>
           <small>层</small>
         </div>
       </div>
@@ -125,10 +208,10 @@ const findings = [
     </section>
 
     <section class="im-card">
-      <div class="im-sec"><b>与既往对比</b><small>2025-03-12 同层</small></div>
+      <div class="im-sec"><b>与既往对比</b><small>2026-03-12 同层薄层</small></div>
       <div class="im-compare">
         <div class="im-cmp-col">
-          <span class="im-cmp-date">2025-03-12</span>
+          <span class="im-cmp-date">2026-03-12</span>
           <img src="/medical/ct-lung-normal.png" alt="" />
           <small>6.1 × 5.2 mm</small>
         </div>
@@ -139,7 +222,33 @@ const findings = [
           <small>6.2 × 5.4 mm</small>
         </div>
       </div>
-      <p class="im-cmp-note">9 个月随访，体积增长 2.4%，低于临床有意义变化阈值（&gt; 2 mm），暂无需手术评估。</p>
+
+      <div class="im-trend">
+        <div class="im-tr-rule"><span>增长报警线 8 mm</span></div>
+        <div v-for="t in trend" :key="t.d" class="im-tr-col">
+          <b :class="{ now: t.now }">{{ t.mm }} mm</b>
+          <div class="im-tr-bar">
+            <i :style="{ height: `${(t.mm / trendMax) * 100}%` }" :class="{ now: t.now }" />
+          </div>
+          <small>{{ t.d }}</small>
+        </div>
+      </div>
+
+      <p class="im-cmp-note">
+        9 个月随访：长径 +0.1 mm，体积由 101.3 → 106.9 mm³（+5.5%），体积倍增时间约 9.6 年，远大于 400 天的惰性阈值，暂无需手术评估。
+      </p>
+    </section>
+
+    <section class="im-card">
+      <div class="im-sec"><b>检查信息</b><small>与院内 PACS 同源</small></div>
+      <div class="im-info">
+        <div><em>检查号</em><b>{{ exam.no }}</b></div>
+        <div><em>检查时间</em><b>{{ exam.at }}</b></div>
+        <div><em>设备</em><b>{{ exam.device }}</b></div>
+        <div><em>层厚 / 层数</em><b>{{ exam.thick }} mm · {{ exam.layers }} 层</b></div>
+        <div class="wide"><em>剂量</em><b>{{ exam.dose }}</b></div>
+        <div class="wide"><em>对比剂</em><b>{{ exam.contrast }}</b></div>
+      </div>
     </section>
 
     <section class="im-card im-advice">
@@ -183,11 +292,11 @@ const findings = [
 
 .im-card { margin: 12px 12px 0; background: #fff; border-radius: 12px; padding: 12px 12px 14px; box-shadow: 0 1px 3px rgba(16, 46, 60, 0.06); }
 .im-viewer { padding: 10px 10px 12px; }
-.im-viewer-top { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 2px 8px; }
+.im-viewer-top { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 2px 8px; gap: 8px; }
 .im-viewer-top b { font-size: 12.5px; color: #17323b; }
-.im-viewer-top small { font-size: 10.5px; color: #0fa3a3; }
+.im-viewer-top small { font-size: 10.5px; color: #0fa3a3; flex: none; }
 .im-stage { position: relative; width: 100%; aspect-ratio: 1 / 1; background: #000; border-radius: 8px; overflow: hidden; }
-.im-ct { width: 100%; height: 100%; object-fit: cover; display: block; }
+.im-ct { width: 100%; height: 100%; object-fit: cover; display: block; transition: filter 0.18s ease; }
 .im-box { position: absolute; border: 1.5px dashed #57e3c6; border-radius: 2px; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35) inset; }
 .im-corner { position: absolute; width: 8px; height: 8px; border: 2px solid #57e3c6; }
 .im-corner.tl { left: -2px; top: -2px; border-right: 0; border-bottom: 0; }
@@ -198,7 +307,31 @@ const findings = [
 .im-cross-h { left: 50%; top: -18%; width: 1px; height: 136%; }
 .im-cross-v { top: 50%; left: -18%; height: 1px; width: 136%; }
 .im-callout { position: absolute; color: #eafffb; font-size: 10px; background: rgba(11, 131, 127, 0.82); border: 1px solid rgba(87, 227, 198, 0.7); border-radius: 3px; padding: 2px 5px; white-space: nowrap; }
-.im-hud { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; font-size: 10px; color: #9fb6b8; letter-spacing: 0.2px; text-shadow: 0 1px 2px #000; }
+.im-stage::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; background: linear-gradient(180deg, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.72)); pointer-events: none; }
+.im-hud { z-index: 2; }
+.im-hud { position: absolute; left: 10px; right: 10px; bottom: 8px; display: flex; justify-content: space-between; gap: 6px; font-size: 10px; color: #9fb6b8; letter-spacing: 0.2px; text-shadow: 0 1px 2px #000; }
+
+.im-wins { display: flex; gap: 6px; margin-top: 9px; }
+.im-win { flex: 1; min-width: 0; border: 1px solid #dbe7e9; background: #f7fbfb; border-radius: 6px; padding: 5px 4px 4px; cursor: pointer; text-align: center; font-family: inherit; }
+.im-win b { display: block; font-size: 11px; color: #2f4b54; font-weight: 500; }
+.im-win small { display: block; font-size: 8.5px; color: #93aaae; margin-top: 1px; }
+.im-win.on { border-color: #0fa3a3; background: #e9f7f5; box-shadow: 0 0 0 1px #0fa3a3 inset; }
+.im-win.on b { color: #0d6f68; font-weight: 600; }
+.im-win.on small { color: #4d8b8e; }
+
+.im-seqs { display: flex; gap: 6px; margin-top: 8px; }
+.im-seq { flex: 1; min-width: 0; border: 1px solid #dbe7e9; background: #fff; border-radius: 6px; padding: 5px 5px 4px; cursor: pointer; text-align: left; font-family: inherit; }
+.im-seq b { display: block; font-size: 10.5px; color: #2f4b54; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.im-seq small { display: block; font-size: 8.5px; color: #93aaae; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.im-seq.on { border-color: #0fa3a3; background: #e9f7f5; }
+.im-seq.on b { color: #0d6f68; font-weight: 600; }
+
+.im-slider { display: flex; align-items: center; gap: 7px; margin-top: 9px; }
+.im-slider-ic { display: flex; }
+.im-slider input { flex: 1; min-width: 0; height: 4px; appearance: none; border-radius: 99px; background: linear-gradient(90deg, #0fa3a3, #9fded8); outline: 0; }
+.im-slider input::-webkit-slider-thumb { appearance: none; width: 15px; height: 15px; border-radius: 50%; background: #fff; border: 2px solid #0fa3a3; box-shadow: 0 1px 3px rgba(13, 111, 104, 0.35); cursor: pointer; }
+.im-slider b { width: 22px; text-align: right; font-size: 11px; color: #0d6f68; font-family: 'DIN Alternate', sans-serif; }
+
 .im-slices { display: flex; gap: 6px; margin-top: 9px; align-items: stretch; min-width: 0; }
 .im-slice { position: relative; flex: 1; min-width: 0; padding: 0; border: 1px solid #d8e4e6; border-radius: 5px; overflow: hidden; background: #000; cursor: pointer; aspect-ratio: 1 / 0.86; }
 .im-slice.on { border-color: #0fa3a3; box-shadow: 0 0 0 1px #0fa3a3 inset; }
@@ -237,6 +370,23 @@ const findings = [
 .im-cmp-col small { display: block; font-size: 9.5px; color: #2f4b54; margin-top: 4px; text-align: center; }
 .im-cmp-arrow { flex: none; }
 .im-cmp-note { font-size: 10.5px; line-height: 1.7; color: #5b757c; margin: 9px 0 0; }
+
+.im-trend { position: relative; display: flex; gap: 26px; height: 130px; margin: 10px 0 0; padding: 0 6px; }
+.im-tr-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }
+.im-tr-col b { height: 16px; line-height: 16px; font-size: 10.5px; color: #2f4b54; font-weight: 600; }
+.im-tr-col b.now { color: #0d6f68; }
+.im-tr-bar { height: 92px; display: flex; align-items: flex-end; }
+.im-tr-bar i { width: 34px; border-radius: 3px 3px 0 0; background: #cfe4e2; display: block; }
+.im-tr-bar i.now { background: linear-gradient(180deg, #0fa3a3, #57e3c6); }
+.im-tr-col small { height: 14px; line-height: 14px; font-size: 9px; color: #93aaae; margin-top: 3px; }
+.im-tr-rule { position: absolute; left: 0; right: 0; top: 16px; border-top: 1px dashed #e3a24b; }
+.im-tr-rule span { position: absolute; right: 0; top: -12px; font-size: 8.5px; color: #c8873a; background: #fff; padding: 0 3px; }
+
+.im-info { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 10px; }
+.im-info div { min-width: 0; }
+.im-info div.wide { grid-column: 1 / -1; }
+.im-info em { display: block; font-style: normal; font-size: 9.5px; color: #93aaae; }
+.im-info b { display: block; font-size: 11px; color: #2f4b54; font-weight: 500; margin-top: 2px; }
 
 .im-adv-item { display: flex; gap: 8px; padding: 8px 0; border-top: 1px solid #f0f4f5; }
 .im-adv-no { width: 17px; height: 17px; flex: none; border-radius: 50%; background: #e6f6f4; color: #0d6f68; font-size: 9.5px; display: flex; align-items: center; justify-content: center; margin-top: 2px; }

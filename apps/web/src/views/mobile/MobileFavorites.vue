@@ -24,7 +24,7 @@ const all: Fav[] = [
     id: 'f1',
     kind: '影像',
     title: '胸部 CT 平扫（64 层 1 mm）',
-    meta: '12-20 · 影像科 · CT-2086',
+    meta: '12-18 · 影像科 · CT20261218026',
     to: 'imaging',
     toLabel: '看影像与 AI 初筛',
     tag: 'Lung-RADS 3',

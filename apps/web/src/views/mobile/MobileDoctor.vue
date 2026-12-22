@@ -345,10 +345,10 @@ interface Imaging {
 /** 按患者挂"本次影像初筛"：与患者端影像页、大屏 PACS 阅片台同号同值 */
 const imagingBy: Record<string, Imaging | null> = {
   q1: {
-    no: 'CT-2086',
-    at: '11:58',
-    source: '外院 CT 平扫（11-28）',
-    modality: '胸部 CT 平扫 · 64 层 · 层厚 1 mm',
+    no: 'CT20261218026',
+    at: '2026-12-18 10:26',
+    source: '本院 CT 平扫 + 增强（12-18）',
+    modality: '胸部 CT 平扫 + 增强 · 64 层 · 层厚 1 mm',
     finding: '右肺上叶纯磨玻璃结节 6.2 × 5.4 mm，边界清楚，无实性成分、无胸膜牵拉',
     category: 'Lung-RADS 3',
     risk: '可能良性 · 恶性概率 1–2%',
@@ -584,7 +584,7 @@ const submit = () => {
       <section v-if="curImaging" class="dr-block dr-img">
         <div class="dr-sec">
           <b>影像结果</b>
-          <small>{{ curImaging.at }} 上传 · {{ curImaging.source }}</small>
+          <small>{{ curImaging.at }} 完成 · {{ curImaging.source }}</small>
         </div>
 
         <div class="img-card">
