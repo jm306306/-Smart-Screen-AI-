@@ -35,6 +35,7 @@ onMounted(() => {
   void pullLive();
   void pullRx();
   void pullReports();
+  void pullQc();
   liveTimer = setInterval(pullLive, 3000);
   rxTimer = setInterval(pullRx, 3000);
 });
@@ -78,6 +79,88 @@ const pullReports = async () => {
     /* 后端未起时静默，工作台其他块照常可用 */
   }
 };
+
+/* ---------------- 报告质控：修订/撤回触发的待办，医生自己认账自己关 ---------------- */
+interface QcItem {
+  id: number;
+  rule: 'REPEAT_REVISE' | 'QUICK_RETRACT' | 'RETRACT';
+  level: 'high' | 'mid';
+  studyNo: string;
+  exam: string;
+  patient: string;
+  dept: string;
+  reportNo: string;
+  title: string;
+  detail: string;
+  at: string;
+  status: 'open' | 'closed';
+  closedAt?: string;
+  closeNote?: string;
+}
+interface QcStats {
+  issuedReports: number;
+  revisedReports: number;
+  voidedReports: number;
+  reviseRate: number;
+  voidRate: number;
+  openCount: number;
+  closedCount: number;
+}
+const qcItems = ref<QcItem[]>([]);
+const qcStats = ref<QcStats>({
+  issuedReports: 0,
+  revisedReports: 0,
+  voidedReports: 0,
+  reviseRate: 0,
+  voidRate: 0,
+  openCount: 0,
+  closedCount: 0,
+});
+const pullQc = async () => {
+  try {
+    const res = await fetch('/api/medical/qc');
+    const json = await res.json();
+    qcItems.value = json?.data?.list ?? [];
+    if (json?.data?.stats) qcStats.value = json.data.stats;
+  } catch {
+    /* 后端未起时静默 */
+  }
+};
+
+/** 只露尚未关闭的条目；已关闭的在抽屉里留痕即可，不占工作台版面 */
+const openQc = computed(() => qcItems.value.filter((i) => i.status === 'open'));
+
+const closeTarget = ref<QcItem | null>(null);
+const closeNote = ref('');
+const closing = ref(false);
+const canClose = computed(() => closeNote.value.trim().length >= 6);
+function openClose(i: QcItem) {
+  closeTarget.value = i;
+  closeNote.value = '';
+}
+async function doClose() {
+  const it = closeTarget.value;
+  if (!it || !canClose.value || closing.value) return;
+  closing.value = true;
+  try {
+    const res = await fetch('/api/medical/qc/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: it.id, note: closeNote.value.trim() }),
+    });
+    const json = await res.json();
+    if (json?.code !== 200) {
+      signToast.value = json?.message ?? '关闭失败';
+      return;
+    }
+    await pullQc();
+    closeTarget.value = null;
+    signToast.value = '质控条目已关闭，处理说明已留痕';
+    setTimeout(() => (signToast.value = ''), 3000);
+  } finally {
+    closing.value = false;
+  }
+}
 
 /** 报告按患者挂：当前接诊患者没有报告时不占版面 */
 const curReports = computed(() =>
@@ -843,6 +926,75 @@ const submit = () => {
           </div>
         </div>
       </section>
+
+      <section v-if="qcStats.issuedReports" class="dr-block dr-qc">
+        <div class="dr-sec">
+          <b>报告质控</b>
+          <small>{{ qcStats.openCount }} 条待处理</small>
+        </div>
+
+        <div class="qc-kpi">
+          <div>
+            <span>修订率</span>
+            <b>{{ qcStats.reviseRate }}%</b>
+            <em>{{ qcStats.revisedReports }}/{{ qcStats.issuedReports }} 份</em>
+          </div>
+          <div>
+            <span>撤回率</span>
+            <b>{{ qcStats.voidRate }}%</b>
+            <em>{{ qcStats.voidedReports }}/{{ qcStats.issuedReports }} 份</em>
+          </div>
+          <div>
+            <span>已闭环</span>
+            <b>{{ qcStats.closedCount }}</b>
+            <em>条</em>
+          </div>
+        </div>
+
+        <div v-for="i in openQc" :key="i.id" class="qc-item" :class="i.level">
+          <div class="qc-top">
+            <i class="qc-rule">{{ i.rule === 'REPEAT_REVISE' ? '反复修订' : i.rule === 'QUICK_RETRACT' ? '签发即撤' : '报告撤回' }}</i>
+            <em>{{ i.at }}</em>
+          </div>
+          <b class="qc-title">{{ i.title }}</b>
+          <p class="qc-detail">{{ i.detail }}</p>
+          <div class="qc-foot">
+            <span>{{ i.patient }} · {{ i.reportNo }}</span>
+            <button type="button" @click="openClose(i)">已复核关闭</button>
+          </div>
+        </div>
+
+        <p v-if="!openQc.length" class="qc-empty">暂无待处理质控条目，修订与撤回均在阈值内</p>
+      </section>
+
+      <transition name="dr-fade">
+        <div v-if="closeTarget" class="rpt-mask" @click.self="closeTarget = null">
+          <div class="rpt-sheet">
+            <div class="rpt-sh-head">
+              <b>质控条目复核</b>
+              <span>{{ closeTarget.patient }} · {{ closeTarget.reportNo }} · {{ closeTarget.title }}</span>
+            </div>
+            <div class="rpt-warn">
+              {{ closeTarget.detail }}
+              <br />关闭即视为本科室已复核并整改，条目只留痕、不删除，后续报表按整改率统计。
+            </div>
+            <label class="rpt-lb">
+              处理说明
+              <em class="rpt-req">必填 · 至少 6 字</em>
+            </label>
+            <textarea
+              v-model="closeNote"
+              class="rpt-ta sm"
+              rows="3"
+              placeholder="如：已调阅原始测量记录，复核心率与负荷无误，第 3 版结论为准，初版问题纳入科内讲评"
+            />
+            <button type="button" class="rpt-submit" :disabled="!canClose || closing" @click="doClose">
+              {{ closing ? '提交中…' : '确认复核并关闭' }}
+            </button>
+            <p class="rpt-foot">关闭人沿用当前登录医师 · {{ closeTarget.at }} 触发</p>
+          </div>
+        </div>
+      </transition>
 
       <transition name="dr-fade">
         <div v-if="signTarget" class="rpt-mask" @click.self="closeSign">
@@ -2111,5 +2263,23 @@ const submit = () => {
 .rpt-submit:disabled { background: #cfdcdd; cursor: not-allowed; }
 .dr-check em.done { color: #0b8f7b; background: rgba(11, 143, 123, 0.1); }
 .rpt-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 70; max-width: 330px; padding: 9px 14px; border-radius: 999px; background: rgba(16, 46, 50, 0.92); color: #eafcf8; font-size: 11px; line-height: 1.4; text-align: center; box-shadow: 0 6px 18px rgba(10, 40, 44, 0.25); }
+.qc-kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-bottom: 9px; }
+.qc-kpi div { padding: 8px 9px; border-radius: 10px; background: #f4faf9; border: 1px solid #e4f0ef; }
+.qc-kpi span { display: block; font-size: 8.5px; color: #90a8ab; letter-spacing: 0.4px; }
+.qc-kpi b { display: inline-block; margin-top: 2px; font-size: 17px; line-height: 1.1; color: #0d6f68; font-variant-numeric: tabular-nums; }
+.qc-kpi em { margin-left: 3px; font-size: 8.5px; color: #9fb4b7; font-style: normal; }
+.qc-item { border: 1px solid #f0e0d8; border-radius: 12px; padding: 9px 10px; margin-bottom: 7px; background: #fffdfa; }
+.qc-item.high { border-color: #f2d9d4; background: #fffafa; }
+.qc-item:last-child { margin-bottom: 0; }
+.qc-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.qc-rule { font-style: normal; font-size: 8.5px; padding: 1px 6px; border-radius: 999px; color: #b26a12; background: rgba(217, 130, 43, 0.12); }
+.qc-item.high .qc-rule { color: #b34b3c; background: rgba(200, 90, 73, 0.12); }
+.qc-top em { font-size: 8.5px; color: #a9bdc0; font-style: normal; }
+.qc-title { display: block; margin-top: 5px; font-size: 11px; color: #2c4f55; }
+.qc-detail { margin: 3px 0 0; font-size: 9px; line-height: 1.55; color: #7d969b; }
+.qc-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 7px; }
+.qc-foot span { font-size: 8.5px; color: #a9bdc0; }
+.qc-foot button { height: 24px; padding: 0 9px; border: 1px solid #cfe3e2; border-radius: 6px; background: #f6fbfb; color: #0d7f8c; font-size: 10px; cursor: pointer; }
+.qc-empty { margin: 0; font-size: 9.5px; color: #9db4b7; line-height: 1.6; }
 .rpt-foot { margin: 8px 0 0; font-size: 8.5px; color: #a2b6b9; text-align: center; line-height: 1.6; }
 </style>

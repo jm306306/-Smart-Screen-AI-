@@ -1120,6 +1120,7 @@ const MED_PAGES = [
     { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:prescription', title: '处方与药品', options: { items: [{ label: '电子处方', value: '412 张' }, { label: '药师审方', value: '412 张' }, { label: '配送发药', value: '386 单' }] } },
     { id: 's7', zone: 'right-bottom', component: 'MedicalLiveQueue', icon: 'mdi:bell-ring', title: '实时诊疗事件 · 患者端 / 医生端联动', options: {} },
     { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时处方量', options: { chartType: 'bar', categories: ['08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: '处方', data: [26, 58, 42, 76, 92, 68, 50] }] } },
+    { id: 's9', zone: 'bottom', component: 'MedicalQcCard', icon: 'mdi:clipboard-check-outline', title: '报告质控', options: {} },
   ]),
   subPage('nav2', '门诊住院', [
     { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:hospital-building', title: '门诊态势', options: { items: [{ label: '今日门诊', value: '8,642 人次' }, { label: '预约就诊率', value: '76%' }, { label: '平均等候', value: '23 分钟' }] } },

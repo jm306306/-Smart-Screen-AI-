@@ -268,7 +268,7 @@ const verifyHref = () =>
 </template>
 
 <style scoped>
-.bp-page { min-height: 100vh; background: #f2f7f7; /* 底栏固定：留出按钮 + 安全区，别让修订记录最后一行被压住 */ padding-bottom: 96px; }
+.bp-page { min-height: 100vh; background: #f2f7f7; /* 底栏固定：留出按钮 + 安全区，别让修订记录最后一行被压住 */ padding-bottom: 132px; }
 .bp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 14px; background: linear-gradient(135deg, #0d6f68, #12a294); color: #eafcf8; }
 .bp-back { border: 0; background: rgba(255, 255, 255, 0.12); width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .bp-head-txt b { display: block; font-size: 14px; }

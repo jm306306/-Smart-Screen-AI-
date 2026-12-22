@@ -3,6 +3,7 @@ import { renderImagingReportPdf } from './imaging-report.pdf';
 import { renderStudyReportPdf } from './study-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
 import { checkRevisable, checkSignable, digestOf, makeReports, nowText, reportNoOf, reviseReport, voidReport } from './report-workflow';
+import { qcOnRevise, qcOnVoid, qcStats, type QcItem } from './report-qc';
 import QRCode = require('qrcode');
 
 /**
@@ -21,6 +22,21 @@ interface MedicalEvent {
   patient: string;
   dept: string;
   at: string;
+}
+
+/** 质控条目落库：同一条规则对同一报告只记一次，避免反复修订刷屏 */
+function pushQc(item: Omit<QcItem, 'id'> | null) {
+  if (!item) return;
+  const dup = state.qc.find((i) => i.studyNo === item.studyNo && i.rule === item.rule && i.status === 'open');
+  if (dup) {
+    dup.title = item.title;
+    dup.detail = item.detail;
+    dup.at = item.at;
+    return;
+  }
+  state.qcSeq += 1;
+  state.qc.unshift({ ...item, id: state.qcSeq });
+  state.qc = state.qc.slice(0, 60);
 }
 
 const REVISE_MSG: Record<string, string> = {
@@ -229,6 +245,9 @@ const state = {
   },
   notices: [] as LiveNotice[],
   reports: makeReports(),
+  /** 报告质控条目：修订/撤回触发的待办，可关闭但不可删除 */
+  qc: [] as QcItem[],
+  qcSeq: 0,
   prescription: makePrescription(),
   events: [
     { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: hmAgo(3) },
@@ -375,6 +394,43 @@ export class MedicalLiveController {
     }
   }
 
+  /** 报告质控：修订率 / 撤回率 / 待处理条目，医生端与大屏读同一份 */
+  @Get('qc')
+  qc() {
+    const list = [...state.qc].sort(
+      (a, b) =>
+        // 待处理优先，其次高级别，最后按时间倒序
+        Number(a.status === 'closed') - Number(b.status === 'closed') ||
+        Number(a.level === 'mid') - Number(b.level === 'mid') ||
+        (b.id ?? 0) - (a.id ?? 0),
+    );
+    return { code: 200, data: { list, stats: qcStats(state.reports, state.qc) } };
+  }
+
+  /** 关闭质控条目：必须写处理说明，关闭人留痕（谁认的这笔账要能追） */
+  @Post('qc/close')
+  closeQc(@Body() body: { id?: number; note?: string; by?: string }) {
+    const item = state.qc.find((i) => i.id === Number(body?.id));
+    if (!item) return { code: 400, message: '未找到该质控条目', data: null };
+    if (item.status === 'closed') return { code: 400, message: '该条目已关闭', data: null };
+    const note = (body?.note ?? '').trim();
+    if (note.length < 6) return { code: 400, message: '处理说明至少 6 个字，需说明如何复核', data: null };
+    item.status = 'closed';
+    item.closedAt = nowText();
+    item.closeNote = `${body?.by?.trim() || '张建军'}：${note}`;
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'report',
+      text: `${item.exam} 质控条目关闭（${item.reportNo}）：${note}`,
+      patient: item.patient,
+      dept: item.dept,
+      at: item.closedAt.slice(11, 16),
+    });
+    state.events = state.events.slice(0, 40);
+    return { code: 200, data: { item, stats: qcStats(state.reports, state.qc) } };
+  }
+
   /** 报告修订：签发后写错不能改字，只能出下一版，旧版标作废（历史可查） */
   @Post('reports/revise')
   revise(@Body() body: { studyNo?: string; finding?: string; impression?: string; reason?: string; doctor?: string }) {
@@ -388,6 +444,8 @@ export class MedicalLiveController {
     const prevNo = r.reportNo ?? '';
     const doctor = body?.doctor?.trim() || r.doctor || '张建军 · 主治医师 · 心血管内科';
     reviseReport(r, { finding, impression, reason, doctor });
+
+    pushQc(qcOnRevise(r, prevNo));
 
     const at = nowText();
     const hm = at.slice(11, 16);
@@ -424,6 +482,7 @@ export class MedicalLiveController {
     if (reason.length < 8) return { code: 400, message: '撤回原因至少 8 个字，需记录在案', data: null };
 
     voidReport(r, reason);
+    pushQc(qcOnVoid(r));
 
     const at = nowText();
     const hm = at.slice(11, 16);
@@ -734,8 +793,9 @@ export class MedicalLiveController {
       .sort((a, b) => hmToMin(b.at) - hmToMin(a.at) || b.id - a.id)
       .slice(0, 9)
       .map((e) => {
-        // report 类事件有五种语义：出具签发、报告解读、修订出下一版、整份撤回、患者查看——
-        // 全压成"报告解读"会让大屏看不出报告已经改过，必须按文案分开
+        // report 类事件有六种语义：出具签发、报告解读、修订出下一版、整份撤回、患者查看、质控闭环——
+        // 全压成"报告解读"会让大屏看不出报告已经改过或质控已闭环，必须按文案分开
+        const qc = e.text.includes('质控');
         const revised = e.text.includes('修订');
         const revoked = e.text.includes('撤回');
         const signed = e.text.includes('签发') && !revised;
@@ -743,16 +803,18 @@ export class MedicalLiveController {
           time: e.at,
           patient: e.patient,
           dept: e.dept,
-          action: revised ? '报告修订' : revoked ? '报告撤回' : signed ? '报告签发' : TYPE_LABEL[e.type],
+          action: qc ? '质控闭环' : revised ? '报告修订' : revoked ? '报告撤回' : signed ? '报告签发' : TYPE_LABEL[e.type],
           status:
             e.type === 'critical'
               ? '已通报'
-              : revised
-                ? '已修订'
-                : revoked
-                  ? '已撤回'
-                  : signed
-                    ? '已签发'
+              : qc
+                ? '已闭环'
+                : revised
+                  ? '已修订'
+                  : revoked
+                    ? '已撤回'
+                    : signed
+                      ? '已签发'
                     : e.type === 'report' || e.type === 'aiRead'
                       ? '已解读'
                       : e.type === 'consult'
