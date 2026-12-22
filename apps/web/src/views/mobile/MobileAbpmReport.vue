@@ -1,0 +1,266 @@
+<script setup lang="ts">
+/**
+ * 患者端 · 动态血压监测报告（医师签发版）
+ *
+ * 与医生端签发结果同源：报告号 RPT20261222007-01、所见与结论都是医师签发时落库的那一份，
+ * 曲线上的 24 个读数均值必须等于卡片上的 148/94、151/97、143/88——不然患者一眼就能看出是编的。
+ */
+const props = defineProps<{ onBack: () => void }>();
+
+import { onMounted, ref } from 'vue';
+import { emitMedicalEvent } from './live';
+
+/** 按小时（0–23）排列的读数，与医生端签发时的测量值一致 */
+const sys = [151, 150, 148, 144, 140, 136, 161, 165, 155, 149, 146, 144, 148, 152, 154, 150, 146, 148, 152, 154, 148, 144, 133, 142];
+const dia = [93, 92, 91, 89, 87, 84, 102, 104, 99, 97, 95, 92, 95, 98, 99, 96, 93, 95, 98, 99, 96, 93, 82, 86];
+
+const report = ref<{
+  reportNo: string;
+  issuedAt: string;
+  doctor: string;
+  impression: string;
+  finding: string;
+  digest: string;
+} | null>(null);
+
+onMounted(async () => {
+  emitMedicalEvent('report', { patient: '李*明', dept: '心血管内科', detail: '查看动态血压监测报告' });
+  try {
+    const res = await fetch('/api/medical/reports');
+    const json = await res.json();
+    const hit = (json?.data?.list ?? []).find((r: { studyNo: string }) => r.studyNo === 'ABPM20261222007');
+    if (hit && hit.status === 'issued') report.value = hit;
+  } catch {
+    /* 离线时用页面内置口径兜底，不影响阅读 */
+  }
+});
+
+/* ---- 曲线：24 h 轴，夜间（0–6、22–24）加灰底，收缩压与舒张压双线 ---- */
+const H = 132;
+const PAD_L = 26;
+const PAD_R = 8;
+const PAD_T = 10;
+const PAD_B = 18;
+const VW = 360;
+const Y_MIN = 70;
+const Y_MAX = 175;
+
+const xOf = (h: number) => PAD_L + ((VW - PAD_L - PAD_R) * h) / 23;
+const yOf = (v: number) => PAD_T + ((H - PAD_T - PAD_B) * (Y_MAX - v)) / (Y_MAX - Y_MIN);
+const pathOf = (arr: number[]) => arr.map((v, i) => `${i === 0 ? 'M' : 'L'}${xOf(i).toFixed(1)},${yOf(v).toFixed(1)}`).join(' ');
+const sysPath = pathOf(sys);
+const diaPath = pathOf(dia);
+
+const ticks = [90, 110, 130, 150, 170];
+
+const bands = [
+  { from: 0, to: 6 },
+  { from: 22, to: 23.2 },
+];
+
+const maxPoint = { h: sys.indexOf(Math.max(...sys)), s: Math.max(...sys), d: dia[sys.indexOf(Math.max(...sys))] };
+
+function group(hex: string) {
+  return (hex ?? '').replace(/\s/g, '').replace(/(.{4})/g, '$1 ').trim();
+}
+
+const verifyHref = () =>
+  `/?view=verify&no=${encodeURIComponent(report.value?.reportNo ?? 'RPT20261222007-01')}&d=${encodeURIComponent(
+    (report.value?.digest ?? '').replace(/\s/g, ''),
+  )}#/m`;
+</script>
+
+<template>
+  <div class="bp-page">
+    <header class="bp-head">
+      <button class="bp-back" @click="props.onBack()">
+        <SvgIcon icon="mdi:chevron-left" :size="20" color="#eafcf8" />
+      </button>
+      <div class="bp-head-txt">
+        <b>动态血压监测报告</b>
+        <small>心血管内科 · 医师签发报告</small>
+      </div>
+    </header>
+
+    <div class="bp-status">
+      <template v-if="report">
+        <span class="bp-badge"><SvgIcon icon="mdi:check-decagram" :size="13" color="#fff" />已签发</span>
+        <div>
+          <b>{{ report.reportNo }}</b>
+          <small>{{ report.issuedAt }} 出具 · 24 h 有效读数 88/96（92%）</small>
+        </div>
+      </template>
+      <template v-else>
+        <span class="bp-badge wait"><SvgIcon icon="mdi:clock-outline" :size="13" color="#fff" />待签发</span>
+        <div>
+          <b>报告待医师签发</b>
+          <small>数据已回传 · 签发后可在消息中心查看</small>
+        </div>
+      </template>
+    </div>
+
+    <section class="bp-card bp-kpi">
+      <div class="kpi"><em>24 h 平均</em><b>148<small>/94</small></b></div>
+      <div class="kpi"><em>日间</em><b>151<small>/97</small></b></div>
+      <div class="kpi"><em>夜间</em><b>143<small>/88</small></b></div>
+      <div class="kpi"><em>昼夜下降</em><b>5.3<small>%</small></b></div>
+    </section>
+
+    <section class="bp-card">
+      <div class="bp-sec">
+        <b>24 小时血压趋势</b>
+        <small>灰底为夜间时段</small>
+      </div>
+      <svg class="bp-chart" :viewBox="`0 0 ${VW} ${H}`" role="img" aria-label="24 小时血压曲线">
+        <rect
+          v-for="(b, i) in bands"
+          :key="i"
+          :x="xOf(b.from)"
+          :y="PAD_T"
+          :width="xOf(b.to) - xOf(b.from)"
+          :height="H - PAD_T - PAD_B"
+          fill="#eef4f5"
+        />
+        <g v-for="t in ticks" :key="t">
+          <line :x1="PAD_L" :x2="VW - PAD_R" :y1="yOf(t)" :y2="yOf(t)" stroke="#e6eef0" stroke-width="1" />
+          <text :x="4" :y="yOf(t) + 3" font-size="7" fill="#9db4b7">{{ t }}</text>
+        </g>
+        <path :d="sysPath" fill="none" stroke="#0f8f86" stroke-width="1.8" stroke-linejoin="round" />
+        <path :d="diaPath" fill="none" stroke="#d9822b" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="3 2" />
+        <circle :cx="xOf(maxPoint.h)" :cy="yOf(maxPoint.s)" r="3" fill="#c0392b" />
+        <text :x="xOf(maxPoint.h) - 6" :y="yOf(maxPoint.s) - 6" font-size="7.5" fill="#c0392b">
+          {{ maxPoint.s }}/{{ maxPoint.d }}
+        </text>
+        <text
+          v-for="h in [0, 6, 12, 18, 23]"
+          :key="'x' + h"
+          :x="xOf(h)"
+          :y="H - 5"
+          font-size="7"
+          fill="#9db4b7"
+          :text-anchor="h === 0 ? 'start' : h === 23 ? 'end' : 'middle'"
+        >
+          {{ String(h).padStart(2, '0') }}:00
+        </text>
+      </svg>
+      <div class="bp-legend">
+        <span><i class="dot teal" />收缩压</span>
+        <span><i class="dot amber" />舒张压</span>
+        <span class="bp-max">最高 {{ maxPoint.s }}/{{ maxPoint.d }} · 07:42</span>
+      </div>
+    </section>
+
+    <section class="bp-card">
+      <div class="bp-sec"><b>检查所见</b></div>
+      <p class="bp-find">
+        {{
+          report?.finding ??
+            '24 h 平均 148/94 mmHg（日间 151/97、夜间 143/88），夜间血压下降率 5.3%，有效读数 92%（88/96），最高 165/104（07:42 起床后 30 min 内），心率均值 78 次/分，未见明显心律失常；全天血压负荷 100%。'
+        }}
+      </p>
+    </section>
+
+    <section class="bp-card bp-imp">
+      <div class="bp-sec"><b>检查结论</b><small>医师判定 · 已签发</small></div>
+      <p class="bp-imp-txt">{{ report?.impression ?? '非杓型高血压（夜间下降率 < 10%），全天血压负荷增高' }}</p>
+      <ul class="bp-plan">
+        <li>降压方案需覆盖夜间：目前氨氯地平 5 mg 晨服，可评估改为晚间服药或联合用药（由主诊医师决定）。</li>
+        <li>2 周后复诊，复诊前连续 7 天记录家庭自测血压（早晚各 1 次）。</li>
+        <li>限盐 &lt; 5 g/d、减重、规律有氧运动；如出现头痛、视物模糊、胸痛须及时就诊。</li>
+      </ul>
+    </section>
+
+    <section class="bp-card">
+      <div class="bp-sec"><b>检查信息</b><small>设备回传</small></div>
+      <div class="bp-info">
+        <div><em>检查号</em><b>ABPM20261222007</b></div>
+        <div><em>佩戴 / 摘机</em><b>12-21 09:00 · 12-22 09:00（24 h）</b></div>
+        <div><em>设备</em><b>动态血压记录仪 ABPM-05（上臂式）</b></div>
+        <div><em>测量频次</em><b>日间 30 min / 夜间 60 min，共 96 次</b></div>
+        <div><em>有效读数</em><b>88 / 96（92%）</b></div>
+        <div><em>记录技师</em><b>赵倩</b></div>
+      </div>
+    </section>
+
+    <section class="bp-card bp-sign">
+      <div>
+        <div class="bp-signer"><em>报告医师</em><b>{{ report?.doctor ?? '待签发' }}</b></div>
+        <div class="bp-signer"><em>签发时间</em><b>{{ report?.issuedAt ?? '—' }}</b></div>
+        <div class="bp-signer"><em>报告摘要</em><b class="mono">{{ report ? group(report.digest) : '—' }}</b></div>
+      </div>
+      <div class="bp-stamp">
+        <b>心血管内科</b>
+        <span>电子签发</span>
+      </div>
+    </section>
+
+    <p class="bp-note">
+      本报告为电子签发报告，可在互联网医院「报告查验」核对摘要真伪；报告内容以本院电子病历存档为准。
+    </p>
+
+    <div class="bp-bar">
+      <a v-if="report" class="bp-bar-btn ghost" :href="verifyHref()">报告验真</a>
+      <span v-else class="bp-bar-btn ghost off">报告验真</span>
+      <button class="bp-bar-btn solid" @click="props.onBack()">返回</button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.bp-page { min-height: 100vh; background: #f2f7f7; padding-bottom: 74px; }
+.bp-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 14px; background: linear-gradient(135deg, #0d6f68, #12a294); color: #eafcf8; }
+.bp-back { border: 0; background: rgba(255, 255, 255, 0.12); width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.bp-head-txt b { display: block; font-size: 14px; }
+.bp-head-txt small { font-size: 9.5px; opacity: 0.78; }
+
+.bp-status { display: flex; align-items: center; gap: 9px; margin: -8px 12px 0; padding: 10px 12px; background: #fff; border-radius: 14px; box-shadow: 0 6px 16px rgba(13, 111, 104, 0.08); }
+.bp-badge.wait { background: linear-gradient(90deg, #b98a3c, #d0a052); }
+.bp-badge { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 999px; background: linear-gradient(90deg, #12a294, #0f8f86); color: #fff; font-size: 9.5px; }
+.bp-status b { display: block; font-size: 11px; color: #17343c; letter-spacing: 0.3px; }
+.bp-status small { font-size: 9px; color: #8aa3a8; }
+
+.bp-card { margin: 10px 12px 0; padding: 12px 13px; background: #fff; border-radius: 14px; box-shadow: 0 2px 10px rgba(13, 111, 104, 0.05); }
+.bp-kpi { display: flex; justify-content: space-between; gap: 6px; }
+.kpi { flex: 1; text-align: center; }
+.kpi em { display: block; font-style: normal; font-size: 9px; color: #8aa3a8; margin-bottom: 3px; }
+.kpi b { font-size: 16px; color: #14343a; font-weight: 650; letter-spacing: -0.3px; }
+.kpi b small { font-size: 10px; color: #7d969b; font-weight: 500; }
+
+.bp-sec { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.bp-sec b { font-size: 11.5px; color: #0d6f68; }
+.bp-sec small { font-size: 8.5px; color: #a2b6b9; }
+.bp-chart { width: 100%; height: auto; display: block; }
+.bp-legend { display: flex; align-items: center; gap: 12px; margin-top: 4px; font-size: 8.5px; color: #7d969b; }
+.bp-legend .dot { display: inline-block; width: 8px; height: 2px; margin-right: 3px; vertical-align: middle; border-radius: 2px; }
+.dot.teal { background: #0f8f86; }
+.dot.amber { background: #d9822b; }
+.bp-max { margin-left: auto; color: #c0392b; }
+
+.bp-info { display: grid; gap: 5px; }
+.bp-info > div { display: flex; align-items: baseline; gap: 8px; }
+.bp-info em { flex: none; width: 68px; font-style: normal; font-size: 8.5px; color: #93aaae; }
+.bp-info b { font-size: 10px; font-weight: 500; color: #33545a; }
+.bp-find { margin: 0; font-size: 10.5px; line-height: 1.85; color: #33545a; }
+.bp-imp { border-left: 3px solid #12a294; }
+.bp-imp-txt { margin: 0 0 8px; font-size: 11.5px; color: #14343a; font-weight: 600; line-height: 1.6; }
+.bp-plan { margin: 0; padding-left: 15px; }
+.bp-plan li { font-size: 10px; line-height: 1.8; color: #5b7c81; }
+
+.bp-sign { display: flex; align-items: center; gap: 10px; }
+.bp-sign > div:first-child { flex: 1; min-width: 0; }
+.bp-signer { display: flex; align-items: baseline; gap: 6px; padding: 2px 0; }
+.bp-signer em { font-style: normal; flex: none; width: 54px; font-size: 8.5px; color: #93aaae; }
+.bp-signer b { font-size: 10.5px; color: #24474d; font-weight: 500; }
+.bp-signer b.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.4px; font-size: 10px; }
+.bp-stamp { flex: none; width: 66px; height: 66px; border-radius: 50%; border: 1.5px solid rgba(201, 63, 63, 0.55); color: rgba(197, 56, 56, 0.85); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transform: rotate(-8deg); }
+.bp-stamp b { font-size: 8.5px; font-weight: 600; }
+.bp-stamp span { font-size: 6.5px; }
+
+.bp-note { margin: 10px 14px 0; font-size: 8.5px; line-height: 1.7; color: #a2b6b9; }
+
+.bp-bar { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); width: 100%; max-width: 430px; display: flex; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px); border-top: 1px solid #eaf1f2; box-sizing: border-box; }
+.bp-bar-btn { flex: 1; height: 36px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; cursor: pointer; text-decoration: none; }
+.bp-bar-btn.ghost { border: 1px solid #cfe6e4; background: #fff; color: #0d6f68; }
+.bp-bar-btn.off { opacity: 0.45; cursor: not-allowed; }
+.bp-bar-btn.solid { border: 0; background: linear-gradient(90deg, #0fa3a3, #12b3a8); color: #fff; }
+</style>

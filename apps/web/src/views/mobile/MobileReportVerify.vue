@@ -7,7 +7,7 @@
  */
 const props = defineProps<{ onBack: () => void }>();
 
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 
 interface VerifyData {
   valid: boolean;
@@ -34,6 +34,9 @@ const given = (qs.get('d') ?? '').replace(/\s/g, '').toUpperCase();
 const loading = ref(true);
 const data = ref<VerifyData | null>(null);
 const failed = ref(false);
+
+/** 签发医师称谓：影像报告由影像科医师出具，其余按检查科室表述 */
+const deptDoctor = computed(() => ((data.value?.dept ?? '').includes('影像') ? '影像医师' : '报告医师'));
 
 /** 摘要按 4 位一组显示，肉眼核对时才不会数错位 */
 function group(hex: string) {
@@ -81,7 +84,7 @@ onMounted(async () => {
           />
         </div>
         <h2>{{ data.valid ? '报告真实有效' : '查验未通过' }}</h2>
-        <p v-if="data.valid">该报告由本院影像医师签发，内容摘要与本报告一致，未被改动。</p>
+        <p v-if="data.valid">该报告由本院{{ deptDoctor }}签发，内容摘要与本报告一致，未被改动。</p>
         <p v-else-if="data.reason === 'REPORT_NOT_FOUND'">
           未查到该报告号。请确认报告编号是否抄录有误，或该报告并非本院出具。
         </p>
@@ -121,7 +124,7 @@ onMounted(async () => {
         <div class="vf-row"><span>检查时间</span><b>{{ data.examAt }}</b></div>
         <div class="vf-row"><span>签发时间</span><b>{{ data.issuedAt }}</b></div>
         <div class="vf-row"><span>报告医师</span><b>{{ data.reportDoctor }}</b></div>
-        <div class="vf-row"><span>审核医师</span><b>{{ data.reviewDoctor }}</b></div>
+        <div v-if="data.reviewDoctor" class="vf-row"><span>审核医师</span><b>{{ data.reviewDoctor }}</b></div>
         <div class="vf-row"><span>出具机构</span><b>{{ data.hospital }} · {{ data.dept }}</b></div>
       </section>
 
@@ -132,7 +135,7 @@ onMounted(async () => {
         <p>· 本页展示的是脱敏信息，用于核对真伪；完整报告请在互联网医院「我的报告」中查看。</p>
       </section>
 
-      <p class="vf-foot">智慧医疗 · 互联网医院　影像科报告查验服务</p>
+      <p class="vf-foot">智慧医疗 · 互联网医院　电子报告查验服务</p>
     </template>
 
     <div v-else class="vf-loading bad">查验服务暂时不可用，请稍后重试或联系出具机构。</div>

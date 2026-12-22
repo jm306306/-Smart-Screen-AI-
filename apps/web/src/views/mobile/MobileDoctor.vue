@@ -34,6 +34,7 @@ const pullLive = async () => {
 onMounted(() => {
   void pullLive();
   void pullRx();
+  void pullReports();
   liveTimer = setInterval(pullLive, 3000);
   rxTimer = setInterval(pullRx, 3000);
 });
@@ -41,6 +42,100 @@ onUnmounted(() => {
   if (liveTimer) clearInterval(liveTimer);
   if (rxTimer) clearInterval(rxTimer);
 });
+
+/* ---------------- 医技报告签发：写所见 → 选结论 → 签名，报告才生效 ---------------- */
+interface StudyReport {
+  studyNo: string;
+  exam: string;
+  dept: string;
+  performer: string;
+  patient: string;
+  genderAge: string;
+  at: string;
+  status: 'pending' | 'issued';
+  aiDraft: string;
+  options: string[];
+  finding: string;
+  impression: string;
+  reportNo?: string;
+  issuedAt?: string;
+  doctor?: string;
+  digest?: string;
+}
+
+const reports = ref<StudyReport[]>([]);
+const pullReports = async () => {
+  try {
+    const res = await fetch('/api/medical/reports');
+    const json = await res.json();
+    reports.value = json?.data?.list ?? [];
+  } catch {
+    /* 后端未起时静默，工作台其他块照常可用 */
+  }
+};
+
+/** 报告按患者挂：当前接诊患者没有报告时不占版面 */
+const curReports = computed(() =>
+  reports.value.filter((r) => r.patient === active.value?.name || (!active.value && r.patient === '李*明')),
+);
+
+const signTarget = ref<StudyReport | null>(null);
+const draftFinding = ref('');
+const draftImpression = ref('');
+const confirmed = ref(false);
+const signing = ref(false);
+const signToast = ref('');
+
+/** 建议检查里已经开出并出报告的项目，不再显示"开具" */
+function checkState(name: string): string | null {
+  const hit = reports.value.find((r) => name.includes(r.exam.replace(' 24 h', '')) || r.exam.includes(name.replace('（', '').replace('）', '')));
+  if (!hit) return null;
+  return hit.status === 'issued' ? '报告已出' : '待签发';
+}
+
+const canSign = computed(
+  () => confirmed.value && draftFinding.value.trim().length >= 20 && !!draftImpression.value,
+);
+
+function openSign(r: StudyReport) {
+  signTarget.value = r;
+  draftFinding.value = r.finding;
+  draftImpression.value = r.impression;
+  confirmed.value = false;
+}
+
+function closeSign() {
+  signTarget.value = null;
+}
+
+async function doSign() {
+  const r = signTarget.value;
+  if (!r || !canSign.value || signing.value) return;
+  signing.value = true;
+  try {
+    const res = await fetch('/api/medical/reports/sign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        studyNo: r.studyNo,
+        finding: draftFinding.value,
+        impression: draftImpression.value,
+      }),
+    });
+    const json = await res.json();
+    if (json?.code !== 200) {
+      signToast.value = json?.message ?? '签发失败';
+      return;
+    }
+    await pullReports();
+    signTarget.value = null;
+    // 事件与患者提醒由服务端签发时统一发出，这里不再二次上报，避免大屏出现两条同义事件
+    signToast.value = `已签发 ${json.data.report.reportNo} · 患者消息已推送`;
+    setTimeout(() => (signToast.value = ''), 3200);
+  } finally {
+    signing.value = false;
+  }
+}
 
 /* ---------------- 处方与配送：与患者端、大屏同源 ---------------- */
 const rxState = ref<Prescription | null>(null);
@@ -632,6 +727,79 @@ const submit = () => {
         </div>
       </section>
 
+      <section v-if="curReports.length" class="dr-block dr-rpt">
+        <div class="dr-sec">
+          <b>报告签发</b>
+          <small>{{ curReports.filter((r) => r.status === 'pending').length }} 份待签发</small>
+        </div>
+
+        <div v-for="r in curReports" :key="r.studyNo" class="rpt-item">
+          <div class="rpt-top">
+            <b>{{ r.exam }}</b>
+            <em :class="r.status">{{ r.status === 'pending' ? '待签发' : '已签发' }}</em>
+          </div>
+          <div class="rpt-meta">{{ r.studyNo }} · {{ r.at }}</div>
+          <div class="rpt-meta sub">申请 {{ r.dept }} · {{ r.performer }}</div>
+
+          <template v-if="r.status === 'pending'">
+            <div class="rpt-ai">
+              <SvgIcon icon="mdi:robot-outline" :size="12" color="#0d7f8c" />
+              AI 已按测量值结构化所见，结论须医师判定后才生效
+            </div>
+            <button type="button" class="rpt-sign" @click="openSign(r)">写报告并签发</button>
+          </template>
+
+          <div v-else class="rpt-signed">
+            <div><span>报告号</span><b>{{ r.reportNo }}</b></div>
+            <div><span>签发</span><b>{{ r.issuedAt }} · {{ r.doctor }}</b></div>
+            <div><span>结论</span><b>{{ r.impression }}</b></div>
+            <div v-if="r.digest"><span>摘要</span><b class="mono">{{ r.digest }}</b></div>
+          </div>
+        </div>
+      </section>
+
+      <transition name="dr-fade">
+        <div v-if="signTarget" class="rpt-mask" @click.self="closeSign">
+          <div class="rpt-sheet">
+            <div class="rpt-sh-head">
+              <b>出具检查报告</b>
+              <span>{{ signTarget.exam }} · {{ signTarget.studyNo }}</span>
+            </div>
+
+            <label class="rpt-lb">检查所见</label>
+            <textarea v-model="draftFinding" class="rpt-ta" rows="5" />
+            <div class="rpt-hint">{{ draftFinding.trim().length }} 字 · 至少 20 字，AI 草稿可直接改</div>
+
+            <label class="rpt-lb">检查结论</label>
+            <button
+              v-for="o in signTarget.options"
+              :key="o"
+              type="button"
+              class="rpt-opt"
+              :class="{ on: draftImpression === o }"
+              @click="draftImpression = o"
+            >
+              <SvgIcon
+                :icon="draftImpression === o ? 'mdi:radiobox-marked' : 'mdi:radiobox-blank'"
+                :size="14"
+                :color="draftImpression === o ? '#0d7f8c' : '#b7c9cc'"
+              />
+              {{ o }}
+            </button>
+
+            <label class="rpt-check">
+              <input v-model="confirmed" type="checkbox" />
+              已复核原始测量值与 24 h 曲线，所见与结论一致
+            </label>
+
+            <button type="button" class="rpt-submit" :disabled="!canSign" @click="doSign">
+              {{ signing ? '签发中…' : '签名并签发' }}
+            </button>
+            <p class="rpt-foot">签发后自动生成报告号与内容摘要，患者端消息、检查结果页同步更新</p>
+          </div>
+        </div>
+      </transition>
+
       <section class="dr-block">
         <div class="dr-sec">
           <b>AI 诊断建议</b>
@@ -658,7 +826,7 @@ const submit = () => {
             <b>{{ c.name }}</b>
             <small>{{ c.why }}</small>
           </div>
-          <em>开具</em>
+          <em :class="{ done: checkState(c.name) }">{{ checkState(c.name) ?? '开具' }}</em>
         </div>
       </section>
 
@@ -714,6 +882,7 @@ const submit = () => {
         <div class="emg-item warn"><b>不在此开长期处方</b><span>线上问诊不满足急危重症处置条件</span></div>
       </section>
 
+      <div v-if="signToast" class="rpt-toast">{{ signToast }}</div>
       <div v-if="submitted" class="dr-toast">
         接诊完成 · 处方已流转药房，2 周后自动随访
       </div>
@@ -1755,4 +1924,41 @@ const submit = () => {
   font-size: 10px;
   color: #98a4b1;
 }
+/* ---------- 报告签发 ---------- */
+.rpt-item { border: 1px solid #e6efef; border-radius: 12px; padding: 10px 11px; margin-bottom: 8px; background: #fff; }
+.rpt-item:last-child { margin-bottom: 0; }
+.rpt-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rpt-top b { font-size: 12px; color: #17343c; }
+.rpt-top em { font-style: normal; font-size: 9px; padding: 2px 7px; border-radius: 999px; }
+.rpt-top em.pending { color: #b26a12; background: rgba(217, 130, 43, 0.12); }
+.rpt-top em.issued { color: #0b8f7b; background: rgba(11, 143, 123, 0.1); }
+.rpt-meta { margin-top: 3px; font-size: 9.5px; color: #7d969b; }
+.rpt-meta.sub { margin-top: 1px; color: #a2b6b9; }
+.rpt-ai { display: flex; align-items: center; gap: 4px; margin: 7px 0 8px; padding: 6px 8px; background: #f1f8f8; border-radius: 8px; font-size: 9.5px; color: #4a7378; line-height: 1.5; }
+.rpt-sign { width: 100%; height: 32px; border: 0; border-radius: 8px; background: linear-gradient(90deg, #0d7f8c, #12a89f); color: #fff; font-size: 11.5px; cursor: pointer; }
+.rpt-signed div { display: flex; gap: 8px; padding: 2px 0; align-items: baseline; }
+.rpt-signed span { flex: none; width: 40px; font-size: 9px; color: #9db4b7; }
+.rpt-signed b { font-size: 10px; color: #2c4f55; font-weight: 500; line-height: 1.5; }
+.rpt-signed b.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.5px; }
+
+.rpt-mask { position: fixed; inset: 0; background: rgba(10, 32, 36, 0.42); display: flex; align-items: flex-end; justify-content: center; z-index: 60; }
+.rpt-sheet { width: 100%; max-width: 430px; max-height: 88vh; overflow-y: auto; background: #fff; border-radius: 18px 18px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); box-sizing: border-box; }
+.rpt-sh-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+.rpt-sh-head b { font-size: 14px; color: #14343a; }
+.rpt-sh-head span { font-size: 9.5px; color: #8aa3a8; }
+.rpt-lb { display: block; font-size: 10.5px; color: #5b7c81; margin: 10px 0 5px; }
+.rpt-ta { width: 100%; box-sizing: border-box; background: #fff; border: 1px solid #dbe8e8; border-radius: 10px; padding: 9px 10px; font-size: 11px; line-height: 1.7; color: #26474d; resize: none; font-family: inherit; }
+.rpt-ta:focus { outline: none; border-color: #12a89f; }
+.rpt-hint { margin-top: 4px; font-size: 8.5px; color: #a2b6b9; }
+.rpt-opt { display: flex; align-items: flex-start; gap: 6px; width: 100%; text-align: left; padding: 8px 10px; margin-bottom: 6px; border: 1px solid #e2eded; border-radius: 10px; background: #fff; font-size: 10.5px; color: #3d5f65; line-height: 1.55; cursor: pointer; }
+.rpt-opt.on { border-color: #12a89f; background: #f1fafa; color: #0d6f68; }
+.rpt-check { display: flex; align-items: flex-start; gap: 6px; margin: 10px 0 12px; font-size: 10px; color: #5b7c81; line-height: 1.5; }
+.rpt-check input { appearance: none; -webkit-appearance: none; margin-top: 1px; width: 14px; height: 14px; flex: none; border: 1px solid #c4d6d8; border-radius: 3px; background: #fff; position: relative; cursor: pointer; }
+.rpt-check input:checked { background: #0d7f8c; border-color: #0d7f8c; }
+.rpt-check input:checked::after { content: ''; position: absolute; left: 4px; top: 1px; width: 4px; height: 8px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.rpt-submit { width: 100%; height: 38px; border: 0; border-radius: 10px; background: linear-gradient(90deg, #0d7f8c, #12a89f); color: #fff; font-size: 12.5px; cursor: pointer; }
+.rpt-submit:disabled { background: #cfdcdd; cursor: not-allowed; }
+.dr-check em.done { color: #0b8f7b; background: rgba(11, 143, 123, 0.1); }
+.rpt-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%); z-index: 70; max-width: 330px; padding: 9px 14px; border-radius: 999px; background: rgba(16, 46, 50, 0.92); color: #eafcf8; font-size: 11px; line-height: 1.4; text-align: center; box-shadow: 0 6px 18px rgba(10, 40, 44, 0.25); }
+.rpt-foot { margin: 8px 0 0; font-size: 8.5px; color: #a2b6b9; text-align: center; line-height: 1.6; }
 </style>

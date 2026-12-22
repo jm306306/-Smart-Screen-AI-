@@ -20,8 +20,18 @@ type Target =
   | 'register'
   | 'imaging'
   | 'imreport'
+  | 'abpm'
+  | 'verify'
   | 'rx';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
+
+/* 影像报告固定口径，与后端 imaging-report.data.ts 一致 */
+const RPT_NO = 'RPT20261218026-01';
+const RPT_DIGEST = '2B4A C1BF D3A5 3E43';
+const REPORT_PDF = '/api/medical/imaging-report.pdf';
+const REPORT_PDF_NAME = '影像诊断报告-RPT20261218026-01.pdf';
+const reportVerifyHref = () =>
+  `/?view=verify&no=${RPT_NO}&d=${RPT_DIGEST.replace(/\s/g, '')}#/m`;
 
 type Kind = 'report' | 'rx' | 'follow' | 'sys';
 const filters: { key: 'all' | Kind; label: string }[] = [
@@ -126,6 +136,8 @@ const seen = new Set<number>();
 
 /** 医生端回传的标题 → 落地页：影像回影像页，处方/配送回处方页，其余回报告解读 */
 const routeOf = (title: string): { kind: Kind; action: string; to: Target } => {
+  // 动态血压等签发类报告直接进报告页，影像仍先进阅片页
+  if (title.includes('动态血压')) return { kind: 'report', action: '查看报告', to: 'abpm' };
   if (title.includes('影像')) return { kind: 'report', action: '查看影像', to: 'imaging' };
   if (/处方|药品|配送|签收|发货|派送/.test(title)) {
     if (title.includes('签收')) return { kind: 'rx', action: '查看订单', to: 'rx' };
@@ -230,6 +242,12 @@ const open = (m: Msg) => {
           </div>
           <p>{{ m.desc }}</p>
           <span v-if="m.action" class="nt-act">{{ m.action }} ›</span>
+          <!-- 影像报告消息给两条二次入口：直接下 A4 PDF、直接扫摘要验真，不必先进报告页再找 -->
+          <span v-if="m.to === 'imreport'" class="nt-sub">
+            <a :href="REPORT_PDF" :download="REPORT_PDF_NAME">下载 PDF</a>
+            <a :href="reportVerifyHref()">报告验真</a>
+            <em>报告号 {{ RPT_NO }} · 摘要 {{ RPT_DIGEST }}</em>
+          </span>
         </div>
       </article>
       <p v-if="!list.length" class="nt-empty">该分类暂无消息</p>
@@ -389,6 +407,9 @@ const open = (m: Msg) => {
   border-radius: 9px;
   padding: 3px 9px;
 }
+.nt-sub { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.nt-sub a { font-size: 10px; color: #0b8f96; text-decoration: none; border-bottom: 1px dashed #a8d8d5; }
+.nt-sub em { font-style: normal; font-size: 9px; color: #a3b0bb; letter-spacing: 0.2px; }
 .nt-dot {
   display: inline-block;
   width: 6px;

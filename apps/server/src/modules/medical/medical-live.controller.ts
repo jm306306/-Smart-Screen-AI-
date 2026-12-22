@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { renderImagingReportPdf } from './imaging-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
+import { checkSignable, digestOf, makeReports, nowText, reportNoOf } from './report-workflow';
 import QRCode = require('qrcode');
 
 /**
@@ -208,6 +209,7 @@ const state = {
     triage: 986,
   },
   notices: [] as LiveNotice[],
+  reports: makeReports(),
   prescription: makePrescription(),
   events: [
     { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: '15:54' },
@@ -325,17 +327,115 @@ export class MedicalLiveController {
     }
   }
 
+  /** 医技报告列表：待签发 / 已签发，医生端工作台与患者端结果页读同一份 */
+  @Get('reports')
+  reports() {
+    const pending = state.reports.filter((r) => r.status === 'pending');
+    return {
+      code: 200,
+      data: {
+        list: state.reports,
+        pendingCount: pending.length,
+        issuedCount: state.reports.length - pending.length,
+      },
+    };
+  }
+
+  /**
+   * 签发报告：医师看完原始测量值、写定所见、选定结论并签名后，报告才生效。
+   * 校验拦三道：项目不存在、已签发、所见过短/未选结论——避免出现"内容空白的正式报告"。
+   */
+  @Post('reports/sign')
+  signReport(@Body() body: { studyNo?: string; finding?: string; impression?: string; doctor?: string }) {
+    const target = state.reports.find((r) => r.studyNo === body?.studyNo);
+    const finding = body?.finding ?? '';
+    const impression = body?.impression ?? '';
+    const err = checkSignable(target, finding, impression);
+    if (err) {
+      const msg: Record<string, string> = {
+        STUDY_NOT_FOUND: '未找到该检查项目',
+        ALREADY_ISSUED: '该报告已签发，如需修改请走报告修订流程',
+        FINDING_TOO_SHORT: '检查所见不足 20 字，无法签发',
+        IMPRESSION_REQUIRED: '请先选择或填写影像/检查结论',
+      };
+      return { code: 400, message: msg[err] ?? err, data: null };
+    }
+
+    const r = target!;
+    const at = nowText();
+    r.status = 'issued';
+    r.finding = finding.trim();
+    r.impression = impression.trim();
+    r.reportNo = reportNoOf(r.studyNo);
+    r.issuedAt = at;
+    r.doctor = body?.doctor ?? '张建军 · 主治医师 · 心血管内科';
+    r.digest = digestOf(r.studyNo, r.finding, r.impression);
+
+    // 一条进大屏事件流，一条进患者消息中心——签发同时对外生效，不留"只在医生端可见"的黑箱
+    const hm = at.slice(11, 16);
+    state.seq += 1;
+    state.events.unshift({
+      id: state.seq,
+      type: 'report',
+      text: `${r.exam} 报告签发完成（${r.reportNo}）`,
+      patient: r.patient,
+      dept: r.dept,
+      at: hm,
+    });
+    state.events = state.events.slice(0, 40);
+    state.notices.unshift({
+      id: state.seq,
+      level: 'info',
+      title: `${r.exam} 报告已出具`,
+      desc: `${r.reportNo} · 结论：${r.impression}；报告医师 ${r.doctor ?? ''}。点击可查看报告全文与查验摘要。`,
+      patient: r.patient,
+      at: hm,
+    });
+    state.notices = state.notices.slice(0, 20);
+
+    return { code: 200, data: { report: r } };
+  }
+
   /**
    * 报告查验：扫码/输号都走这里。报告号对不上、摘要对不上都算无效，
    * 不给"看起来像真的"的模糊结论——防伪要么确认，要么否认。
    */
   @Get('report/verify')
   verifyReport(@Query('no') no?: string, @Query('d') d?: string) {
-    const expect = reportDigest().replace(/\s/g, '');
     const given = (d ?? '').replace(/\s/g, '').toUpperCase();
-    const noOk = !no || no.trim().toUpperCase() === RPT.rpt.toUpperCase();
-    const digestOk = !given || given === expect;
-    const valid = noOk && digestOk;
+    const asked = (no ?? '').trim().toUpperCase();
+
+    // 影像报告走影像数据源，其余（动态血压等）走签发工作流——两类报告都能被同一页查验
+    const study = asked ? state.reports.find((r) => r.reportNo?.toUpperCase() === asked || r.studyNo.toUpperCase() === asked) : null;
+    const expect = (study ? study.digest ?? '' : reportDigest()).replace(/\s/g, '').toUpperCase();
+    const noOk = !asked || asked === RPT.rpt.toUpperCase() || !!study;
+    // 摘要为空一律视为未通过：链接里不带摘要就不该被判为"真实有效"，否则任何人都能伪造一个空 d
+    const digestOk = !!given && given === expect;
+    const valid = noOk && digestOk && (study ? study.status === 'issued' : true);
+
+    if (study) {
+      return {
+        code: 200,
+        data: {
+          valid,
+          reason: valid ? null : study.status !== 'issued' ? 'REPORT_NOT_ISSUED' : 'DIGEST_MISMATCH',
+          reportNo: study.reportNo ?? '',
+          examNo: study.studyNo,
+          hospital: RPT.hospital,
+          dept: study.dept,
+          patient: `${study.patient}　${study.genderAge}`,
+          examAt: study.at,
+          issuedAt: study.issuedAt ?? '—',
+          device: study.performer,
+          part: study.exam,
+          reportDoctor: study.doctor ?? '',
+          reviewDoctor: '',
+          digest: study.digest ?? '',
+          checkDigest: expect,
+          verifyUrl: '',
+        },
+      };
+    }
     return {
       code: 200,
       data: {

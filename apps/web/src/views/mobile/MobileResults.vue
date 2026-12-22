@@ -6,10 +6,10 @@
  */
 import { computed, ref } from 'vue';
 
-type View = 'report' | 'imaging' | 'lab' | 'orders';
+type View = 'report' | 'imaging' | 'lab' | 'orders' | 'abpm';
 const props = defineProps<{ onBack: () => void; onOpen: (v: View) => void }>();
 
-type Kind = '检验' | '影像';
+type Kind = '检验' | '影像' | '监测';
 interface Result {
   id: string;
   kind: Kind;
@@ -35,6 +35,18 @@ const all: Result[] = [
     note: '标本已上机 · 预计 40 分钟出结果',
     to: 'lab',
     label: '看进度',
+  },
+  {
+    id: 'r0',
+    kind: '监测',
+    name: '动态血压监测 24 h',
+    dept: '心血管内科',
+    date: '12-22 09:00',
+    state: '已签发',
+    tone: 'warn',
+    note: '24 h 平均 148/94 · 夜间下降 5.3%（非杓型）· 医师已签发',
+    to: 'abpm',
+    label: '看报告',
   },
   {
     id: 'r1',
@@ -99,7 +111,7 @@ const all: Result[] = [
 ];
 
 const tab = ref<'全部' | Kind>('全部');
-const tabs: ('全部' | Kind)[] = ['全部', '检验', '影像'];
+const tabs: ('全部' | Kind)[] = ['全部', '检验', '影像', '监测'];
 const list = computed(() => all.filter((r) => tab.value === '全部' || r.kind === tab.value));
 const count = (k: '全部' | Kind) => (k === '全部' ? all.length : all.filter((r) => r.kind === k).length);
 const abnormal = all.filter((r) => r.tone === 'warn').length;
@@ -128,7 +140,7 @@ const doing = all.filter((r) => r.tone === 'doing').length;
     <section class="rs-list">
       <div v-for="r in list" :key="r.id" class="rs-item" @click="props.onOpen(r.to)">
         <div class="rs-item-top">
-          <span class="rs-kind" :class="r.kind === '影像' ? 'img' : 'lab'">{{ r.kind }}</span>
+          <span class="rs-kind" :class="r.kind === '影像' ? 'img' : r.kind === '监测' ? 'mon' : 'lab'">{{ r.kind }}</span>
           <b>{{ r.name }}</b>
           <em class="rs-state" :class="r.tone">{{ r.state }}</em>
         </div>
@@ -267,6 +279,11 @@ const doing = all.filter((r) => r.tone === 'doing').length;
   color: #7a5cd6;
   background: #f3f0fd;
   border: 1px solid #e0d8f8;
+}
+.rs-kind.mon {
+  color: #0d7d74;
+  background: #eaf7f6;
+  border: 1px solid #cbe9e6;
 }
 .rs-state {
   flex: 0 0 auto;

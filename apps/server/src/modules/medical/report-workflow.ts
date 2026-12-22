@@ -1,0 +1,112 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * 医技报告签发（工作流）
+ *
+ * 业务语义：检查做完不等于报告生效。动态血压、心电这类科室自主判读的项目，
+ * 必须由医师对测量值下结论、签名、给出报告号，报告才算"出具"——
+ * 患者端、消息中心、大屏拿到的都是签发之后的那一份。
+ * 状态只有两种：待签发 / 已签发，没有"草稿中"这种糊口中间态。
+ */
+export type ReportStatus = 'pending' | 'issued';
+
+export interface StudyReport {
+  studyNo: string;
+  /** 项目名，用于卡片标题 */
+  exam: string;
+  /** 申请科室 */
+  dept: string;
+  /** 操作/记录技师，避免与签发医师混淆 */
+  performer: string;
+  patient: string;
+  genderAge: string;
+  /** 检查时间（含监测类项目的起止） */
+  at: string;
+  status: ReportStatus;
+  /** AI 把原始测量值结构化后的草稿，医师在此基础上判定 */
+  aiDraft: string;
+  /** 该项目的标准结论候选，来自科室模板，避免医师自由发挥写成口径不一致 */
+  options: string[];
+  finding: string;
+  impression: string;
+  reportNo?: string;
+  issuedAt?: string;
+  doctor?: string;
+  digest?: string;
+}
+
+/** 报告号：项目前缀 + 日期 + 流水，与检查号同源（ABPM20261222007 → RPT20261222007-01） */
+export function reportNoOf(studyNo: string): string {
+  return `RPT${studyNo.replace(/^[A-Z]+/, '')}-01`;
+}
+
+/** 报告摘要：项目号 + 所见 + 结论，改一个字就对不上，供查验页比对 */
+export function digestOf(studyNo: string, finding: string, impression: string): string {
+  const hex = createHash('sha256')
+    .update(`${studyNo}|${finding.trim()}|${impression.trim()}`, 'utf8')
+    .digest('hex')
+    .slice(0, 16)
+    .toUpperCase();
+  return `${hex.slice(0, 4)} ${hex.slice(4, 8)} ${hex.slice(8, 12)} ${hex.slice(12, 16)}`;
+}
+
+/** 签发时间按当日真实时间走：报告生成于"现在"，不与检查时间打架 */
+export function nowText(): string {
+  const d = new Date();
+  const p2 = (v: number) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
+
+const ABPM_DRAFT =
+  '24 h 平均 148/94 mmHg（日间 151/97、夜间 143/88），夜间血压下降率 5.3%，有效读数 92%（88/96），最高 165/104（07:42 起床后 30 min 内），心率均值 78 次/分，未见明显心律失常；全天血压负荷 100%。';
+
+export function makeReports(): StudyReport[] {
+  return [
+    {
+      studyNo: 'ABPM20261222007',
+      exam: '动态血压监测 24 h',
+      dept: '心血管内科',
+      performer: '记录技师 赵倩',
+      patient: '李*明',
+      genderAge: '男 · 42 岁',
+      at: '2026-12-21 09:00 佩戴 · 2026-12-22 09:00 摘机',
+      status: 'pending',
+      aiDraft: ABPM_DRAFT,
+      options: [
+        '非杓型高血压（夜间下降率 < 10%），全天血压负荷增高',
+        '白大衣性高血压，建议结合家庭自测血压判断',
+        '血压控制未达标，建议调整降压方案并 2 周复诊',
+      ],
+      finding: ABPM_DRAFT,
+      impression: '',
+    },
+    {
+      studyNo: 'CT20261218026',
+      exam: '胸部 CT 平扫 + 增强',
+      dept: '医学影像科',
+      performer: 'SOMATOM go.Top 64 排',
+      patient: '李*明',
+      genderAge: '男 · 42 岁',
+      at: '2026-12-18 10:26',
+      status: 'issued',
+      aiDraft: '',
+      options: [],
+      finding:
+        '右肺上叶尖段（S1）见一纯磨玻璃结节，长径约 6.2 mm、短径约 5.4 mm，平均 CT 值约 −612 HU，体积约 106.9 mm³；双肺其余肺野清晰，纵隔未见肿大淋巴结。',
+      impression: '右肺上叶尖段纯磨玻璃结节（6.2 mm），Lung-RADS 3 类',
+      reportNo: 'RPT20261218026-01',
+      issuedAt: '2026-12-18 11:05',
+      doctor: '张建国 · 主任医师 · 医学影像科',
+      digest: '2B4A C1BF D3A5 3E43',
+    },
+  ];
+}
+
+/** 签发校验：报告要能被采信，先得把"写没写完"卡住 */
+export function checkSignable(r: StudyReport | undefined, finding: string, impression: string): string | null {
+  if (!r) return 'STUDY_NOT_FOUND';
+  if (r.status === 'issued') return 'ALREADY_ISSUED';
+  if (finding.trim().length < 20) return 'FINDING_TOO_SHORT';
+  if (!impression.trim()) return 'IMPRESSION_REQUIRED';
+  return null;
+}
