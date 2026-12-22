@@ -4,9 +4,9 @@
  * 对标小荷健康 / 联影智能：原始影像 + AI 病灶标注 + 结构化结论 + 历史对比 + 随访建议
  * 阅片能力：多序列（平扫 / 增强双期）切换、窗宽窗位预设、按层滑动浏览、随访体积与倍增时间
  */
-defineProps<{ onBack: () => void }>();
+const props = defineProps<{ onBack: () => void; onOpen?: (view: 'register') => void }>();
 
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { emitMedicalEvent } from './live';
 onMounted(() => emitMedicalEvent('report', { patient: '李*明', dept: '影像科', detail: '打开胸部 CT 影像 AI 初筛' }));
 
@@ -66,13 +66,68 @@ const findings = [
   { k: '边缘', v: '边界清，无分叶、无毛刺、无胸膜牵拉' },
 ];
 
-/** 随访两点：2026-03-12 与本次，体积增幅与倍增时间由三维勾画换算 */
-const trend = [
-  { d: '2026-03-12', mm: 6.1, vol: 101.3 },
-  { d: '2026-12-18', mm: 6.2, vol: 106.9, now: true },
+/** 随访两点：体积与随访间隔由三维勾画换算，切换基线后全部重算 */
+const NOW = { date: '2026-12-18', long: 6.2, short: 5.4, vol: 106.9, img: '/medical/ct-lung-gw.png' };
+
+/** 历次影像基线：选哪一次，间隔、体积变化与倍增时间都跟着变 */
+const history = [
+  { key: 'h1', date: '2026-03-12', no: 'CT20260312114', long: 6.1, short: 5.2, vol: 101.3, days: 281, img: '/medical/ct-lung-prior.png', note: '本院 CT 平扫 · 薄层 1 mm' },
+  { key: 'h2', date: '2025-06-20', no: 'CT20250620087', long: 5.8, short: 4.9, vol: 86.4, days: 546, img: '/medical/ct-lung-prior2.png', note: '本院 CT 平扫 · 薄层 1 mm' },
 ];
-/** 柱高按 8 mm 报警线归一，直观看出离阈值还有多少 */
+const baseIdx = ref(0);
+const base = computed(() => history[baseIdx.value]);
+
+/** 与所选基线的差值 + 体积倍增时间（VDT = ln2 / ln(V1/V0) × 间隔天数） */
+const cmp = computed(() => {
+  const b = base.value;
+  const dLong = Math.round((NOW.long - b.long) * 10) / 10;
+  const volPct = Math.round((NOW.vol / b.vol - 1) * 1000) / 10;
+  const vdtDays = Math.round((Math.log(2) / Math.log(NOW.vol / b.vol)) * b.days);
+  return {
+    dLong: dLong > 0 ? `+${dLong.toFixed(1)}` : dLong.toFixed(1),
+    volPct: volPct > 0 ? `+${volPct.toFixed(1)}` : volPct.toFixed(1),
+    months: Math.round(b.days / 30.4),
+    vdtDays,
+    vdtYears: (vdtDays / 365).toFixed(1),
+    indolent: vdtDays > 400,
+  };
+});
+
+/** 柱状图：基线 + 本次，按 8 mm 报警线归一 */
 const trendMax = 8;
+const trend = computed(() => [
+  { d: base.value.date, mm: base.value.long, now: false },
+  { d: NOW.date, mm: NOW.long, now: true },
+]);
+
+/** 对比方式：并排 / 擦除（拖动分割线逐层看变化） */
+const cmpMode = ref<'side' | 'wipe'>('side');
+const wipe = ref(50);
+let wipeRect: DOMRect | null = null;
+function setWipe(clientX: number) {
+  if (!wipeRect || !wipeRect.width) return;
+  const p = ((clientX - wipeRect.left) / wipeRect.width) * 100;
+  wipe.value = Math.min(97, Math.max(3, Math.round(p)));
+}
+function wipeDown(e: PointerEvent) {
+  wipeRect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  setWipe(e.clientX);
+  window.addEventListener('pointermove', wipeMove);
+  window.addEventListener('pointerup', wipeUp, { once: true });
+}
+function wipeMove(e: PointerEvent) {
+  setWipe(e.clientX);
+}
+function wipeUp() {
+  window.removeEventListener('pointermove', wipeMove);
+  wipeRect = null;
+}
+onUnmounted(() => window.removeEventListener('pointermove', wipeMove));
+
+/** 病灶所在的 5 层（薄层 1 mm 上磨玻璃跨 24–28 层），缩略图与 HUD 同步标记 */
+const LESION_FROM = 24;
+const LESION_TO = 28;
+const onLesionSlice = computed(() => slice.value >= LESION_FROM && slice.value <= LESION_TO);
 </script>
 
 <template>
@@ -126,7 +181,10 @@ const trendMax = 8;
         </span>
         <div class="im-hud">
           <span>窗宽 {{ curWin.ww }} / 窗位 {{ curWin.wl }}</span>
-          <span>层 {{ slice }}/{{ exam.layers }} · {{ exam.thick }} mm</span>
+          <span>
+            <i v-if="onLesionSlice && showLesion" class="im-hud-dot" />
+            层 {{ slice }}/{{ exam.layers }} · {{ exam.thick }} mm
+          </span>
         </div>
       </div>
 
@@ -175,6 +233,7 @@ const trendMax = 8;
             :style="{ filter: `brightness(${s.bright})`, transform: `scale(${s.zoom})` }"
             alt=""
           />
+          <i v-if="s.no >= LESION_FROM && s.no <= LESION_TO" class="im-slice-dot" />
           <small>#{{ s.no }}</small>
         </button>
         <div class="im-slice-more">
@@ -208,20 +267,62 @@ const trendMax = 8;
     </section>
 
     <section class="im-card">
-      <div class="im-sec"><b>与既往对比</b><small>2026-03-12 同层薄层</small></div>
-      <div class="im-compare">
+      <div class="im-sec"><b>与既往对比</b><small>{{ base.date }} 同层薄层</small></div>
+
+      <div class="im-bases">
+        <button
+          v-for="(h, i) in history"
+          :key="h.key"
+          class="im-base"
+          :class="{ on: baseIdx === i }"
+          @click="baseIdx = i"
+        >
+          <b>{{ h.date }}</b>
+          <small>{{ h.long }} mm · {{ h.vol }} mm³</small>
+        </button>
+        <button class="im-mode" @click="cmpMode = cmpMode === 'side' ? 'wipe' : 'side'">
+          <SvgIcon :icon="cmpMode === 'side' ? 'mdi:compare-horizontal' : 'mdi:view-grid-outline'" :size="13" color="#0d6f68" />
+          {{ cmpMode === 'side' ? '擦除对比' : '并排查看' }}
+        </button>
+      </div>
+
+      <div v-if="cmpMode === 'side'" class="im-compare">
         <div class="im-cmp-col">
-          <span class="im-cmp-date">2026-03-12</span>
-          <img src="/medical/ct-lung-normal.png" alt="" />
-          <small>6.1 × 5.2 mm</small>
+          <span class="im-cmp-date">{{ base.date }}</span>
+          <img :src="base.img" alt="" />
+          <small>{{ base.long }} × {{ base.short }} mm</small>
         </div>
         <span class="im-cmp-arrow"><SvgIcon icon="mdi:arrow-right-thin" :size="20" color="#0d6f68" /></span>
         <div class="im-cmp-col now">
-          <span class="im-cmp-date">2026-12-18</span>
-          <img src="/medical/ct-lung-gw.png" alt="" />
-          <small>6.2 × 5.4 mm</small>
+          <span class="im-cmp-date">{{ NOW.date }}</span>
+          <img :src="NOW.img" alt="" />
+          <small>{{ NOW.long }} × {{ NOW.short }} mm</small>
         </div>
       </div>
+
+      <div v-else class="im-wipe" @pointerdown="wipeDown">
+        <img class="im-wipe-img" :src="NOW.img" alt="本次" />
+        <img
+          class="im-wipe-img im-wipe-old"
+          :src="base.img"
+          alt="既往"
+          :style="{ clipPath: `inset(0 ${100 - wipe}% 0 0)` }"
+        />
+        <span class="im-wipe-marks" :style="{ clipPath: `inset(0 ${100 - wipe}% 0 0)` }">
+          <i class="im-mark old" :style="{ left: `${lesion.x}%`, top: `${lesion.y}%` }">{{ base.long }} mm</i>
+        </span>
+        <span class="im-wipe-marks" :style="{ clipPath: `inset(0 0 0 ${wipe}%)` }">
+          <i class="im-mark now" :style="{ left: `${lesion.x}%`, top: `${lesion.y}%` }">{{ NOW.long }} mm</i>
+        </span>
+        <span class="im-wipe-tag left">{{ base.date }}</span>
+        <span class="im-wipe-tag right">{{ NOW.date }}</span>
+        <span class="im-wipe-line" :style="{ left: `${wipe}%` }">
+          <i><SvgIcon icon="mdi:drag-horizontal-variant" :size="13" color="#0d6f68" /></i>
+        </span>
+      </div>
+      <small v-if="cmpMode === 'wipe'" class="im-wipe-cap">
+        左右拖动分割线，对比 {{ cmp.months }} 个月间同一层面的结节变化
+      </small>
 
       <div class="im-trend">
         <div class="im-tr-rule"><span>增长报警线 8 mm</span></div>
@@ -235,7 +336,11 @@ const trendMax = 8;
       </div>
 
       <p class="im-cmp-note">
-        9 个月随访：长径 +0.1 mm，体积由 101.3 → 106.9 mm³（+5.5%），体积倍增时间约 9.6 年，远大于 400 天的惰性阈值，暂无需手术评估。
+        {{ cmp.months }} 个月随访：长径 {{ cmp.dLong }} mm，体积由 {{ base.vol }} → {{ NOW.vol }} mm³（{{ cmp.volPct }}%），
+        体积倍增时间约 {{ cmp.vdtYears }} 年，
+        <b :class="{ warn: !cmp.indolent }">
+          {{ cmp.indolent ? '远大于 400 天的惰性阈值，暂无需手术评估' : '已低于 400 天，建议胸外科评估' }}。
+        </b>
       </p>
     </section>
 
@@ -265,7 +370,7 @@ const trendMax = 8;
         <span class="im-adv-no">3</span>
         <div><b>如增大 &gt; 2 mm 或出现实性成分，转胸外科</b><small>可在线预约 MDT 多学科会诊</small></div>
       </div>
-      <button class="im-btn">预约复查 · 影像科</button>
+      <button class="im-btn" @click="props.onOpen?.('register')">预约复查 · 影像科</button>
     </section>
 
     <p class="im-disclaimer">
@@ -338,6 +443,8 @@ const trendMax = 8;
 .im-slice img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .im-slice small { position: absolute; left: 0; right: 0; bottom: 0; font-size: 8.5px; color: #dff6f2; background: rgba(0, 0, 0, 0.5); text-align: center; line-height: 1.5; }
 .im-slice-more { width: 34px; flex: none; border-radius: 5px; background: #edf5f5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.im-slice-dot { position: absolute; top: 4px; right: 4px; width: 5px; height: 5px; border-radius: 50%; background: #ffb43a; box-shadow: 0 0 0 1.5px rgba(0, 0, 0, 0.45); }
+.im-hud-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: #ffb43a; margin-right: 4px; vertical-align: middle; }
 .im-slice-more b { font-size: 13px; color: #0d6f68; }
 .im-slice-more small { font-size: 8.5px; color: #809a9e; }
 
@@ -361,6 +468,15 @@ const trendMax = 8;
 .im-bar-track i { display: block; height: 100%; background: linear-gradient(90deg, #0fa3a3, #57e3c6); border-radius: 99px; }
 .im-bar small { display: block; font-size: 9.5px; color: #93aaae; margin-top: 5px; }
 
+/* 基线切换 + 对比方式 */
+.im-bases { display: flex; align-items: stretch; gap: 6px; margin: 0 0 10px; }
+.im-base { flex: 1; min-width: 0; padding: 6px 4px; border: 1px solid #dbe7e8; border-radius: 7px; background: #fff; cursor: pointer; text-align: left; }
+.im-base b { display: block; font-size: 10px; color: #2f4b54; font-weight: 600; letter-spacing: 0.2px; }
+.im-base small { display: block; font-size: 8.5px; color: #8ba3a7; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.im-base.on { border-color: #0fa3a3; background: #eaf7f5; }
+.im-base.on b { color: #0d6f68; }
+.im-mode { flex: none; display: flex; align-items: center; gap: 3px; padding: 0 8px; border: 1px solid #dbe7e8; border-radius: 7px; background: #f6fbfb; color: #0d6f68; font-size: 9.5px; cursor: pointer; }
+
 .im-compare { display: flex; align-items: center; gap: 8px; }
 .im-cmp-col { flex: 1; min-width: 0; }
 .im-cmp-col img { width: 100%; aspect-ratio: 1 / 0.8; object-fit: cover; border-radius: 6px; background: #000; display: block; filter: saturate(0.9); }
@@ -370,6 +486,23 @@ const trendMax = 8;
 .im-cmp-col small { display: block; font-size: 9.5px; color: #2f4b54; margin-top: 4px; text-align: center; }
 .im-cmp-arrow { flex: none; }
 .im-cmp-note { font-size: 10.5px; line-height: 1.7; color: #5b757c; margin: 9px 0 0; }
+.im-cmp-note b { font-weight: 600; color: #0d6f68; }
+.im-cmp-note b.warn { color: #d2603c; }
+
+/* 擦除对比：同一位置叠放两次检查，拖动分割线逐像素看变化 */
+.im-wipe { position: relative; border-radius: 8px; overflow: hidden; background: #000; touch-action: none; cursor: ew-resize; }
+.im-wipe-img { display: block; width: 100%; aspect-ratio: 1 / 0.8; object-fit: cover; }
+.im-wipe-old { position: absolute; inset: 0; }
+.im-wipe-tag { position: absolute; top: 6px; padding: 1px 6px; border-radius: 999px; font-size: 9px; color: #fff; background: rgba(10, 40, 44, 0.62); backdrop-filter: blur(2px); }
+.im-wipe-tag.left { left: 7px; }
+.im-wipe-tag.right { right: 7px; background: rgba(13, 111, 104, 0.82); }
+.im-wipe-line { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1.5px solid #7bf0dc; box-shadow: 0 0 6px rgba(0, 0, 0, 0.5); }
+.im-wipe-line i { position: absolute; top: 50%; left: 0; transform: translate(-50%, -50%); width: 26px; height: 26px; border-radius: 50%; background: rgba(255, 255, 255, 0.94); display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.35); }
+.im-wipe-marks { position: absolute; inset: 0; pointer-events: none; }
+.im-mark { position: absolute; transform: translate(-50%, -50%); font-style: normal; font-size: 9px; line-height: 1; padding: 3px 5px; border-radius: 3px; white-space: nowrap; }
+.im-mark.old { color: #e8f2f2; background: rgba(12, 30, 34, 0.62); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18) inset; }
+.im-mark.now { color: #04211f; background: rgba(87, 227, 198, 0.92); }
+.im-wipe-cap { display: block; font-size: 9px; color: #8ba3a7; margin-top: 5px; text-align: center; }
 
 .im-trend { position: relative; display: flex; gap: 26px; height: 130px; margin: 10px 0 0; padding: 0 6px; }
 .im-tr-col { flex: 1; display: flex; flex-direction: column; align-items: center; height: 100%; }

@@ -167,7 +167,7 @@ const orders = computed<{ title: string; meta: string; status: string; view: Vie
   <MobileTriage v-else-if="view === 'triage'" :on-back="back" />
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" :on-open="go" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
-  <MobileImaging v-else-if="view === 'imaging'" :on-back="back" />
+  <MobileImaging v-else-if="view === 'imaging'" :on-back="back" :on-open="go" />
   <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
   <MobileHospital v-else-if="view === 'hospital'" :on-open="go" :on-tab="go" />
   <MobileMine v-else-if="view === 'mine'" :on-open="go" :on-tab="go" />
