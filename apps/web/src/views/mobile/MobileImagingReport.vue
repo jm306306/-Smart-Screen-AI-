@@ -77,6 +77,19 @@ const signers = [
 /** 下载 / 分享：演示态给一条即时反馈，不假装真的生成文件 */
 const toast = ref('');
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+/** 下载：走服务端渲染的 A4 PDF（字体内嵌、与页面数值同源），不是前端截图 */
+function downloadPdf() {
+  const a = document.createElement('a');
+  a.href = '/api/medical/imaging-report.pdf';
+  a.download = '影像诊断报告-CT20261218026.pdf';
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  flash('报告 PDF 已生成，开始下载…');
+}
+
 function flash(text: string) {
   toast.value = text;
   if (toastTimer) clearTimeout(toastTimer);
@@ -192,7 +205,7 @@ function flash(text: string) {
       <button class="ir-bar-btn ghost" @click="flash('报告链接已复制，可发送给家人')">
         <SvgIcon icon="mdi:share-variant-outline" :size="16" color="#0d6f68" />分享
       </button>
-      <button class="ir-bar-btn ghost" @click="flash('PDF 已生成，正在下载…')">
+      <button class="ir-bar-btn ghost" @click="downloadPdf">
         <SvgIcon icon="mdi:file-pdf-box" :size="16" color="#0d6f68" />下载
       </button>
       <button class="ir-bar-btn solid" @click="props.onOpen?.('register')">

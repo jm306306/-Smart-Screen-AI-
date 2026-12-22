@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post, Res } from '@nestjs/common';
+import { renderImagingReportPdf } from './imaging-report.pdf';
 
 /**
  * 互联网医院 · 患者端与大屏的实时联动
@@ -303,6 +304,23 @@ export class MedicalLiveController {
     });
     state.events = state.events.slice(0, 40);
     return { code: 200, data: { notices: state.notices.length } };
+  }
+
+  /**
+   * 影像诊断报告 PDF：患者端「下载」直接拿到可打印、可递交外院的报告原件。
+   * 服务端渲染而非前端截图，保证字体内嵌、A4 版式与页面数值同源。
+   */
+  @Get('imaging-report.pdf')
+  async imagingReportPdf(@Res() res: { setHeader(k: string, v: string): void; end(b: Buffer): void; status(n: number): { json(o: unknown): void } }) {
+    try {
+      const buf = await renderImagingReportPdf();
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', 'inline; filename="CT20261218026-report.pdf"');
+      res.setHeader('Content-Length', String(buf.length));
+      res.end(buf);
+    } catch (e) {
+      res.status(500).json({ code: 500, message: (e as Error).message });
+    }
   }
 
   /** 处方 + 配送状态：患者端处方页、医生端处方卡、大屏处方流转读同一份 */
