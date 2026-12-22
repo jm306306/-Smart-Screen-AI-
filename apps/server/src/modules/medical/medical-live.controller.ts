@@ -1,5 +1,7 @@
-import { Body, Controller, Get, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { renderImagingReportPdf } from './imaging-report.pdf';
+import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
+import QRCode = require('qrcode');
 
 /**
  * 互联网医院 · 患者端与大屏的实时联动
@@ -316,6 +318,60 @@ export class MedicalLiveController {
       const buf = await renderImagingReportPdf();
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', 'inline; filename="CT20261218026-report.pdf"');
+      res.setHeader('Content-Length', String(buf.length));
+      res.end(buf);
+    } catch (e) {
+      res.status(500).json({ code: 500, message: (e as Error).message });
+    }
+  }
+
+  /**
+   * 报告查验：扫码/输号都走这里。报告号对不上、摘要对不上都算无效，
+   * 不给"看起来像真的"的模糊结论——防伪要么确认，要么否认。
+   */
+  @Get('report/verify')
+  verifyReport(@Query('no') no?: string, @Query('d') d?: string) {
+    const expect = reportDigest().replace(/\s/g, '');
+    const given = (d ?? '').replace(/\s/g, '').toUpperCase();
+    const noOk = !no || no.trim().toUpperCase() === RPT.rpt.toUpperCase();
+    const digestOk = !given || given === expect;
+    const valid = noOk && digestOk;
+    return {
+      code: 200,
+      data: {
+        valid,
+        reason: valid ? null : noOk ? 'DIGEST_MISMATCH' : 'REPORT_NOT_FOUND',
+        reportNo: RPT.rpt,
+        examNo: RPT.no,
+        hospital: RPT.hospital,
+        dept: RPT.dept,
+        patient: `${RPT.patient.name}　${RPT.patient.sex} · ${RPT.patient.age} 岁`,
+        examAt: RPT.examAt,
+        issuedAt: RPT.issuedAt,
+        device: RPT.device,
+        part: RPT.part,
+        reportDoctor: RPT.reportDoctor,
+        reviewDoctor: RPT.reviewDoctor,
+        digest: reportDigest(),
+        checkDigest: expect,
+        verifyUrl: reportVerifyUrl(),
+      },
+    };
+  }
+
+  /** 验真二维码（PDF 内嵌同款），单独出图便于查验页复用 */
+  @Get('report/qr.png')
+  async reportQr(
+    @Res() res: { setHeader(k: string, v: string): void; end(b: Buffer): void; status(n: number): { json(o: unknown): void } },
+  ) {
+    try {
+      const buf = await QRCode.toBuffer(reportVerifyUrl(), {
+        type: 'png',
+        margin: 1,
+        width: 320,
+        errorCorrectionLevel: 'M',
+      });
+      res.setHeader('Content-Type', 'image/png');
       res.setHeader('Content-Length', String(buf.length));
       res.end(buf);
     } catch (e) {

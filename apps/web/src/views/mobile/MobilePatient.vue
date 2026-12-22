@@ -16,6 +16,7 @@ import MobileRecord from './MobileRecord.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
 import MobileImagingReport from './MobileImagingReport.vue';
+import MobileReportVerify from './MobileReportVerify.vue';
 import MobileNotice from './MobileNotice.vue';
 import MobileHospital from './MobileHospital.vue';
 import MobileMine from './MobileMine.vue';
@@ -43,6 +44,7 @@ type View =
   | 'register'
   | 'imaging'
   | 'imreport'
+  | 'verify'
   | 'previsit'
   | 'refill'
   | 'pay'
@@ -69,6 +71,7 @@ const view = ref<View>(
     'register',
     'imaging',
     'imreport',
+    'verify',
     'previsit',
     'refill',
     'pay',
@@ -172,6 +175,7 @@ const orders = computed<{ title: string; meta: string; status: string; view: Vie
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
   <MobileImaging v-else-if="view === 'imaging'" :on-back="back" :on-open="go" />
   <MobileImagingReport v-else-if="view === 'imreport'" :on-back="back" :on-open="go" />
+  <MobileReportVerify v-else-if="view === 'verify'" :on-back="back" />
   <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
   <MobileHospital v-else-if="view === 'hospital'" :on-open="go" :on-tab="go" />
   <MobileMine v-else-if="view === 'mine'" :on-open="go" :on-tab="go" />

@@ -6,7 +6,9 @@
  * 改数值时两处一起改，避免线上报告与页面各说一套。
  */
 import PDFDocument = require('pdfkit');
+import QRCode = require('qrcode');
 import { existsSync } from 'node:fs';
+import { DIAGNOSIS, FINDINGS, RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
 
 interface FontCandidate {
   path: string;
@@ -48,49 +50,6 @@ function useCjkFont(doc: PDFKit.PDFDocument): void {
   }
   throw new Error('PDF_FONT_UNAVAILABLE：未找到可用的中文字体，可用 REPORT_PDF_FONT 指定 .ttf/.otf');
 }
-
-const RPT = {
-  hospital: '智慧医疗 · 互联网医院',
-  dept: '医学影像科',
-  rpt: 'RPT20261218026-01',
-  no: 'CT20261218026',
-  examAt: '2026-12-18 10:26',
-  issuedAt: '2026-12-18 11:05',
-  patient: { name: '李*明', sex: '男', age: 42, dept: '心血管内科', type: '门诊' },
-  device: 'SOMATOM go.Top 64 排',
-  part: '胸部 CT 平扫 + 增强',
-  thick: '1 mm · 64 层',
-};
-
-const FINDINGS: { k: string; v: string }[] = [
-  {
-    k: '胸廓',
-    v: '胸廓对称，未见畸形；双侧肋骨、胸骨未见明确骨折征象，胸壁软组织未见异常。',
-  },
-  {
-    k: '肺野',
-    v: '右肺上叶尖段（S1）见一纯磨玻璃结节，边界清，无分叶、无毛刺、无胸膜凹陷征，长径约 6.2 mm、短径约 5.4 mm（层厚 1 mm 薄层测量），平均 CT 值约 −612 HU，AI 三维勾画体积约 106.9 mm³；双肺其余肺野清晰，未见明确实性结节、斑片或浸润影。',
-  },
-  {
-    k: '纵隔',
-    v: '气管居中，纵隔内未见肿大淋巴结；心影不大，主动脉及冠状动脉未见明确钙化；双侧肺门结构清晰。',
-  },
-  {
-    k: '胸膜',
-    v: '双侧胸膜腔未见积液，胸膜未见增厚。',
-  },
-];
-
-const DIAGNOSIS: { lead: string; body: string }[] = [
-  {
-    lead: '右肺上叶尖段纯磨玻璃结节（6.2 mm），Lung-RADS 3 类',
-    body: '倾向良性／可能良性，建议 6 个月后复查低剂量薄层 HRCT，比对生长与实性成分变化；暂不穿刺、不手术。',
-  },
-  {
-    lead: '双肺及纵隔未见其他明确活动性病变',
-    body: '未见实性结节、浸润影、胸腔积液及肿大淋巴结。',
-  },
-];
 
 /** 生成报告 PDF（A4 单页），返回完整 Buffer */
 export async function renderImagingReportPdf(): Promise<Buffer> {
@@ -213,6 +172,21 @@ export async function renderImagingReportPdf(): Promise<Buffer> {
   doc.fontSize(8).fillColor('#c9564f').text('医学影像科', cx - 34, cy - 12, { width: 68, align: 'center' });
   doc.fontSize(6.8).fillColor('#c9564f').text('诊断报告专用章', cx - 34, cy, { width: 68, align: 'center' });
 
+  // ── 验真二维码：编码 报告号 + 摘要，扫码直接进查验页比对
+  const qrPng = await QRCode.toBuffer(reportVerifyUrl(), {
+    type: 'png',
+    margin: 1,
+    width: 260,
+    errorCorrectionLevel: 'M',
+    color: { dark: '#123d3aff', light: '#ffffffff' },
+  });
+  // 位置：贴在印章正下方，留 4pt 间距，不压章也不压签名行
+  const qrSize = 60;
+  const qrX = cx - qrSize / 2;
+  const qrY = cy + 38;
+  doc.image(qrPng, qrX, qrY, { width: qrSize, height: qrSize });
+  doc.fontSize(6.3).fillColor(light).text('扫码验真', qrX - 6, qrY + qrSize + 3, { width: qrSize + 12, align: 'center' });
+
   // ── 页脚
   const footY = doc.page.height - 84;
   doc.moveTo(x, footY).lineTo(x + w, footY).lineWidth(0.6).strokeColor('#e3ecee').stroke();
@@ -223,10 +197,10 @@ export async function renderImagingReportPdf(): Promise<Buffer> {
     { width: w, lineGap: 1.5 },
   );
   doc.fontSize(7.5).fillColor(light).text(
-    '本报告为电子签发报告，可在互联网医院「我的报告」中查验真伪。',
+    `报告摘要 ${reportDigest()} · 电子签发，可扫描本页二维码或在互联网医院「报告查验」核对真伪。`,
     x,
     footY + 24,
-    { width: w * 0.7 },
+    { width: w * 0.72 },
   );
   doc.text('第 1 页 / 共 1 页', x, footY + 24, { width: w, align: 'right' });
 

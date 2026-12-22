@@ -5,10 +5,28 @@
  * 所以这一页给的是"可下载、可分享、有签名与签发时间"的报告原件，数值与初筛页同源：
  * 检查号 CT20261218026、6.2 × 5.4 mm、106.9 mm³、Lung-RADS 3、前次 6.1 × 5.2 / 101.3 mm³。
  */
-const props = defineProps<{ onBack: () => void; onOpen?: (view: 'imaging' | 'register') => void }>();
+const props = defineProps<{ onBack: () => void; onOpen?: (view: 'imaging' | 'register' | 'verify') => void }>();
 
 import { onMounted, ref } from 'vue';
 import { emitMedicalEvent } from './live';
+
+/** 摘要与报告号都从服务端取：页面、PDF、查验页共用同一套计算，不会各写一份对不上 */
+const digest = ref('');
+const verifyUrl = ref('');
+onMounted(async () => {
+  try {
+    const res = await fetch(`/api/medical/report/verify?no=${exam.rpt}`);
+    const json = await res.json();
+    digest.value = json.data?.digest ?? '';
+    verifyUrl.value = json.data?.verifyUrl ?? '';
+  } catch {
+    digest.value = '';
+  }
+});
+
+function openVerify() {
+  props.onOpen?.('verify');
+}
 onMounted(() => emitMedicalEvent('report', { patient: '李*明', dept: '影像科', detail: '查看影像诊断报告（已签发）' }));
 
 const exam = {
@@ -197,6 +215,19 @@ function flash(text: string) {
       </div>
     </section>
 
+    <section class="ir-verify" @click="openVerify">
+      <img class="ir-qr" :src="'/api/medical/report/qr.png'" alt="报告验真二维码" />
+      <div class="ir-verify-main">
+        <b>这份报告可以验真</b>
+        <p>
+          报告号 <code>{{ exam.rpt }}</code>
+          <span v-if="digest">· 摘要 <code>{{ digest }}</code></span>
+        </p>
+        <small>校核报告号与内容摘要是否与本院存档一致</small>
+      </div>
+      <span class="ir-verify-go">查验<SvgIcon icon="mdi:chevron-right" :size="14" color="#0d6f68" /></span>
+    </section>
+
     <p class="ir-note">
       AI 初筛结果已由影像医师复核，病灶标注与测量值以本报告为准；如影像与临床表现不符，请结合临床随诊。
     </p>
@@ -282,6 +313,16 @@ function flash(text: string) {
 .ir-stamp i { font-style: normal; font-size: 6.5px; opacity: 0.8; margin-top: 2px; }
 
 .ir-note { margin: 10px 14px 0; font-size: 9px; line-height: 1.7; color: #9aafb3; }
+
+.ir-verify { display: flex; align-items: center; gap: 10px; margin: 10px 14px 0; padding: 10px 12px; background: #fff; border: 1px solid #e3efee; border-radius: 14px; cursor: pointer; }
+.ir-verify:active { background: #f6fbfa; }
+.ir-qr { width: 48px; height: 48px; flex: none; border-radius: 6px; }
+.ir-verify-main { flex: 1; min-width: 0; }
+.ir-verify-main b { display: block; font-size: 11.5px; color: #17343c; }
+.ir-verify-main p { margin: 2px 0 1px; font-size: 9.5px; color: #6b8a8f; line-height: 1.5; }
+.ir-verify-main code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; color: #2a5b5b; letter-spacing: 0.3px; }
+.ir-verify-main small { font-size: 8.5px; color: #9db4b7; }
+.ir-verify-go { flex: none; display: inline-flex; align-items: center; gap: 1px; font-size: 10px; color: #0d6f68; }
 
 .ir-bar { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); width: 100%; max-width: 430px; display: flex; gap: 8px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom)); background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(8px); border-top: 1px solid #eaf1f2; box-sizing: border-box; }
 .ir-bar-btn { flex: 1; height: 36px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; gap: 4px; font-size: 11.5px; cursor: pointer; }
