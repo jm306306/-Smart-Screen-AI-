@@ -198,6 +198,14 @@ function makePrescription(at: string = nowHm()): Prescription {
   };
 }
 
+/** 种子事件时间按"多少分钟前"生成：写死 15:54 会在上午启动时产生未来事件，压在真实事件之上 */
+function hmAgo(minutesAgo: number): string {
+  const d = new Date(Date.now() - minutesAgo * 60_000);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return hh + ':' + mm;
+}
+
 const state = {
   seq: 6,
   counters: {
@@ -212,18 +220,18 @@ const state = {
   reports: makeReports(),
   prescription: makePrescription(),
   events: [
-    { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: '15:54' },
-    { id: 5, type: 'consult' as EventType, text: '图文问诊接入，医生 3 分钟内接诊', patient: '王**', dept: '心血管内科', at: '15:51' },
-    { id: 4, type: 'register' as EventType, text: '预约 12-19 09:30 专家号', patient: '赵**', dept: '神经内科', at: '15:47' },
-    { id: 3, type: 'triage' as EventType, text: '智能导诊推荐心血管内科（匹配 92%）', patient: '周**', dept: '心血管内科', at: '15:42' },
-    { id: 2, type: 'pay' as EventType, text: '诊间支付完成，自付 20.00 元', patient: '陈**', dept: '门诊收费', at: '15:36' },
-    { id: 1, type: 'consult' as EventType, text: '视频问诊结束，开具电子处方 1 张', patient: '刘**', dept: '内分泌科', at: '15:28' },
-    { id: 0, type: 'register' as EventType, text: '当日挂号，候诊 23 分钟', patient: '吴**', dept: '呼吸内科', at: '15:19' },
-    { id: -1, type: 'report' as EventType, text: '胸部 CT AI 初筛完成：肺结节 6mm', patient: '孙**', dept: '影像科', at: '15:12' },
-    { id: -2, type: 'triage' as EventType, text: '智能导诊推荐内分泌科（匹配 86%）', patient: '郑**', dept: '内分泌科', at: '15:04' },
-    { id: -3, type: 'consult' as EventType, text: '慢病续方申请，药师审方通过', patient: '钱**', dept: '全科医学', at: '14:58' },
-    { id: -4, type: 'pay' as EventType, text: '住院预交金线上续缴 3,000 元', patient: '冯**', dept: '住院处', at: '14:46' },
-    { id: -5, type: 'report' as EventType, text: '检验结果异常解读：白细胞 11.2', patient: '何**', dept: '检验科', at: '14:37' },
+    { id: 6, type: 'report' as EventType, text: '血常规解读完成，提示 3 项异常', patient: '李*明', dept: '检验科', at: hmAgo(3) },
+    { id: 5, type: 'consult' as EventType, text: '图文问诊接入，医生 3 分钟内接诊', patient: '王**', dept: '心血管内科', at: hmAgo(6) },
+    { id: 4, type: 'register' as EventType, text: '预约 12-19 09:30 专家号', patient: '赵**', dept: '神经内科', at: hmAgo(10) },
+    { id: 3, type: 'triage' as EventType, text: '智能导诊推荐心血管内科（匹配 92%）', patient: '周**', dept: '心血管内科', at: hmAgo(15) },
+    { id: 2, type: 'pay' as EventType, text: '诊间支付完成，自付 20.00 元', patient: '陈**', dept: '门诊收费', at: hmAgo(22) },
+    { id: 1, type: 'consult' as EventType, text: '视频问诊结束，开具电子处方 1 张', patient: '刘**', dept: '内分泌科', at: hmAgo(30) },
+    { id: 0, type: 'register' as EventType, text: '当日挂号，候诊 23 分钟', patient: '吴**', dept: '呼吸内科', at: hmAgo(39) },
+    { id: -1, type: 'report' as EventType, text: '胸部 CT AI 初筛完成：肺结节 6mm', patient: '孙**', dept: '影像科', at: hmAgo(47) },
+    { id: -2, type: 'triage' as EventType, text: '智能导诊推荐内分泌科（匹配 86%）', patient: '郑**', dept: '内分泌科', at: hmAgo(55) },
+    { id: -3, type: 'consult' as EventType, text: '慢病续方申请，药师审方通过', patient: '钱**', dept: '全科医学', at: hmAgo(61) },
+    { id: -4, type: 'pay' as EventType, text: '住院预交金线上续缴 3,000 元', patient: '冯**', dept: '住院处', at: hmAgo(75) },
+    { id: -5, type: 'report' as EventType, text: '检验结果异常解读：白细胞 11.2', patient: '何**', dept: '检验科', at: hmAgo(88) },
   ] as MedicalEvent[],
 };
 
