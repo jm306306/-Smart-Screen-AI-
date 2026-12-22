@@ -35,7 +35,7 @@ const critCount = computed(() => rows.value.filter((r) => r.status === '已通�
 const tone = (s: string) => {
   if (s === '已通报') return 'crit';
   if (s === '接诊中') return 'busy';
-  if (s === '已解读') return 'ok';
+  if (s === '已解读' || s === '已签发') return 'ok';
   return 'done';
 };
 </script>

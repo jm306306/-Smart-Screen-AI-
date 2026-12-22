@@ -563,22 +563,31 @@ export class MedicalLiveController {
   /** 供 FreeTable 类组件直接消费：{ list, rows } */
   @Get('live/queue')
   queue() {
-    const rows = state.events.slice(0, 9).map((e) => ({
-      time: e.at,
-      patient: e.patient,
-      dept: e.dept,
-      action: TYPE_LABEL[e.type],
-      status:
-        e.type === 'critical'
-          ? '已通报'
-          : e.type === 'report' || e.type === 'aiRead'
-            ? '已解读'
-            : e.type === 'consult'
-              ? '接诊中'
-              : e.type === 'rx'
-                ? '已流转'
-                : '已完成',
-    }));
+    const rows = [...state.events]
+      .sort((a, b) => hmToMin(b.at) - hmToMin(a.at) || b.id - a.id)
+      .slice(0, 9)
+      .map((e) => {
+        // 医师签发和 AI 解读都是 report 类，但业务语义不同：签发写"已签发"，解读才是"已解读"
+        const signed = e.text.includes('签发');
+        return {
+          time: e.at,
+          patient: e.patient,
+          dept: e.dept,
+          action: signed ? '报告签发' : TYPE_LABEL[e.type],
+          status:
+            e.type === 'critical'
+              ? '已通报'
+              : signed
+                ? '已签发'
+                : e.type === 'report' || e.type === 'aiRead'
+                  ? '已解读'
+                  : e.type === 'consult'
+                    ? '接诊中'
+                    : e.type === 'rx'
+                      ? '已流转'
+                      : '已完成',
+        };
+      });
     return { code: 200, data: { list: rows, rows } };
   }
 
