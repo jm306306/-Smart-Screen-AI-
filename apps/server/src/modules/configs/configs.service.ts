@@ -201,18 +201,26 @@ export class ConfigsService {
   saveMenu(tenantId: string, projectId: string, menu: { key: string; label: string }[]): { menu: { key: string; label: string }[]; total: number } | { error: string } {
     const all = this.listPages(tenantId, projectId);
     if (!all.length) return { error: '项目下没有页面' };
-    const keys = new Set((menu ?? []).map((m) => m.key));
-    for (const item of all) {
-      const p = item.page as Record<string, any>;
-      if (!keys.has(p.menuKey)) return { error: `菜单缺少页面 ${p.menuKey}（${p.title}），会导致该页无法进入` };
+    const input = (menu ?? []).filter((m) => m && typeof m.key === 'string');
+    // 契约按"位置"绑定：第 i 个菜单 = 第 i 个页面（大屏导航按下标切换）。
+    // 历史项目的菜单 key（home/run/video…）与页面 menuKey（home/nav1…）不同名，
+    // 若按 key 反查会判定"缺少页面"，导致任何改名/排序请求永久 400 —— 因此只校验条数与标题，
+    // 并把 key 归一为对应页面的 menuKey，保证点击能按 menuKey 精确命中。
+    if (input.length !== all.length) {
+      return { error: `菜单条数（${input.length}）必须与页面数（${all.length}）一致，否则会出现进不去的页面或空导航` };
     }
-    const labels = (menu ?? []).map((m) => m.label).filter(Boolean);
+    const labels = input.map((m) => (m.label ?? '').trim());
+    if (labels.some((l) => !l)) return { error: '菜单名称不能为空' };
     if (new Set(labels).size !== labels.length) return { error: '菜单名称重复' };
+    const next = all.map((item, i) => {
+      const p = item.page as Record<string, any>;
+      return { key: String(p.menuKey ?? input[i].key), label: labels[i] };
+    });
     for (const item of all) {
       const p = item.page as Record<string, any>;
-      this.savePage(tenantId, projectId, { ...p, menu });
+      this.savePage(tenantId, projectId, { ...p, menu: next });
     }
-    return { menu, total: all.length };
+    return { menu: next, total: all.length };
   }
 
   getPage(tenantId: string, projectId: string, pageId: string) {

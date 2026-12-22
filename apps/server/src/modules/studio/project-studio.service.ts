@@ -880,10 +880,10 @@ export class ProjectStudioService implements OnModuleInit {
 
   /** 菜单与项目清单对齐：位置一一对应（页面清单顺序 = 菜单顺序），只改标题，不动 pageId / 路由 */
   private syncMenuToPages(project: StudioProject, menu: Array<{ key: string; label: string }>, tenantId: string): void {
+    // 菜单改名只动导航文案，不改页面标题：
+    // 页面标题是"这页是什么"（如「互联网医院运行总览」），导航是"点到哪儿"（如「运行总览」），
+    // 两者强行同步会把长标题截成短词，后台页面清单随之失去辨识度。
     if (menu.length !== project.pages.length) return;
-    project.pages.forEach((p, i) => {
-      if (menu[i]?.label) p.title = menu[i].label;
-    });
     void tenantId;
   }
 
