@@ -260,7 +260,10 @@ export class MedicalLiveController {
           { label: '待接诊队列', value: String(c.queue), unit: '人' },
         ],
         totals: c,
-        events: state.events.slice(0, 9),
+        // 按 HH:mm 倒序（同分钟按 id 倒序）：签发等新事件插到种子事件之上时，时间轴才不会倒挂
+        events: [...state.events]
+          .sort((a, b) => hmToMin(b.at) - hmToMin(a.at) || b.id - a.id)
+          .slice(0, 9),
       },
     };
   }
