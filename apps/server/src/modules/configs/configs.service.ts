@@ -120,6 +120,101 @@ export class ConfigsService {
     return { pageId, version, rolledBackTo: targetVersion };
   }
 
+  /**
+   * 新增页面（页面数量不再由模板写死）
+   *
+   * 行业模板只给"起步页数"，真实项目 4 / 6 / 7 / 8 页都可能：
+   *  - 新页以某一页为蓝本复制结构（区域、组件、尺寸），避免从空白页开始配；
+   *  - 菜单是全项目共享的，必须一次性同步到所有页，否则大屏切页会漏项；
+   *  - 页面 id / menuKey 由服务端生成并查重，不接受前端随便传的 id。
+   */
+  addPage(
+    tenantId: string,
+    projectId: string,
+    input: { title?: string; menuKey?: string; label?: string; copyFromPageId?: string; layout?: string },
+  ): { pageId: string; menu: { key: string; label: string }[]; total: number } | { error: string } {
+    const all = this.listPages(tenantId, projectId);
+    if (!all.length) return { error: '项目下还没有页面，无法新增；请先创建项目' };
+    const cur = all[0].page as Record<string, any>;
+    const menu: { key: string; label: string }[] = Array.isArray(cur.menu) ? cur.menu.map((m: any) => ({ key: m.key, label: m.label })) : [];
+    const title = (input.title ?? '').trim();
+    if (!title) return { error: '页面标题不能为空' };
+    if (menu.some((m) => m.label === title)) return { error: `菜单里已有同名页面「${title}」` };
+
+    // menuKey：优先用传入值，其次按序生成 nav5/nav6…
+    let key = (input.menuKey ?? '').trim();
+    if (!key) {
+      let n = menu.length;
+      do {
+        key = `nav${n}`;
+        n += 1;
+      } while (menu.some((m) => m.key === key));
+    }
+    if (menu.some((m) => m.key === key)) return { error: `菜单 key「${key}」已被占用` };
+
+    const src = all.find((p) => ((p.page as Record<string, any>).id ?? '') === input.copyFromPageId) ?? all[0];
+    const srcPage = src.page as Record<string, any>;
+    const nextMenu = [...menu, { key, label: input.label?.trim() || title }];
+
+    const page: Record<string, any> = {
+      ...JSON.parse(JSON.stringify(srcPage)),
+      id: `page-${projectId.replace(/^proj-/, '')}-${key}`,
+      title,
+      menuKey: key,
+      menu: nextMenu,
+      layout: input.layout || srcPage.layout || 'screen-main',
+    };
+    // 新页标题进页面标题栏；区域内容沿用蓝本，后台再改数据
+    delete page.menuEnabled;
+    this.savePage(tenantId, projectId, page);
+
+    // 菜单同步：其余页面的 menu 一起更新，否则大屏导航看不到新页
+    for (const item of all) {
+      const p = item.page as Record<string, any>;
+      if (p.id === page.id) continue;
+      this.savePage(tenantId, projectId, { ...p, menu: nextMenu });
+    }
+    return { pageId: page.id, menu: nextMenu, total: all.length + 1 };
+  }
+
+  /** 删除页面：首页不可删，至少要留一页；删完同步其余页面菜单 */
+  removePage(tenantId: string, projectId: string, pageId: string): { removed: string; menu: { key: string; label: string }[]; total: number } | { error: string } {
+    const all = this.listPages(tenantId, projectId);
+    const target = all.find((p) => ((p.page as Record<string, any>).id ?? '') === pageId);
+    if (!target) return { error: `页面不存在：${pageId}` };
+    const tPage = target.page as Record<string, any>;
+    if (tPage.menuKey === 'home') return { error: '首页（运行总览）不可删除，可改内容' };
+    if (all.length <= 1) return { error: '项目至少要保留一页' };
+
+    const menu = (Array.isArray(tPage.menu) ? tPage.menu : []).filter((m: any) => m.key !== tPage.menuKey);
+    this.pages.delete(`${projectId}:${pageId}`);
+    for (const item of all) {
+      const p = item.page as Record<string, any>;
+      if (p.id === pageId) continue;
+      this.savePage(tenantId, projectId, { ...p, menu });
+    }
+    this.persist();
+    return { removed: pageId, menu, total: all.length - 1 };
+  }
+
+  /** 菜单整体更新：改名 / 排序，一次写回所有页面，避免各页菜单不一致 */
+  saveMenu(tenantId: string, projectId: string, menu: { key: string; label: string }[]): { menu: { key: string; label: string }[]; total: number } | { error: string } {
+    const all = this.listPages(tenantId, projectId);
+    if (!all.length) return { error: '项目下没有页面' };
+    const keys = new Set((menu ?? []).map((m) => m.key));
+    for (const item of all) {
+      const p = item.page as Record<string, any>;
+      if (!keys.has(p.menuKey)) return { error: `菜单缺少页面 ${p.menuKey}（${p.title}），会导致该页无法进入` };
+    }
+    const labels = (menu ?? []).map((m) => m.label).filter(Boolean);
+    if (new Set(labels).size !== labels.length) return { error: '菜单名称重复' };
+    for (const item of all) {
+      const p = item.page as Record<string, any>;
+      this.savePage(tenantId, projectId, { ...p, menu });
+    }
+    return { menu, total: all.length };
+  }
+
   getPage(tenantId: string, projectId: string, pageId: string) {
     const item = this.pages.get(`${projectId}:${pageId}`);
     if (!item || item.tenantId !== tenantId) return undefined;

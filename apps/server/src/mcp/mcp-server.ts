@@ -82,7 +82,20 @@ function buildPageFromTemplate(
 
 // --------------------------------------------------------------- tools
 
-server.registerTool(
+/**
+ * registerTool 的类型包装
+ * MCP SDK 对 zod schema 做泛型推导时，参数较复杂的工具会触发 TS2589（类型实例化过深），
+ * 并连带把 handler 的参数推成 ShapeOutput<...> 导致 TS2339。工具本身是运行时校验的，
+ * 这里收窄成统一的函数签名，避免每个工具都写一遍 @ts-expect-error。
+ */
+const registerTool = server.registerTool.bind(server) as unknown as (
+  name: string,
+  meta: { title: string; description: string; inputSchema: unknown },
+  handler: (args: Record<string, any>) => unknown,
+) => void;
+
+
+registerTool(
   'list_industry_templates',
   {
     title: '列出行业模板目录',
@@ -105,7 +118,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'match_industry_template',
   {
     title: '命中行业模板',
@@ -141,7 +154,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'generate_screen_page',
   {
     title: '生成大屏页面配置',
@@ -173,7 +186,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'search_assets',
   {
     title: '检索资产库',
@@ -199,7 +212,7 @@ server.registerTool(
   },
 );
 
-server.registerTool(
+registerTool(
   'validate_page',
   {
     title: '页面配置自检',
@@ -234,7 +247,11 @@ server.registerTool(
 // --------------------------------------------------------------- 启动
 
 const transport = new StdioServerTransport();
-await server.connect(transport);
+// 顶层 await 在 CommonJS 下不合法：用 void + 回调启动，进程仍在 stdio 上保持连接
+void server.connect(transport).then(() => {
+  // eslint-disable-next-line no-console
+  console.error('[mcp] stdio transport connected');
+});
 // eslint-disable-next-line no-console
 console.error(
   '[mcp] Smart-Screen-AI MCP Server ready (stdio) — tools: list_industry_templates / match_industry_template / generate_screen_page / search_assets / validate_page',

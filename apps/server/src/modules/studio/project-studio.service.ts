@@ -818,6 +818,79 @@ export class ProjectStudioService implements OnModuleInit {
     return this.get(projectId, tenantId);
   }
 
+  /** 新增页面：配置中心建页 + 项目页面清单同步，后台与大屏两边一致 */
+  addPage(projectId: string, input: { title?: string; menuKey?: string; label?: string; copyFromPageId?: string }, tenantId = DEFAULT_TENANT): StudioProject {
+    const project = this.get(projectId, tenantId);
+    const r = this.configs.addPage(tenantId, projectId, input);
+    if ('error' in r) throw new BadRequestException(r.error);
+
+    const item = this.configs.listPages(tenantId, projectId).find((x) => ((x.page as Record<string, unknown>).id ?? '') === r.pageId);
+    const cfg = (item?.page ?? {}) as Record<string, any>;
+    const menuKey = String(cfg.menuKey ?? '');
+    const templateKey = project.template.replace(/^industry-/, '').replace(/^ind-/, '');
+    const regions = Array.isArray(cfg.regions) ? (cfg.regions as Array<Record<string, any>>) : [];
+
+    project.pages.push({
+      pageId: r.pageId,
+      key: menuKey,
+      title: String(cfg.title ?? input.title ?? '').split(' · ').pop() ?? '',
+      subtitle: '',
+      menuKey,
+      route: `/screen/${templateKey}/${menuKey}`,
+      modules: regions.map((rg) => ({
+        moduleId: String(rg.id),
+        title: String(rg.title ?? ''),
+        component: String(rg.component ?? ''),
+        zone: String(rg.zone ?? ''),
+        dataset: String(rg.id),
+        binding: (rg.binding as StudioModule['binding']) ?? {
+          type: 'rest' as const,
+          url: `/api/mock/${templateKey}/${menuKey}/${rg.id}`,
+          method: 'GET',
+          poll: 15000,
+        },
+      })),
+    });
+    // 菜单由配置中心写回所有页面；这里只追加项目清单，不改已有页面标题
+    this.persistPages(projectId, project.pages);
+    this.logger.log(`page added: ${projectId}/${r.pageId} total=${project.pages.length}`);
+    return this.get(projectId, tenantId);
+  }
+
+  /** 删除页面：首页与最后一页拒绝，配置中心与项目清单同删 */
+  removePage(projectId: string, pageId: string, tenantId = DEFAULT_TENANT): StudioProject {
+    const project = this.get(projectId, tenantId);
+    const r = this.configs.removePage(tenantId, projectId, pageId);
+    if ('error' in r) throw new BadRequestException(r.error);
+    project.pages = project.pages.filter((p) => p.pageId !== pageId);
+    this.persistPages(projectId, project.pages);
+    this.logger.log(`page removed: ${projectId}/${pageId} total=${project.pages.length}`);
+    return this.get(projectId, tenantId);
+  }
+
+  /** 菜单改名 / 排序：一次写回所有页面配置与项目清单 */
+  saveMenu(projectId: string, menu: Array<{ key: string; label: string }>, tenantId = DEFAULT_TENANT): StudioProject {
+    const project = this.get(projectId, tenantId);
+    const r = this.configs.saveMenu(tenantId, projectId, menu);
+    if ('error' in r) throw new BadRequestException(r.error);
+    this.syncMenuToPages(project, r.menu, tenantId);
+    this.persistPages(projectId, project.pages);
+    return this.get(projectId, tenantId);
+  }
+
+  /** 菜单与项目清单对齐：位置一一对应（页面清单顺序 = 菜单顺序），只改标题，不动 pageId / 路由 */
+  private syncMenuToPages(project: StudioProject, menu: Array<{ key: string; label: string }>, tenantId: string): void {
+    if (menu.length !== project.pages.length) return;
+    project.pages.forEach((p, i) => {
+      if (menu[i]?.label) p.title = menu[i].label;
+    });
+    void tenantId;
+  }
+
+  private persistPages(projectId: string, pages: StudioPage[]): void {
+    this.db.run('UPDATE studio_project SET pages_json = ?, updated_at = ? WHERE id = ?', JSON.stringify(pages), nowDb(), projectId);
+  }
+
   /** 项目后台：按页面返回业务数据集合（列定义 + 当前记录） */
   collections(projectId: string, tenantId = DEFAULT_TENANT): { items: StudioBusinessCollection[] } {
     const project = this.get(projectId, tenantId);

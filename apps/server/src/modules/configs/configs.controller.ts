@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query, Res } from '@nestjs/common';
 import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
 import { ConfigsService } from './configs.service';
@@ -14,6 +14,30 @@ export class ConfigsController {
   @Post('pages/:projectId')
   save(@Param('projectId') projectId: string, @Body() body: any) {
     return this.configs.savePage(body.tenantId, projectId, body.page);
+  }
+
+  /** 新增页面：4 / 6 / 7 / 8 页都由这里决定，模板只给起步页数 */
+  @Post('pages/:projectId/new')
+  addPage(@Param('projectId') projectId: string, @Body() body: any) {
+    const r = this.configs.addPage(body.tenantId, projectId, body ?? {});
+    if ('error' in r) return { ok: false, message: r.error };
+    return { ok: true, ...r };
+  }
+
+  /** 删除页面：首页与最后一页不可删 */
+  @Delete('pages/:projectId/:pageId')
+  removePage(@Param('projectId') projectId: string, @Param('pageId') pageId: string, @Query('tenantId') tenantId: string) {
+    const r = this.configs.removePage(tenantId, projectId, pageId);
+    if ('error' in r) return { ok: false, message: r.error };
+    return { ok: true, ...r };
+  }
+
+  /** 菜单更新：改名 / 排序，一次同步所有页面 */
+  @Post('pages/:projectId/menu')
+  saveMenu(@Param('projectId') projectId: string, @Body() body: any) {
+    const r = this.configs.saveMenu(body.tenantId, projectId, body.menu ?? []);
+    if ('error' in r) return { ok: false, message: r.error };
+    return { ok: true, ...r };
   }
 
   /** 项目级版本管理：列出页面全部版本（当前版 + 历史快照） */

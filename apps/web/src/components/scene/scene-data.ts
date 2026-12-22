@@ -5025,6 +5025,66 @@ const MED_NET: Scene = {
   ],
 };
 
+/** 报告质控：检查完成 → 报告签发 → 修订 / 撤回 → 质控进队 → 复核留痕 → 归档上报 */
+const MED_REPORT: Scene = {
+  vb: '0 0 1000 620',
+  head: { title: '报告质控闭环', sub: '签发 → 修订 / 撤回 → 质控进队 → 复核留痕 → 归档上报', kpi: '待处理 1 条 · 修订率 50% · 撤回率 0%' },
+  areas: [
+    { d: 'M 360 110 L 690 110 L 690 380 L 360 380 Z', tone: 'green' },
+    { d: 'M 40 150 L 320 150 L 320 560 L 40 560 Z', tone: 'yard' },
+  ],
+  blocks: [
+    { x: 70, y: 180, w: 220, h: 120, kind: 'bld', hgt: 12, label: '报告签发' },
+    { x: 400, y: 150, w: 250, h: 170, kind: 'bld', hgt: 18, label: '质控中心' },
+    { x: 730, y: 130, w: 210, h: 120, kind: 'bld', hgt: 11, label: '复核闭环' },
+    { x: 730, y: 320, w: 210, h: 120, kind: 'bld', hgt: 11, label: '归档上报' },
+    { x: 90, y: 380, w: 210, h: 110, kind: 'bld', hgt: 9, label: '患者查验' },
+  ],
+  paths: [
+    { d: 'M 290 240 L 400 240', tone: 'flow', w: 3 },
+    { d: 'M 525 150 L 730 190', tone: 'flow', w: 2.6 },
+    { d: 'M 525 320 L 730 380', tone: 'flow', w: 2.6 },
+    { d: 'M 300 300 L 300 380', tone: 'flow', w: 2, dashed: true },
+    { d: 'M 650 320 L 730 380', tone: 'flow', w: 1.8, dashed: true },
+  ],
+  nodes: [
+    { x: 400, y: 240, status: 'ok' },
+    { x: 525, y: 240, status: 'warn' },
+  ],
+  texts: [
+    { x: 180, y: 330, text: '现行 …007-03 · 第 3 版', size: 9, tone: 'hint', anchor: 'middle' },
+    { x: 525, y: 345, text: '≥2 次修订 / 30 min 撤回', size: 9, tone: 'hint', anchor: 'middle' },
+    { x: 835, y: 270, text: '写说明 · 留痕', size: 9, tone: 'hint', anchor: 'middle' },
+  ],
+  hotspots: [
+    {
+      x: 180, y: 240, title: '报告签发 · 医生工作台', kind: 'work', status: 'ok',
+      rows: [['今日签发', '3 份'], ['待签发', '1 份'], ['今日修订', '2 次'], ['平均签发时长', '42 分钟']],
+      note: '签发即生成报告号与摘要，患者端与大屏同时可见；修订不改报告号，只升版本（-01/-02/-03）。',
+    },
+    {
+      x: 525, y: 235, title: '报告质控中心', kind: 'station', status: 'warn',
+      rows: [['待处理条目', '1 条'], ['已闭环', '0 条'], ['修订率', '50%（1/2 份）'], ['撤回率', '0%（0/2 份）']],
+      note: '入队规则：同一报告累计 ≥2 次修订，或签发后 30 分钟内撤回。条目关闭须写 ≥6 字处理说明。',
+    },
+    {
+      x: 835, y: 190, title: '复核闭环 · 病案质控科', kind: 'station', status: 'ok',
+      rows: [['本周复核', '6 条'], ['高优先级', '2 条'], ['平均复核时长', '3.4 小时'], ['纳入科内讲评', '1 条']],
+      note: '复核人调阅原始测量记录后判定结论是否成立；处理说明留痕，患者端看到的是最终版报告。',
+    },
+    {
+      x: 835, y: 380, title: '归档 · 监管上报', kind: 'station', status: 'ok',
+      rows: [['已归档报告', '2 份'], ['已上报', '2 份'], ['上报差异', '0'], ['上报失败', '0']],
+      note: '只上报现行版本；被替代版本与已撤回版本留档但不入监管口径。',
+    },
+    {
+      x: 195, y: 435, title: '患者端 · 报告查验', kind: 'station', status: 'ok',
+      rows: [['今日查验', '6 次'], ['摘要一致', '6 次'], ['旧版提示', '0 次'], ['作废提示', '0 次']],
+      note: '扫码比对报告号 + 摘要：现行版通过，旧版提示已被替代，撤回件直接提示作废原因。',
+    },
+  ],
+};
+
 /** 门诊住院：大厅 / 诊区 / 采血检验 / 超声内镜 / 日间手术 / 住院病区 / 药房 */
 const MED_CLINIC: Scene = {
   vb: '0 0 1000 620',
@@ -5141,6 +5201,7 @@ export const SCENES: Record<string, Scene> = {
   'med-clinic': MED_CLINIC,
   'med-ai': MED_AI,
   'med-follow': MED_FOLLOW,
+  'med-report': MED_REPORT,
   medical: MED_CAMPUS,
   'agri-overview': AGRIG_OVERVIEW,
   'agri-env': AGRIG_ENV,

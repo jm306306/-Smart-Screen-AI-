@@ -33,6 +33,24 @@ export class ProjectStudioController {
     return this.studio.get(id, tenantId || 'local-bjgd');
   }
 
+  /** 新增页面：页数由业务决定（4/6/7/8 页均可），配置中心与项目清单同步 */
+  @Post('projects/:id/pages')
+  addPage(@Param('id') id: string, @Body() body: { title?: string; copyFromPageId?: string; menuKey?: string; label?: string; tenantId?: string }) {
+    return this.studio.addPage(id, body, body.tenantId || 'local-bjgd');
+  }
+
+  /** 删除页面：首页与最后一页由服务端拒绝 */
+  @Delete('projects/:id/pages/:pageId')
+  removePage(@Param('id') id: string, @Param('pageId') pageId: string, @Query('tenantId') tenantId?: string) {
+    return this.studio.removePage(id, pageId, tenantId || 'local-bjgd');
+  }
+
+  /** 菜单改名 / 排序：一次写回所有页面 */
+  @Post('projects/:id/menu')
+  saveMenu(@Param('id') id: string, @Body() body: { menu?: Array<{ key: string; label: string }>; tenantId?: string }) {
+    return this.studio.saveMenu(id, body.menu ?? [], body.tenantId || 'local-bjgd');
+  }
+
   @Patch('projects/:id/pages/:pageId/modules/:moduleId/binding')
   updateBinding(
     @Param('id') id: string,

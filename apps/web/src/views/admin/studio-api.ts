@@ -116,6 +116,41 @@ export async function createProject(body: {
   });
 }
 
+/** 新增页面：配置中心 + 项目页面清单一次写回（4/6/7/8 页同理） */
+export async function addProjectPage(
+  projectId: string,
+  input: { title: string; copyFromPageId?: string; menuKey?: string; label?: string; tenantId?: string },
+): Promise<StudioProject> {
+  return req(`/api/studio/projects/${encodeURIComponent(projectId)}/pages`, {
+    method: 'POST',
+    body: JSON.stringify({ tenantId: 'local-bjgd', ...input }),
+  });
+}
+
+/** 删除页面：首页与最后一页服务端会拒 */
+export async function removeProjectPage(
+  projectId: string,
+  pageId: string,
+  tenantId = 'local-bjgd',
+): Promise<StudioProject> {
+  return req(
+    `/api/studio/projects/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}?tenantId=${encodeURIComponent(tenantId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+/** 菜单改名 / 排序：一次写回所有页面，保证大屏导航一致 */
+export async function saveProjectMenu(
+  projectId: string,
+  menu: { key: string; label: string }[],
+  tenantId = 'local-bjgd',
+): Promise<StudioProject> {
+  return req(`/api/studio/projects/${encodeURIComponent(projectId)}/menu`, {
+    method: 'POST',
+    body: JSON.stringify({ tenantId, menu }),
+  });
+}
+
 export async function updateModuleBinding(
   projectId: string,
   pageId: string,

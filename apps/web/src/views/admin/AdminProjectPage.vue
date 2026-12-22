@@ -12,7 +12,9 @@ import {
   createRecord,
   deleteRecord,
   getDataSourceStatus,
+  addProjectPage,
   getProject,
+  removeProjectPage,
   listCollections,
   listProjectTemplates,
   listProjects,
@@ -100,6 +102,54 @@ function toast(msg: string) {
   notice.value = msg;
   if (noticeTimer) window.clearTimeout(noticeTimer);
   noticeTimer = window.setTimeout(() => (notice.value = ''), 3200);
+}
+
+/* ---------------- 页面增删：页数由业务定，不跟模板死绑 ---------------- */
+const pageAddOpen = ref(false);
+const pageBusy = ref(false);
+const pageForm = reactive({ title: '', copyFromPageId: '' });
+
+function openPageAdd() {
+  pageForm.title = '';
+  pageForm.copyFromPageId = project.value?.pages[0]?.pageId ?? '';
+  pageAddOpen.value = true;
+}
+
+async function submitPageAdd() {
+  if (!project.value || pageBusy.value) return;
+  const title = pageForm.title.trim();
+  if (!title) {
+    toast('请填写新页面标题');
+    return;
+  }
+  pageBusy.value = true;
+  try {
+    const next = await addProjectPage(project.value.id, { title, copyFromPageId: pageForm.copyFromPageId || undefined });
+    pageAddOpen.value = false;
+    setProject(next);
+    selectedPageId.value = next.pages[next.pages.length - 1]?.pageId ?? selectedPageId.value;
+    toast(`已新增页面「${title}」，现在共 ${next.pages.length} 页，菜单已同步到所有页面`);
+  } catch (e: unknown) {
+    toast(e instanceof Error ? e.message : '新增页面失败');
+  } finally {
+    pageBusy.value = false;
+  }
+}
+
+async function onRemovePage(p: StudioPage) {
+  if (!project.value || pageBusy.value) return;
+  const ok = window.confirm(`删除页面「${p.title}」？该页的模块与数据源会一起移除，菜单会同步更新。`);
+  if (!ok) return;
+  pageBusy.value = true;
+  try {
+    const next = await removeProjectPage(project.value.id, p.pageId);
+    setProject(next);
+    toast(`已删除页面「${p.title}」，现在共 ${next.pages.length} 页`);
+  } catch (e: unknown) {
+    toast(e instanceof Error ? e.message : '删除页面失败');
+  } finally {
+    pageBusy.value = false;
+  }
 }
 
 function setProject(p: StudioProject) {
@@ -527,11 +577,26 @@ onMounted(async () => {
         <span class="tab-tip">每个前台页面在这里都有对应业务模块，可增删改记录；数据源页面负责接口 / MQTT 绑定。</span>
       </div>
 
+      <div v-if="tab === 'pages'" class="page-bar">
+        <span class="page-count">共 <b>{{ project.pages.length }}</b> 页 · 菜单 {{ project.pages.length }} 项</span>
+        <span class="page-bar-tip">页数不跟模板绑定：4 页、6 页、7 页、8 页都可以，新增页以现有页为蓝本复制结构</span>
+        <button class="btn ghost" :disabled="pageBusy" @click="openPageAdd">新增页面</button>
+      </div>
+
       <div v-if="tab === 'pages'" class="page-grid">
         <article v-for="p in project.pages" :key="p.pageId" class="page-card">
           <div class="page-card-head">
             <span class="page-index">{{ p.menuKey }}</span>
             <span class="page-badge">{{ p.modules.length }} 个模块</span>
+            <button
+              v-if="p.menuKey !== 'home'"
+              class="page-del"
+              :disabled="pageBusy"
+              title="删除该页面（菜单会同步移除）"
+              @click="onRemovePage(p)"
+            >
+              ×
+            </button>
           </div>
           <h3>{{ p.title }}</h3>
           <p>{{ p.subtitle }}</p>
@@ -655,6 +720,41 @@ onMounted(async () => {
     </div>
 
     <Teleport to="body">
+      <div v-if="pageAddOpen" class="mask" @click.self="pageAddOpen = false">
+        <div class="dialog create-dialog">
+          <header>
+            <b>新增页面</b>
+            <button class="x" @click="pageAddOpen = false">×</button>
+          </header>
+          <div class="dialog-body">
+            <label class="field">
+              <span>页面标题</span>
+              <input v-model="pageForm.title" maxlength="24" placeholder="如：报告质控台 / 设备诊断 / 应急指挥" />
+            </label>
+            <label class="field">
+              <span>结构蓝本</span>
+              <select v-model="pageForm.copyFromPageId">
+                <option v-for="p in project?.pages ?? []" :key="p.pageId" :value="p.pageId">{{ p.title }}（{{ p.modules.length }} 个模块）</option>
+              </select>
+            </label>
+            <div class="gen-preview">
+              <div class="gen-title">新增后会发生什么</div>
+              <ul>
+                <li>新页复制蓝本的区域与组件结构，数据可在「页面与数据源」里逐项替换</li>
+                <li>菜单新增一项，并<b>同步写入所有页面</b>，大屏导航立刻能切到新页</li>
+                <li>页面数变为 <b>{{ (project?.pages.length ?? 0) + 1 }}</b> 页，后续可继续增删到 4 / 6 / 8 页</li>
+              </ul>
+            </div>
+          </div>
+          <footer>
+            <button class="btn ghost" @click="pageAddOpen = false">取消</button>
+            <button class="btn primary" :disabled="pageBusy" @click="submitPageAdd">
+              {{ pageBusy ? '创建中…' : '确认新增' }}
+            </button>
+          </footer>
+        </div>
+      </div>
+
       <div v-if="createOpen" class="mask" @click.self="createOpen = false">
         <div class="dialog create-dialog">
           <header>
@@ -919,6 +1019,15 @@ onMounted(async () => {
 .page-card p { margin: 0 0 14px; color: #86a9a0; font-size: 11.5px; min-height: 16px; }
 .page-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .route { color: #5f837a; font-size: 10px; font-family: ui-monospace, monospace; }
+.mini.danger { color: #ff9a8a; border-color: rgba(255, 122, 96, 0.34); }
+.mini.danger:hover { color: #fff; background: rgba(255, 122, 96, 0.18); border-color: #ff7a60; }
+.page-card-head .page-badge { margin-left: auto; }
+.page-del { margin-left: 8px; flex: none; width: 20px; height: 20px; line-height: 18px; padding: 0; text-align: center; font-size: 14px; color: #7f9c96; background: transparent; border: 1px solid rgba(255, 122, 96, 0.28); border-radius: 2px; cursor: pointer; }
+.page-del:hover { color: #fff; background: rgba(255, 122, 96, 0.22); border-color: #ff7a60; }
+.page-bar { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; padding: 9px 12px; border: 1px solid rgba(71, 224, 176, 0.16); border-radius: 3px; background: rgba(10, 32, 40, 0.55); }
+.page-count { color: #cfe9e1; font-size: 12px; white-space: nowrap; }
+.page-count b { color: #47e0b0; font-size: 15px; margin: 0 2px; }
+.page-bar-tip { flex: 1; min-width: 0; color: #7f9c96; font-size: 11px; line-height: 1.5; }
 .mini { height: 26px; padding: 0 9px; margin-left: 5px; color: #a9cec4; background: transparent; border: 1px solid rgba(71, 224, 176, 0.26); border-radius: 2px; font-size: 11px; cursor: pointer; }
 .mini:hover { color: #fff; border-color: #47e0b0; }
 .mini.solid { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
