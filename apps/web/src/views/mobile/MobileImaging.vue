@@ -4,7 +4,7 @@
  * 对标小荷健康 / 联影智能：原始影像 + AI 病灶标注 + 结构化结论 + 历史对比 + 随访建议
  * 阅片能力：多序列（平扫 / 增强双期）切换、窗宽窗位预设、按层滑动浏览、随访体积与倍增时间
  */
-const props = defineProps<{ onBack: () => void; onOpen?: (view: 'register') => void }>();
+const props = defineProps<{ onBack: () => void; onOpen?: (view: 'register' | 'imreport') => void }>();
 
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { emitMedicalEvent } from './live';
@@ -150,6 +150,15 @@ const onLesionSlice = computed(() => slice.value >= LESION_FROM && slice.value <
         <span class="im-ai-chip"><SvgIcon icon="mdi:robot-outline" :size="13" color="#0d6f68" />AI 已阅片</span>
       </div>
     </header>
+
+    <div class="im-rpt" @click="props.onOpen?.('imreport')">
+      <span class="im-rpt-ic"><SvgIcon icon="mdi:file-certificate-outline" :size="15" color="#0d6f68" /></span>
+      <div class="im-rpt-txt">
+        <b>影像诊断报告 · 已签发</b>
+        <small>2026-12-18 11:05 · 张建国 主任医师 · RPT20261218026-01</small>
+      </div>
+      <span class="im-rpt-go">查看报告<SvgIcon icon="mdi:chevron-right" :size="14" color="#0d6f68" /></span>
+    </div>
 
     <section class="im-card im-viewer">
       <div class="im-viewer-top">
@@ -380,6 +389,12 @@ const onLesionSlice = computed(() => slice.value >= LESION_FROM && slice.value <
 </template>
 
 <style scoped>
+.im-rpt { display: flex; align-items: center; gap: 8px; margin: 10px 12px 0; padding: 9px 10px; border-radius: 10px; background: #eef8f7; border: 1px solid #d6ece9; cursor: pointer; }
+.im-rpt-ic { flex: none; width: 26px; height: 26px; border-radius: 8px; background: #fff; display: flex; align-items: center; justify-content: center; }
+.im-rpt-txt { flex: 1; min-width: 0; }
+.im-rpt-txt b { display: block; font-size: 11px; color: #17343c; font-weight: 600; }
+.im-rpt-txt small { display: block; font-size: 8.5px; color: #7d979c; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.im-rpt-go { flex: none; display: inline-flex; align-items: center; font-size: 9.5px; color: #0d6f68; }
 .im-page { padding: 0 0 28px; background: #f3f6f7; width: 100%; max-width: 430px; margin: 0 auto; overflow-x: hidden; box-sizing: border-box; }
 .im-head { background: linear-gradient(160deg, #0fa3a3, #0b837f 78%); padding: 6px 14px 14px; color: #fff; }
 .im-nav { display: flex; align-items: center; gap: 8px; padding: 4px 0 10px; }

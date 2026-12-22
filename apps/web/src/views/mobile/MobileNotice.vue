@@ -19,6 +19,7 @@ type Target =
   | 'report'
   | 'register'
   | 'imaging'
+  | 'imreport'
   | 'rx';
 const props = defineProps<{ onOpen: (view: Target) => void; onTab: (key: TabKey) => void }>();
 
@@ -44,10 +45,19 @@ const baseMessages: {
   critical?: boolean;
 }[] = [
   {
+    kind: 'rx' as Kind,
+    title: '电子处方审核通过',
+    desc: '氨氯地平片 5mg × 28 片，药师已审核，预计今日 18:00 前配送到家。',
+    time: '09:48',
+    unread: true,
+    action: '查看处方',
+    to: 'rx',
+  },
+  {
     kind: 'follow' as Kind,
     title: '胸部 CT 复查可预约',
-    desc: '距上次 CT 已 3 个月，结节按 Lung-RADS 3 需 6 个月复查薄层 CT，可预约影像科 12 月 28 日后号源。',
-    time: '10:26',
+    desc: '本次 CT 见右肺上叶 6.2 mm 磨玻璃结节（Lung-RADS 3），需 6 个月后（2027 年 6 月）复查薄层 CT，可先锁定影像科号源。',
+    time: '12-19',
     unread: true,
     action: '去预约',
     to: 'register',
@@ -56,19 +66,19 @@ const baseMessages: {
     kind: 'report' as Kind,
     title: '检验报告已出具 · 血常规',
     desc: '白细胞 11.2 ↑、中性粒细胞比例 78.4% ↑，AI 已解读 3 项异常。',
-    time: '10:12',
+    time: '12-18',
     unread: true,
     action: '查看解读',
     to: 'report',
   },
   {
-    kind: 'rx' as Kind,
-    title: '电子处方审核通过',
-    desc: '氨氯地平片 5mg × 28 片，药师已审核，预计今日 18:00 前配送到家。',
-    time: '09:48',
+    kind: 'report' as Kind,
+    title: '影像诊断报告已签发 · 胸部 CT',
+    desc: '张建国主任医师已签发（12-18 11:05）：右肺上叶纯磨玻璃结节 6.2 mm，Lung-RADS 3 类，建议 6 个月后复查。',
+    time: '12-18',
     unread: true,
-    action: '查看处方',
-    to: 'rx',
+    action: '查看报告',
+    to: 'imreport',
   },
   {
     kind: 'follow' as Kind,

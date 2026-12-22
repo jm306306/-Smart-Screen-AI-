@@ -15,6 +15,7 @@ import MobileLab from './MobileLab.vue';
 import MobileRecord from './MobileRecord.vue';
 import MobileRegister from './MobileRegister.vue';
 import MobileImaging from './MobileImaging.vue';
+import MobileImagingReport from './MobileImagingReport.vue';
 import MobileNotice from './MobileNotice.vue';
 import MobileHospital from './MobileHospital.vue';
 import MobileMine from './MobileMine.vue';
@@ -41,6 +42,7 @@ type View =
   | 'report'
   | 'register'
   | 'imaging'
+  | 'imreport'
   | 'previsit'
   | 'refill'
   | 'pay'
@@ -66,6 +68,7 @@ const view = ref<View>(
     'report',
     'register',
     'imaging',
+    'imreport',
     'previsit',
     'refill',
     'pay',
@@ -86,7 +89,7 @@ const view = ref<View>(
 const back = () => (view.value = 'home');
 
 /** 消息 Tab 未读：原有 3 条 + 医生端新回传的提醒（每 3 s 同步一次） */
-const unread = ref(3);
+const unread = ref(4);
 /** 首页「电子处方」入口与进行中列表跟随真实处方环节，避免首页写死"待支付"与实际不同步 */
 const rxStage = ref<RxStage | null>(null);
 const RX_HOME: Record<RxStage, { tile: string; status: string }> = {
@@ -101,7 +104,7 @@ const rxHome = computed(() => (rxStage.value ? RX_HOME[rxStage.value] : RX_HOME.
 let noticeTimer: ReturnType<typeof setInterval> | null = null;
 const syncUnread = async () => {
   const [list, rx] = await Promise.all([fetchNotices(), fetchPrescription()]);
-  unread.value = 3 + list.length;
+  unread.value = 4 + list.length;
   if (rx) rxStage.value = rx.stage;
 };
 onMounted(() => {
@@ -168,6 +171,7 @@ const orders = computed<{ title: string; meta: string; status: string; view: Vie
   <MobileConsult v-else-if="view === 'consult'" :on-back="back" :on-open="go" />
   <MobileReport v-else-if="view === 'report'" :on-back="back" />
   <MobileImaging v-else-if="view === 'imaging'" :on-back="back" :on-open="go" />
+  <MobileImagingReport v-else-if="view === 'imreport'" :on-back="back" :on-open="go" />
   <MobileNotice v-else-if="view === 'notice'" :on-open="go" :on-tab="go" />
   <MobileHospital v-else-if="view === 'hospital'" :on-open="go" :on-tab="go" />
   <MobileMine v-else-if="view === 'mine'" :on-open="go" :on-tab="go" />
