@@ -203,6 +203,8 @@ function stateColorOf(name: string): string | undefined {
 
 /** 兼容页面通用的 series 形态（模板里 81 处都是这种） */
 function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
+  // 环形图例竖排在右侧要占 ~90px；格子窄于 420px 时图例会被裁掉、还挤扁饼体，
+  // 这种格子直接不出图例，靠扇区外侧标签（带数值）说明，信息不丢
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
   const textColor = '#cfe3ff';
   const axis = {
@@ -324,7 +326,8 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
               text: props.centerText ? String(props.centerText) : totalText,
               subtext: props.centerText ? '分类占比' : '总数',
               left: props.showLegend ? '38%' : '50%',
-              top: '50%',
+              // 总数模式是「数字 + 总数」两行，正中对齐会把副标题压到内环上，整体上移一点
+              top: props.centerText ? '50%' : '44%',
               textAlign: 'center',
               textVerticalAlign: 'middle',
               textStyle: { color: '#e8f3ff', fontSize: props.centerText ? 15 : 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
@@ -400,12 +403,21 @@ function buildOption(): Record<string, unknown> {
   };
 
   if (props.chartType === 'pie' || props.chartType === 'ring') {
-    const pieData = Array.isArray(raw)
-      ? raw.map((it: Record<string, unknown>) => ({ name: String(it.name ?? it[props.xField ?? 'name'] ?? ''), value: Number(it.value ?? it[props.valueField ?? 'value'] ?? 0) }))
-        .map((d: { name: string; value: number }) => (props.labelMin != null && d.value < props.labelMin
-          ? { ...d, label: { show: false }, labelLine: { show: false } }
-          : d))
-      : [];
+    // source-first + 环形：接口常把扇区放在 { series:[{ data:[{name,value}] }] } 里，
+    // 只认裸数组会让环图变成空环（中心显示 0），这里统一从 normalizeData 后的首条序列取
+    const pieSrc: unknown[] = Array.isArray(raw) ? raw : ((series[0]?.data ?? []) as unknown[]);
+    const pieData = pieSrc
+      .map((it: unknown, i: number) =>
+        typeof it === 'number'
+          ? { name: String(categories[i] ?? `分类${i + 1}`), value: it }
+          : {
+              name: String((it as Record<string, unknown>).name ?? categories[i] ?? `分类${i + 1}`),
+              value: Number((it as Record<string, unknown>).value ?? 0),
+            },
+      )
+      .map((d: { name: string; value: number }) => (props.labelMin != null && d.value < props.labelMin
+        ? { ...d, label: { show: false }, labelLine: { show: false } }
+        : d));
     const total = pieData.reduce((a, b) => a + b.value, 0);
     const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
     return {
@@ -418,7 +430,8 @@ function buildOption(): Record<string, unknown> {
               text: props.centerText ? String(props.centerText) : totalText,
               subtext: props.centerText ? '分类占比' : '总数',
               left: props.showLegend ? '38%' : '50%',
-              top: '50%',
+              // 总数模式是「数字 + 总数」两行，正中对齐会把副标题压到内环上，整体上移一点
+              top: props.centerText ? '50%' : '44%',
               textAlign: 'center',
               textVerticalAlign: 'middle',
               textStyle: { color: '#e8f3ff', fontSize: props.centerText ? 15 : 18, fontFamily: 'DIN Alternate, monospace', fontWeight: 700, lineHeight: 22 },
@@ -506,9 +519,13 @@ function buildOption(): Record<string, unknown> {
   };
 }
 
+let boxW = 0;
+
 function render() {
   if (!chart) return;
   try {
+    // 大屏整块画布可能被 transform 缩放：图例阈值要按**视觉宽度**判断，否则 300px 的格子会被当成 500px
+    boxW = Math.round(el.value?.getBoundingClientRect().width || el.value?.clientWidth || 0);
     const opt = buildOption();
     if (!opt || (opt.series as unknown[] | undefined)?.length === 0) {
       chart.clear();
@@ -530,7 +547,13 @@ onMounted(() => {
   render();
   window.addEventListener('resize', resize);
   // 容器尺寸变化（拖拽/自由布局改宽高）自动重绘，解决模块变宽图表不变问题
-  ro = new ResizeObserver(() => chart?.resize());
+  ro = new ResizeObserver(() => {
+    chart?.resize();
+    // 首次 render 可能发生在格子还没布局完（宽度按整屏算），图例开关/环半径会算错，
+    // 所以宽度明显变化时补一次重绘，而不是只 resize
+    const w = Math.round(el.value?.getBoundingClientRect().width || 0);
+    if (Math.abs(w - boxW) > 20) render();
+  });
   ro.observe(el.value);
 });
 

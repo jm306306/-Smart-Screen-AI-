@@ -135,14 +135,23 @@ const bodyStyle = computed(() => ({
  */
 const rootEl = ref<HTMLElement | null>(null);
 const rowH = ref(0);
+/** 紧凑模式：格子装不下常规 36px 表头时压表头字号与行高，而不是把最后一行裁掉半截 */
+const dense = ref(false);
 let ro: ResizeObserver | null = null;
 function measure() {
   const el = rootEl.value;
   if (!el) return;
   const n = rows.value.length || 1;
-  const avail = (el.clientHeight || 0) - 36;
+  // 自身高度会被 tableStyle 反推（越算越大），必须以父级可视高度为准
+  const box = Math.min(el.clientHeight || 0, el.parentElement?.clientHeight || Infinity);
+  dense.value = box < 140 + n * 4;
+  const headerH = dense.value ? 26 : 36;
+  // 留 6px 底部呼吸位：表格紧贴面板下边框时最后一行会被边框压住
+  const avail = box - headerH - 6;
   if (avail <= 0) return;
-  rowH.value = Math.max(38, Math.min(72, Math.floor(avail / n)));
+  // 下限 20：229×110 这类小格子，36px 表头 + 3~4 行按常规撑会顶出容器，
+  // 被父级 overflow:hidden 裁成「2 行半」，看着像丢数据
+  rowH.value = Math.max(dense.value ? 20 : 22, Math.min(72, Math.floor(avail / n)));
 }
 onMounted(() => {
   measure();
@@ -152,8 +161,9 @@ onMounted(() => {
   }
 });
 onBeforeUnmount(() => ro?.disconnect());
+const headerH = computed(() => (dense.value ? 26 : 36));
 const tableStyle = computed(() =>
-  rowH.value ? { height: `${rowH.value * rows.value.length + 36}px` } : {},
+  rowH.value ? { height: `${rowH.value * rows.value.length + headerH.value}px` } : {},
 );
 const rowStyle = computed(() => (rowH.value ? { height: `${rowH.value}px` } : {}));
 function cellClass(c: Col) {
@@ -218,7 +228,7 @@ function pctOf(row: Record<string, unknown>): string {
 </script>
 
 <template>
-  <div ref="rootEl" class="free-table" :class="{ 'is-sparse': rows.length <= 3, 'is-fill': rows.length >= 4 }" :style="bodyStyle">
+  <div ref="rootEl" class="free-table" :class="{ 'is-sparse': rows.length <= 3, 'is-fill': rows.length >= 4, 'is-dense': dense }" :style="bodyStyle">
     <!-- L1 标准数据表 -->
     <table v-if="variant === 'table'" :style="[{ fontSize: `${fontSize}px` }, tableStyle]">
       <thead>
@@ -306,7 +316,9 @@ function pctOf(row: Record<string, unknown>): string {
 </template>
 
 <style scoped>
-.free-table.is-sparse { padding-bottom: 30px; }
+.free-table.is-dense thead th { height: 26px; font-size: 11.5px; }
+.free-table.is-dense tbody td { line-height: 1.05; font-size: 11.5px; }
+.free-table.is-dense table { height: auto; }
 .free-table {
   height: 100%;
   min-height: 0;

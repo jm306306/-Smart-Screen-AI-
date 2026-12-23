@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AdminModule } from '../admin/admin.module';
 import { DataPlatformModule } from '../data-platform/data-platform.module';
+import { MedicalAnalyticsService } from './medical-analytics.service';
 import { MedicalLiveController } from './medical-live.controller';
 import { MedicalStoreService } from './medical-store.service';
 
@@ -8,6 +9,6 @@ import { MedicalStoreService } from './medical-store.service';
 @Module({
   imports: [AdminModule, DataPlatformModule],
   controllers: [MedicalLiveController],
-  providers: [MedicalStoreService],
+  providers: [MedicalStoreService, MedicalAnalyticsService],
 })
 export class MedicalModule {}

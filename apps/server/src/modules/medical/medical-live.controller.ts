@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, Get, OnModuleInit, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, NotFoundException, OnModuleInit, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { AdminService } from '../admin/admin.service';
+import { MedicalAnalyticsService } from './medical-analytics.service';
 import { MedicalStoreService } from './medical-store.service';
 import { renderImagingReportPdf } from './imaging-report.pdf';
 import { renderStudyReportPdf } from './study-report.pdf';
@@ -289,6 +290,7 @@ export class MedicalLiveController implements OnModuleInit {
   constructor(
     private readonly admin: AdminService,
     private readonly store: MedicalStoreService,
+    private readonly analytics: MedicalAnalyticsService,
   ) {}
 
   /** 启动时把持久化的医疗态合并回来；库里没有记录时保持种子数据 */
@@ -328,6 +330,31 @@ export class MedicalLiveController implements OnModuleInit {
           .slice(0, 9),
       },
     };
+  }
+
+  /**
+   * 大屏子页取数：/api/medical/analytics/<页面>/<区域>
+   *
+   * 返回的是**已经按组件形态组织好**的数据（FreeStatCard 要 items、FreeChart 要 series、
+   * FreeTable 要 list），前端不需要 dataPath 猜字段。数据来自库里的业务日聚合快照，
+   * 同一业务日重复请求结果一致；未定义的区域返回 404，避免"随便给点数据"的兜底。
+   */
+  @Get('analytics/:page/:region')
+  analyticsOf(@Param('page') page: string, @Param('region') region: string) {
+    const r = this.analytics.region(page, region);
+    if (!r) {
+      throw new NotFoundException({
+        code: 404,
+        message: `未定义的大屏取数：${page}/${region}`,
+      });
+    }
+    return r;
+  }
+
+  /** 供自检脚本核对聚合口径（总数、分时之和、科室之和） */
+  @Get('analytics/snapshot')
+  analyticsSnapshot() {
+    return { code: 200, data: this.analytics.snapshot() };
   }
 
   /** 供 FreeStatCard 直接消费：{ items }（大屏首页「运营态势 · 实时」绑定此接口） */
