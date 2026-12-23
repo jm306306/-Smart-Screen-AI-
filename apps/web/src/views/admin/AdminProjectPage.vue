@@ -85,6 +85,11 @@ const editor = reactive({
   // 否则点开抽屉随手保存一次，就会把内联样例数据顶掉
   dataPolicy: 'auto' as 'auto' | 'source-first' | 'inline-first',
   dataPath: '',
+  // 展示形态：不改数据、只改这一格怎么画。空串=跟随模板/组件默认
+  chartType: '',
+  showLegend: '' as '' | 'show' | 'hide',
+  axisMin: '',
+  axisMax: '',
 });
 const saving = ref(false);
 
@@ -93,6 +98,21 @@ const policyOptions: Array<{ value: 'source-first' | 'inline-first' | 'auto'; la
   { value: 'source-first', label: '接口优先' },
   { value: 'inline-first', label: '锁定内联' },
   { value: 'auto', label: '跟随模板' },
+];
+
+/** 展示形态可选项：与后端 normalizeDisplayOptions 的白名单保持一致 */
+const chartTypeOptions: Array<{ value: string; label: string }> = [
+  { value: '', label: '跟随模板' },
+  { value: 'line', label: '折线' },
+  { value: 'bar', label: '柱状' },
+  { value: 'area', label: '面积' },
+  { value: 'stack', label: '堆叠柱' },
+  { value: 'hbar', label: '横向条形' },
+  { value: 'dual', label: '双轴（线+柱）' },
+  { value: 'pie', label: '饼图' },
+  { value: 'ring', label: '环形' },
+  { value: 'gauge', label: '仪表盘' },
+  { value: 'radar', label: '雷达' },
 ];
 const policyDesc = computed(() => {
   if (editor.dataPolicy === 'source-first')
@@ -455,6 +475,10 @@ function editModule(m: StudioModule) {
   const p = String(o.dataPolicy ?? 'auto');
   editor.dataPolicy = p === 'source-first' || p === 'inline-first' ? p : 'auto';
   editor.dataPath = String(o.dataPath ?? '');
+  editor.chartType = typeof o.chartType === 'string' ? o.chartType : '';
+  editor.showLegend = o.showLegend === true ? 'show' : o.showLegend === false ? 'hide' : '';
+  editor.axisMin = typeof o.axisMin === 'number' ? String(o.axisMin) : '';
+  editor.axisMax = typeof o.axisMax === 'number' ? String(o.axisMax) : '';
 }
 
 function closeEditor() {
@@ -492,12 +516,27 @@ async function saveBinding() {
         }
       : { type: 'mqtt', topic: editor.topic.trim(), qos: Number(editor.qos) };
 
+  // 展示形态：空值传 null，服务端据此删除该项覆盖，回到模板默认
+  const num = (v: string): number | null => {
+    const t = v.trim();
+    if (!t) return null;
+    const n = Number(t);
+    return Number.isFinite(n) ? n : null;
+  };
+  const displayOptions = {
+    chartType: editor.chartType || null,
+    showLegend: editor.showLegend === '' ? null : editor.showLegend === 'show',
+    axisMin: num(editor.axisMin),
+    axisMax: num(editor.axisMax),
+  };
+
   saving.value = true;
   error.value = '';
   try {
     const p = await updateModuleBinding(project.value.id, activePage.value.pageId, editor.moduleId, binding, {
       dataPolicy: editor.dataPolicy,
       dataPath: editor.dataPath.trim(),
+      options: displayOptions,
     });
     project.value = p;
     selectedPageId.value = activePage.value.pageId;
@@ -966,6 +1005,43 @@ onMounted(async () => {
                 <input v-model="editor.dataPath" placeholder="例：counters、data.list、events" />
               </label>
             </div>
+
+            <div class="policy-block">
+              <div class="policy-head">
+                <b>展示形态</b>
+                <span>只改这一格怎么画，不动取数；对图表类模块生效</span>
+              </div>
+              <label class="field">
+                <span>图形类型</span>
+                <select v-model="editor.chartType">
+                  <option v-for="opt in chartTypeOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
+                </select>
+              </label>
+              <div class="policy-switch">
+                <button
+                  v-for="opt in [
+                    { value: '', label: '跟随模板' },
+                    { value: 'show', label: '显示图例' },
+                    { value: 'hide', label: '隐藏图例' },
+                  ]"
+                  :key="opt.value"
+                  :class="{ on: editor.showLegend === opt.value }"
+                  @click="editor.showLegend = opt.value as '' | 'show' | 'hide'"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <div class="axis-row">
+                <label class="field">
+                  <span>数值轴最小值（可选）</span>
+                  <input v-model="editor.axisMin" placeholder="留空=自动，例：7600" />
+                </label>
+                <label class="field">
+                  <span>数值轴最大值（可选）</span>
+                  <input v-model="editor.axisMax" placeholder="留空=自动" />
+                </label>
+              </div>
+            </div>
             <p class="hint">保存后同步写回页面配置与项目清单，不另建页面业务表；前台下一次加载直接使用新绑定。</p>
           </div>
           <footer>
@@ -1154,6 +1230,8 @@ onMounted(async () => {
 .policy-switch button { flex: 1; height: 30px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
 .policy-switch button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
 .policy-desc { margin: 0 0 10px; font-size: 11px; line-height: 1.6; color: #7fa79c; }
+.axis-row { display: flex; gap: 8px; }
+.axis-row .field { flex: 1; }
 .edit-title { margin-bottom: 12px; color: #cffff2; font-size: 12.5px; }
 .hint { margin: 4px 0 0; color: #72968b; font-size: 11px; line-height: 1.6; }
 .gen-preview { padding: 12px; border: 1px solid rgba(71, 224, 176, 0.18); background: rgba(71, 224, 176, 0.04); }

@@ -158,7 +158,7 @@ export async function updateModuleBinding(
   pageId: string,
   moduleId: string,
   binding: StudioBinding,
-  opts: { dataPolicy?: string; dataPath?: string } = {},
+  opts: { dataPolicy?: string; dataPath?: string; options?: Record<string, unknown> } = {},
 ): Promise<StudioProject> {
   return req<StudioProject>(
     `/api/studio/projects/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}/modules/${encodeURIComponent(moduleId)}/binding`,

@@ -341,7 +341,10 @@ export class MedicalLiveController implements OnModuleInit {
    */
   @Get('analytics/:page/:region')
   analyticsOf(@Param('page') page: string, @Param('region') region: string) {
-    const r = this.analytics.region(page, region);
+    // 报告质控台不看"业务日聚合"，看的是**当前工作流状态**：谁签了几份、哪份在改、质控队列还开着几条。
+    // 这类数据必须直接读内存/库里的医疗态，才可能和医生端刚点的"修订/撤回"对上；
+    // 走种子快照会出现"医生端改了、大屏还是昨天的数"。
+    const r = page === 'nav5' ? this.nav5Region(region) : this.analytics.region(page, region);
     if (!r) {
       throw new NotFoundException({
         code: 404,
@@ -349,6 +352,103 @@ export class MedicalLiveController implements OnModuleInit {
       });
     }
     return r;
+  }
+
+  /** 报告质控台的实时取数（口径全部来自 state.reports / state.qc，不造数） */
+  private nav5Region(region: string): { code: number; data: unknown } | null {
+    const stats = qcStats(state.reports, state.qc);
+    const RULE: Record<string, string> = {
+      REPEAT_REVISE: '反复修订',
+      QUICK_RETRACT: '30 min 撤回',
+      RETRACT: '常规撤回',
+    };
+    const day = (at?: string) => (at ?? '').slice(5, 10); // 'YYYY-MM-DD HH:mm' → 'MM-DD'
+    const days: string[] = [];
+    const bizEnd = MedicalAnalyticsService.BIZ_DATE;
+    const end = new Date(`${bizEnd}T00:00:00`);
+    for (let i = 6; i >= 0; i -= 1) {
+      const d = new Date(end.getTime() - i * 86400000);
+      days.push(`${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`);
+    }
+
+    switch (region) {
+      case 's1':
+        return {
+          code: 200,
+          data: {
+            items: [
+              { label: '待处理', value: `${stats.openCount} 条` },
+              { label: '已闭环', value: `${stats.closedCount} 条` },
+              { label: '修订率', value: `${stats.reviseRate}%` },
+            ],
+          },
+        };
+      case 's2': {
+        const qcRows = state.qc
+          .slice()
+          .sort((x, y) => (x.status === y.status ? y.id - x.id : x.status === 'open' ? -1 : 1))
+          .map((q) => ({
+            no: q.reportNo,
+            rule: RULE[q.rule] ?? q.rule,
+            status: q.status === 'open' ? '待处理' : '已闭环',
+          }));
+        const inQc = new Set(state.qc.map((q) => q.reportNo));
+        // 台账要能回答"这一期质控覆盖了哪些报告"，所以把没有命中的报告也列出来，标注无异常
+        const clean = state.reports
+          .filter((r) => r.reportNo && !inQc.has(r.reportNo))
+          .map((r) => ({ no: r.reportNo as string, rule: '无异常', status: '—' }));
+        return { code: 200, data: { list: [...qcRows, ...clean] } };
+      }
+      case 's3': {
+        // 修订原因分布：按质控规则聚合（规则就是"为什么被拎出来"的成因分类）。
+        // 三类规则固定全量输出、命中 0 也保留：只有条目的分类被删掉时，
+        // 看的人会以为"系统没有这条规则"，而不是"这期没触发"。
+        const data = Object.keys(RULE).map((k) => ({
+          name: RULE[k],
+          value: state.qc.filter((q) => q.rule === k).length,
+        }));
+        data.sort((a, b) => b.value - a.value);
+        return { code: 200, data: { series: [{ name: '条数', data }] } };
+      }
+      case 's7':
+        return {
+          code: 200,
+          data: {
+            list: state.reports
+              .filter((r) => r.reportNo)
+              .slice()
+              .sort((x, y) => String(y.issuedAt ?? '').localeCompare(String(x.issuedAt ?? '')))
+              .map((r) => ({ no: r.reportNo as string, at: (r.issuedAt ?? '').slice(5) })),
+          },
+        };
+      case 's8': {
+        const issued = days.map(
+          (d) => state.reports.filter((r) => r.reportNo && day(r.issuedAt) === d).length,
+        );
+        const revised = days.map(
+          (d) => state.qc.filter((q) => q.rule === 'REPEAT_REVISE' && day(q.at) === d).length,
+        );
+        const voided = days.map(
+          (d) =>
+            state.qc.filter(
+              (q) => (q.rule === 'QUICK_RETRACT' || q.rule === 'RETRACT') && day(q.at) === d,
+            ).length,
+        );
+        return {
+          code: 200,
+          data: {
+            categories: days,
+            series: [
+              { name: '签发', data: issued },
+              { name: '修订', data: revised },
+              { name: '撤回', data: voided },
+            ],
+          },
+        };
+      }
+      default:
+        return null;
+    }
   }
 
   /** 供自检脚本核对聚合口径（总数、分时之和、科室之和） */

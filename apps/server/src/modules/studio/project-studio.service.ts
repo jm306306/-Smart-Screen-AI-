@@ -165,6 +165,65 @@ function parseJson<T>(raw: string | null | undefined, fallback: T): T {
   }
 }
 
+const CHART_TYPES = ['line', 'bar', 'area', 'stack', 'hbar', 'dual', 'pie', 'ring', 'gauge', 'radar'];
+
+/**
+ * 展示形态补丁（白名单）
+ *
+ * 为什么需要它：后台原来只能改「数据从哪来」，不能改「这块怎么画」。同一个聚合接口，
+ * 单序列近 8000 的曲线从 0 起算就是一条直线，多序列量级差 3 倍挤一根轴也会失真，
+ * 这些都属于展示决策，必须在后台可调、可回滚，而不是改代码发版。
+ * 只放行展示相关的有限字段，业务数据（series / items / list）一律不允许从后台覆盖。
+ */
+function normalizeDisplayOptions(input: unknown): Record<string, unknown> {
+  if (input == null) return {};
+  if (typeof input !== 'object' || Array.isArray(input)) {
+    throw new BadRequestException('展示形态必须是对象，如 { "chartType": "dual" }');
+  }
+  const raw = input as Record<string, unknown>;
+  const allowed = ['chartType', 'showLegend', 'axisMin', 'axisMax', 'labelMin', 'unit', 'centerText'];
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!allowed.includes(key)) {
+      throw new BadRequestException({
+        ok: false,
+        code: 400,
+        message: `不支持的展示字段「${key}」，可用：${allowed.join(' / ')}`,
+      });
+    }
+    if (value === null) {
+      out[key] = null; // 传 null 表示删掉这项覆盖，回到模板默认
+      continue;
+    }
+    if (key === 'chartType') {
+      const t = String(value);
+      if (!CHART_TYPES.includes(t)) {
+        throw new BadRequestException({
+          ok: false,
+          code: 400,
+          message: `chartType 只能是 ${CHART_TYPES.join(' / ')}，收到「${t}」`,
+        });
+      }
+      out.chartType = t;
+    } else if (key === 'showLegend') {
+      if (typeof value !== 'boolean') throw new BadRequestException('showLegend 只能是 true / false');
+      out.showLegend = value;
+    } else if (key === 'axisMin' || key === 'axisMax' || key === 'labelMin') {
+      const n = Number(value);
+      if (!Number.isFinite(n)) throw new BadRequestException(`${key} 必须是数字`);
+      out[key] = n;
+    } else if (key === 'unit' || key === 'centerText') {
+      const s = String(value).trim();
+      if (s.length > 16) throw new BadRequestException(`${key} 最长 16 个字符`);
+      out[key] = s;
+    } else {
+      // 枚举之外的 key 已在上面拦掉，这里不会再走到
+      throw new BadRequestException(`不支持的展示字段「${key}」`);
+    }
+  }
+  return out;
+}
+
 function nowDb(): string {
   return new Date().toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -798,7 +857,11 @@ export class ProjectStudioService implements OnModuleInit {
     moduleId: string,
     binding: unknown,
     tenantId = DEFAULT_TENANT,
-    opts: { dataPolicy?: string; dataPath?: string } = {},
+    opts: {
+      dataPolicy?: string;
+      dataPath?: string;
+      options?: Record<string, unknown>;
+    } = {},
   ) {
     const project = this.get(projectId, tenantId);
     const page = project.pages.find((p) => p.pageId === pageId);
@@ -829,6 +892,8 @@ export class ProjectStudioService implements OnModuleInit {
       }
     }
 
+    const display = normalizeDisplayOptions(opts.options);
+
     const pageItem = this.configs
       .listPages(tenantId, projectId)
       .find((p) => ((p.page as { id?: string }).id ?? '') === pageId);
@@ -841,6 +906,11 @@ export class ProjectStudioService implements OnModuleInit {
       const o: Record<string, unknown> = { ...(prev ?? {}), dataPolicy: policy };
       if (dataPath) o.dataPath = dataPath;
       else delete o.dataPath;
+      // 展示形态补丁覆盖模板默认；null 表示删除该项覆盖
+      for (const [k, v] of Object.entries(display)) {
+        if (v === null) delete o[k];
+        else o[k] = v;
+      }
       return o;
     };
     const regions = (current.regions ?? []).map((r) =>

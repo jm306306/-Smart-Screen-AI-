@@ -41,6 +41,8 @@ interface ChartOpts {
   colors?: string[];
   /** 数值轴最小值：趋势波动小（如供气量 268—286）时避免曲线贴顶变成直线 */
   axisMin?: number;
+  /** 数值轴最大值：与 axisMin 配对使用，固定量程便于跨页对比同一指标 */
+  axisMax?: number;
   /** 饼/环图：数值小于该阈值的扇区不显示引线标签（小扇区标签易挤成一团，可看图例） */
   labelMin?: number;
   showLegend?: boolean;
@@ -201,8 +203,28 @@ function stateColorOf(name: string): string | undefined {
   return undefined;
 }
 
-/** 兼容页面通用的 series 形态（模板里 81 处都是这种） */
-function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
+/** 兼容页面通用的 series 形态（模板里 81 处都是这种）
+ *  catsOverride：接口返回的 categories 优先于模板内联 categories。
+ *  否则接口换了时间维度（如近 7 日从 12-12~12-18 变成 12-17~12-23），
+ *  数字是新的、轴标签还是旧的 —— 这是最难被发现的数据错位。
+ */
+/** 轴量程只允许“收窄”，不允许把数据裁掉：
+ *  axisMin 高于本组最小值、或 axisMax 低于最大值时一律忽略，回退自动量程。
+ *  否则后台填错一个数（如把 8,642 的门诊分时轴写成 min=2000），整块图会变成空白，
+ *  而且页面不报错——这类静默失效必须在组件层兜住。
+ */
+function axisRange(vals: number[]): { min?: number; max?: number } {
+  const clean = vals.filter((v) => Number.isFinite(v));
+  if (!clean.length) return {};
+  const lo = Math.min(...clean);
+  const hi = Math.max(...clean);
+  const out: { min?: number; max?: number } = {};
+  if (props.axisMin != null && Number.isFinite(props.axisMin) && props.axisMin <= lo) out.min = props.axisMin;
+  if (props.axisMax != null && Number.isFinite(props.axisMax) && props.axisMax >= hi) out.max = props.axisMax;
+  return out;
+}
+
+function optionFromSeries(users: ChartSeries[], catsOverride?: string[]): Record<string, unknown> {
   // 环形图例竖排在右侧要占 ~90px；格子窄于 420px 时图例会被裁掉、还挤扁饼体，
   // 这种格子直接不出图例，靠扇区外侧标签（带数值）说明，信息不丢
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
@@ -213,11 +235,28 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
     axisTick: { show: false },
     splitLine: { show: true, lineStyle: { color: 'rgba(96, 158, 226, 0.09)', type: 'dashed' } },
   };
-  const cats = props.categories?.length ? props.categories : users[0]?.categories?.length ? users[0].categories : timeAxis(users[0]?.data?.length ?? 7);
+  // 具名对象序列（[{name:'反复修订', value:1}]）没有 categories，
+  // 必须用 name 当类目轴，否则横向条形会退化成一个空轴 + 一根本地坐标数字。
+  const namedCats = (() => {
+    const d = users[0]?.data ?? [];
+    if (!d.length) return [] as string[];
+    return d.every((it) => it && typeof it === 'object' && 'name' in it)
+      ? d.map((it) => String((it as { name?: unknown }).name ?? ''))
+      : ([] as string[]);
+  })();
+  const cats = catsOverride?.length
+    ? catsOverride
+    : props.categories?.length
+      ? props.categories
+      : users[0]?.categories?.length
+        ? users[0].categories
+        : namedCats.length
+          ? namedCats
+          : timeAxis(users[0]?.data?.length ?? 7);
   const nums = (u: ChartSeries) => (u.data ?? []).map((d) => (typeof d === 'number' ? d : d.value));
   const vals = users.flatMap(nums);
   const peak = Math.max(1, ...vals);
-  const yMin = props.axisMin != null ? { min: props.axisMin } : {};
+  const yMin = axisRange(vals);
 
   // C4 堆叠柱（总量构成横向堆叠，看结构不看单值）
   if (props.chartType === 'stack') {
@@ -243,7 +282,7 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
       color: colors,
       tooltip: { trigger: 'axis', confine: true, axisPointer: { type: 'shadow' } },
       legend: { show: false },
-      grid: { left: 8, right: 30, top: 12, bottom: 8, containLabel: true },
+      grid: { left: 8, right: density().compact ? 18 : 30, top: 12, bottom: 8, containLabel: true },
       xAxis: { type: 'value', ...axis },
       yAxis: { type: 'category', data: cats, inverse: true, ...axis, splitLine: { show: false },
         axisLabel: { color: 'rgba(180, 210, 240, 0.78)', fontSize: 11 } },
@@ -493,20 +532,42 @@ function buildOption(): Record<string, unknown> {
 
   // 多序列扩展：堆叠/横向/雷达/双轴统一走 series 分支，避免两套 option 逻辑分叉
   if (['stack', 'hbar', 'radar', 'dual'].includes(props.chartType ?? '')) {
-    return optionFromSeries(series.map((it) => ({ name: it.name, data: it.data, categories })));
+    // 第三个坑：接口换了时间维度时，双轴/堆叠/横条/雷达也必须吃到接口的 categories，
+    // 否则数值是新的、x 轴还印着模板旧日期（12-12~12-18），是最隐蔽的数据错位。
+    return optionFromSeries(
+      series.map((it) => ({ name: it.name, data: it.data, categories })),
+      categories,
+    );
   }
 
   // bar / line
   const yFields = (props.yField ?? 'value').split(',').map((s) => s.trim());
   const isArea2 = props.chartType === 'area';
   const type: 'line' | 'bar' = props.chartType === 'line' || isArea2 ? 'line' : 'bar';
+  const dn = density();
+  const showLegend2 = props.showLegend !== false && (yFields.length > 1 || series.length > 1);
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
-    legend: { show: props.showLegend && yFields.length > 1, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
-    grid: { left: 44, right: 18, top: 28, bottom: 30, containLabel: true },
-    xAxis: { type: 'category', data: categories, ...axis, splitLine: { show: false } },
-    yAxis: { type: 'value', name: props.unit ?? '', ...axis },
+    legend: { show: showLegend2, textStyle: { color: textColor, fontSize: 11 }, bottom: 0 },
+    grid: { ...dn.grid, bottom: showLegend2 ? dn.grid.bottom + 6 : dn.grid.bottom },
+    xAxis: {
+      type: 'category',
+      data: categories,
+      ...axis,
+      splitLine: { show: false },
+      axisLabel: { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize, hideOverlap: true },
+    },
+    // 单序列但数值量大（近 7 日门诊 8200~8642）时，从 0 起算就是一条直线，
+    // 后台可传 axisMin 收窄量程；不传则保持 0 基线，不做偷偷截断
+    yAxis: {
+      type: 'value',
+      name: props.unit ?? '',
+      ...axis,
+      splitNumber: dn.splitNumber,
+      axisLabel: { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize },
+      ...axisRange(series.flatMap((s) => s.data.map((v) => Number(v)))),
+    },
     series: series.map((s, i) => ({
       name: s.name,
       type,
@@ -520,12 +581,35 @@ function buildOption(): Record<string, unknown> {
 }
 
 let boxW = 0;
+let boxH = 0;
+
+/** 小格子密度：nav5 / 台账类页面常把趋势图塞进 150px 高的格子，
+ *  默认 5 段刻度 + 30px 轴留白会直接把柱体挤出面板（底部被裁）。
+ *  这里只对“矮格子”收紧刻度与留白，正常格子沿用原参数，避免回归其它行业首页。
+ */
+function density() {
+  const h = boxH;
+  const compact = h > 0 && h < 150;
+  return {
+    compact,
+    splitNumber: compact ? 2 : h > 0 && h < 210 ? 4 : 5,
+    fontSize: compact ? 9 : 11,
+    grid: {
+      left: compact ? 34 : 44,
+      right: compact ? 10 : 18,
+      top: compact ? 14 : 28,
+      bottom: compact ? 16 : 30,
+      containLabel: true,
+    },
+  };
+}
 
 function render() {
   if (!chart) return;
   try {
     // 大屏整块画布可能被 transform 缩放：图例阈值要按**视觉宽度**判断，否则 300px 的格子会被当成 500px
     boxW = Math.round(el.value?.getBoundingClientRect().width || el.value?.clientWidth || 0);
+    boxH = Math.round(el.value?.getBoundingClientRect().height || el.value?.clientHeight || 0);
     const opt = buildOption();
     if (!opt || (opt.series as unknown[] | undefined)?.length === 0) {
       chart.clear();
@@ -551,8 +635,10 @@ onMounted(() => {
     chart?.resize();
     // 首次 render 可能发生在格子还没布局完（宽度按整屏算），图例开关/环半径会算错，
     // 所以宽度明显变化时补一次重绘，而不是只 resize
-    const w = Math.round(el.value?.getBoundingClientRect().width || 0);
-    if (Math.abs(w - boxW) > 20) render();
+    const rect = el.value?.getBoundingClientRect();
+    const w = Math.round(rect?.width || 0);
+    const h = Math.round(rect?.height || 0);
+    if (Math.abs(w - boxW) > 20 || Math.abs(h - boxH) > 20) render();
   });
   ro.observe(el.value);
 });

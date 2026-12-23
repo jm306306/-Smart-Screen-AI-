@@ -64,6 +64,8 @@ export class ProjectStudioController {
       dataPolicy?: 'auto' | 'source-first' | 'inline-first';
       /** 接口字段非标准时的点号取值路径，如 counters、data.list */
       dataPath?: string;
+      /** 展示形态补丁：chartType / axisMin / axisMax / showLegend / labelMin / unit 等（白名单校验） */
+      options?: Record<string, unknown>;
     },
   ) {
     return this.studio.updateBinding(
@@ -72,7 +74,7 @@ export class ProjectStudioController {
       moduleId,
       body.binding,
       body.tenantId || 'local-bjgd',
-      { dataPolicy: body.dataPolicy, dataPath: body.dataPath },
+      { dataPolicy: body.dataPolicy, dataPath: body.dataPath, options: body.options },
     );
   }
 
