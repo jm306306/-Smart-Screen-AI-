@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Post, Query, Req, Res } from '@nestjs/common';
+import { AdminService } from '../admin/admin.service';
 import { renderImagingReportPdf } from './imaging-report.pdf';
 import { renderStudyReportPdf } from './study-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
@@ -284,6 +285,15 @@ function nowHm(): string {
 
 @Controller('medical')
 export class MedicalLiveController {
+  constructor(private readonly admin: AdminService) {}
+
+  /** 医疗写入留痕：主体取自会话（AuthGuard 注入 req.user），不再信任请求体里的 actor */
+  private trail(req: any, action: string, targetType: string, targetId: string, params: unknown) {
+    const actor = req?.user?.name ?? req?.user?.sub ?? 'unknown';
+    const ip = String(req?.headers?.['x-forwarded-for'] ?? req?.ip ?? '-').split(',')[0].trim();
+    this.admin.audit(actor, action, targetType, targetId, { ...(params as object), role: req?.user?.role }, 'ok', ip);
+  }
+
   @Get('live')
   live() {
     const c = state.counters;
@@ -409,12 +419,12 @@ export class MedicalLiveController {
 
   /** 关闭质控条目：必须写处理说明，关闭人留痕（谁认的这笔账要能追） */
   @Post('qc/close')
-  closeQc(@Body() body: { id?: number; note?: string; by?: string }) {
+  closeQc(@Body() body: { id?: number; note?: string; by?: string }, @Req() req: any) {
     const item = state.qc.find((i) => i.id === Number(body?.id));
-    if (!item) return { code: 400, message: '未找到该质控条目', data: null };
-    if (item.status === 'closed') return { code: 400, message: '该条目已关闭', data: null };
+    if (!item) throw new BadRequestException({ code: 400, message: '未找到该质控条目', data: null });
+    if (item.status === 'closed') throw new BadRequestException({ code: 400, message: '该条目已关闭', data: null });
     const note = (body?.note ?? '').trim();
-    if (note.length < 6) return { code: 400, message: '处理说明至少 6 个字，需说明如何复核', data: null };
+    if (note.length < 6) throw new BadRequestException({ code: 400, message: '处理说明至少 6 个字，需说明如何复核', data: null });
     item.status = 'closed';
     item.closedAt = nowText();
     item.closeNote = `${body?.by?.trim() || '张建军'}：${note}`;
@@ -428,18 +438,19 @@ export class MedicalLiveController {
       at: item.closedAt.slice(11, 16),
     });
     state.events = state.events.slice(0, 40);
+    this.trail(req, 'medical.qc.close', 'qc', String(item.id), { reportNo: item.reportNo, note });
     return { code: 200, data: { item, stats: qcStats(state.reports, state.qc) } };
   }
 
   /** 报告修订：签发后写错不能改字，只能出下一版，旧版标作废（历史可查） */
   @Post('reports/revise')
-  revise(@Body() body: { studyNo?: string; finding?: string; impression?: string; reason?: string; doctor?: string }) {
+  revise(@Body() body: { studyNo?: string; finding?: string; impression?: string; reason?: string; doctor?: string }, @Req() req: any) {
     const r = state.reports.find((it) => it.studyNo === body?.studyNo);
     const finding = body?.finding ?? '';
     const impression = body?.impression ?? '';
     const reason = body?.reason ?? '';
     const err = checkRevisable(r, finding, impression, reason);
-    if (err || !r) return { code: 400, message: REVISE_MSG[err ?? 'STUDY_NOT_FOUND'], data: null };
+    if (err || !r) throw new BadRequestException({ code: 400, message: REVISE_MSG[err ?? 'STUDY_NOT_FOUND'], data: null });
 
     const prevNo = r.reportNo ?? '';
     const doctor = body?.doctor?.trim() || r.doctor || '张建军 · 主治医师 · 心血管内科';
@@ -468,18 +479,19 @@ export class MedicalLiveController {
       at: hm,
     });
     state.notices = state.notices.slice(0, 20);
+    this.trail(req, 'medical.report.revise', 'report', r.studyNo, { reportNo: r.reportNo, previousReportNo: prevNo, version: r.version, reason: reason.trim() });
     return { code: 200, data: { report: r, previousReportNo: prevNo } };
   }
 
   /** 报告撤回：整份作废，不产生新版；患者端下载与验真随之失效 */
   @Post('reports/void')
-  voidOne(@Body() body: { studyNo?: string; reason?: string }) {
+  voidOne(@Body() body: { studyNo?: string; reason?: string }, @Req() req: any) {
     const r = state.reports.find((it) => it.studyNo === body?.studyNo);
     const reason = (body?.reason ?? '').trim();
-    if (!r) return { code: 400, message: '未找到该检查号', data: null };
-    if (r.status === 'voided') return { code: 400, message: '该报告已撤回，无需重复操作', data: null };
-    if (r.status !== 'issued') return { code: 400, message: '报告尚未签发，无需撤回', data: null };
-    if (reason.length < 8) return { code: 400, message: '撤回原因至少 8 个字，需记录在案', data: null };
+    if (!r) throw new BadRequestException({ code: 400, message: '未找到该检查号', data: null });
+    if (r.status === 'voided') throw new BadRequestException({ code: 400, message: '该报告已撤回，无需重复操作', data: null });
+    if (r.status !== 'issued') throw new BadRequestException({ code: 400, message: '报告尚未签发，无需撤回', data: null });
+    if (reason.length < 8) throw new BadRequestException({ code: 400, message: '撤回原因至少 8 个字，需记录在案', data: null });
 
     voidReport(r, reason);
     pushQc(qcOnVoid(r));
@@ -505,6 +517,7 @@ export class MedicalLiveController {
       at: hm,
     });
     state.notices = state.notices.slice(0, 20);
+    this.trail(req, 'medical.report.void', 'report', r.studyNo, { reportNo: r.reportNo, reason });
     return { code: 200, data: { report: r } };
   }
 
@@ -527,7 +540,7 @@ export class MedicalLiveController {
    * 校验拦三道：项目不存在、已签发、所见过短/未选结论——避免出现"内容空白的正式报告"。
    */
   @Post('reports/sign')
-  signReport(@Body() body: { studyNo?: string; finding?: string; impression?: string; doctor?: string }) {
+  signReport(@Body() body: { studyNo?: string; finding?: string; impression?: string; doctor?: string }, @Req() req: any) {
     const target = state.reports.find((r) => r.studyNo === body?.studyNo);
     const finding = body?.finding ?? '';
     const impression = body?.impression ?? '';
@@ -539,7 +552,7 @@ export class MedicalLiveController {
         FINDING_TOO_SHORT: '检查所见不足 20 字，无法签发',
         IMPRESSION_REQUIRED: '请先选择或填写影像/检查结论',
       };
-      return { code: 400, message: msg[err] ?? err, data: null };
+      throw new BadRequestException({ code: 400, message: msg[err] ?? err, data: null });
     }
 
     const r = target!;
@@ -574,6 +587,7 @@ export class MedicalLiveController {
       at: hm,
     });
     state.notices = state.notices.slice(0, 20);
+    this.trail(req, 'medical.report.sign', 'report', r.studyNo, { reportNo: r.reportNo, version: r.version, digest: r.digest });
 
     return { code: 200, data: { report: r } };
   }
@@ -724,7 +738,7 @@ export class MedicalLiveController {
 
   /** 支付药费 / 审方 / 配药 / 发货 / 派送 / 签收：每推进一步都落一条患者提醒 + 一条大屏事件 */
   @Post('prescriptions/advance')
-  advance(@Body() body: { to?: RxStage }) {
+  advance(@Body() body: { to?: RxStage }, @Req() req: any) {
     const rx = state.prescription;
     const idx = RX_STAGES.indexOf(rx.stage);
     const target =
@@ -747,17 +761,19 @@ export class MedicalLiveController {
       rx.timeline.push({ stage: s, at, name: RX_NODE[s].name, note: RX_NODE[s].note });
     }
     this.announce(target, rx, at);
+    this.trail(req, 'medical.rx.advance', 'prescription', rx.no, { from: rx.stage, to: target, at });
     return { code: 200, data: { prescription: rx } };
   }
 
   /** 医生端「签名并开方」：重建一张待支付处方，整条链路可反复演示 */
   @Post('prescriptions/issue')
-  issue() {
+  issue(@Req() req: any) {
     // 开方时间回推 5 分钟，走到签收刚好落在当前时刻，演示时时间线不会出现"未来时间"
     const at = minToHm(hmToMin(nowHm()) - 5);
     state.notices = state.notices.filter((n) => !RX_TITLES.has(n.title));
     state.prescription = makePrescription(at);
     this.announce('unpaid', state.prescription, at);
+    this.trail(req, 'medical.rx.issue', 'prescription', state.prescription.no, { at });
     return { code: 200, data: { prescription: state.prescription } };
   }
 
@@ -830,7 +846,7 @@ export class MedicalLiveController {
   @Post('events')
   push(@Body() body: { type?: EventType; patient?: string; dept?: string; detail?: string }) {
     const type: EventType = body?.type ?? 'consult';
-    if (!(type in TYPE_LABEL)) return { code: 400, message: `未知事件类型：${type}` };
+    if (!(type in TYPE_LABEL)) throw new BadRequestException({ code: 400, message: `未知事件类型：${type}`, data: null });
 
     const c = state.counters;
     if (type === 'register') {

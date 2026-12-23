@@ -1,8 +1,15 @@
 import { Module } from '@nestjs/common';
+import { AdminModule } from '../admin/admin.module';
+import { AuthController } from './auth.controller';
+import { AuthGuard } from './auth.guard';
+import { AuthService } from './auth.service';
 import { MockAuthController, MockGatewayController } from './mock-auth.controller';
 
-/** Mock 统一登录/网关鉴权（本地演示闭环，可被真实网关替换） */
+/** 会话与鉴权：真实账号校验 + HMAC 会话 + 全局守卫 */
 @Module({
-  controllers: [MockAuthController, MockGatewayController],
+  imports: [AdminModule],
+  controllers: [AuthController, MockAuthController, MockGatewayController],
+  providers: [AuthService, AuthGuard],
+  exports: [AuthService, AuthGuard],
 })
 export class AuthModule {}

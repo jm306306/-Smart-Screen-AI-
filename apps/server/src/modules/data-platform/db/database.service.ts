@@ -19,6 +19,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   }
 
   onModuleInit(): void {
+    if (this.db) return;
     fs.mkdirSync(path.dirname(this.path), { recursive: true });
     this.db = new DatabaseSync(this.path);
     this.db.exec('PRAGMA journal_mode = WAL;');
@@ -42,23 +43,33 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
     this.db?.close();
   }
 
+  /** 访问前自愈：模块初始化钩子的执行顺序不保证，谁先用到库谁负责把它建起来 */
+  private ensure(): void {
+    if (!this.db) this.onModuleInit();
+  }
+
   all<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T[] {
+    this.ensure();
     return this.db.prepare(sql).all(...params) as T[];
   }
 
   get<T = Record<string, unknown>>(sql: string, ...params: unknown[]): T | undefined {
+    this.ensure();
     return this.db.prepare(sql).get(...params) as T | undefined;
   }
 
   run(sql: string, ...params: unknown[]): void {
+    this.ensure();
     this.db.prepare(sql).run(...params);
   }
 
   exec(sql: string): void {
+    this.ensure();
     this.db.exec(sql);
   }
 
   transaction<T>(fn: () => T): T {
+    this.ensure();
     this.db.exec('BEGIN');
     try {
       const result = fn();

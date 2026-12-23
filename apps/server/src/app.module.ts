@@ -1,8 +1,10 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule } from '@nestjs/config';
 import { AdminModule } from './modules/admin/admin.module';
 import { AgentModule } from './modules/agent/agent.module';
 import { AssetsModule } from './modules/assets/assets.module';
+import { AuthGuard } from './modules/auth/auth.guard';
 import { AuthModule } from './modules/auth/auth.module';
 import { BasemapModule } from './modules/basemap/basemap.module';
 import { ConfigsModule } from './modules/configs/configs.module';
@@ -30,5 +32,6 @@ import { MedicalModule } from './modules/medical/medical.module';
     MockModule,
     MedicalModule,
   ],
+  providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

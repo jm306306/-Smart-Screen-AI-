@@ -15,7 +15,8 @@ const router = useRouter();
 const route = useRoute();
 
 const envs = ['演示环境', 'prod', 'test', 'dev', '现场测试机'];
-const form = reactive({ username: 'admin', password: 'admin123', captcha: '', env: '演示环境' });
+// 演示账号口令来自后端 admin_user 种子（scrypt 校验），与 admin.service.ts 的 DEMO_PASSWORDS 保持一致
+const form = reactive({ username: 'admin', password: 'Admin@123', captcha: '', env: '演示环境' });
 const loading = ref(false);
 
 async function handleLogin() {

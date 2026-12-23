@@ -1,5 +1,5 @@
 import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
-import { randomBytes, randomUUID, scryptSync } from 'node:crypto';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
 import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
 
@@ -271,6 +271,32 @@ export class AdminService implements OnModuleInit {
         `${typeName}，对象 ${assetId} / ${pointId}`, value, threshold, 'CHEM-DEMO', `chem-${i}`, '{}',
       );
     });
+  }
+
+  /**
+   * 账号密码校验（供 AuthService 使用）：只认 enabled 用户 + scrypt 加盐哈希。
+   * 失败一律返回 null，不区分"账号不存在 / 密码错误 / 用户禁用"，避免账号枚举。
+   */
+  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; perms: string[] } | null {
+    if (!account || !password) return null;
+    const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; status: string; password_hash: string | null }>(
+      'SELECT id, account, name, role_ids, status, password_hash FROM admin_user WHERE account = ?',
+      account,
+    );
+    if (!row || row.status !== 'enabled' || !row.password_hash) return null;
+    const [salt, hash] = row.password_hash.split(':');
+    if (!salt || !hash) return null;
+    const calc = scryptSync(password, salt, 32);
+    const expect = Buffer.from(hash, 'hex');
+    if (calc.length !== expect.length || !timingSafeEqual(calc, expect)) return null;
+    const roleIds = parseIds(row.role_ids);
+    const perms = new Set<string>();
+    for (const rid of roleIds) {
+      const role = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE id = ?', rid);
+      if (!role) continue;
+      for (const p of parseIds(role.perms)) perms.add(p);
+    }
+    return { id: row.id, account: row.account, name: row.name, perms: [...perms] };
   }
 
   audit(actor: string, action: string, targetType: string, targetId: string, params: unknown, result: string, ip = '-') {
