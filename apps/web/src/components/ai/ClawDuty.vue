@@ -7,7 +7,20 @@ const props = defineProps<{
   pageId: string;
 }>();
 defineEmits<{ (e: 'back'): void }>();
+type Card = {
+  componentId: string;
+  label: string;
+  snapshot: string;
+  statDay?: string;
+  stats: { latest: number | null; pending: number; unit: string };
+  alert: boolean;
+};
+type Report = { summary: string; overlaps: string[]; cards: Card[] };
+const report = ref<Report>();
+const activeCard = ref<Card>();
 type State = {
+  canAnalyze: boolean;
+  local: boolean;
   agent: string;
   total: number;
   alerts: {
@@ -53,6 +66,8 @@ function pick(index: number) {
   answer.value = question.value = error.value = '';
 }
 function clearTrend() {
+  report.value = undefined;
+  activeCard.value = undefined;
   series.value = undefined;
   pick(-1);
 }
@@ -70,9 +85,23 @@ function lock() {
 }
 onBeforeUnmount(lock);
 watch(() => [props.tenantId, props.projectId, props.pageId], lock);
+function submitQuestion() {
+  if (
+    !focus.value &&
+    /分析整页|整页分析|分析.{0,6}(页面|大屏)|当前页面.{0,8}(情况|异常|报警)|哪些指标.{0,6}(异常|关注)/.test(
+      question.value,
+    )
+  ) {
+    if (snapshot.value?.canAnalyze && componentId) return request('page');
+    answer.value = '当前页面尚未开放整页分析，请联系管理员配置页面指标。';
+    return;
+  }
+  return request(focus.value ? 'point' : 'chat');
+}
 async function request(
-  method: 'widget' | 'chat' | 'trend' | 'point',
+  method: 'widget' | 'chat' | 'trend' | 'point' | 'page',
   useModel = false,
+  card?: Card,
 ) {
   if (
     busy.value ||
@@ -88,7 +117,13 @@ async function request(
     )
   )
     return;
-  if (method === 'widget' || method === 'trend') clearTrend();
+  if (method === 'widget' || method === 'page' || (method === 'trend' && !card))
+    clearTrend();
+  if (method === 'trend' && card) {
+    pick(-1);
+    series.value = undefined;
+    activeCard.value = card;
+  }
   const current = new AbortController();
   active = current;
   busy.value = true;
@@ -106,9 +141,13 @@ async function request(
         tenantId: props.tenantId,
         projectId: props.projectId,
         pageId: props.pageId,
+        ...(method === 'page' ? { count: count.value } : {}),
         ...(method === 'chat' ? { question: question.value.trim() } : {}),
         ...(['point', 'trend'].includes(method)
-          ? { componentId, count: count.value }
+          ? {
+              componentId: activeCard.value?.componentId ?? componentId,
+              count: count.value,
+            }
           : {}),
         ...(method === 'point'
           ? {
@@ -137,7 +176,14 @@ async function request(
     if (active !== current) return;
     if (method === 'widget' && Array.isArray(data?.alerts))
       snapshot.value = data;
+    else if (method === 'page' && Array.isArray(data?.cards))
+      report.value = data;
     else if (method === 'trend' && Array.isArray(data?.rows)) {
+      if (card && card.snapshot !== data.snapshot) {
+        clearTrend();
+        error.value = '数据已更新，请重新分析整页。';
+        return;
+      }
       series.value = data;
       if (!data.rows.length) error.value = '暂无同口径读数。';
     } else if (
@@ -155,6 +201,11 @@ async function request(
     idleTimer = setTimeout(lock, 10 * 60 * 1000);
   } catch {
     if (active === current) {
+      if (method === 'page') {
+        clearTrend();
+        error.value = '整页分析失败，请检查组件授权或重试。';
+        return;
+      }
       if (method === 'point' || method === 'trend') {
         clearTrend();
         error.value = '趋势查询失败，请重新加载。';
@@ -230,8 +281,38 @@ async function request(
           </select>
           <button :disabled="busy" @click="request('trend')">加载趋势</button>
         </div>
+        <template v-if="snapshot.canAnalyze">
+          <button class="overview" :disabled="busy" @click="request('page')">
+            分析整页
+          </button>
+          <template v-if="report">
+            <p>{{ report.summary }}</p>
+            <button
+              class="card"
+              v-for="c in report.cards"
+              :key="c.componentId"
+              :disabled="busy || c.stats.latest === null"
+              @click="request('trend', false, c)"
+              :aria-pressed="activeCard?.componentId === c.componentId"
+            >
+              <strong>{{ c.label }}</strong> ·
+              {{
+                c.stats.latest === null
+                  ? '暂无数据'
+                  : c.stats.latest + c.stats.unit
+              }}
+              · 待确认 {{ c.stats.pending }}<br />
+              {{ c.statDay || '未提供统计日' }} ·
+              {{ c.alert ? '最近触发' : '查看趋势' }}
+            </button>
+            <p v-for="note in report.overlaps" :key="note">{{ note }}</p>
+          </template>
+        </template>
         <template v-if="series?.rows.length">
-          <p>{{ series.stats.metric }} · 点击读数，橙色表示触发</p>
+          <p>
+            {{ activeCard?.label || series.stats.metric }} ·
+            点击读数，橙色表示触发
+          </p>
           <div class="bars">
             <button
               v-for="(r, i) in series.rows"
@@ -264,7 +345,13 @@ async function request(
           </div>
         </template>
       </div>
-      <form @submit.prevent="request(focus ? 'point' : 'chat')">
+      <p v-if="!focus">
+        {{ snapshot.agent }} ·
+        {{
+          snapshot.local ? '本地查询，可问阈值、待确认数或变化' : '企业模型'
+        }}。点选读数可切换到对应指标。
+      </p>
+      <form @submit.prevent="submitQuestion">
         <input
           v-model="question"
           @input="answer = ''"
@@ -371,5 +458,19 @@ p {
   color: #eff9ff;
   background: #123b62;
   padding: 6px;
+}
+.card,
+.overview {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-top: 8px;
+}
+.overview {
+  text-align: center;
+  background: #115155;
+}
+.card[aria-pressed='true'] {
+  border-color: #21d1be;
 }
 </style>
