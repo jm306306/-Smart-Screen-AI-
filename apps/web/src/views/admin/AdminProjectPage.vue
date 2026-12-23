@@ -81,8 +81,26 @@ const editor = reactive({
   pollSec: 15,
   topic: '',
   qos: 0,
+  // 回填用 auto：模块没配过策略时，UI 必须如实显示"跟随模板"，
+  // 否则点开抽屉随手保存一次，就会把内联样例数据顶掉
+  dataPolicy: 'auto' as 'auto' | 'source-first' | 'inline-first',
+  dataPath: '',
 });
 const saving = ref(false);
+
+/** 取值策略三态：含义写进前台组件的 dataPolicy 属性 */
+const policyOptions: Array<{ value: 'source-first' | 'inline-first' | 'auto'; label: string }> = [
+  { value: 'source-first', label: '接口优先' },
+  { value: 'inline-first', label: '锁定内联' },
+  { value: 'auto', label: '跟随模板' },
+];
+const policyDesc = computed(() => {
+  if (editor.dataPolicy === 'source-first')
+    return '接口有数据就用接口，接口为空/失败才回退模板样例值。适合已联调通的真实数据源。';
+  if (editor.dataPolicy === 'inline-first')
+    return '画面固定用模板里的样例数据，接口只做兜底。适合对外演示、防止接口抖动把页面变空。';
+  return '沿用模板默认（内联优先）。只有接口、没有内联数据的模块表现不受影响。';
+});
 
 const previewOpen = ref(false);
 const previewTitle = ref('');
@@ -433,6 +451,10 @@ function editModule(m: StudioModule) {
   editor.pollSec = b.poll ? Math.round(b.poll / 1000) : 15;
   editor.topic = b.topic ?? '';
   editor.qos = b.qos ?? 0;
+  const o = m.options ?? {};
+  const p = String(o.dataPolicy ?? 'auto');
+  editor.dataPolicy = p === 'source-first' || p === 'inline-first' ? p : 'auto';
+  editor.dataPath = String(o.dataPath ?? '');
 }
 
 function closeEditor() {
@@ -450,14 +472,21 @@ async function saveBinding() {
     error.value = 'MQTT 数据源需要填写 Topic';
     return;
   }
+  // 前台只认 binding.url（render-engine 不会读 fieldUrl）。
+  // 所以相对路径（/api/xxx）必须原样写进 url；只有跨域绝对地址才落 fieldUrl + 走内部 dataset 代理，
+  // 否则用户在后台填一条 /api/... 接口，保存后会被替换成空数据集，等于把绑定悄悄改坏。
+  const rawUrl = editor.url.trim();
+  const isAbsolute = /^https?:\/\//i.test(rawUrl);
   const binding: StudioBinding =
     editor.type === 'rest'
       ? {
           type: 'rest',
-          url: `/api/studio/projects/${encodeURIComponent(project.value.id)}/data/${encodeURIComponent(activePage.value.pageId)}/${encodeURIComponent(
-            modules.value.find((m) => m.moduleId === editor.moduleId)?.dataset ?? 'kpi',
-          )}`,
-          fieldUrl: /^https?:\/\//i.test(editor.url.trim()) ? editor.url.trim() : undefined,
+          url: isAbsolute
+            ? `/api/studio/projects/${encodeURIComponent(project.value.id)}/data/${encodeURIComponent(activePage.value.pageId)}/${encodeURIComponent(
+                modules.value.find((m) => m.moduleId === editor.moduleId)?.dataset ?? 'kpi',
+              )}`
+            : rawUrl,
+          fieldUrl: isAbsolute ? rawUrl : undefined,
           method: editor.method,
           poll: editor.pollSec > 0 ? Math.round(editor.pollSec * 1000) : undefined,
         }
@@ -466,11 +495,20 @@ async function saveBinding() {
   saving.value = true;
   error.value = '';
   try {
-    const p = await updateModuleBinding(project.value.id, activePage.value.pageId, editor.moduleId, binding);
+    const p = await updateModuleBinding(project.value.id, activePage.value.pageId, editor.moduleId, binding, {
+      dataPolicy: editor.dataPolicy,
+      dataPath: editor.dataPath.trim(),
+    });
     project.value = p;
     selectedPageId.value = activePage.value.pageId;
     closeEditor();
-    toast('数据源已保存，前台刷新后按新地址取数');
+    toast(
+      editor.dataPolicy === 'source-first'
+        ? '数据源已保存：接口优先，前台刷新后以接口数据为准'
+        : editor.dataPolicy === 'inline-first'
+          ? '数据源已保存：已锁定内联样例数据，接口仅作兜底'
+          : '数据源已保存：跟随模板默认取值顺序（内联优先）',
+    );
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : '保存失败';
   } finally {
@@ -907,6 +945,27 @@ onMounted(async () => {
               </label>
             </template>
 
+            <div class="policy-block">
+              <div class="policy-head">
+                <b>取值策略</b>
+                <span>接口有数据时，画面用接口还是用模板里的样例数据</span>
+              </div>
+              <div class="policy-switch">
+                <button
+                  v-for="opt in policyOptions"
+                  :key="opt.value"
+                  :class="{ on: editor.dataPolicy === opt.value }"
+                  @click="editor.dataPolicy = opt.value"
+                >
+                  {{ opt.label }}
+                </button>
+              </div>
+              <p class="policy-desc">{{ policyDesc }}</p>
+              <label class="field">
+                <span>取值路径（可选，接口字段不是 items/list 时填）</span>
+                <input v-model="editor.dataPath" placeholder="例：counters、data.list、events" />
+              </label>
+            </div>
             <p class="hint">保存后同步写回页面配置与项目清单，不另建页面业务表；前台下一次加载直接使用新绑定。</p>
           </div>
           <footer>
@@ -1087,6 +1146,14 @@ onMounted(async () => {
 .binding-switch { display: flex; gap: 6px; margin-bottom: 14px; }
 .binding-switch button { flex: 1; height: 32px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
 .binding-switch button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
+.policy-block { margin: 4px 0 14px; padding: 12px; border: 1px solid rgba(71, 224, 176, 0.16); background: rgba(12, 32, 28, 0.5); }
+.policy-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
+.policy-head b { font-size: 13px; color: #d8f5ec; }
+.policy-head span { font-size: 11px; color: #6f8f86; }
+.policy-switch { display: flex; gap: 6px; margin-bottom: 8px; }
+.policy-switch button { flex: 1; height: 30px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
+.policy-switch button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
+.policy-desc { margin: 0 0 10px; font-size: 11px; line-height: 1.6; color: #7fa79c; }
 .edit-title { margin-bottom: 12px; color: #cffff2; font-size: 12.5px; }
 .hint { margin: 4px 0 0; color: #72968b; font-size: 11px; line-height: 1.6; }
 .gen-preview { padding: 12px; border: 1px solid rgba(71, 224, 176, 0.18); background: rgba(71, 224, 176, 0.04); }

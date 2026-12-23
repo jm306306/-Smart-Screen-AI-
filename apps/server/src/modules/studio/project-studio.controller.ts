@@ -56,9 +56,24 @@ export class ProjectStudioController {
     @Param('id') id: string,
     @Param('pageId') pageId: string,
     @Param('moduleId') moduleId: string,
-    @Body() body: { binding?: unknown; tenantId?: string },
+    @Body()
+    body: {
+      binding?: unknown;
+      tenantId?: string;
+      /** 取值策略：接口优先 / 锁死内联 / 跟随模板默认 */
+      dataPolicy?: 'auto' | 'source-first' | 'inline-first';
+      /** 接口字段非标准时的点号取值路径，如 counters、data.list */
+      dataPath?: string;
+    },
   ) {
-    return this.studio.updateBinding(id, pageId, moduleId, body.binding, body.tenantId || 'local-bjgd');
+    return this.studio.updateBinding(
+      id,
+      pageId,
+      moduleId,
+      body.binding,
+      body.tenantId || 'local-bjgd',
+      { dataPolicy: body.dataPolicy, dataPath: body.dataPath },
+    );
   }
 
   /** 项目级帮助中心：页面说明 / 接口接入 / 后台操作 / AI 建项流程 */

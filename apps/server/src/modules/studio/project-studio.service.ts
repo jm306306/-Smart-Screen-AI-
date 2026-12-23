@@ -784,14 +784,50 @@ export class ProjectStudioService implements OnModuleInit {
     return this.get(id, tenantId);
   }
 
-  /** 修改某个页面模块的数据源；同步写回页面配置，前台刷新即生效 */
-  updateBinding(projectId: string, pageId: string, moduleId: string, binding: unknown, tenantId = DEFAULT_TENANT) {
+  /**
+   * 修改某个页面模块的数据源；同步写回页面配置，前台刷新即生效。
+   *
+   * `opts.dataPolicy` 决定"接口数据和内联样例数据谁优先"：
+   *  - 不传 → source-first（人工动了绑定，默认就是要接口生效）
+   *  - auto / inline-first → 按前台配置来，方便锁回样板数据
+   * `opts.dataPath` 解决接口字段名不标准（counters / events / trend）的情况。
+   */
+  updateBinding(
+    projectId: string,
+    pageId: string,
+    moduleId: string,
+    binding: unknown,
+    tenantId = DEFAULT_TENANT,
+    opts: { dataPolicy?: string; dataPath?: string } = {},
+  ) {
     const project = this.get(projectId, tenantId);
     const page = project.pages.find((p) => p.pageId === pageId);
     if (!page) throw new NotFoundException(`页面不存在：${pageId}`);
     const module = page.modules.find((m) => m.moduleId === moduleId);
     if (!module) throw new NotFoundException(`模块不存在：${moduleId}`);
     const nextBinding = normalizeBinding(binding);
+
+    const policy = String(opts.dataPolicy ?? 'source-first').trim();
+    if (!['auto', 'source-first', 'inline-first'].includes(policy)) {
+      throw new BadRequestException({
+        ok: false,
+        code: 400,
+        message: `dataPolicy 只能是 auto / source-first / inline-first，收到「${policy}」`,
+      });
+    }
+    const dataPath = String(opts.dataPath ?? '').trim();
+    if (dataPath) {
+      if (dataPath.length > 80) {
+        throw new BadRequestException({ ok: false, code: 400, message: '取值路径最长 80 个字符' });
+      }
+      if (!/^[A-Za-z0-9_.\-\[\]]+$/.test(dataPath)) {
+        throw new BadRequestException({
+          ok: false,
+          code: 400,
+          message: '取值路径只能用字母、数字、下划线、点、中划线（例：counters / data.list）',
+        });
+      }
+    }
 
     const pageItem = this.configs
       .listPages(tenantId, projectId)
@@ -801,21 +837,27 @@ export class ProjectStudioService implements OnModuleInit {
     const current = pageItem.page as Record<string, unknown> & {
       regions?: Array<Record<string, unknown>>;
     };
-    // 人工改绑定 = 明确表态"这个模块以后走接口"：同时写上 dataPolicy，
-    // 否则组件里的内联样例数据会继续盖住接口（历史 P1-1：绑了接口卡片却一字不变）。
-    // 想锁回内联的，把 dataPolicy 改回 inline-first 即可。
+    const nextOptions = (prev: Record<string, unknown> | undefined): Record<string, unknown> => {
+      const o: Record<string, unknown> = { ...(prev ?? {}), dataPolicy: policy };
+      if (dataPath) o.dataPath = dataPath;
+      else delete o.dataPath;
+      return o;
+    };
     const regions = (current.regions ?? []).map((r) =>
       String(r.id) === moduleId
-        ? { ...r, binding: nextBinding, options: { ...((r.options as Record<string, unknown>) ?? {}), dataPolicy: 'source-first' } }
+        ? {
+            ...r,
+            binding: nextBinding,
+            options: nextOptions(r.options as Record<string, unknown> | undefined),
+          }
         : r,
     );
     this.configs.savePage(tenantId, projectId, { ...current, regions });
 
     module.binding = nextBinding;
-    (module as DensityStudioModule).options = {
-      ...((module as DensityStudioModule).options ?? {}),
-      dataPolicy: 'source-first',
-    };
+    (module as DensityStudioModule).options = nextOptions(
+      (module as DensityStudioModule).options,
+    );
     const ts = nowDb();
     this.db.run(
       'UPDATE studio_project SET pages_json = ?, updated_at = ? WHERE id = ?',

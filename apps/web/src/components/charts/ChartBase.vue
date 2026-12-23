@@ -106,10 +106,22 @@ function pickPath(root: unknown, path?: string): unknown {
   }, root);
 }
 
+/** 接口常把数据包在 {code,data:{...}} 里：路径先在 data 上试，再回到根上试 */
+function pickFromPayload(payload: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  const wrapped =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>).data
+      : undefined;
+  const hit =
+    wrapped && typeof wrapped === 'object' ? pickPath(wrapped, path) : undefined;
+  return hit !== undefined ? hit : pickPath(payload, path);
+}
+
 const sourceSeries = computed(() => {
   const raw = props.source?.data?.value;
   if (raw == null) return null;
-  const picked = pickPath(raw, props.dataPath);
+  const picked = pickFromPayload(raw, props.dataPath);
   if (picked != null) {
     const n0 = normalizeData(picked);
     if (n0.series.some((it) => it.data.length)) return n0;

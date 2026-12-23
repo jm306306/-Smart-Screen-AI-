@@ -60,7 +60,6 @@ const props = withDefaults(defineProps<Opts>(), {
   decor: 'auto',
 });
 
-/** 按点号路径取值（dataPath），取不到返回 undefined */
 function pickPath(root: unknown, path?: string): unknown {
   if (!path) return undefined;
   return path.split('.').reduce<unknown>((acc, k) => {
@@ -69,9 +68,21 @@ function pickPath(root: unknown, path?: string): unknown {
   }, root);
 }
 
+/** 接口常把数据包在 {code,data:{...}} 里：路径先在 data 上试，再回到根上试 */
+function pickFromPayload(payload: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  const wrapped =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>).data
+      : undefined;
+  const hit =
+    wrapped && typeof wrapped === 'object' ? pickPath(wrapped, path) : undefined;
+  return hit !== undefined ? hit : pickPath(payload, path);
+}
+
 const sourceItems = computed<StatCardItem[]>(() => {
   const src = props.source?.data?.value;
-  const picked = pickPath(src, props.dataPath);
+  const picked = pickFromPayload(src, props.dataPath);
   if (Array.isArray(picked)) return picked as StatCardItem[];
   if (picked && typeof picked === 'object') {
     const p1 = picked as Record<string, unknown>;

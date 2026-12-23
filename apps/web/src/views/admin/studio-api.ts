@@ -17,6 +17,8 @@ export interface StudioModule {
   zone: string;
   dataset: string;
   binding: StudioBinding;
+  /** 前台取值配置：dataPolicy（接口/内联谁优先）、dataPath（点号取值路径）等 */
+  options?: { dataPolicy?: string; dataPath?: string } & Record<string, unknown>;
 }
 
 export interface StudioPage {
@@ -156,10 +158,14 @@ export async function updateModuleBinding(
   pageId: string,
   moduleId: string,
   binding: StudioBinding,
+  opts: { dataPolicy?: string; dataPath?: string } = {},
 ): Promise<StudioProject> {
   return req<StudioProject>(
     `/api/studio/projects/${encodeURIComponent(projectId)}/pages/${encodeURIComponent(pageId)}/modules/${encodeURIComponent(moduleId)}/binding`,
-    { method: 'PATCH', body: JSON.stringify({ binding, tenantId: 'local-bjgd' }) },
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ binding, tenantId: 'local-bjgd', ...opts }),
+    },
   );
 }
 
