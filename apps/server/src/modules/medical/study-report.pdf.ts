@@ -66,6 +66,7 @@ export function studyVerifyUrl(r: StudyReport): string {
 export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
   const doc = new PDFDocument({
     size: 'A4',
+    bufferPages: true,
     margins: { top: 42, bottom: 40, left: 46, right: 46 },
     info: {
       Title: `${r.exam} 报告 ${r.reportNo ?? ''}`,
@@ -103,6 +104,20 @@ export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
 
   // ── 患者与检查信息：检查时间是"佩戴 · 摘机"的长句，单独占整行，否则会把卡片撑破
   let y = 114;
+
+  const bottomLimit = () => doc.page.height - 84;
+  /** 另起一页：续页只保留院名 + 报告号，把版面全留给正文 */
+  const newPage = () => {
+    doc.addPage();
+    doc.fontSize(8.5).fillColor(light).text(`${HOSPITAL} · ${r.exam}报告（续）`, x, 34, { width: w * 0.7 });
+    doc.fontSize(8.5).fillColor(light).text(`报告号 ${r.reportNo ?? '—'}`, x, 34, { width: w, align: 'right' });
+    doc.moveTo(x, 48).lineTo(x + w, 48).lineWidth(0.6).strokeColor('#cfe0e1').stroke();
+    y = 62;
+  };
+  /** 版面不够就翻页——宁可多一页，也不让内容压到页脚或签名条 */
+  const ensure = (need: number) => {
+    if (y + need > bottomLimit()) newPage();
+  };
   const infoRows: { k: string; v: string; full?: boolean }[] = [
     { k: '姓名', v: r.patient },
     { k: '性别 / 年龄', v: r.genderAge },
@@ -177,8 +192,27 @@ export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
   // ── 检查所见
   y += 10;
   section('检查所见', '医师签发稿');
-  doc.fontSize(9.4).fillColor(subText).text(r.finding, x, y, { width: w, align: 'justify', lineGap: 3 });
-  y = doc.y + 10;
+  // 所见可能很长（例如动态血压的完整判读），按当前页剩余高度切段，跨页续排
+  {
+    let rest = (r.finding ?? '').trim();
+    let guard = 0;
+    while (rest && guard < 8) {
+      guard += 1;
+      const avail = bottomLimit() - y;
+      const h = doc.heightOfString(rest, { width: w, align: 'justify', lineGap: 3 });
+      if (h <= avail) {
+        doc.fontSize(9.4).fillColor(subText).text(rest, x, y, { width: w, align: 'justify', lineGap: 3 });
+        y = doc.y + 10;
+        break;
+      }
+      // 按比例估算可容纳字数，再回退一点避免半行断裂
+      let cut = Math.max(20, Math.floor((rest.length * avail) / h) - 24);
+      if (cut >= rest.length) cut = rest.length - 1;
+      doc.fontSize(9.4).fillColor(subText).text(rest.slice(0, cut), x, y, { width: w, align: 'justify', lineGap: 3 });
+      rest = rest.slice(cut).trimStart();
+      newPage();
+    }
+  }
 
   // ── 24 h 曲线（仅时间序列项目）
   if (r.series && r.series.sys.length && r.series.dia.length) {
@@ -265,8 +299,10 @@ export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
   }
 
   // ── 签名区
-  // 签名带贴底对齐：内容再长也留出 224pt 给「三行签名 + 章 + 二维码」，绝不压页脚
-  const signY = Math.min(y + 10, doc.page.height - 224);
+  // 签名条固定需要 224pt（三行签名 + 章 + 二维码 + 验真说明）：本页放不下就整体翻到下一页，
+  // 绝不再用"压到页面底部"的方式硬塞（旧实现会把二维码顶到页脚文字上）。
+  ensure(234);
+  const signY = y + 10;
   doc.moveTo(x, signY).lineTo(x + w, signY).lineWidth(0.8).strokeColor('#e3ecee').stroke();
 
   let sy = signY + 12;
@@ -300,22 +336,29 @@ export async function renderStudyReportPdf(r: StudyReport): Promise<Buffer> {
   doc.image(qrPng, qrX, qrY, { width: qrSize, height: qrSize });
   doc.fontSize(6.3).fillColor(light).text('扫码验真', qrX - 6, qrY + qrSize + 3, { width: qrSize + 12, align: 'center' });
 
-  // ── 页脚
-  const footY = doc.page.height - 84;
-  doc.moveTo(x, footY).lineTo(x + w, footY).lineWidth(0.6).strokeColor('#e3ecee').stroke();
-  doc.fontSize(7.5).fillColor(light).text(
-    '本报告为电子签发报告，测量数据由本院设备回传，结论由签发医师判定；如与临床症状不符，请结合临床随诊。',
-    x,
-    footY + 8,
-    { width: w, lineGap: 1.5 },
-  );
-  doc.fontSize(7.5).fillColor(light).text(
-    `报告摘要 ${r.digest ?? '—'} · 可扫描本页二维码或在互联网医院「报告查验」核对真伪。`,
-    x,
-    footY + 24,
-    { width: w * 0.72 },
-  );
-  doc.text('第 1 页 / 共 1 页', x, footY + 24, { width: w, align: 'right' });
+  // ── 页脚：逐页落"第 N 页 / 共 M 页"，末页再补完整免责与摘要说明
+  const range = doc.bufferedPageRange();
+  const total = range.count;
+  for (let i = 0; i < total; i += 1) {
+    doc.switchToPage(range.start + i);
+    const footY = doc.page.height - 84;
+    doc.moveTo(x, footY).lineTo(x + w, footY).lineWidth(0.6).strokeColor('#e3ecee').stroke();
+    if (i === total - 1) {
+      doc.fontSize(7.5).fillColor(light).text(
+        '本报告为电子签发报告，测量数据由本院设备回传，结论由签发医师判定；如与临床症状不符，请结合临床随诊。',
+        x,
+        footY + 8,
+        { width: w, lineGap: 1.5 },
+      );
+      doc.fontSize(7.5).fillColor(light).text(
+        `报告摘要 ${r.digest ?? '—'} · 可扫描二维码或在互联网医院「报告查验」核对真伪。`,
+        x,
+        footY + 24,
+        { width: w * 0.72 },
+      );
+    }
+    doc.fontSize(7.5).fillColor(light).text(`第 ${i + 1} 页 / 共 ${total} 页`, x, footY + 24, { width: w, align: 'right' });
+  }
 
   doc.end();
   return done;

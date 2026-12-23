@@ -137,8 +137,14 @@ export class ConfigsService {
     if (!all.length) return { error: '项目下还没有页面，无法新增；请先创建项目' };
     const cur = all[0].page as Record<string, any>;
     const menu: { key: string; label: string }[] = Array.isArray(cur.menu) ? cur.menu.map((m: any) => ({ key: m.key, label: m.label })) : [];
-    const title = (input.title ?? '').trim();
+    // 入参校验：标题只允许单行短文本，页数设硬上限。
+    // 原实现"200 个超字也能建页成功"，会直接把大屏 tab 撑爆，这里在服务端拦死。
+    const rawTitle = String(input.title ?? '');
+    if (/[\u0000-\u001f\u007f]/.test(rawTitle)) return { error: '页面标题不能包含换行或控制字符' };
+    const title = rawTitle.replace(/\s+/g, ' ').trim();
     if (!title) return { error: '页面标题不能为空' };
+    if (title.length > 24) return { error: `页面标题最长 24 个字（当前 ${title.length} 字），大屏导航放不下` };
+    if (all.length >= 12) return { error: `单个项目最多 12 页（当前 ${all.length} 页），超出请拆分项目` };
     if (menu.some((m) => m.label === title)) return { error: `菜单里已有同名页面「${title}」` };
 
     // menuKey：优先用传入值，其次按序生成 nav5/nav6…
@@ -209,8 +215,9 @@ export class ConfigsService {
     if (input.length !== all.length) {
       return { error: `菜单条数（${input.length}）必须与页面数（${all.length}）一致，否则会出现进不去的页面或空导航` };
     }
-    const labels = input.map((m) => (m.label ?? '').trim());
+    const labels = input.map((m) => String(m.label ?? '').replace(/\s+/g, ' ').trim());
     if (labels.some((l) => !l)) return { error: '菜单名称不能为空' };
+    if (labels.some((l) => l.length > 12)) return { error: '菜单名称最长 12 个字，超出会挤占大屏导航' };
     if (new Set(labels).size !== labels.length) return { error: '菜单名称重复' };
     const next = all.map((item, i) => {
       const p = item.page as Record<string, any>;

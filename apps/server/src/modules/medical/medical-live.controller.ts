@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, Get, Post, Query, Req, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, OnModuleInit, Post, Query, Req, Res } from '@nestjs/common';
 import { AdminService } from '../admin/admin.service';
+import { MedicalStoreService } from './medical-store.service';
 import { renderImagingReportPdf } from './imaging-report.pdf';
 import { renderStudyReportPdf } from './study-report.pdf';
 import { RPT, reportDigest, reportVerifyUrl } from './imaging-report.data';
@@ -284,8 +285,21 @@ function nowHm(): string {
 }
 
 @Controller('medical')
-export class MedicalLiveController {
-  constructor(private readonly admin: AdminService) {}
+export class MedicalLiveController implements OnModuleInit {
+  constructor(
+    private readonly admin: AdminService,
+    private readonly store: MedicalStoreService,
+  ) {}
+
+  /** 启动时把持久化的医疗态合并回来；库里没有记录时保持种子数据 */
+  onModuleInit(): void {
+    this.store.hydrate(state);
+  }
+
+  /** 写操作后落一次快照：重启不清零，演示不用每次重放 */
+  private persist(): void {
+    this.store.save(state);
+  }
 
   /** 医疗写入留痕：主体取自会话（AuthGuard 注入 req.user），不再信任请求体里的 actor */
   private trail(req: any, action: string, targetType: string, targetId: string, params: unknown) {
@@ -358,6 +372,7 @@ export class MedicalLiveController {
       at,
     });
     state.events = state.events.slice(0, 40);
+    this.persist();
     return { code: 200, data: { notices: state.notices.length } };
   }
 
@@ -439,6 +454,7 @@ export class MedicalLiveController {
     });
     state.events = state.events.slice(0, 40);
     this.trail(req, 'medical.qc.close', 'qc', String(item.id), { reportNo: item.reportNo, note });
+    this.persist();
     return { code: 200, data: { item, stats: qcStats(state.reports, state.qc) } };
   }
 
@@ -480,6 +496,7 @@ export class MedicalLiveController {
     });
     state.notices = state.notices.slice(0, 20);
     this.trail(req, 'medical.report.revise', 'report', r.studyNo, { reportNo: r.reportNo, previousReportNo: prevNo, version: r.version, reason: reason.trim() });
+    this.persist();
     return { code: 200, data: { report: r, previousReportNo: prevNo } };
   }
 
@@ -518,6 +535,7 @@ export class MedicalLiveController {
     });
     state.notices = state.notices.slice(0, 20);
     this.trail(req, 'medical.report.void', 'report', r.studyNo, { reportNo: r.reportNo, reason });
+    this.persist();
     return { code: 200, data: { report: r } };
   }
 
@@ -588,6 +606,7 @@ export class MedicalLiveController {
     });
     state.notices = state.notices.slice(0, 20);
     this.trail(req, 'medical.report.sign', 'report', r.studyNo, { reportNo: r.reportNo, version: r.version, digest: r.digest });
+    this.persist();
 
     return { code: 200, data: { report: r } };
   }
@@ -762,6 +781,7 @@ export class MedicalLiveController {
     }
     this.announce(target, rx, at);
     this.trail(req, 'medical.rx.advance', 'prescription', rx.no, { from: rx.stage, to: target, at });
+    this.persist();
     return { code: 200, data: { prescription: rx } };
   }
 
@@ -774,6 +794,7 @@ export class MedicalLiveController {
     state.prescription = makePrescription(at);
     this.announce('unpaid', state.prescription, at);
     this.trail(req, 'medical.rx.issue', 'prescription', state.prescription.no, { at });
+    this.persist();
     return { code: 200, data: { prescription: state.prescription } };
   }
 
@@ -871,6 +892,7 @@ export class MedicalLiveController {
     state.seq += 1;
     state.events.unshift({ id: state.seq, type, text, patient, dept, at: nowHm() });
     state.events = state.events.slice(0, 40);
+    this.persist();
 
     return { code: 200, data: { type, counters: c } };
   }

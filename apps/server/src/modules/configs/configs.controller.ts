@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { Body, Controller, Delete, Get, Param, Post, Query, Res } from '@nestjs/common';
 import { createReadStream, existsSync } from 'fs';
 import { join } from 'path';
@@ -20,7 +21,8 @@ export class ConfigsController {
   @Post('pages/:projectId/new')
   addPage(@Param('projectId') projectId: string, @Body() body: any) {
     const r = this.configs.addPage(body.tenantId, projectId, body ?? {});
-    if ('error' in r) return { ok: false, message: r.error };
+    // 失败必须是 4xx：返回 201 + {ok:false} 会让调用方误以为建页成功
+    if ('error' in r) throw new BadRequestException({ ok: false, code: 400, message: r.error });
     return { ok: true, ...r };
   }
 
@@ -36,7 +38,7 @@ export class ConfigsController {
   @Post('pages/:projectId/menu')
   saveMenu(@Param('projectId') projectId: string, @Body() body: any) {
     const r = this.configs.saveMenu(body.tenantId, projectId, body.menu ?? []);
-    if ('error' in r) return { ok: false, message: r.error };
+    if ('error' in r) throw new BadRequestException({ ok: false, code: 400, message: r.error });
     return { ok: true, ...r };
   }
 
