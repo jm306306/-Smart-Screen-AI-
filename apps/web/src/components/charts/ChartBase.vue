@@ -23,6 +23,15 @@ interface ChartOpts {
   categories?: string[];
   data?: unknown;
   source?: DataSource | null;
+  /**
+   * 数据取值策略：
+   *  - auto（默认）：option > 内联 series > 绑定数据源。保持历史页面外观不变
+   *  - source-first：绑定数据源有数据时以接口为准（后台"改绑定"后自动写这个值）
+   *  - inline-first：显式锁定内联数据，接口只做兜底
+   */
+  dataPolicy?: 'auto' | 'source-first' | 'inline-first';
+  /** 取值路径（点号）：接口字段不标准时显式指定，如 “trend”、“data.series” */
+  dataPath?: string;
   title?: string;
   xField?: string;
   yField?: string;
@@ -88,6 +97,29 @@ function normalizeData(raw: unknown): { categories: string[]; series: Array<{ na
   }
   return { categories: [], series: [] };
 }
+
+function pickPath(root: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  return path.split('.').reduce<unknown>((acc, k) => {
+    if (acc && typeof acc === 'object') return (acc as Record<string, unknown>)[k.trim()];
+    return undefined;
+  }, root);
+}
+
+const sourceSeries = computed(() => {
+  const raw = props.source?.data?.value;
+  if (raw == null) return null;
+  const picked = pickPath(raw, props.dataPath);
+  if (picked != null) {
+    const n0 = normalizeData(picked);
+    if (n0.series.some((it) => it.data.length)) return n0;
+  }
+  const n = normalizeData(raw);
+  return n.series.some((it) => it.data.length) ? n : null;
+});
+const preferSource = computed(
+  () => props.dataPolicy === 'source-first' && props.chartType !== 'gauge' && !!sourceSeries.value,
+);
 
 const activeData = computed(() => {
   if (props.option) return { useOption: true as const };
@@ -339,9 +371,12 @@ function optionFromSeries(users: ChartSeries[]): Record<string, unknown> {
 }
 
 function buildOption(): Record<string, unknown> {
-  if (props.option) return props.option as Record<string, unknown>;
-  if (props.series?.length && props.chartType !== 'gauge') return optionFromSeries(props.series);
-  const raw = props.source?.data.value ?? props.data;
+  // source-first：人工在后台改过绑定，就以接口为准；否则维持 option > series > source 的历史优先级
+  if (!preferSource.value) {
+    if (props.option) return props.option as Record<string, unknown>;
+    if (props.series?.length && props.chartType !== 'gauge') return optionFromSeries(props.series);
+  }
+  const raw = preferSource.value ? props.source?.data.value : (props.source?.data.value ?? props.data);
   const { categories, series } = normalizeData(raw);
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
   const textColor = '#cfe3ff';
@@ -491,7 +526,7 @@ function resize() {
   chart?.resize();
 }
 
-watch(() => [props.option, props.chartType, props.series, props.categories, props.source?.data.value, props.data, props.xField, props.yField], render, { deep: true });
+watch(() => [props.option, props.chartType, props.series, props.categories, props.source?.data.value, props.data, props.dataPolicy, props.xField, props.yField], render, { deep: true });
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);

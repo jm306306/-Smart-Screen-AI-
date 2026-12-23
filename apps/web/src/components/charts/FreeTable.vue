@@ -35,6 +35,10 @@ interface Opts {
   pageSize?: number;
   /** 接口绑定数据源（render-engine 注入）：REST/MQTT 返回 { list|rows|data|数组 } 自动归一化 */
   source?: DataSource | null;
+  /** 数据取值策略：auto（默认内联优先）/ source-first（接口优先）/ inline-first（锁死内联） */
+  dataPolicy?: 'auto' | 'source-first' | 'inline-first';
+  /** 取值路径（点号）：接口字段不标准时显式指定，如 “events”、“data.list” */
+  dataPath?: string;
 }
 const props = withDefaults(defineProps<Opts>(), {
   variant: 'table',
@@ -58,11 +62,23 @@ const cols = computed<Col[]>(() => {
   }
   return [];
 });
-/** 数据兼容：内联 rows/data 优先，其次 source（接口）数据归一化 */
-const dataRows = computed<Array<Record<string, unknown>>>(() => {
-  const inline = props.rows && props.rows.length ? props.rows : props.data;
-  if (inline.length) return inline;
+function pickPath(root: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  return path.split('.').reduce<unknown>((acc, k) => {
+    if (acc && typeof acc === 'object') return (acc as Record<string, unknown>)[k.trim()];
+    return undefined;
+  }, root);
+}
+
+const sourceRows = computed<Array<Record<string, unknown>>>(() => {
   const src = props.source?.data?.value;
+  const picked = pickPath(src, props.dataPath);
+  if (Array.isArray(picked)) return picked as Array<Record<string, unknown>>;
+  if (picked && typeof picked === 'object') {
+    const p1 = picked as Record<string, unknown>;
+    const c1 = p1.rows ?? p1.list ?? p1.items ?? p1.events ?? p1.records;
+    if (Array.isArray(c1)) return c1 as Array<Record<string, unknown>>;
+  }
   // 解包常见接口包装：{code,data:{...}} / {data:[...]} / 裸数组
   let o = src;
   if (o && typeof o === 'object' && !Array.isArray(o)) {
@@ -72,10 +88,24 @@ const dataRows = computed<Array<Record<string, unknown>>>(() => {
   if (Array.isArray(o)) return o as Array<Record<string, unknown>>;
   if (o && typeof o === 'object') {
     const obj = o as Record<string, unknown>;
-    const cand = obj.rows ?? obj.list ?? obj.data ?? obj.items;
+    const cand = obj.rows ?? obj.list ?? obj.data ?? obj.items ?? obj.events ?? obj.records;
     if (Array.isArray(cand)) return cand as Array<Record<string, unknown>>;
   }
   return [];
+});
+
+/**
+ * 数据兼容：默认内联 rows/data 优先；
+ * dataPolicy=source-first（后台改过绑定）时反过来，接口为空才回退内联。
+ */
+const dataRows = computed<Array<Record<string, unknown>>>(() => {
+  const inline = props.rows && props.rows.length ? props.rows : props.data;
+  if (props.dataPolicy === 'source-first') {
+    if (sourceRows.value.length) return sourceRows.value;
+    return inline;
+  }
+  if (inline.length) return inline;
+  return sourceRows.value;
 });
 
 const page = computed(() => {

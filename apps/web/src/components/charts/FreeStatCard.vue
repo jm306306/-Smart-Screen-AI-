@@ -38,6 +38,13 @@ interface Opts {
   /** 接口绑定数据源：返回 { items|cards|list } 自动归一化 */
   source?: DataSource | null;
   /**
+   * 数据取值策略：auto（默认，内联优先）/ source-first（接口优先）/ inline-first（锁死内联）。
+   * 后台改绑定时服务端会写入 source-first，避免"绑了接口卡片却不动"。
+   */
+  dataPolicy?: 'auto' | 'source-first' | 'inline-first';
+  /** 取值路径（点号）：接口字段不标准时显式指定，如 “counters”、“data.stats” */
+  dataPath?: string;
+  /**
    * 装饰策略：auto（默认）按数值语义选形态——百分比/评分用刻度弧，绝对量用光晕底座；
    * none 关闭（密集数据区用）。
    */
@@ -53,11 +60,24 @@ const props = withDefaults(defineProps<Opts>(), {
   decor: 'auto',
 });
 
-/** 数据归一化：内联 cards/items 优先，其次 source（接口）返回的 items/cards/list */
-const statItems = computed<StatCardItem[]>(() => {
-  const inline = props.cards.length ? props.cards : props.items;
-  if (inline.length) return inline;
+/** 按点号路径取值（dataPath），取不到返回 undefined */
+function pickPath(root: unknown, path?: string): unknown {
+  if (!path) return undefined;
+  return path.split('.').reduce<unknown>((acc, k) => {
+    if (acc && typeof acc === 'object') return (acc as Record<string, unknown>)[k.trim()];
+    return undefined;
+  }, root);
+}
+
+const sourceItems = computed<StatCardItem[]>(() => {
   const src = props.source?.data?.value;
+  const picked = pickPath(src, props.dataPath);
+  if (Array.isArray(picked)) return picked as StatCardItem[];
+  if (picked && typeof picked === 'object') {
+    const p1 = picked as Record<string, unknown>;
+    const c1 = p1.items ?? p1.cards ?? p1.list ?? p1.stats ?? p1.kpis ?? p1.counters;
+    if (Array.isArray(c1)) return c1 as StatCardItem[];
+  }
   // 解包常见接口包装：{code,data:{...}} / {data:[...]}
   let o = src;
   if (o && typeof o === 'object' && !Array.isArray(o)) {
@@ -66,10 +86,24 @@ const statItems = computed<StatCardItem[]>(() => {
   }
   if (o && typeof o === 'object' && !Array.isArray(o)) {
     const obj = o as Record<string, unknown>;
-    const cand = obj.items ?? obj.cards ?? obj.list ?? obj.data;
+    const cand = obj.items ?? obj.cards ?? obj.list ?? obj.stats ?? obj.kpis ?? obj.counters ?? obj.data;
     if (Array.isArray(cand)) return cand as StatCardItem[];
   }
   return [];
+});
+
+/**
+ * 数据归一化：默认内联 cards/items 优先；
+ * dataPolicy=source-first（后台改过绑定）时交换优先级，接口没返回才回退内联。
+ */
+const statItems = computed<StatCardItem[]>(() => {
+  const inline = props.cards.length ? props.cards : props.items;
+  if (props.dataPolicy === 'source-first') {
+    if (sourceItems.value.length) return sourceItems.value;
+    return inline;
+  }
+  if (inline.length) return inline;
+  return sourceItems.value;
 });
 
 const gridStyle = computed(() => ({

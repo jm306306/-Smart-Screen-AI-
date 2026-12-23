@@ -801,12 +801,21 @@ export class ProjectStudioService implements OnModuleInit {
     const current = pageItem.page as Record<string, unknown> & {
       regions?: Array<Record<string, unknown>>;
     };
+    // 人工改绑定 = 明确表态"这个模块以后走接口"：同时写上 dataPolicy，
+    // 否则组件里的内联样例数据会继续盖住接口（历史 P1-1：绑了接口卡片却一字不变）。
+    // 想锁回内联的，把 dataPolicy 改回 inline-first 即可。
     const regions = (current.regions ?? []).map((r) =>
-      String(r.id) === moduleId ? { ...r, binding: nextBinding } : r,
+      String(r.id) === moduleId
+        ? { ...r, binding: nextBinding, options: { ...((r.options as Record<string, unknown>) ?? {}), dataPolicy: 'source-first' } }
+        : r,
     );
     this.configs.savePage(tenantId, projectId, { ...current, regions });
 
     module.binding = nextBinding;
+    (module as DensityStudioModule).options = {
+      ...((module as DensityStudioModule).options ?? {}),
+      dataPolicy: 'source-first',
+    };
     const ts = nowDb();
     this.db.run(
       'UPDATE studio_project SET pages_json = ?, updated_at = ? WHERE id = ?',
