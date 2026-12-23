@@ -27,7 +27,7 @@ export class ClawController {
       !origin ||
       origin === 'null' ||
       allowed !== origin ||
-      !['widget', 'chat'].includes(method)
+      !['widget', 'chat', 'trend', 'point'].includes(method)
     ) {
       throw new HttpException('岗位服务未开放', 403);
     }
