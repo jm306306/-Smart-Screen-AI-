@@ -21,6 +21,7 @@ const activeCard = ref<Card>();
 type State = {
   canAnalyze: boolean;
   local: boolean;
+  chatMode?: string;
   agent: string;
   total: number;
   alerts: {
@@ -348,7 +349,9 @@ async function request(
       <p v-if="!focus">
         {{ snapshot.agent }} ·
         {{
-          snapshot.local ? '本地查询，可问阈值、待确认数或变化' : '企业模型'
+          snapshot.local
+            ? '本地查询，可问阈值、待确认数或变化'
+            : snapshot.chatMode || '企业模型'
         }}。点选读数可切换到对应指标。
       </p>
       <form @submit.prevent="submitQuestion">
