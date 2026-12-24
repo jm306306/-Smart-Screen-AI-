@@ -5194,6 +5194,120 @@ const MED_FOLLOW: Scene = {
   ],
 };
 
+/* ===================== 智慧校园 · 北邮西土城校区（真实校园，非通用厂区） ===================== */
+
+/** 北京邮电大学西土城校区（1 单位 = 1 米，楼栋按 OSM 实测 bbox） */
+const CAMPUS_OVERVIEW: Scene = {
+  geo: { center: [116.35187, 39.959], style: 'satellite', z: 17, place: '北京 · 北邮西土城校区' },
+  vb: '0 0 700 500',
+  head: { title: '北京邮电大学 · 西土城校区', sub: '教一 / 教二 / 教三 / 教四 · 体育馆 · 科学会堂 · 4 个校门', kpi: '在校 12,860 人 · 今日入校 8,198' },
+  blocks: [
+    { x: 295.1, y: 57.5, w: 97.3, h: 31.0, kind: 'bld', label: '教一楼', status: 'ok', hgt: 14 },
+    { x: 300.2, y: 213.6, w: 98.2, h: 39.9, kind: 'bld', label: '教二楼', status: 'ok', hgt: 14 },
+    { x: 150.8, y: 217.2, w: 120.8, h: 50.8, kind: 'bld', label: '教三楼', status: 'ok', hgt: 14 },
+    { x: 138.1, y: 52.3, w: 128.1, h: 41.5, kind: 'bld', label: '教四楼', status: 'ok', hgt: 14 },
+    { x: 353.1, y: 111.7, w: 48.8, h: 70.8, kind: 'bld', label: '未来学习大楼', status: 'ok', hgt: 26 },
+    { x: 409.1, y: 118.5, w: 46.1, h: 57.8, kind: 'bld', label: '科学会堂', status: 'ok', hgt: 20 },
+    { x: 464.1, y: 41.8, w: 127.0, h: 78.6, kind: 'bld', label: '北邮体育馆', status: 'ok', hgt: 16 },
+    { x: 219.8, y: 276.0, w: 54.3, h: 35.7, kind: 'bld', label: '校医院', status: 'ok', hgt: 10 },
+    { x: 634.3, y: 271.6, w: 49.1, h: 86.0, kind: 'bld', label: '学5楼', status: 'ok', hgt: 18 },
+  ],
+  paths: [
+    { d: 'M 28.4 0 L 28.4 500', tone: 'road', w: 1.8 },
+    { d: 'M 685.3 0 L 685.3 500', tone: 'road', w: 1.6 },
+  ],
+  hotspots: [
+    { x: 112.7, y: 162.3, title: '西门 · 人行主入口', kind: 'camera', status: 'ok', channel: 'CAM-西门 · 人行主入口', rows: [['闸机', '8 通道 · 在线 8'], ['今日入校', '4,286 人次'], ['今日出校', '3,912 人次'], ['异常', '尾随 1 起 · 已处置']], note: '西门是主要人行入口，早高峰 07:40—08:20 排队，已加开 2 条临时通道。' },
+    { x: 346.9, y: 486.5, title: '南门 · 车行 + 人行', kind: 'camera', status: 'ok', channel: 'CAM-南门 · 车行 + 人行', rows: [['车行', '2 进 2 出 · 在线'], ['今日车辆', '1,246 车次'], ['访客登记', '86 人'], ['异常', '临停超时 3 起']], note: '南门对接学院南路，校外车辆仅可临停 30 分钟。' },
+    { x: 593.5, y: 23.3, title: '东门 · 教学区出入口', kind: 'camera', status: 'ok', channel: 'CAM-东门 · 教学区出入口', rows: [['闸机', '4 通道 · 在线 4'], ['今日入校', '862 人次'], ['今日出校', '1,486 人次'], ['异常', '—']], note: '东门临杏坛路，晚高峰出校集中，17:30—18:20 排队最长。' },
+  ],
+};
+
+/** 北京邮电大学西土城校区（1 单位 = 1 米，楼栋按 OSM 实测 bbox） */
+const CAMPUS_TEACH: Scene = {
+  geo: { center: [116.35124, 39.95962], style: 'satellite', z: 18, place: '北京 · 北邮教学区' },
+  vb: '0 0 316 242',
+  head: { title: '教学运行 · 四栋主教学楼', sub: '教一 / 教二 / 教三 / 教四 + 未来学习 / 科学会堂', kpi: '今日排课 512 节 · 教室在用 153/186' },
+  blocks: [
+    { x: 156.9, y: -3.0, w: 97.3, h: 31.0, kind: 'bld', label: '教一楼', status: 'ok', hgt: 14 },
+    { x: 161.9, y: 153.2, w: 98.2, h: 39.9, kind: 'bld', label: '教二楼', status: 'ok', hgt: 14 },
+    { x: 12.5, y: 156.7, w: 120.8, h: 50.8, kind: 'bld', label: '教三楼', status: 'ok', hgt: 14 },
+    { x: -0.2, y: -8.2, w: 128.1, h: 41.5, kind: 'bld', label: '教四楼', status: 'ok', hgt: 14 },
+    { x: 214.8, y: 51.2, w: 48.8, h: 70.8, kind: 'bld', label: '未来学习大楼', status: 'ok', hgt: 26 },
+    { x: 270.9, y: 58.1, w: 46.1, h: 57.8, kind: 'bld', label: '科学会堂', status: 'ok', hgt: 20 },
+    { x: 81.6, y: 215.5, w: 54.3, h: 35.7, kind: 'bld', label: '校医院', status: 'ok', hgt: 10 },
+  ],
+  hotspots: [
+    { x: 205.5, y: 12.5, title: '教一楼 · 公共课主力', kind: 'camera', status: 'ok', channel: 'CAM-教一楼 · 公共课主力', rows: [['教室', '32 间 · 在用 29'], ['今日课时', '152 节'], ['到课率', '96.4%'], ['设备', '多媒体 32/32 在线']], note: '教一楼以公共课为主，第 3—4 节满负荷。' },
+    { x: 211.0, y: 173.1, title: '教二楼 · 专业基础课', kind: 'camera', status: 'ok', channel: 'CAM-教二楼 · 专业基础课', rows: [['教室', '28 间 · 在用 24'], ['今日课时', '134 节'], ['到课率', '95.8%'], ['设备', '多媒体 27/28 在线']], note: '教二楼 207 投影灯泡衰减，已报修。' },
+    { x: 239.2, y: 86.6, title: '未来学习大楼 · 智慧教室', kind: 'camera', status: 'ok', channel: 'CAM-未来学习大楼 · 智慧教室', rows: [['教室', '18 间 · 全智慧'], ['今日课时', '92 节'], ['到课率', '97.6%'], ['互动', '答题器 18/18 在线']], note: '研讨型教室利用率最高，需提前 3 天预约。' },
+  ],
+};
+
+/** 北京邮电大学西土城校区（1 单位 = 1 米，楼栋按 OSM 实测 bbox） */
+const CAMPUS_GATE: Scene = {
+  geo: { center: [116.352152, 39.958327], style: 'satellite', z: 17, place: '北京 · 北邮南门与周界' },
+  vb: '0 0 582 384',
+  head: { title: '安防监控 · 校门与周界', sub: '西门 / 南门 / 小西门 · 周界 486 路视频', kpi: '摄像头在线 481/486 · 今日事件 12 起' },
+  blocks: [
+    { x: 67.7, y: 84.7, w: 120.8, h: 50.8, kind: 'bld', label: '教三楼', status: 'ok', hgt: 14 },
+    { x: 217.1, y: 81.2, w: 98.2, h: 39.9, kind: 'bld', label: '教二楼', status: 'ok', hgt: 14 },
+    { x: 136.8, y: 143.6, w: 54.2, h: 35.7, kind: 'bld', label: '校医院', status: 'ok', hgt: 10 },
+    { x: 551.3, y: 139.1, w: 49.0, h: 86.1, kind: 'bld', label: '学5楼', status: 'ok', hgt: 18 },
+  ],
+  paths: [
+    { d: 'M24 52 L24 330 L300 342 L560 340 L566 258', dashed: true, tone: 'route', label: '西 / 南周界', labelAt: { x: 96, y: 336 } },
+    { d: 'M30 30 L560 240', dashed: true, tone: 'road' },
+  ],
+  hotspots: [
+    { x: 29.7, y: 29.9, title: '西门 · 人脸识别通道', kind: 'camera', status: 'ok', channel: 'CAM-西门 · 人脸识别通道', rows: [['闸机', '8 通道 · 在线 8'], ['今日入校', '4,286 人次'], ['今日出校', '3,912 人次'], ['异常', '尾随 1 起 · 已处置']], note: '西门是主要人行入口，早高峰排队 8—12 分钟。' },
+    { x: 263.9, y: 354.1, title: '南门 · 车行 + 人行', kind: 'camera', status: 'ok', channel: 'CAM-南门 · 车行 + 人行', rows: [['车行', '2 进 2 出 · 在线'], ['今日车辆', '1,246 车次'], ['访客登记', '86 人'], ['异常', '临停超时 3 起']], note: '南门对接学院南路，校外车辆仅可临停 30 分钟。' },
+    { x: 552.3, y: 236.3, title: '小西门 · 限时开放', kind: 'camera', status: 'ok', channel: 'CAM-小西门 · 限时开放', rows: [['开放时段', '06:30—22:00'], ['今日入校', '78 人次'], ['异常', '非授权 1 起'], ['值守', '保安 1 人']], note: '小西门仅对教职工开放，夜间关闭后由周界 4 区接管。' },
+    { x: 24.0, y: 200.0, title: '西侧周界 4 区', kind: 'alarm', status: 'warn', channel: 'CAM-西侧周界 4 区', rows: [['布防', '双鉴 + 电子围栏'], ['今日触发', '2 起 · 围栏告警'], ['误报率', '18%（树枝遮挡）'], ['处置', '已复核 · 修剪计划 12-26']], note: '周界 4 区沿西土城路，树枝遮挡导致误报偏高，已安排修剪。' },
+  ],
+};
+
+/** 北京邮电大学西土城校区（1 单位 = 1 米，楼栋按 OSM 实测 bbox） */
+const CAMPUS_ENERGY: Scene = {
+  geo: { center: [116.35172, 39.96265], style: 'satellite', z: 18, place: '北京 · 北邮北区' },
+  vb: '0 0 340 190',
+  head: { title: '能耗管理 · 北区宿舍与食堂', sub: '综合食堂 / 学6公寓 / 科研楼 / 综合服务楼 · 分区计量', kpi: '今日用电 42,860 kWh · 同比 -3.8%' },
+  blocks: [
+    { x: 31.5, y: 84.6, w: 50.5, h: 32.4, kind: 'bld', label: '综合食堂', status: 'ok', hgt: 12 },
+    { x: 171.5, y: -4.2, w: 55.9, h: 55.5, kind: 'bld', label: '学6公寓', status: 'ok', hgt: 18 },
+    { x: 235.3, y: 52.0, w: 70.5, h: 70.1, kind: 'bld', label: '科研楼', status: 'ok', hgt: 22 },
+    { x: 139.5, y: 56.3, w: 84.1, h: 47.3, kind: 'bld', label: '综合服务楼', status: 'ok', hgt: 14 },
+    { x: 104.1, y: -2.2, w: 54.0, h: 50.2, kind: 'bld', label: '经管楼', status: 'ok', hgt: 16 },
+    { x: 201.9, y: 128.5, w: 24.9, h: 35.2, kind: 'bld', label: '学苑风味餐厅', status: 'ok', hgt: 8 },
+    { x: 245.2, y: 137.6, w: 63.8, h: 56.5, kind: 'bld', label: '老食堂', status: 'ok', hgt: 12 },
+  ],
+  hotspots: [
+    { x: 56.8, y: 100.8, title: '综合食堂 · 餐饮用能大户', kind: 'camera', status: 'ok', channel: 'CAM-综合食堂 · 餐饮用能大户', rows: [['今日用电', '1,860 kWh'], ['空调', '986 kWh'], ['就餐', '3,286 人次'], ['同比', '-5.2%']], note: '综合食堂空调与冷库占本楼用电 62%，午市后仍有 2 小时满负荷。' },
+    { x: 199.5, y: 23.6, title: '学6公寓 · 宿舍用电', kind: 'camera', status: 'ok', channel: 'CAM-学6公寓 · 宿舍用电', rows: [['今日用电', '4,420 kWh'], ['在住', '1,286 人'], ['人均', '3.4 kWh'], ['同比', '+1.6%']], note: '学6公寓是单栋用电最高的宿舍，夜间基荷 18.6 kWh/h 已触发提醒。' },
+    { x: 270.5, y: 87.0, title: '科研楼 · 实验负荷', kind: 'camera', status: 'ok', channel: 'CAM-科研楼 · 实验负荷', rows: [['今日用电', '3,240 kWh'], ['空调', '86.4 kWh/h'], ['超限', '14:20 起 · 待复核'], ['同比', '+2.8%']], note: '科研楼实验设备 24h 运行，空调超限需人工复核。' },
+  ],
+};
+
+/** 北京邮电大学西土城校区（1 单位 = 1 米，楼栋按 OSM 实测 bbox） */
+const CAMPUS_LOGISTICS: Scene = {
+  geo: { center: [116.35215, 39.96245], style: 'satellite', z: 18, place: '北京 · 北邮生活区' },
+  vb: '0 0 300 190',
+  head: { title: '后勤保障 · 食堂与综合服务', sub: '综合食堂 / 老食堂 / 学苑风味 / 综合服务楼 · 快递驿站', kpi: '今日报修 186 单 · 完工率 87.1%' },
+  blocks: [
+    { x: -25.1, y: 62.5, w: 50.5, h: 32.4, kind: 'bld', label: '综合食堂', status: 'ok', hgt: 12 },
+    { x: 82.9, y: 34.2, w: 84.1, h: 47.3, kind: 'bld', label: '综合服务楼', status: 'ok', hgt: 14 },
+    { x: 188.6, y: 115.5, w: 63.8, h: 56.5, kind: 'bld', label: '老食堂', status: 'ok', hgt: 12 },
+    { x: 145.2, y: 106.4, w: 24.9, h: 35.2, kind: 'bld', label: '学苑风味餐厅', status: 'ok', hgt: 8 },
+    { x: 47.4, y: -24.3, w: 54.0, h: 50.2, kind: 'bld', label: '经管楼', status: 'ok', hgt: 16 },
+  ],
+  hotspots: [
+    { x: 0.1, y: 78.7, title: '综合食堂 · 三层 48 个档口', kind: 'camera', status: 'ok', channel: 'CAM-综合食堂 · 三层 48 个档口', rows: [['就餐', '3,286 人次'], ['留样', '48 份 · 合格'], ['工单', '1 单 · 排风口异响'], ['高峰', '11:40—12:30']], note: '综合食堂三层同时开放，午高峰排队约 6 分钟。' },
+    { x: 124.9, y: 57.8, title: '综合服务楼 · 快递与超市', kind: 'camera', status: 'ok', channel: 'CAM-综合服务楼 · 快递与超市', rows: [['快递到件', '6,842 件'], ['已取', '5,960 件'], ['滞留', '882 件'], ['超市消费', '5.4 万元']], note: '快递驿站日均到件 6,800，滞留件 882 件已推送取件提醒。' },
+    { x: 220.5, y: 143.7, title: '老食堂 · 二层', kind: 'camera', status: 'ok', channel: 'CAM-老食堂 · 二层', rows: [['就餐', '2,840 人次'], ['留样', '18 份 · 合格'], ['工单', '0 单'], ['高峰', '11:50—12:20']], note: '老食堂以教职工为主，12 点后翻台最快。' },
+  ],
+};
+
+
 export const SCENES: Record<string, Scene> = {
   'med-overview': MED_CAMPUS,
   'med-campus': MED_CAMPUS,
@@ -5301,7 +5415,11 @@ export const SCENES: Record<string, Scene> = {
   chemical: CHEM_PARK,
   gas: OILGAS,
   'natural-gas': GAS_LONGHAUL,
-  campus: PARK_OVERVIEW,
+  campus: CAMPUS_OVERVIEW,
+  'campus-teach': CAMPUS_TEACH,
+  'campus-gate': CAMPUS_GATE,
+  'campus-energy': CAMPUS_ENERGY,
+  'campus-logistics': CAMPUS_LOGISTICS,
   park: PARK_OVERVIEW,
   'park-overview': PARK_OVERVIEW,
   'park-enterprise': PARK_ENTERPRISE,

@@ -612,7 +612,8 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
       lb.userData.prio = 0;
       const lw = lb.scale.x;
       const lh = Math.max(10, b.h * 0.5);
-      const tooSmall = b.w < 96 || b.h < 46;
+      // 真实 geo 底图上的楼栋就是 50—90 米级的教学楼/宿舍楼，用示意图的 96m 门槛会把标签全吞掉
+      const tooSmall = GEO ? b.w < 44 || b.h < 22 : b.w < 96 || b.h < 46;
       if (!tooSmall && lw < b.w * 1.7 && canPlace(b.x + b.w / 2, b.y + b.h / 2, lw * 1.05, b.h * 0.9)) {
         lb.position.set(cxB, top + 18, czB);
         g.add(lb);
@@ -694,7 +695,12 @@ function buildSceneData(sc: Scene, W: number, H: number): THREE.Group {
       // 字号与场景自带说明文字同一尺度（LS 已按场景跨度归一），热点略大 5% 以示区分
       const lb = makeLabel(h.title, 10.5 * LS, '#fff2d6');
       lb.userData.prio = 0;
-      lb.position.set(X(h.x), HR * 6.2, Z(h.y));
+      // 边缘点位（校门、周界拐角）的标题会被抬出沙盘、悬在深色底上；收进内容框内并压低一点高度
+      // 标签是居中对齐的精灵：按自身宽度留边，否则靠左/靠右的点位仍会把字探出沙盘
+      const lw2 = lb.scale.x / 2 + 6;
+      const lx = Math.min(Math.max(h.x, x0 + lw2), x1 - lw2);
+      const lz = Math.min(Math.max(h.y, y0 + 26), y1 - 16);
+      lb.position.set(X(lx), GEO ? HR * 4.0 : HR * 6.2, Z(lz));
       g.add(lb);
     }
   }

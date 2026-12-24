@@ -791,6 +791,9 @@ export class ProjectStudioService implements OnModuleInit {
           ...(r.icon ? { icon: r.icon } : {}),
           title: r.title,
           options: r.options ?? {},
+          // 模板里显式声明的取数接口必须一起落库：漏了这一步，页面会静默回落到 mock，
+          // 表面上看指标都"有数"，实际全是模板内联样例（校园/医疗都踩过）
+          ...(r.binding ? { binding: r.binding } : {}),
         })),
       });
     }

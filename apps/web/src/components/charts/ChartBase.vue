@@ -354,7 +354,10 @@ function optionFromSeries(users: ChartSeries[], catsOverride?: string[]): Record
       ? { ...d, label: { show: false }, labelLine: { show: false } }
       : d));
     const total = pieData.reduce((a, b) => a + b.value, 0);
-    const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
+    // 总数带千分位：42860 这种裸数字在大屏上要读两遍
+    const totalText = Number.isInteger(total)
+      ? total.toLocaleString('en-US')
+      : total.toFixed(1);
     return {
       color: colors,
       tooltip: { trigger: 'item' },
@@ -392,7 +395,10 @@ function optionFromSeries(users: ChartSeries[], catsOverride?: string[]): Record
         center: props.showLegend ? ['38%', '50%'] : ['50%', '50%'],
         itemStyle: { borderColor: 'rgba(6, 18, 38, 0.9)', borderWidth: 2 },
         label: { color: textColor, fontSize: 11, formatter: pieLabelFmt },
-        labelLayout: { hideOverlap: true },
+        labelLine: { length: 6, length2: 8, smooth: true },
+        // 小扇区标签之前会被 hideOverlap 直接吞掉（4 类里常见只显示 3 个，像 bug）；
+        // 改为上下错位排布，宁可靠近也不丢标签
+        labelLayout: { moveOverlap: 'shiftY' },
         // 全部命中状态词 → 整组改用语义色（运行绿/待机灰/检修橙/故障红），不与系列色板混用
         color: pieData.every((d) => stateColorOf(d.name)) ? pieData.map((d) => stateColorOf(d.name) as string) : colors,
         data: pieData.every((d) => stateColorOf(d.name))
@@ -458,7 +464,10 @@ function buildOption(): Record<string, unknown> {
         ? { ...d, label: { show: false }, labelLine: { show: false } }
         : d));
     const total = pieData.reduce((a, b) => a + b.value, 0);
-    const totalText = Number.isInteger(total) ? String(total) : total.toFixed(1);
+    // 总数带千分位：42860 这种裸数字在大屏上要读两遍
+    const totalText = Number.isInteger(total)
+      ? total.toLocaleString('en-US')
+      : total.toFixed(1);
     return {
       color: colors,
       tooltip: { trigger: 'item' },
