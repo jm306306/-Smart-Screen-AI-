@@ -382,7 +382,15 @@ export class ProjectStudioService implements OnModuleInit {
           (x) => (((x.page as { id?: string }).id ?? '') === pageCfg.id),
         );
         if (!pageItem) {
-          this.configs.savePage(p.tenant_id, p.id, pageCfg);
+          // 新建页面同样固化模板默认值，后面「跟随模板」才有东西可恢复
+          const seeded = {
+            ...pageCfg,
+            regions: ((pageCfg.regions ?? []) as Array<Record<string, unknown>>).map((r) => ({
+              ...r,
+              optionsBase: { ...((r.options as Record<string, unknown> | undefined) ?? {}) },
+            })),
+          };
+          this.configs.savePage(p.tenant_id, p.id, seeded);
           continue;
         }
         const current = pageItem.page as Record<string, unknown> & { regions?: Array<Record<string, unknown>> };
@@ -391,11 +399,14 @@ export class ProjectStudioService implements OnModuleInit {
         const tplRegions = (pageCfg.regions ?? []) as Array<Record<string, unknown>>;
         const orderedRegions = tplRegions.map((tmpl) => {
           const existing = byRegionId.get(String(tmpl.id));
-          if (!existing) return tmpl;
+          // optionsBase：模板默认值的固化物。后台把展示形态改回「跟随模板」时按它恢复，
+          // 不能靠"删掉覆盖项"——删了渲染层就只剩 undefined，FreeChart 会回落成柱状。
+          const base = { ...((tmpl.options as Record<string, unknown> | undefined) ?? {}) };
+          if (!existing) return { ...tmpl, optionsBase: base };
           const options = { ...((existing.options as Record<string, unknown> | undefined) ?? {}) };
           const tplHeight = (tmpl.options as { height?: number } | undefined)?.height;
           if (tplHeight) options.height = tplHeight;
-          return { ...existing, options };
+          return { ...existing, options, optionsBase: base };
         });
         const extraRegions = regions.filter((r) => !tplRegions.some((t) => String(t.id) === String(r.id)));
         this.configs.savePage(p.tenant_id, p.id, { ...current, regions: [...orderedRegions, ...extraRegions] });
@@ -856,7 +867,27 @@ export class ProjectStudioService implements OnModuleInit {
   }
 
   /**
-   * 修改某个页面模块的数据源；同步写回页面配置，前台刷新即生效。
+   * 模块的模板默认 options。
+   * 优先取页面快照里最早一版（versions 正序，只留最近 10 版，老页面可能取不到）。
+   * 取不到返回 null —— 调用方按"没有默认值可恢复"处理，不抛错。
+   */
+  private templateBaseline(
+    pageItem: { versions?: Array<{ page: unknown }> },
+    moduleId: string,
+  ): Record<string, unknown> | null {
+    for (const snap of pageItem.versions ?? []) {
+      const regions = ((snap.page as { regions?: Array<Record<string, unknown>> } | null)?.regions ?? []) as Array<
+        Record<string, unknown>
+      >;
+      const hit = regions.find((r) => String(r.id) === moduleId);
+      const opts = hit?.options as Record<string, unknown> | undefined;
+      if (opts && Object.keys(opts).length) return { ...opts };
+    }
+    return null;
+  }
+
+  /**
+   * 更新模块数据源绑定（接口 / MQTT），并同步写回页面配置与项目页面清单。
    *
    * `opts.dataPolicy` 决定"接口数据和内联样例数据谁优先"：
    *  - 不传 → source-first（人工动了绑定，默认就是要接口生效）
@@ -914,31 +945,45 @@ export class ProjectStudioService implements OnModuleInit {
     const current = pageItem.page as Record<string, unknown> & {
       regions?: Array<Record<string, unknown>>;
     };
-    const nextOptions = (prev: Record<string, unknown> | undefined): Record<string, unknown> => {
+    // 模板默认值：存在 region.optionsBase（建页/模板同步时写入）优先，其次退回最早一版快照。
+    // 老页面两者都可能没有，此时 null 仍按"删除覆盖"处理，行为与改版前一致。
+    const fallbackBase = this.templateBaseline(pageItem, moduleId);
+    const mergeOptions = (
+      prev: Record<string, unknown> | undefined,
+      base: Record<string, unknown> | null,
+    ): Record<string, unknown> => {
       const o: Record<string, unknown> = { ...(prev ?? {}), dataPolicy: policy };
       if (dataPath) o.dataPath = dataPath;
       else delete o.dataPath;
-      // 展示形态补丁覆盖模板默认；null 表示删除该项覆盖
       for (const [k, v] of Object.entries(display)) {
-        if (v === null) delete o[k];
-        else o[k] = v;
+        if (v !== null) {
+          o[k] = v;
+          continue;
+        }
+        // 「跟随模板」≠ 删掉这个字段：删了渲染层就再也拿不到模板默认值，
+        // FreeChart 会回落到 bar，折线页被静默改成柱状。这里恢复成模板值。
+        if (base && k in base) o[k] = base[k];
+        else delete o[k];
       }
       return o;
     };
-    const regions = (current.regions ?? []).map((r) =>
-      String(r.id) === moduleId
-        ? {
-            ...r,
-            binding: nextBinding,
-            options: nextOptions(r.options as Record<string, unknown> | undefined),
-          }
-        : r,
-    );
+    const regions = (current.regions ?? []).map((r) => {
+      if (String(r.id) !== moduleId) return r;
+      const base = (r.optionsBase as Record<string, unknown> | undefined) ?? fallbackBase;
+      return {
+        ...r,
+        binding: nextBinding,
+        // 老页面第一次被编辑时顺手把基线固化下来，之后不再依赖快照窗口（只留 10 版）
+        ...(base ? { optionsBase: base } : {}),
+        options: mergeOptions(r.options as Record<string, unknown> | undefined, base),
+      };
+    });
     this.configs.savePage(tenantId, projectId, { ...current, regions });
 
     module.binding = nextBinding;
-    (module as DensityStudioModule).options = nextOptions(
+    (module as DensityStudioModule).options = mergeOptions(
       (module as DensityStudioModule).options,
+      fallbackBase,
     );
     const ts = nowDb();
     this.db.run(

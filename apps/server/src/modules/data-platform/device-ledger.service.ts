@@ -113,6 +113,23 @@ function pickProtocol(v: unknown, field: string): string | null {
   return s;
 }
 
+/** 相对窗口：24h / 7d / 30m / 60s；不合法返回 null 走默认 24h */
+function parseWindow(v?: string): number | null {
+  if (!v) return null;
+  const m = /^(\d+)(s|m|h|d)$/i.exec(v.trim());
+  if (!m) return null;
+  const n = Number(m[1]);
+  const unit = m[2].toLowerCase();
+  const mul = unit === 's' ? 1000 : unit === 'm' ? 60000 : unit === 'h' ? 3600000 : 86400000;
+  const ms = n * mul;
+  return ms > 0 && ms <= 90 * 86400000 ? ms : null;
+}
+
+/** 分桶宽度：5m / 1h；不合法返回 null 走默认 5 分钟 */
+function parseBucket(v?: string): number | null {
+  return parseWindow(v);
+}
+
 function iso(v: string | number | null | undefined): string | null {
   if (!v) return null;
   const t = typeof v === 'number' ? v : Date.parse(String(v));
@@ -458,6 +475,87 @@ export class DeviceLedgerService {
       }
     });
     return { items: out };
+  }
+
+  /**
+   * 点位时序（趋势图用）：返回 {categories, series:[{name,data}]}，ChartBase 直接能画。
+   *
+   * 只输出「有数据的桶」，不补空桶——现场网关断线时图上就该是断的，
+   * 补 0 会把"没采到"画成"掉到 0"，这在工业场景是事故级误导。
+   */
+  series(
+    pointId: string,
+    q: { window?: string; bucket?: string; from?: string; to?: string; limit?: string },
+    tenantId = DEFAULT_TENANT,
+  ) {
+    const point = this.getPoint(pointId, tenantId);
+    const toMs = Date.parse(iso(q.to) ?? '') || Date.now();
+    const windowMs = parseWindow(q.window) ?? 24 * 3600 * 1000;
+    const fromMs = Date.parse(iso(q.from) ?? '') || toMs - windowMs;
+    const bucketMs = parseBucket(q.bucket) ?? 5 * 60 * 1000;
+    const limit = Math.min(Math.max(Number(q.limit) || 2000, 1), 5000);
+
+    const rows = this.db.all<{ ts: string; value: number | null; value_text: string | null }>(
+      `SELECT ts, value, value_text FROM reading
+        WHERE point_id = ? AND ts >= ? AND ts <= ?
+        ORDER BY ts ASC LIMIT ?`,
+      pointId, new Date(fromMs).toISOString(), new Date(toMs).toISOString(), limit,
+    );
+
+    // 桶内取最后一条：现场关心"这一格结束时是多少"，取平均会把尖峰抹平
+    const buckets = new Map<number, { ts: string; value: number }>();
+    for (const r of rows) {
+      const t = Date.parse(r.ts);
+      if (!Number.isFinite(t)) continue;
+      const v = r.value !== null && r.value !== undefined ? Number(r.value) : Number(r.value_text);
+      if (!Number.isFinite(v)) continue;
+      const k = Math.floor(t / bucketMs) * bucketMs;
+      buckets.set(k, { ts: new Date(k).toISOString(), value: v });
+    }
+    // 断档必须断线：两个点相隔 30 分钟时，若中间不插空值，折线会把"没采到"画成"连续变化"
+    const raw = [...buckets.keys()].sort((a, b) => a - b);
+    const keys: number[] = [];
+    const values: Array<number | null> = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const k = raw[i];
+      if (i > 0 && k - raw[i - 1] > bucketMs * 2) {
+        // 空档只插一个 null 做断点，不为每一格补位，避免几千个空点把 x 轴拉扁
+        keys.push(raw[i - 1] + bucketMs);
+        values.push(null);
+      }
+      keys.push(k);
+      values.push(buckets.get(k)!.value);
+    }
+    const hhmm = (ms: number) => {
+      const d = new Date(ms);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    // 跨天时 x 轴要带日期，否则 24 小时窗口里 10:00 会出现两次
+    const spanDays = (toMs - fromMs) / 86400000;
+    const label = (ms: number) => {
+      const d = new Date(ms);
+      if (spanDays > 1) return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${hhmm(ms)}`;
+      return hhmm(ms);
+    };
+
+    const nums = values.filter((v): v is number => v !== null);
+    const sum = nums.reduce((a, b) => a + b, 0);
+    return {
+      pointId,
+      label: point.name as string,
+      unit: point.unit as string | null,
+      from: new Date(fromMs).toISOString(),
+      to: new Date(toMs).toISOString(),
+      bucket: q.bucket ?? '5m',
+      count: nums.length,
+      gaps: values.length - nums.length,
+      categories: keys.map(label),
+      series: [{ name: point.name as string, data: values }],
+      items: keys.map((k, i) => ({ ts: new Date(k).toISOString(), value: values[i] })),
+      stats: nums.length
+        ? { min: Math.min(...nums), max: Math.max(...nums), avg: Number((sum / nums.length).toFixed(3)), last: nums[nums.length - 1] }
+        : null,
+    };
   }
 
   /**

@@ -37,6 +37,11 @@ export const moduleSchema: z.ZodType<Module, z.ZodTypeDef, unknown> = z.lazy(() 
     title: z.string().optional().describe('模块标题'),
     icon: z.string().optional().describe('模块标题图标（iconify 名，如 mdi:traffic-light）'),
     options: z.record(z.unknown()).optional().describe('组件专属配置（滚动、列数、图表类型等）'),
+    /**
+     * 模板默认配置的固化物：后台把展示形态改回「跟随模板」时按它恢复。
+     * 不写进 schema 会被 zod 直接 strip 掉，页面一保存基线就丢了。
+     */
+    optionsBase: z.record(z.unknown()).optional().describe('模板默认 options 快照（后台恢复「跟随模板」用）'),
     binding: bindingSchema.optional().describe('数据绑定'),
     children: z.array(moduleSchema).optional().describe('嵌套子模块（如 Tabs 内多图表）'),
     interactions: z
@@ -53,6 +58,8 @@ export type Module = {
   title?: string;
   icon?: string;
   options?: Record<string, unknown>;
+  /** 模板默认 options 快照 */
+  optionsBase?: Record<string, unknown>;
   binding?: z.infer<typeof bindingSchema>;
   children?: Module[];
   interactions?: z.infer<typeof interactionSchema>[];

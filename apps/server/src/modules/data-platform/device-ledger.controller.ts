@@ -114,6 +114,23 @@ export class DeviceLedgerController {
     return this.ok(this.ledger.metricBatch(list, tenantId || DEFAULT_TENANT));
   }
 
+  /**
+   * 点位时序：趋势图专用。返回 {categories, series}，ChartBase 直接渲染。
+   * 例：GET /api/v1/points/pt-a78555f7/series?window=24h&bucket=5m
+   */
+  @Get('points/:id/series')
+  series(
+    @Param('id') id: string,
+    @Query('window') window?: string,
+    @Query('bucket') bucket?: string,
+    @Query('from') from?: string,
+    @Query('to') to?: string,
+    @Query('limit') limit?: string,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.ok(this.ledger.series(id, { window, bucket, from, to, limit }, tenantId || DEFAULT_TENANT));
+  }
+
   @Get('points/:id/metric')
   metric(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
     return this.ok(this.ledger.metric(id, tenantId || DEFAULT_TENANT));

@@ -95,6 +95,9 @@ const editor = reactive({
   mode: 'rest' as 'rest' | 'mqtt' | 'device',
   pointIds: [] as string[],
   pointLabels: {} as Record<string, string>,
+  // 取值形态：最近值（指标卡/台账）或时序（趋势图）
+  shape: 'value' as 'value' | 'series',
+  seriesWindow: '24h',
 });
 const saving = ref(false);
 
@@ -102,14 +105,21 @@ const saving = ref(false);
 function parsePointIds(url: string): string[] {
   const one = /^\/api\/v1\/points\/([^/?]+)\/metric$/.exec(url);
   if (one) return [decodeURIComponent(one[1])];
+  const ser = /^\/api\/v1\/points\/([^/?]+)\/series(\?|$)/.exec(url);
+  if (ser) return [decodeURIComponent(ser[1])];
   const many = /^\/api\/v1\/points\/metric\?ids=([^&]+)/.exec(url);
   if (many) return many[1].split(',').map((x) => decodeURIComponent(x)).filter(Boolean);
   return [];
 }
 
 /** 点位数 → 绑定地址：1 个走单点契约，多个走批量契约（items 直接喂指标卡组） */
-function pointUrl(ids: string[]): string {
+function pointUrl(ids: string[], shape: 'value' | 'series' = 'value', win = '24h'): string {
   if (!ids.length) return '';
+  if (shape === 'series') {
+    // 趋势图要的是时序，桶宽跟着窗口走：1 小时看分钟、7 天看小时、默认 5 分钟
+    const bucket = win === '1h' ? '1m' : win === '7d' ? '1h' : '5m';
+    return `/api/v1/points/${encodeURIComponent(ids[0])}/series?window=${win}&bucket=${bucket}`;
+  }
   return ids.length === 1
     ? `/api/v1/points/${encodeURIComponent(ids[0])}/metric`
     : `/api/v1/points/metric?ids=${ids.map((x) => encodeURIComponent(x)).join(',')}`;
@@ -144,7 +154,8 @@ const policyOptions: Array<{ value: 'source-first' | 'inline-first' | 'auto'; la
 
 /** 展示形态可选项：与后端 normalizeDisplayOptions 的白名单保持一致 */
 const chartTypeOptions: Array<{ value: string; label: string }> = [
-  { value: '', label: '跟随模板' },
+  // 空值 = 恢复模板默认（服务端按 optionsBase 还原，不是简单删字段）
+  { value: '', label: '跟随模板（按模板默认图形）' },
   { value: 'line', label: '折线' },
   { value: 'bar', label: '柱状' },
   { value: 'area', label: '面积' },
@@ -528,8 +539,11 @@ function editModule(m: StudioModule) {
   editor.pollSec = b.poll ? Math.round(b.poll / 1000) : 15;
   editor.topic = b.topic ?? '';
   editor.qos = b.qos ?? 0;
-  const ids = parsePointIds(b.fieldUrl ?? b.url ?? '');
+  const bindingUrl = b.fieldUrl ?? b.url ?? '';
+  const ids = parsePointIds(bindingUrl);
   editor.mode = ids.length ? 'device' : b.type;
+  editor.shape = /\/series(\?|$)/.test(bindingUrl) ? 'series' : 'value';
+  editor.seriesWindow = /window=(1h|7d)/.exec(bindingUrl)?.[1] ?? '24h';
   editor.pointIds = ids;
   editor.pointLabels = {};
   if (ids.length) {
@@ -609,6 +623,8 @@ function removePoint(id: string) {
 
 function closeEditor() {
   editor.open = false;
+  editor.shape = 'value';
+  editor.seriesWindow = '24h';
   saving.value = false;
 }
 
@@ -620,6 +636,10 @@ async function saveBinding() {
   }
   if (editor.mode === 'device' && !editor.pointIds.length) {
     error.value = '请先从设备台账里选点';
+    return;
+  }
+  if (editor.mode === 'device' && editor.shape === 'series' && editor.pointIds.length > 1) {
+    error.value = '趋势序列只能绑 1 个点位，多曲线请用多个模块或选「最近值」';
     return;
   }
   if (editor.mode === 'mqtt' && !editor.topic.trim()) {
@@ -635,7 +655,7 @@ async function saveBinding() {
     editor.mode === 'device'
       ? {
           type: 'rest',
-          url: pointUrl(editor.pointIds),
+          url: pointUrl(editor.pointIds, editor.shape, editor.seriesWindow),
           method: 'GET',
           poll: editor.pollSec > 0 ? Math.round(editor.pollSec * 1000) : undefined,
         }
@@ -681,7 +701,9 @@ async function saveBinding() {
     closeEditor();
     toast(
       editor.mode === 'device'
-        ? `已绑定 ${editor.pointIds.length} 个设备点位：前台按 ${editor.pollSec || 0} 秒轮询最近值`
+        ? editor.shape === 'series'
+          ? `已绑定点位时序：${editor.pointLabels[editor.pointIds[0]] || editor.pointIds[0]} · 近 ${editor.seriesWindow}`
+          : `已绑定 ${editor.pointIds.length} 个设备点位：前台按 ${editor.pollSec || 0} 秒轮询最近值`
         : editor.dataPolicy === 'source-first'
           ? '数据源已保存：接口优先，前台刷新后以接口数据为准'
           : editor.dataPolicy === 'inline-first'
@@ -1096,13 +1118,26 @@ onMounted(async () => {
             </div>
 
             <template v-if="editor.mode === 'device'">
+              <div class="pt-shape">
+                <span class="pt-shape-label">取值形态</span>
+                <button :class="{ on: editor.shape === 'value' }" @click="editor.shape = 'value'">最近值</button>
+                <button :class="{ on: editor.shape === 'series' }" @click="editor.shape = 'series'">趋势序列</button>
+                <select v-if="editor.shape === 'series'" v-model="editor.seriesWindow" class="pt-win">
+                  <option value="1h">近 1 小时（1 分钟一点）</option>
+                  <option value="24h">近 24 小时（5 分钟一点）</option>
+                  <option value="7d">近 7 天（1 小时一点）</option>
+                </select>
+                <span v-if="editor.shape === 'series'" class="pt-shape-tip">只能绑 1 个点位</span>
+              </div>
               <div v-if="editor.pointIds.length" class="pt-chips">
                 <span v-for="id in editor.pointIds" :key="id" class="pt-chip">
                   {{ editor.pointLabels[id] || id }}
                   <b class="pt-x" @click="removePoint(id)">×</b>
                 </span>
               </div>
-              <p v-else class="hint">还没有选点。指标卡组可一次绑多个点位，表格模块绑多个会变成多行。</p>
+              <p v-else class="hint">
+                还没有选点。指标卡组可一次绑多个点位，表格模块绑多个会变成多行；趋势序列只能绑 1 个点位。
+              </p>
               <div class="pt-actions">
                 <button class="btn ghost" @click="openPicker">从设备台账选点</button>
                 <label class="field pt-poll">
@@ -1112,7 +1147,7 @@ onMounted(async () => {
               </div>
               <label class="field">
                 <span>生效接口（自动生成，勿手改）</span>
-                <input :value="pointUrl(editor.pointIds) || '—'" readonly />
+                <input :value="pointUrl(editor.pointIds, editor.shape, editor.seriesWindow) || '—'" readonly />
               </label>
             </template>
 
@@ -1438,6 +1473,12 @@ onMounted(async () => {
 .pt-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 1px solid rgba(71, 224, 176, 0.3); border-radius: 4px; background: rgba(71, 224, 176, 0.08); color: #9fe8cf; font-size: 12px; }
 .pt-x { cursor: pointer; color: #6f9a8b; font-weight: 400; }
 .pt-x:hover { color: #ff7b7b; }
+.pt-shape { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.pt-shape-label { font-size: 12px; color: #6f9a8b; margin-right: 2px; }
+.pt-shape button { height: 28px; padding: 0 12px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
+.pt-shape button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
+.pt-win { height: 28px; padding: 0 8px; border: 1px solid rgba(71, 224, 176, 0.22); background: rgba(4, 20, 18, 0.6); color: #d7f3e8; font-size: 12px; }
+.pt-shape-tip { font-size: 11px; color: #f0b429; }
 .pt-actions { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
 .pt-poll { width: 160px; margin-bottom: 0; }
 .dialog.picker { width: 860px; }
