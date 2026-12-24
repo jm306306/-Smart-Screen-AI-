@@ -1369,7 +1369,7 @@ function buildCrossPages(key: string, nouns: [string, string, string, string]): 
       { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: `分时${bizWord}`, options: { chartType: 'bar', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: bizWord, data: split(flow, [42, 86, 100, 92, 88, 94, 78, 46]) }] } },
     ]),
 
-    subPage('nav6', `${o2}设备运维`, [
+    subPage('nav6', '设备运维', [
       { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:server-network', title: `${o2}资产`, options: { items: [{ label: '总数', value: devices, unit: '台' }, { label: '在线', value: online, unit: '台' }, { label: '在线率', value: `${onlineRate}%` }] } },
       { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-line', title: '近 7 日在线率', options: { chartType: 'line', categories: DAY_LABELS, series: [{ name: '在线率', data: DAY_LABELS.map((_, i) => (i === 6 ? onlineRate : Number((onlineRate - 1.2 + ((h >>> i) % 24) / 10).toFixed(1)))) }], axisMin: 90, axisMax: 100 } },
       { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '故障与离线', options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'dev', label: o2, width: 100 }, { prop: 'fault', label: '故障', width: 78 }, { prop: 'down', label: '时长', width: 54 }, { prop: 'state', label: '状态', width: 52 }], data: rows(5, (i) => ({ dev: `${o2} ${String(i + 1).padStart(3, '0')}`, fault: ['通信中断', '电源异常', '采集漂移', '通信中断', '固件异常'][i], down: `${8 + i * 7} 分`, state: ['待派工', '处理中', '已恢复', '已恢复', '已恢复'][i] })) } },

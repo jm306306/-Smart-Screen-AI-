@@ -1,5 +1,17 @@
 /** 管理端 API 客户端（零额外依赖，直接走 vite 代理 /api） */
 
+import { useScreenStore } from '@/stores/screen';
+
+/** 后台所有请求统一带 token：裸 fetch 不带头会被鉴权层当匿名/内网角色拒掉 */
+function authHeaders(extra?: HeadersInit): Record<string, string> {
+  const token = useScreenStore().token;
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((extra as Record<string, string>) ?? {}),
+  };
+}
+
 export interface FieldDef {
   key: string; label: string; type: string; width?: number; filter?: boolean; primary?: boolean; ellipsis?: boolean;
 }
@@ -33,7 +45,10 @@ let cache: Bootstrap | null = null;
 
 export async function getBootstrap(force = false): Promise<Bootstrap> {
   if (cache && !force) return cache;
-  const res = await fetch('/api/admin/bootstrap');
+  const token = useScreenStore().token;
+  const res = await fetch('/api/admin/bootstrap', {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
   if (!res.ok) throw new Error(`bootstrap ${res.status}`);
   cache = (await res.json()) as Bootstrap;
   return cache;
@@ -44,7 +59,7 @@ export function clearBootstrap() { cache = null; }
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: authHeaders(init?.headers),
   });
   if (!res.ok) {
     let msg = `${res.status}`;

@@ -1,5 +1,7 @@
 /** 项目管理 / 页面数据源 API（走 vite 代理 /api） */
 
+import { useScreenStore } from '@/stores/screen';
+
 export interface StudioBinding {
   type: 'rest' | 'mqtt';
   url?: string;
@@ -79,9 +81,15 @@ export interface BusinessCollection {
 }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  // 与 core/data-bridge/http 保持同一鉴权口径：token 来自 screen-store
+  const token = useScreenStore().token;
   const res = await fetch(url, {
     ...init,
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
   });
   if (!res.ok) {
     let msg = `${res.status}`;
