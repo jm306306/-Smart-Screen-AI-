@@ -17,7 +17,7 @@ const PUBLIC_PREFIXES = [
 const ADMIN_PREFIXES = ['/api/admin/', '/api/agent/'];
 
 /** 读放开、写要管理端：页面配置、项目管理、数据平台、资源、安防 */
-const ADMIN_WRITE_PREFIXES = ['/api/configs/', '/api/studio/', '/api/projects/', '/api/data-platform/', '/api/assets/', '/api/security/', '/api/basemap/'];
+const ADMIN_WRITE_PREFIXES = ['/api/configs/', '/api/studio/', '/api/projects/', '/api/data-platform/', '/api/assets/', '/api/security/', '/api/basemap/', '/api/v1/'];
 
 /**
  * 全局会话守卫（APP_GUARD）。

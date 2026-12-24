@@ -3,7 +3,7 @@
 import { useScreenStore } from '@/stores/screen';
 
 /** 后台所有请求统一带 token：裸 fetch 不带头会被鉴权层当匿名/内网角色拒掉 */
-function authHeaders(extra?: HeadersInit): Record<string, string> {
+export function authHeaders(extra?: HeadersInit): Record<string, string> {
   const token = useScreenStore().token;
   return {
     'Content-Type': 'application/json',

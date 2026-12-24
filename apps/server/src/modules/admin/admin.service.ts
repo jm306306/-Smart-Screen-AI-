@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
-import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
+import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, DEVICE_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
 
 const TENANT = 'local-bjgd';
 const HOUR = 3600_000;
@@ -629,7 +629,12 @@ export class AdminService implements OnModuleInit {
       ...DOMAINS.find((d) => d.key === 'system')!.menus.map((m) => ({ value: m.perm, label: `${m.title}（查看）` })),
       ...SYSTEM_PERMS.map(([value, label]) => ({ value, label })),
     ]);
+    const device = collect([
+      ...DEVICE_DOMAIN.menus.map((m) => ({ value: m.perm, label: m.title })),
+      ...DEVICE_DOMAIN.actions.map((a) => ({ value: a.perm, label: a.label })),
+    ]);
     return [
+      { key: 'device', name: '设备接入', items: device },
       { key: 'alarm', name: '报警中心', items: alarm },
       { key: 'video', name: '视频中心', items: video },
       { key: 'system', name: '系统管理', items: system },

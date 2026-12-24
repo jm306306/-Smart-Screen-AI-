@@ -90,20 +90,6 @@ export class DataPlatformController {
     return this.ok({ items: rows, total: rows.length });
   }
 
-  @Get('points')
-  points(@Query() q: Record<string, string>) {
-    const limit = this.limit(q.limit, 100, 500);
-    const rows = this.db.all(
-      `SELECT p.id, p.asset_id, a.name AS asset_name, p.name, p.metric, p.unit,
-              p.normal_min, p.normal_max, p.quality
-       FROM point p LEFT JOIN asset a ON a.id = p.asset_id
-       WHERE p.tenant_id = ? ${q.assetId ? 'AND p.asset_id = ?' : ''}
-       ORDER BY p.id LIMIT ?`,
-      ...(q.assetId ? ['local-bjgd', q.assetId, limit] : ['local-bjgd', limit]),
-    );
-    return this.ok({ items: rows, total: rows.length });
-  }
-
   /** 报警列表：兼容现有 AlarmTable 契约（time / deviceName / alarmType / level） */
   @Get('alarms')
   alarms(@Query() q: Record<string, string>) {

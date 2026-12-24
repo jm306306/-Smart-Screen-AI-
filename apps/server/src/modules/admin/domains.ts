@@ -314,6 +314,83 @@ export const SYSTEM_DOMAIN: DomainDef = {
   sources: [],
 };
 
+
+/**
+ * 设备接入域：台账 + 点位映射。
+ *
+ * 平台不做协议驱动（Modbus/OPC UA/S7 在边缘网关落地），这里维护的是
+ * 「现场有什么设备、每个测点对应现场哪个地址、最近一次值是什么」，
+ * 网关按 pointId 回填读数，页面按 pointId 绑定。
+ */
+export const DEVICE_DOMAIN: DomainDef = {
+  key: 'device',
+  name: '设备接入',
+  status: 'ready',
+  summary: '设备台账、测点映射、协议地址与最近值。协议转换在边缘网关，平台只存台账与映射，网关按 pointId 回填读数。',
+  menus: [
+    { key: 'dev-assets', title: '设备台账', path: '/admin/device/assets', icon: 'device', perm: 'device:asset', group: '设备接入' },
+    { key: 'dev-points', title: '点位映射', path: '/admin/device/points', icon: 'point', perm: 'device:point', group: '设备接入' },
+  ],
+  fields: [
+    { key: 'name', label: '设备名称', type: 'text' },
+    { key: 'code', label: '设备编码', type: 'text', filter: true },
+    { key: 'assetType', label: '设备类型', type: 'text', filter: true },
+    { key: 'protocol', label: '接入协议', type: 'enum', filter: true },
+    { key: 'gatewayId', label: '所属网关', type: 'text', filter: true },
+    { key: 'ip', label: 'IP / 端口', type: 'text' },
+    { key: 'online', label: '在线', type: 'badge', filter: true },
+    { key: 'heartbeatAt', label: '最后心跳', type: 'datetime' },
+  ],
+  statusField: 'online',
+  dictionaries: [
+    {
+      key: 'point_protocol',
+      name: '接入协议',
+      items: [
+        { value: 'modbus-rtu', label: 'Modbus RTU' },
+        { value: 'modbus-tcp', label: 'Modbus TCP' },
+        { value: 'opcua', label: 'OPC UA' },
+        { value: 's7', label: '西门子 S7' },
+        { value: 'iec104', label: 'IEC 60870-5-104' },
+        { value: 'dlt645', label: 'DL/T 645 电表' },
+        { value: 'mqtt', label: 'MQTT' },
+        { value: 'http', label: 'HTTP' },
+        { value: 'manual', label: '手工录入' },
+      ],
+    },
+    {
+      key: 'asset_online',
+      name: '设备状态',
+      items: [
+        { value: 'online', label: '在线', color: 'ok' },
+        { value: 'offline', label: '离线', color: 'offline' },
+        { value: 'maintenance', label: '检修', color: 'warn' },
+        { value: 'retired', label: '退役', color: 'idle' },
+      ],
+    },
+  ],
+  actions: [],
+  workflow: [],
+  help: [
+    { title: '现场设备从零接入大屏', steps: [
+      '边缘网关部署在工业内网，负责 Modbus / OPC UA / S7 等协议转换。',
+      '「设备台账」按站点新增设备，填接入协议、所属网关与 IP。',
+      '「点位映射」为每个测点填协议地址（寄存器 / NodeId / topic）与量程上下限。',
+      '网关读到值后 POST /api/v1/points/{pointId}/reading，大屏按 pointId 绑定即可实时。',
+    ] },
+    { title: '怎么判断点位真的通了', steps: [
+      '看「点位映射」的状态列：待数据 = 网关没推过；不新鲜 = 超过 5 分钟没有新值。',
+      '点「回填」可以手工造一个值，验证越限判定与页面显示。',
+      '设备在线以心跳为准：5 分钟内有数即在线，台账里的状态只是没有心跳时的兜底。',
+    ] },
+  ],
+  sources: [
+    { name: '边缘网关', protocol: 'Modbus RTU/TCP · OPC UA · S7 · IEC104 · DL/T645', note: '网关读点位后按 pointId 回填，平台不做驱动' },
+    { name: 'MQTT', protocol: 'MQTT 3.1.1 / 5.0', note: '网关或物联平台直接推 topic，前端可直连订阅' },
+    { name: '第三方系统', protocol: 'HTTP / REST', note: '有 SCADA/MES 的客户可由对端按 pointId 推送' },
+  ],
+};
+
 /** 项目管理域：一键创建项目后，后台按项目/页面管理数据源与发布状态 */
 export const PROJECT_DOMAIN: DomainDef = {
   key: 'project',
@@ -365,7 +442,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['project:publish', '发布项目'],
 ];
 
-export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
+export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
 
 export function allMenus() {
   return DOMAINS.flatMap((d) => d.menus);
