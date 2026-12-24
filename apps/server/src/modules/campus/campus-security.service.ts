@@ -176,14 +176,22 @@ export class CampusSecurityService implements OnModuleInit {
     const avg = durations.length ? durations.reduce((a, b) => a + b, 0) / durations.length : 0;
     const byType = new Map<string, number>();
     for (const r of rows) byType.set(r.type_name, (byType.get(r.type_name) ?? 0) + 1);
+    const rate = total ? Math.round((handled / total) * 1000) / 10 : 0;
     return {
       total,
       handled,
       closed,
       opened,
-      rate: total ? Math.round((handled / total) * 1000) / 10 : 0,
+      rate,
       avgMinutes: Math.round(avg * 10) / 10,
       byType: [...byType.entries()].map(([name, value]) => ({ name, value })),
+      // 大屏 FreeStatCard 可直接绑本接口，不必再套一层 analytics
+      items: [
+        { label: '今日告警', value: `${total}`, unit: '起' },
+        { label: '待处置', value: `${opened}`, unit: '起' },
+        { label: '处置率', value: `${rate}%` },
+      ],
+      categories: [...byType.keys()],
     };
   }
 

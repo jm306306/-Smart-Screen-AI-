@@ -50,7 +50,10 @@ export interface ProjectTemplate {
   key: string;
   name: string;
   industry: string;
+  /** 默认生成的页数（向后兼容，仍是 5） */
   pages: number;
+  /** 该行业可用的页面池上限，创建时可在此范围内选页数 */
+  pagePool?: number;
   description: string;
 }
 
@@ -111,6 +114,8 @@ export async function createProject(body: {
   industry?: string;
   template?: string;
   tenantId?: string;
+  /** 本次生成的页面数量，取值 2~pagePool */
+  pageCount?: number;
 }): Promise<StudioProject> {
   return req<StudioProject>('/api/studio/projects', {
     method: 'POST',

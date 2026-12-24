@@ -57,7 +57,7 @@ const notice = ref('');
 let noticeTimer: number | undefined;
 
 const createOpen = ref(false);
-const createForm = reactive({ name: '智慧林牧业', template: 'forest' });
+const createForm = reactive({ name: '智慧林牧业', template: 'forest', pageCount: 5 });
 const creating = ref(false);
 
 const fieldOpen = ref(false);
@@ -135,6 +135,14 @@ const activeCollection = computed<BusinessCollection | undefined>(
   () => collections.value.find((c) => c.pageId === selectedPageId.value) ?? collections.value[0],
 );
 const currentTemplate = computed(() => templates.value.find((t) => t.key === createForm.template));
+/** 行业页面池上限：后端 templates() 返回 pagePool，缺省按 5 页 */
+const createPool = computed(() => currentTemplate.value?.pagePool ?? 5);
+/** 可选页数：2~pool，固定给 4/5/6/7/8 中不超上限的档位 */
+const pageCountOptions = computed(() => {
+  const pool = createPool.value;
+  const base = [4, 5, 6, 7, 8].filter((n) => n <= pool);
+  return base.length ? base : [pool];
+});
 
 function toast(msg: string) {
   notice.value = msg;
@@ -331,6 +339,7 @@ function openCreate() {
   const first = templates.value[0];
   createForm.template = first?.key ?? 'forest';
   createForm.name = first?.name ?? '智慧林牧业';
+  createForm.pageCount = first?.pages ?? 5;
   createOpen.value = true;
 }
 
@@ -342,6 +351,8 @@ function onCreateTemplateChange(e: Event) {
   if (t && (!createForm.name.trim() || templates.value.some((x) => x.name === createForm.name))) {
     createForm.name = t.name;
   }
+  // 换模板时页数跟着新模板的默认值走，避免带着上个行业的页数越界
+  createForm.pageCount = t?.pages ?? 5;
 }
 
 async function submitCreate() {
@@ -352,7 +363,11 @@ async function submitCreate() {
   creating.value = true;
   error.value = '';
   try {
-    const p = await createProject({ name: createForm.name.trim(), template: createForm.template });
+    const p = await createProject({
+      name: createForm.name.trim(),
+      template: createForm.template,
+      pageCount: createForm.pageCount,
+    });
     createOpen.value = false;
     await loadProjects(p.id);
     prefetchProjectDetail(p.id);
@@ -849,12 +864,18 @@ onMounted(async () => {
                 <option v-for="t in templates" :key="t.key" :value="t.key">{{ t.name }}（{{ t.pages }} 页）</option>
               </select>
             </label>
+            <label class="field">
+              <span>页面数量</span>
+              <select v-model.number="createForm.pageCount">
+                <option v-for="n in pageCountOptions" :key="n" :value="n">{{ n }} 页</option>
+              </select>
+            </label>
             <div class="gen-preview">
               <div class="gen-title">将自动生成</div>
               <ul>
-                <li><b>{{ currentTemplate?.pages ?? 0 }}</b> 个前台页面：按所选行业模板生成页面清单与菜单</li>
-                <li><b>{{ currentTemplate?.pages ?? 0 }}</b> 个项目内页面菜单，前后台可互相跳转并保留项目上下文</li>
-                <li><b>{{ (currentTemplate?.pages ?? 0) * 6 }}</b> 个页面模块数据源：指标卡 / 结构图 / 行业场景 / 事件表 / 明细台账</li>
+                <li><b>{{ createForm.pageCount }}</b> 个前台页面：按所选行业模板生成页面清单与菜单</li>
+                <li><b>{{ createForm.pageCount }}</b> 个项目内页面菜单，前后台可互相跳转并保留项目上下文</li>
+                <li><b>{{ createForm.pageCount * 6 }}</b> 个页面模块数据源：指标卡 / 结构图 / 行业场景 / 事件表 / 明细台账</li>
                 <li><b>1</b> 个项目后台入口：页面清单与每页数据来源统一管理</li>
               </ul>
               <p v-if="currentTemplate">{{ currentTemplate.description }}</p>

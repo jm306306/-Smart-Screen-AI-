@@ -415,7 +415,8 @@ export class ProjectStudioService implements OnModuleInit {
       key: t.key,
       name: t.name,
       industry: t.industry.join(' / '),
-      pages: 1 + (t.subPages?.length ?? 0),
+      pages: Math.min(5, 1 + (t.subPages?.length ?? 0)),
+      pagePool: 1 + (t.subPages?.length ?? 0),
       description: t.description,
       theme: t.theme,
       layout: t.layout,
@@ -691,6 +692,8 @@ export class ProjectStudioService implements OnModuleInit {
     template?: string;
     status?: 'draft' | 'published';
     tenantId?: string;
+    /** 一键生成几页（2~8）：默认 5 页，超出页面池直接 400，不静默截断 */
+    pageCount?: number;
   }): StudioProject {
     const template = String(input.template ?? 'forest');
     // 行业目录优先：工作台与后台一键创建都走这里，页面/菜单/主题与目录完全一致
@@ -738,7 +741,7 @@ export class ProjectStudioService implements OnModuleInit {
   }
 
   /** 行业目录页定义：首页 + 二级页，统一出 pageId / 标题 / 布局 / 区域 */
-  private industryPageDefs(tpl: IndustryTemplate) {
+  private industryPageDefs(tpl: IndustryTemplate, pageCount = 1 + (tpl.subPages?.length ?? 0)) {
     const defs = [
       {
         pageId: `page-${tpl.key}-home`,
@@ -755,13 +758,13 @@ export class ProjectStudioService implements OnModuleInit {
         regions: sp.regions,
       })),
     ];
-    return defs.filter((d) => (d.regions?.length ?? 0) > 0);
+    return defs.filter((d) => (d.regions?.length ?? 0) > 0).slice(0, pageCount);
   }
 
   /** 由行业目录一键建项目：页配置 + manifest 一次成型，创建后后台可见、大屏可开 */
   private createIndustryProject(
     tpl: IndustryTemplate,
-    input: { id?: string; name?: string; industry?: string; status?: 'draft' | 'published'; tenantId?: string },
+    input: { id?: string; name?: string; industry?: string; status?: 'draft' | 'published'; tenantId?: string; pageCount?: number },
   ): StudioProject {
     const templateId = `${INDUSTRY_PREFIX}${tpl.key}`;
     const name = String(input.name ?? '').trim() || tpl.projectName || tpl.name;
@@ -772,8 +775,13 @@ export class ProjectStudioService implements OnModuleInit {
       throw new BadRequestException(`项目标识已存在：${id}`);
     }
 
-    const defs = this.industryPageDefs(tpl);
-    if (!defs.length) throw new BadRequestException(`行业模板没有可用页面：${tpl.key}`);
+    const pool = 1 + (tpl.subPages?.length ?? 0);
+    const pageCount = input.pageCount == null ? Math.min(5, pool) : Number(input.pageCount);
+    if (!Number.isInteger(pageCount) || pageCount < 2 || pageCount > pool) {
+      throw new BadRequestException(`页数只能取 2~${pool}（该行业页面池共 ${pool} 页）`);
+    }
+    const defs = this.industryPageDefs(tpl, pageCount);
+    if (defs.length < pageCount) throw new BadRequestException(`行业模板页面不足：${tpl.key}`);
 
     for (const d of defs) {
       this.configs.savePage(tenantId, id, {
@@ -782,7 +790,8 @@ export class ProjectStudioService implements OnModuleInit {
         menuKey: d.menuKey,
         layout: d.layout,
         theme: tpl.theme,
-        menu: tpl.menu,
+        // 导航只放实际生成的页：否则 tab 比页面多，点开就是空白
+        menu: tpl.menu.slice(0, pageCount),
         options: { layoutRatio: tpl.ratio },
         regions: d.regions.map((r) => ({
           id: r.id,

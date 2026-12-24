@@ -1214,6 +1214,184 @@ const SUB_PAGES: Record<string, ReturnType<typeof subPage>[]> = {};
 SUB_PAGES.medical = MED_PAGES;
 SUB_PAGES.campus = CAMPUS_PAGES;
 
+/* ---------- 横切页：专题分析 / 设备运维 / 告警处置 ----------
+ * 这三页是工业大屏的通用运营视角（任何行业都要看趋势、看设备、看告警），
+ * 但指标名、对象名、场景全部由该行业的 INDUSTRY_NOUNS 与场景 id 决定，
+ * 不是一份文案套 25 个行业。它们只补充页面池，默认生成仍只取前 5 页。
+ */
+
+/** 稳定散列：同一行业每次生成同一组数，重建项目不会数字乱跳 */
+function hashOf(key: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i += 1) h = Math.imul(h ^ key.charCodeAt(i), 16777619) >>> 0;
+  return h;
+}
+
+const DAY_LABELS = ['12-18', '12-19', '12-20', '12-21', '12-22', '12-23', '12-24'];
+
+/**
+ * 少数行业有真实闭环接口（校园接 event 表、医疗接就诊聚合），
+ * 它们的告警页必须读同一份数据，否则同一校园两个页面告警数对不上。
+ */
+/** 横切页的业务主体词：优先用行业自己的说法，缺省回落到“业务” */
+const CROSS_BIZ: Record<string, string> = {
+  campus: '校园业务量',
+  medical: '诊疗业务量',
+  traffic: '通行',
+  forest: '林区作业量',
+  farm: '农业生产量',
+  water: '供水量',
+  power: '发电量',
+  chem: '装置处理量',
+  gas: '输气量',
+  oil: '产液量',
+  port: '吞吐',
+  mine: '采掘',
+  airport: '旅客保障',
+  park: '园区服务量',
+};
+
+const CROSS_OVERRIDE: Record<string, { alarms: number; pending: number; bind?: Record<string, string> }> = {
+  campus: {
+    alarms: 12,
+    pending: 1,
+    bind: {
+      s1: '/api/campus/security/summary',
+      s3: '/api/campus/security/events?limit=6',
+      s5: '/api/campus/analytics/nav2/s5',
+    },
+  },
+};
+
+function buildCrossPages(key: string, nouns: [string, string, string, string]): ReturnType<typeof subPage>[] {
+  const h = hashOf(key);
+  const ov = CROSS_OVERRIDE[key];
+  const bind = (id: string) => {
+    const url = ov?.bind?.[id];
+    return url ? { dataPolicy: 'source-first' as const, ...(id === 's3' ? { dataPath: 'items' } : {}), binding: { type: 'rest' as const, url, method: 'GET' as const, poll: 15000 } } : { dataPolicy: 'inline-first' as const };
+  };
+  const [o1, o2, o3] = nouns;
+  const scene = SUBPAGE_SCENE[key] ?? 'generic';
+  const sceneIds = SUBPAGE_SCENES[key] ?? [scene, scene, scene, scene];
+  // 三页各用行业不同的子场景，避免"专题/运维/告警"三页共用一张图
+  const sceneA = sceneIds[0] ?? scene;
+  const sceneB = sceneIds[1] ?? sceneA;
+  const sceneC = sceneIds[0] ?? sceneA; // 告警页要"全院区点位"，用总览场景比第四个子场景更贴
+  // >>> 而不是 >>：位移量超过 31 位时 >> 会把数变成负数，图上出现 -20/-40 的柱
+  const v = (base: number, span: number, n: number) => base + ((h >>> ((n * 3) % 28)) % span);
+  /** 最大余数法：把 total 按权重切成 n 个整数，合计恒等于 total */
+  const split = (total: number, weights: number[]): number[] => {
+    const sum = weights.reduce((a, b) => a + b, 0) || 1;
+    const raw = weights.map((w) => (total * w) / sum);
+    const base = raw.map((x) => Math.floor(x));
+    let rest = total - base.reduce((a, b) => a + b, 0);
+    const order = raw
+      .map((x, i) => ({ i, frac: x - Math.floor(x) }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < order.length && rest > 0; k += 1, rest -= 1) base[order[k].i] += 1;
+    return base;
+  };
+
+  // —— 专题分析 ——
+  const flow = v(1180, 420, 1); // o1 今日处理量
+  const flowYoy = (v(8, 120, 2) / 10 - 6).toFixed(1); // -6.0 ~ +6.0
+  const pass = 92 + (v(0, 60, 3) / 10); // 92.0 ~ 98.0
+  const flow7 = DAY_LABELS.map((_, i) => v(980, 520, i + 1));
+  flow7[6] = flow;
+  const obj7 = flow7.map((x, i) => Math.round(x * (0.42 + (i % 3) * 0.04)));
+
+  const devices = v(240, 90, 4);
+  // 今日曾故障 / 当前离线是两个口径：故障表与故障类型环图都按"今日故障"算，避免图和表互相打架
+  const failed = 5;
+  const offline = 2 + (v(0, 2, 5)); // 当前仍离线（failed 中未恢复的部分）
+  const online = devices - offline;
+  const onlineRate = Number(((online / devices) * 100).toFixed(1));
+
+  const alarms = ov?.alarms ?? v(10, 6, 6);
+  const pending = ov?.pending ?? 1;
+  const handled = alarms - pending;
+  const alarmRate = ((handled / alarms) * 100).toFixed(1);
+  const typeA = Math.round(alarms * 0.42);
+  const typeB = Math.round(alarms * 0.25);
+  const typeC = Math.round(alarms * 0.17);
+  const typeD = alarms - typeA - typeB - typeC;
+
+  // TOP 5 只占总量 78%，剩下的归集到"其他"，避免 TOP 表加起来比总量还大
+  const top5Sum = Math.round(flow * 0.78);
+  const top5 = split(top5Sum, [26, 22, 19, 17, 16]).sort((a, b) => b - a);
+
+  const tickets = v(64, 56, 7);
+  const done = Math.round(tickets * 0.87);
+  const doing = Math.round(tickets * 0.1);
+  const over = tickets - done - doing;
+
+  const rows = (n: number, f: (i: number) => Record<string, string | number>) =>
+    Array.from({ length: n }, (_, i) => f(i));
+
+  // 横切页的业务主体：行业二级对象名（如校园的“教室”）在这里读不通，单独取词
+  const bizWord = CROSS_BIZ[key] ?? '业务';
+
+  return [
+    subPage('nav5', `${o1}专题分析`, [
+      { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:gauge', title: '运行概况', options: { items: [{ label: bizWord, value: `${flow.toLocaleString('en-US')}`, unit: '项' }, { label: '同比', value: `${Number(flowYoy) > 0 ? '+' : ''}${flowYoy}%` }, { label: '达标率', value: `${pass.toFixed(1)}%` }] } },
+      { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: `近 7 日${bizWord}`, options: { chartType: 'line', categories: DAY_LABELS, series: [{ name: bizWord, data: flow7 }] } },
+      { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: `${o1} TOP 5`, options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'name', label: o1, width: 110 }, { prop: 'val', label: '业务量', width: 68 }, { prop: 'yoy', label: '环比', width: 56 }, { prop: 'state', label: '状态', width: 52 }], data: rows(5, (i) => ({ name: `${o1} ${String(i + 1).padStart(2, '0')}#`, val: top5[i], yoy: `${i % 2 ? '-' : '+'}${(1 + (i % 4) * 0.7).toFixed(1)}%`, state: ['正常', '正常', '关注', '正常', '偏低'][i] })) } },
+      { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: `${o1}运行分布`, options: { industry: sceneA, title: `${o1}运行分布 · ${o2} / ${o3}` } },
+      { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '业务构成', options: { showLegend: false, chartType: 'pie', series: [{ name: '项', data: [{ name: '常规', value: Math.round(flow * 0.4) }, { name: '计划', value: Math.round(flow * 0.27) }, { name: '临时', value: Math.round(flow * 0.19) }, { name: '其他', value: flow - Math.round(flow * 0.4) - Math.round(flow * 0.27) - Math.round(flow * 0.19) }] }] } },
+      { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:timer-outline', title: '处理效率', options: { items: [{ label: '平均时长', value: `${(1.6 + (h % 9) / 10).toFixed(1)}`, unit: '小时' }, { label: '准时率', value: `${(88 + (h % 8)).toFixed(1)}%` }, { label: '覆盖率', value: '100%' }] } },
+      { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:alert-outline', title: '告警等级分布', options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'lv', label: '等级', width: 96 }, { prop: 'num', label: '数量', width: 68 }, { prop: 'pct', label: '占比', width: 62 }, { prop: 'state', label: '状态', width: 68 }], data: (() => { const lv = split(alarms, [30, 42, 28]); return [0, 1, 2].map((i) => ({ lv: ['紧急', '重要', '一般'][i], num: lv[i], pct: `${Math.round((lv[i] / alarms) * 1000) / 10}%`, state: ['已派发', '处置中', '已归档'][i] })); })() } },
+      { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: `分时${bizWord}`, options: { chartType: 'bar', categories: ['06:00', '08:00', '10:00', '12:00', '14:00', '16:00', '18:00', '20:00'], series: [{ name: bizWord, data: split(flow, [42, 86, 100, 92, 88, 94, 78, 46]) }] } },
+    ]),
+
+    subPage('nav6', `${o2}设备运维`, [
+      { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:server-network', title: `${o2}资产`, options: { items: [{ label: '总数', value: devices, unit: '台' }, { label: '在线', value: online, unit: '台' }, { label: '在线率', value: `${onlineRate}%` }] } },
+      { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-line', title: '近 7 日在线率', options: { chartType: 'line', categories: DAY_LABELS, series: [{ name: '在线率', data: DAY_LABELS.map((_, i) => (i === 6 ? onlineRate : Number((onlineRate - 1.2 + ((h >>> i) % 24) / 10).toFixed(1)))) }], axisMin: 90, axisMax: 100 } },
+      { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '故障与离线', options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'dev', label: o2, width: 100 }, { prop: 'fault', label: '故障', width: 78 }, { prop: 'down', label: '时长', width: 54 }, { prop: 'state', label: '状态', width: 52 }], data: rows(5, (i) => ({ dev: `${o2} ${String(i + 1).padStart(3, '0')}`, fault: ['通信中断', '电源异常', '采集漂移', '通信中断', '固件异常'][i], down: `${8 + i * 7} 分`, state: ['待派工', '处理中', '已恢复', '已恢复', '已恢复'][i] })) } },
+      { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: `${o2}布点与状态`, options: { industry: sceneB, title: `${o2}布点与状态 · 点位在线 ${online} / ${devices}` } },
+      { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '故障类型', options: { showLegend: false, chartType: 'pie', series: [{ name: '台', data: (() => { const c = split(failed, [40, 25, 20, 15]); return [{ name: '通信', value: c[0] }, { name: '电源', value: c[1] }, { name: '采集', value: c[2] }, { name: '固件', value: c[3] }]; })() }] } },
+      { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:clipboard-check-outline', title: '巡检工单', options: { items: [{ label: '今日巡检', value: tickets, unit: '单' }, { label: '已完成', value: done, unit: '单' }, { label: '超时', value: over, unit: '单' }] } },
+      { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:package-variant-closed', title: '备件与耗材', options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'item', label: '备件', width: 92 }, { prop: 'qty', label: '库存', width: 62 }, { prop: 'state', label: '状态', width: 52 }], data: rows(4, (i) => ({ item: ['通信模块', '电源模块', '采集板卡', '线缆组件'][i], qty: `${28 - i * 6} 件`, state: ['正常', '正常', '偏低', '告急'][i] })) } },
+      { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '近 7 日工单', options: { chartType: 'bar', categories: DAY_LABELS, series: [{ name: '单', data: DAY_LABELS.map((_, i) => (i === 6 ? tickets : v(60, 100, i + 1))) }] } },
+    ]),
+
+    subPage('nav7', `告警与处置`, [
+      { id: 's1', zone: 'left-top', component: 'FreeStatCard', icon: 'mdi:bell-alert', title: '告警态势', options: { ...bind('s1'), items: [{ label: '今日告警', value: alarms, unit: '起' }, { label: '待处置', value: pending, unit: '起' }, { label: '处置率', value: `${alarmRate}%` }] } },
+      { id: 's2', zone: 'left-middle', component: 'FreeChart', icon: 'mdi:chart-timeline-variant', title: '近 7 日告警', options: { chartType: 'line', categories: DAY_LABELS, series: [{ name: '告警', data: [...DAY_LABELS.slice(0, 6).map((_, i) => v(8, 10, i + 1)), alarms] }] } },
+      { id: 's3', zone: 'left-bottom', component: 'FreeTable', icon: 'mdi:table-large', title: '实时告警', options: { ...bind('s3'), variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'at', label: '时间', width: 46 }, { prop: 'where', label: '位置', width: 92 }, { prop: 'what', label: '事件', width: 74 }, { prop: 'status', label: '处置', width: 56 }], data: rows(6, (i) => ({ at: ['09:46', '09:12', '08:52', '08:31', '08:06', '07:48'][i], where: `${o2} ${String(i + 1).padStart(2, '0')}`, what: ['越限', '离线', '超时', '越限', '离线', '超时'][i], status: ['待处置', '处置中', '已接单', '已接单', '已归档', '已归档'][i] })) } },
+      { id: 's4', zone: 'center', component: 'IndustryScene', icon: 'mdi:vector-square', title: '告警点位分布', options: { industry: sceneC, title: `告警点位分布 · 今日 ${alarms} 起` } },
+      { id: 's5', zone: 'right-top', component: 'FreeChart', icon: 'mdi:chart-donut', title: '告警类型', options: { ...bind('s5'), showLegend: false, chartType: 'pie', series: [{ name: '起', data: [{ name: '越限', value: typeA }, { name: '离线', value: typeB }, { name: '超时', value: typeC }, { name: '其他', value: typeD }] }] } },
+      { id: 's6', zone: 'right-middle', component: 'FreeStatCard', icon: 'mdi:timer-sand', title: '响应与处置', options: { items: [{ label: '平均响应', value: `${2 + (h % 5)}`, unit: '分钟' }, { label: '平均处置', value: `${24 + (h % 30)}`, unit: '分钟' }, { label: '一次解决', value: `${86 + (h % 9)}%` }] } },
+      { id: 's7', zone: 'right-bottom', component: 'FreeTable', icon: 'mdi:history', title: '处置记录', options: { dataPolicy: 'inline-first', variant: 'table', fontSize: 12, scroll: true, poll: 5000, columns: [{ prop: 'no', label: '编号', width: 72 }, { prop: 'by', label: '处置人', width: 64 }, { prop: 'act', label: '动作', width: 62 }, { prop: 'state', label: '结果', width: 56 }], data: rows(4, (i) => ({ no: `OP-${String(h % 900 + i).padStart(3, '0')}`, by: ['值班员', '运维组', '安保', '值班员'][i], act: ['接单', '派工', '复核', '归档'][i], state: ['已确认', '已派工', '误报', '已闭环'][i] })) } },
+      { id: 's8', zone: 'bottom', component: 'FreeChart', icon: 'mdi:chart-bar', title: '分时告警', options: { chartType: 'bar', categories: ['00:00', '03:00', '06:00', '09:00', '12:00', '15:00', '18:00', '21:00'], series: [{ name: '起', data: split(alarms, [4, 2, 8, 30, 18, 16, 14, 8]) }] } },
+    ]),
+  ];
+}
+
+/** options 里的 binding 是构建期写法，落库前必须提到 region 层，否则取数永远走内联 */
+function hoistBinding(p: ReturnType<typeof subPage>): ReturnType<typeof subPage> {
+  return {
+    ...p,
+    regions: p.regions.map((r) => {
+      const opt = (r.options ?? {}) as Record<string, unknown>;
+      const b = opt.binding as IndustryPageRegion['binding'] | undefined;
+      if (!b) return r;
+      const { binding: _drop, ...rest } = opt;
+      return { ...r, options: rest, binding: b };
+    }),
+  };
+}
+
+/** 页面池扩到 8 页（home + 4 个行业子页 + 3 个横切页）；默认生成仍只取前 5 页 */
+function applyCrossPages(): void {
+  for (const t of INDUSTRY_TEMPLATES) {
+    const nouns = INDUSTRY_NOUNS[t.key];
+    if (!nouns) continue;
+    const extra = buildCrossPages(t.key, nouns).map(hoistBinding);
+    t.subPages = [...(t.subPages ?? []), ...extra];
+    t.menu = [...t.menu, { key: 'nav5', label: '专题分析' }, { key: 'nav6', label: '设备运维' }, { key: 'nav7', label: '告警处置' }];
+  }
+}
+
 /* ---------- 其余行业的二级页：统一骨架 + 行业名词，避免只有首页能看 ---------- */
 /** 每个行业四个业务对象名词：[对象, 对象, 对象, 对象]，用于生成各页标题与列名 */
 const INDUSTRY_NOUNS: Record<string, [string, string, string, string]> = {
@@ -1271,6 +1449,9 @@ const SUBPAGE_SCENES: Record<string, string[]> = {
   city: ['city-run', 'city-video', 'city-diagnosis', 'city-security'],
   agri: ['agri-env', 'agri-irrigation', 'agri-machine', 'agri-yield'],
   oil: ['oil-wellsite', 'oil-gathering', 'oil-plant', 'oil-safety'],
+  // 校园 / 医疗是真实 geo 场景，横切页必须沿用同一批场景，否则会掉回"厂区总平面"通用示意
+  campus: ['campus', 'campus-gate', 'campus-energy', 'campus-logistics'],
+  medical: ['med-overview', 'med-clinic', 'med-ai', 'med-follow'],
 };
 
 const D7 = [82, 96, 108, 101, 118, 126, 112];
@@ -2314,6 +2495,7 @@ function applySubPages(): void {
 }
 
 applySubPages();
+applyCrossPages();
 applyListVariants();
 applyChartVariants();
 applyRegionIcons();
