@@ -104,6 +104,21 @@ export class DeviceLedgerController {
     return this.ok(this.ledger.latest(id, tenantId || DEFAULT_TENANT));
   }
 
+  /**
+   * 大屏取数契约：绑在数据源上的就是这条，扁平结构，指标卡/表格不用配 dataPath。
+   * 例：GET /api/v1/points/pt-63dc3726/metric → { label, value, unit, status, items[] }
+   */
+  @Get('points/metric')
+  metricBatch(@Query('ids') ids: string, @Query('tenantId') tenantId?: string) {
+    const list = String(ids ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+    return this.ok(this.ledger.metricBatch(list, tenantId || DEFAULT_TENANT));
+  }
+
+  @Get('points/:id/metric')
+  metric(@Param('id') id: string, @Query('tenantId') tenantId?: string) {
+    return this.ok(this.ledger.metric(id, tenantId || DEFAULT_TENANT));
+  }
+
   @Post('devices/:id/points')
   createPoint(@Param('id') id: string, @Body() body: PointInput & { tenantId?: string }) {
     return this.ok(this.ledger.createPoint(id, body, body.tenantId || DEFAULT_TENANT));

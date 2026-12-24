@@ -25,6 +25,11 @@ interface StatCardItem {
   decor?: 'glow' | 'arc' | 'grid' | 'none';
   /** 主卡迷你趋势线：真实序列（同列趋势图尾部），没有就不画，不做随机生成 */
   spark?: number[];
+  /**
+   * 数据新鲜度（设备点位接口自带）：normal 实时 / alarm 越限 / stale 过期 / missing 无数据。
+   * 只有带这个字段的卡片才画状态点，历史接口数据的行为完全不变。
+   */
+  status?: string;
 }
 interface Opts {
   cards?: StatCardItem[];
@@ -173,6 +178,18 @@ function decorOf(item: StatCardItem): 'glow' | 'arc' | 'grid' | 'none' {
   if (/%|率|分$|分\b|达成|完成|可用|质量|指数|评分/.test(text)) return 'arc';
   return 'glow';
 }
+/** 状态点文案：不写英文，运维一眼能分清"值旧了"和"越限了" */
+function statusText(st?: string): string {
+  if (st === 'alarm') return '越限';
+  if (st === 'stale') return '数据过期';
+  if (st === 'missing') return '无数据';
+  return '实时';
+}
+/** 过期/无数据的数值要压暗：不让旧值冒充实时值 */
+function isStale(st?: string): boolean {
+  return st === 'stale' || st === 'missing';
+}
+
 /** 趋势文案：接口里常见 up/down/flat，统一成箭头，避免大屏直接出现英文 */
 function trendText(t?: string): string {
   if (!t) return '';
@@ -194,9 +211,10 @@ function trendText(t?: string): string {
       <div class="hero-label">
         <HudIcon v-if="heroMain?.icon?.startsWith('hud:')" :name="heroMain.icon" :size="13" class="fsc-icon" />
         <SvgIcon v-else-if="heroMain?.icon" :icon="heroMain.icon" :size="14" class="fsc-icon" />
+        <i v-if="heroMain?.status" class="fsc-dot" :class="`s-${heroMain.status}`" :title="statusText(heroMain.status)" />
         {{ heroMain?.label }}
       </div>
-      <div class="hero-value">
+      <div class="hero-value" :class="{ 'is-stale': isStale(heroMain?.status) }">
         {{ heroMain?.value }}<span v-if="heroMain?.unit" class="hero-unit">{{ heroMain.unit }}</span>
       </div>
       <div v-if="heroMain?.trend" class="hero-trend">{{ heroMain.trend }}</div>
@@ -231,9 +249,10 @@ function trendText(t?: string): string {
       <div class="fsc-label">
         <HudIcon v-if="c.icon?.startsWith('hud:')" :name="c.icon" :size="13" class="fsc-icon" />
         <SvgIcon v-else-if="c.icon" :icon="c.icon" :size="14" class="fsc-icon" />
+        <i v-if="c.status" class="fsc-dot" :class="`s-${c.status}`" :title="statusText(c.status)" />
         {{ c.label }}
       </div>
-      <div class="fsc-value">
+      <div class="fsc-value" :class="{ 'is-stale': isStale(c.status) }">
         {{ c.value }}<span v-if="c.unit" class="fsc-unit">{{ c.unit }}</span>
       </div>
       <div v-if="c.trend" class="fsc-trend">{{ trendText(c.trend) }}</div>
@@ -281,6 +300,19 @@ function trendText(t?: string): string {
   background: linear-gradient(180deg, transparent, rgba(96, 170, 240, 0.32), transparent);
 }
 .fsc-item:last-child::after { display: none; }
+.fsc-dot {
+  display: inline-block;
+  width: 6px; height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: #35e08a;
+  box-shadow: 0 0 6px rgba(53, 224, 138, 0.7);
+}
+.fsc-dot.s-alarm { background: #ff5c5c; box-shadow: 0 0 7px rgba(255, 92, 92, 0.85); }
+.fsc-dot.s-stale { background: #7d8f8a; box-shadow: none; }
+.fsc-dot.s-missing { background: #4b5f59; box-shadow: none; }
+.fsc-value.is-stale, .hero-value.is-stale { opacity: 0.62; }
 .fsc-label {
   flex: none;
   min-height: 18px;

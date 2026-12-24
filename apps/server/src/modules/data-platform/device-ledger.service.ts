@@ -460,6 +460,59 @@ export class DeviceLedgerService {
     return { items: out };
   }
 
+  /**
+   * 大屏取数契约（单点）：扁平字段，字段名对齐自由组件的 StatCardItem。
+   *
+   * 为什么不直接让大屏绑 /points/:id/latest：那个是台账契约（envelope + source/normalMin 等），
+   * 指标卡要的是 {label,value,unit}，绑过去用户还得手填 dataPath，等于把"选点"做成了"配 JSON"。
+   */
+  metric(pointId: string, tenantId = DEFAULT_TENANT) {
+    return this.toMetric(this.latest(pointId, tenantId));
+  }
+
+  /** 大屏取数契约（多点）：一次取一页所有点位，items 直接就是指标卡组的数据 */
+  metricBatch(ids: string[], tenantId = DEFAULT_TENANT) {
+    const list = [...new Set(ids.filter(Boolean))].slice(0, 50);
+    const items = list.map((id) => {
+      try {
+        const m = this.toMetric(this.latest(id, tenantId));
+        return {
+          pointId: m.pointId, label: m.label, value: m.valueText, unit: m.unit,
+          status: m.status, assetName: m.assetName, ts: m.ts,
+        };
+      } catch {
+        return { pointId: id, label: id, value: '—', unit: null, status: 'missing', assetName: null, ts: null };
+      }
+    });
+    return { count: items.length, items };
+  }
+
+  private toMetric(d: ReturnType<DeviceLedgerService['buildLatest']>) {
+    // normal / alarm（越限）/ stale（有值但过了新鲜期）/ missing（从未有过值）
+    const status = d.overLimit ? 'alarm' : d.value === null ? 'missing' : d.fresh ? 'normal' : 'stale';
+    const p = Number.isFinite(d.precision) ? Math.min(Math.max(Number(d.precision), 0), 4) : 2;
+    const text = d.valueText ?? (d.value === null ? '—' : String(Number(Number(d.value).toFixed(p))));
+    return {
+      pointId: d.pointId,
+      label: d.name,
+      value: d.value,
+      valueText: text,
+      unit: d.unit,
+      ts: d.ts,
+      status,
+      overLimit: d.overLimit,
+      fresh: d.fresh,
+      quality: d.quality,
+      assetId: d.assetId,
+      assetName: d.assetName,
+      protocol: d.protocol,
+      address: d.address,
+      normalMin: d.normalMin,
+      normalMax: d.normalMax,
+      items: [{ pointId: d.pointId, label: d.name, value: text, unit: d.unit, status }],
+    };
+  }
+
   private buildLatest(
     point: Record<string, unknown>,
     row?: { ts: string; value: number | null; value_text: string | null; quality: string; source: string },
@@ -486,6 +539,7 @@ export class DeviceLedgerService {
       source: row?.source ?? null,
       normalMin: min,
       normalMax: max,
+      precision: (point.precision_ as number | null) ?? 2,
       overLimit,
       fresh: ts ? Date.now() - Date.parse(ts) <= FRESH_MS : false,
     };

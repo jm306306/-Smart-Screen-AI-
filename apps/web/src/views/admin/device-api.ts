@@ -138,6 +138,12 @@ export const deviceApi = {
     return req<{ items: PointRow[]; total: number }>(`${BASE}/points?${q}`);
   },
 
+  /** 大屏度量契约：扁平 {label,value,unit,status}，回显点位名与校验绑定都用它 */
+  metrics: (ids: string[]) =>
+    req<{ count: number; items: Array<{ pointId: string; label: string; value: string; unit: string | null; status: string; assetName: string | null }> }>(
+      `${BASE}/points/metric?ids=${ids.map((x) => encodeURIComponent(x)).join(',')}`,
+    ),
+
   createPoint: (assetId: string, body: Record<string, unknown>) =>
     req<PointRow>(`${BASE}/devices/${encodeURIComponent(assetId)}/points`, {
       method: 'POST',

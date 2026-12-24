@@ -32,6 +32,7 @@ import {
   type StudioPage,
   type StudioProject,
 } from './studio-api';
+import { deviceApi, type DeviceRow, type PointRow } from './device-api';
 
 const route = useRoute();
 const router = useRouter();
@@ -90,8 +91,49 @@ const editor = reactive({
   showLegend: '' as '' | 'show' | 'hide',
   axisMin: '',
   axisMax: '',
+  // 设备点位：保存时落成 type=rest + 平台点位度量接口，render-engine 不用认新类型
+  mode: 'rest' as 'rest' | 'mqtt' | 'device',
+  pointIds: [] as string[],
+  pointLabels: {} as Record<string, string>,
 });
 const saving = ref(false);
+
+/** 从绑定地址反解点位 id：一个模块可能绑一个点，也可能绑一组的指标卡 */
+function parsePointIds(url: string): string[] {
+  const one = /^\/api\/v1\/points\/([^/?]+)\/metric$/.exec(url);
+  if (one) return [decodeURIComponent(one[1])];
+  const many = /^\/api\/v1\/points\/metric\?ids=([^&]+)/.exec(url);
+  if (many) return many[1].split(',').map((x) => decodeURIComponent(x)).filter(Boolean);
+  return [];
+}
+
+/** 点位数 → 绑定地址：1 个走单点契约，多个走批量契约（items 直接喂指标卡组） */
+function pointUrl(ids: string[]): string {
+  if (!ids.length) return '';
+  return ids.length === 1
+    ? `/api/v1/points/${encodeURIComponent(ids[0])}/metric`
+    : `/api/v1/points/metric?ids=${ids.map((x) => encodeURIComponent(x)).join(',')}`;
+}
+
+/** 选点器：左设备、右该设备点位，多选后一次绑定 */
+const picker = reactive({
+  open: false,
+  keyword: '',
+  loading: false,
+  devices: [] as DeviceRow[],
+  activeId: '',
+  points: [] as PointRow[],
+  pointLoading: false,
+  selected: {} as Record<string, string>,
+});
+const pickerDevices = computed(() => {
+  const kw = picker.keyword.trim().toLowerCase();
+  if (!kw) return picker.devices;
+  return picker.devices.filter((d) =>
+    `${d.name} ${d.code ?? ''} ${d.gateway_id ?? ''} ${d.site_name ?? ''}`.toLowerCase().includes(kw),
+  );
+});
+const pickerSelectedIds = computed(() => Object.keys(picker.selected));
 
 /** 取值策略三态：含义写进前台组件的 dataPolicy 属性 */
 const policyOptions: Array<{ value: 'source-first' | 'inline-first' | 'auto'; label: string }> = [
@@ -486,6 +528,25 @@ function editModule(m: StudioModule) {
   editor.pollSec = b.poll ? Math.round(b.poll / 1000) : 15;
   editor.topic = b.topic ?? '';
   editor.qos = b.qos ?? 0;
+  const ids = parsePointIds(b.fieldUrl ?? b.url ?? '');
+  editor.mode = ids.length ? 'device' : b.type;
+  editor.pointIds = ids;
+  editor.pointLabels = {};
+  if (ids.length) {
+    // 回显点位名：绑定地址里只有 id，名字要问度量接口，否则抽屉里只剩一串 pt-xxx
+    deviceApi
+      .metrics(ids)
+      .then((r) => {
+        const map: Record<string, string> = {};
+        r.items.forEach((it) => {
+          map[it.pointId] = `${it.assetName ?? '未登记设备'} / ${it.label}`;
+        });
+        editor.pointLabels = map;
+      })
+      .catch(() => {
+        editor.pointLabels = Object.fromEntries(ids.map((x) => [x, x]));
+      });
+  }
   const o = m.options ?? {};
   const p = String(o.dataPolicy ?? 'auto');
   editor.dataPolicy = p === 'source-first' || p === 'inline-first' ? p : 'auto';
@@ -496,6 +557,56 @@ function editModule(m: StudioModule) {
   editor.axisMax = typeof o.axisMax === 'number' ? String(o.axisMax) : '';
 }
 
+async function openPicker() {
+  editor.mode = 'device';
+  picker.open = true;
+  picker.selected = Object.fromEntries(editor.pointIds.map((id) => [id, editor.pointLabels[id] || id]));
+  if (!picker.devices.length) {
+    picker.loading = true;
+    try {
+      picker.devices = (await deviceApi.listAssets({ limit: 200 })).items;
+    } catch {
+      picker.devices = [];
+    } finally {
+      picker.loading = false;
+    }
+  }
+  if (!picker.activeId) {
+    const first = picker.devices.find((d) => d.point_count > 0) ?? picker.devices[0];
+    if (first) await pickDevice(first.id);
+  }
+}
+
+async function pickDevice(assetId: string) {
+  picker.activeId = assetId;
+  picker.pointLoading = true;
+  try {
+    picker.points = (await deviceApi.listPoints({ assetId, limit: 200 })).items;
+  } catch {
+    picker.points = [];
+  } finally {
+    picker.pointLoading = false;
+  }
+}
+
+function togglePoint(p: PointRow) {
+  if (picker.selected[p.id]) delete picker.selected[p.id];
+  else picker.selected[p.id] = `${p.asset_name || '未登记设备'} / ${p.name}${p.unit ? `（${p.unit}）` : ''}`;
+}
+
+function confirmPicker() {
+  editor.pointIds = Object.keys(picker.selected);
+  editor.pointLabels = { ...picker.selected };
+  picker.open = false;
+}
+
+function removePoint(id: string) {
+  editor.pointIds = editor.pointIds.filter((x) => x !== id);
+  const m = { ...editor.pointLabels };
+  delete m[id];
+  editor.pointLabels = m;
+}
+
 function closeEditor() {
   editor.open = false;
   saving.value = false;
@@ -503,11 +614,15 @@ function closeEditor() {
 
 async function saveBinding() {
   if (!project.value || !activePage.value) return;
-  if (editor.type === 'rest' && !editor.url.trim()) {
+  if (editor.mode === 'rest' && !editor.url.trim()) {
     error.value = 'REST 数据源需要填写接口地址';
     return;
   }
-  if (editor.type === 'mqtt' && !editor.topic.trim()) {
+  if (editor.mode === 'device' && !editor.pointIds.length) {
+    error.value = '请先从设备台账里选点';
+    return;
+  }
+  if (editor.mode === 'mqtt' && !editor.topic.trim()) {
     error.value = 'MQTT 数据源需要填写 Topic';
     return;
   }
@@ -517,7 +632,14 @@ async function saveBinding() {
   const rawUrl = editor.url.trim();
   const isAbsolute = /^https?:\/\//i.test(rawUrl);
   const binding: StudioBinding =
-    editor.type === 'rest'
+    editor.mode === 'device'
+      ? {
+          type: 'rest',
+          url: pointUrl(editor.pointIds),
+          method: 'GET',
+          poll: editor.pollSec > 0 ? Math.round(editor.pollSec * 1000) : undefined,
+        }
+      : editor.mode === 'rest'
       ? {
           type: 'rest',
           url: isAbsolute
@@ -549,19 +671,22 @@ async function saveBinding() {
   error.value = '';
   try {
     const p = await updateModuleBinding(project.value.id, activePage.value.pageId, editor.moduleId, binding, {
-      dataPolicy: editor.dataPolicy,
-      dataPath: editor.dataPath.trim(),
+      // 设备点位绑定必须接口优先：选点却仍走内联样例，等于绑了个寂寞
+      dataPolicy: editor.mode === 'device' ? 'source-first' : editor.dataPolicy,
+      dataPath: editor.mode === 'device' ? '' : editor.dataPath.trim(),
       options: displayOptions,
     });
     project.value = p;
     selectedPageId.value = activePage.value.pageId;
     closeEditor();
     toast(
-      editor.dataPolicy === 'source-first'
-        ? '数据源已保存：接口优先，前台刷新后以接口数据为准'
-        : editor.dataPolicy === 'inline-first'
-          ? '数据源已保存：已锁定内联样例数据，接口仅作兜底'
-          : '数据源已保存：跟随模板默认取值顺序（内联优先）',
+      editor.mode === 'device'
+        ? `已绑定 ${editor.pointIds.length} 个设备点位：前台按 ${editor.pollSec || 0} 秒轮询最近值`
+        : editor.dataPolicy === 'source-first'
+          ? '数据源已保存：接口优先，前台刷新后以接口数据为准'
+          : editor.dataPolicy === 'inline-first'
+            ? '数据源已保存：已锁定内联样例数据，接口仅作兜底'
+            : '数据源已保存：跟随模板默认取值顺序（内联优先）',
     );
   } catch (e: unknown) {
     error.value = e instanceof Error ? e.message : '保存失败';
@@ -965,11 +1090,33 @@ onMounted(async () => {
           <div class="dialog-body">
             <div class="edit-title">{{ editor.title }}</div>
             <div class="binding-switch">
-              <button :class="{ on: editor.type === 'rest' }" @click="editor.type = 'rest'">REST 接口</button>
-              <button :class="{ on: editor.type === 'mqtt' }" @click="editor.type = 'mqtt'">MQTT Topic</button>
+              <button :class="{ on: editor.mode === 'rest' }" @click="editor.mode = 'rest'">REST 接口</button>
+              <button :class="{ on: editor.mode === 'mqtt' }" @click="editor.mode = 'mqtt'">MQTT Topic</button>
+              <button :class="{ on: editor.mode === 'device' }" @click="openPicker">设备点位</button>
             </div>
 
-            <template v-if="editor.type === 'rest'">
+            <template v-if="editor.mode === 'device'">
+              <div v-if="editor.pointIds.length" class="pt-chips">
+                <span v-for="id in editor.pointIds" :key="id" class="pt-chip">
+                  {{ editor.pointLabels[id] || id }}
+                  <b class="pt-x" @click="removePoint(id)">×</b>
+                </span>
+              </div>
+              <p v-else class="hint">还没有选点。指标卡组可一次绑多个点位，表格模块绑多个会变成多行。</p>
+              <div class="pt-actions">
+                <button class="btn ghost" @click="openPicker">从设备台账选点</button>
+                <label class="field pt-poll">
+                  <span>轮询间隔（秒）</span>
+                  <input v-model.number="editor.pollSec" type="number" min="1" max="600" />
+                </label>
+              </div>
+              <label class="field">
+                <span>生效接口（自动生成，勿手改）</span>
+                <input :value="pointUrl(editor.pointIds) || '—'" readonly />
+              </label>
+            </template>
+
+            <template v-else-if="editor.mode === 'rest'">
               <label class="field">
                 <span>接口地址</span>
                 <input v-model="editor.url" placeholder="/api/studio/projects/xxx/data/..." />
@@ -1088,6 +1235,52 @@ onMounted(async () => {
           <footer>
             <button class="btn ghost" @click="recordEditor.open = false">取消</button>
             <button class="btn primary" :disabled="recordSaving" @click="saveRecord">{{ recordSaving ? '保存中…' : '保存记录' }}</button>
+          </footer>
+        </div>
+      </div>
+
+      <div v-if="picker.open" class="mask" @click.self="picker.open = false">
+        <div class="dialog picker">
+          <header>
+            <b>从设备台账选点</b>
+            <button class="x" @click="picker.open = false">×</button>
+          </header>
+          <div class="dialog-body picker-body">
+            <aside class="pk-left">
+              <input v-model="picker.keyword" class="pk-search" placeholder="搜设备名 / 编号 / 网关" />
+              <div v-if="picker.loading" class="pk-empty">加载设备中…</div>
+              <div v-else-if="!pickerDevices.length" class="pk-empty">没有匹配的设备</div>
+              <button
+                v-for="d in pickerDevices"
+                :key="d.id"
+                class="pk-dev"
+                :class="{ on: picker.activeId === d.id }"
+                @click="pickDevice(d.id)"
+              >
+                <span class="pk-dev-name">{{ d.name }}</span>
+                <span class="pk-dev-meta">{{ d.code || d.id }} · {{ d.point_count }} 点</span>
+                <i class="pk-dot" :class="d.online ? 'ok' : d.linked ? 'warn' : 'idle'" />
+              </button>
+            </aside>
+            <section class="pk-right">
+              <div v-if="picker.pointLoading" class="pk-empty">加载点位中…</div>
+              <div v-else-if="!picker.points.length" class="pk-empty">该设备还没有测点，先去「设备台账」加一条</div>
+              <label v-for="p in picker.points" :key="p.id" class="pk-pt" :class="{ on: !!picker.selected[p.id] }">
+                <input type="checkbox" :checked="!!picker.selected[p.id]" @change="togglePoint(p)" />
+                <span class="pk-pt-name">{{ p.name }}</span>
+                <span class="pk-pt-meta">
+                  {{ p.unit || '—' }}
+                  <template v-if="p.address"> · {{ p.protocol }} {{ p.address }}</template>
+                  <template v-else> · 未映射地址</template>
+                </span>
+                <span class="pk-pt-val">{{ p.last_value ?? '—' }}</span>
+              </label>
+            </section>
+          </div>
+          <footer>
+            <span class="pk-count">已选 {{ pickerSelectedIds.length }} 个点位</span>
+            <button class="btn ghost" @click="picker.open = false">取消</button>
+            <button class="btn primary" @click="confirmPicker">确定绑定</button>
           </footer>
         </div>
       </div>
@@ -1241,6 +1434,30 @@ onMounted(async () => {
 .field input:focus, .field select:focus { border-color: #47e0b0; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .binding-switch { display: flex; gap: 6px; margin-bottom: 14px; }
+.pt-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.pt-chip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border: 1px solid rgba(71, 224, 176, 0.3); border-radius: 4px; background: rgba(71, 224, 176, 0.08); color: #9fe8cf; font-size: 12px; }
+.pt-x { cursor: pointer; color: #6f9a8b; font-weight: 400; }
+.pt-x:hover { color: #ff7b7b; }
+.pt-actions { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 12px; }
+.pt-poll { width: 160px; margin-bottom: 0; }
+.dialog.picker { width: 860px; }
+.picker-body { display: grid; grid-template-columns: 280px 1fr; gap: 14px; min-height: 360px; }
+.pk-left { border-right: 1px solid rgba(71, 224, 176, 0.14); padding-right: 12px; display: flex; flex-direction: column; gap: 6px; max-height: 420px; overflow: auto; }
+.pk-search { height: 30px; padding: 0 10px; margin-bottom: 4px; border: 1px solid rgba(71, 224, 176, 0.22); background: rgba(4, 20, 18, 0.6); color: #d7f3e8; font-size: 12px; }
+.pk-dev { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border: 1px solid transparent; background: transparent; color: #a9c9bd; text-align: left; cursor: pointer; }
+.pk-dev.on { border-color: rgba(71, 224, 176, 0.35); background: rgba(71, 224, 176, 0.08); }
+.pk-dev-name { font-size: 13px; color: #e6fff7; }
+.pk-dev-meta { font-size: 11px; color: #6f9a8b; }
+.pk-dot { position: absolute; right: 10px; top: 12px; width: 7px; height: 7px; border-radius: 50%; background: #40514c; }
+.pk-dot.ok { background: #35e08a; } .pk-dot.warn { background: #f0b429; } .pk-dot.idle { background: #4b5f59; }
+.pk-right { display: flex; flex-direction: column; gap: 4px; max-height: 420px; overflow: auto; }
+.pk-pt { display: grid; grid-template-columns: 18px 1fr auto 70px; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid transparent; cursor: pointer; }
+.pk-pt.on { border-color: rgba(71, 224, 176, 0.35); background: rgba(71, 224, 176, 0.06); }
+.pk-pt-name { font-size: 13px; color: #e6fff7; }
+.pk-pt-meta { font-size: 11px; color: #6f9a8b; }
+.pk-pt-val { font-size: 12px; color: #9fe8cf; text-align: right; }
+.pk-empty { padding: 20px 10px; color: #6f9a8b; font-size: 12px; }
+.pk-count { margin-right: auto; font-size: 12px; color: #9fe8cf; }
 .binding-switch button { flex: 1; height: 32px; border: 1px solid rgba(71, 224, 176, 0.22); background: transparent; color: #88ac9f; font-size: 12px; cursor: pointer; }
 .binding-switch button.on { color: #04221d; background: #47e0b0; border-color: #47e0b0; font-weight: 700; }
 .policy-block { margin: 4px 0 14px; padding: 12px; border: 1px solid rgba(71, 224, 176, 0.16); background: rgba(12, 32, 28, 0.5); }
