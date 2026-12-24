@@ -60,6 +60,28 @@ export interface PointRow {
   mapped: boolean;
 }
 
+export interface DeviceKeyRow {
+  id: string;
+  tenant_id: string;
+  gateway_id: string;
+  name: string;
+  /** 明文前 12 位，用于列表辨识；完整明文只在创建时返回一次 */
+  prefix: string;
+  status: 'enabled' | 'disabled' | string;
+  last_used: string | null;
+  created_at: string | null;
+  created_by: string | null;
+}
+
+export interface CreatedDeviceKey {
+  id: string;
+  gatewayId: string;
+  name: string;
+  prefix: string;
+  key: string;
+  note: string;
+}
+
 interface Envelope<T> {
   code: number;
   message: string;
@@ -142,4 +164,25 @@ export const deviceApi = {
     ),
 
   sites: () => req<{ items: Array<{ id: string; name: string }> }>(`${BASE}/sites`),
+
+  /* ---------------- 网关凭证 ---------------- */
+
+  listKeys: () => req<{ items: DeviceKeyRow[] }>(`${BASE}/device-keys`),
+
+  keyGateways: () =>
+    req<{ items: Array<{ gatewayId: string; assetCount: number; keyCount: number }> }>(
+      `${BASE}/device-keys/gateways`,
+    ),
+
+  createKey: (body: { gatewayId: string; name: string }) =>
+    req<CreatedDeviceKey>(`${BASE}/device-keys`, { method: 'POST', body: JSON.stringify(body) }),
+
+  updateKey: (id: string, body: { name?: string; status?: string }) =>
+    req<{ ok: boolean; id: string; status: string }>(`${BASE}/device-keys/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteKey: (id: string) =>
+    req<{ ok: boolean; id: string }>(`${BASE}/device-keys/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

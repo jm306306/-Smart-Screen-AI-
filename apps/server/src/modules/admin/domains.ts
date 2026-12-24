@@ -330,6 +330,7 @@ export const DEVICE_DOMAIN: DomainDef = {
   menus: [
     { key: 'dev-assets', title: '设备台账', path: '/admin/device/assets', icon: 'device', perm: 'device:asset', group: '设备接入' },
     { key: 'dev-points', title: '点位映射', path: '/admin/device/points', icon: 'point', perm: 'device:point', group: '设备接入' },
+    { key: 'dev-keys', title: '网关凭证', path: '/admin/device/keys', icon: 'key', perm: 'device:key', group: '设备接入' },
   ],
   fields: [
     { key: 'name', label: '设备名称', type: 'text' },
@@ -377,6 +378,11 @@ export const DEVICE_DOMAIN: DomainDef = {
       '「设备台账」按站点新增设备，填接入协议、所属网关与 IP。',
       '「点位映射」为每个测点填协议地址（寄存器 / NodeId / topic）与量程上下限。',
       '网关读到值后 POST /api/v1/points/{pointId}/reading，大屏按 pointId 绑定即可实时。',
+    ] },
+    { title: '网关怎么接进来', steps: [
+      '「网关凭证」选一台已在台账登记设备的网关，生成凭证（只能看到一次）。',
+      '网关侧配 X-Device-Key，推数走 POST /api/v1/ingest/{pointId}，body {"value":0.62}。',
+      '凭证只认自己网关下的点位，推别人的点位返回 403；停用凭证立即失效。',
     ] },
     { title: '怎么判断点位真的通了', steps: [
       '看「点位映射」的状态列：待数据 = 网关没推过；不新鲜 = 超过 5 分钟没有新值。',

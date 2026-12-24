@@ -29,6 +29,7 @@ const router = createRouter({
         { path: 'project', name: 'admin-project', component: () => import('./views/admin/AdminProjectPage.vue'), meta: { title: '项目管理' } },
         { path: 'device/assets', name: 'admin-device-assets', component: () => import('./views/admin/AdminDevicePage.vue'), meta: { title: '设备台账' } },
         { path: 'device/points', name: 'admin-device-points', component: () => import('./views/admin/AdminDevicePage.vue'), meta: { title: '点位映射' } },
+        { path: 'device/keys', name: 'admin-device-keys', component: () => import('./views/admin/AdminDeviceKeyPage.vue'), meta: { title: '网关凭证' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },
         { path: 'system/users', name: 'admin-users', component: () => import('./views/admin/AdminSystemPage.vue'), meta: { title: '用户管理' } },

@@ -12,8 +12,10 @@ import { StudioCopilotService } from './studio-copilot.service';
 import { DiagnosisService } from './diagnosis.service';
 import { ReportService } from './report.service';
 import { DataPlatformController } from './data-platform.controller';
+import { DeviceKeyController } from './device-key.controller';
 import { DeviceLedgerController } from './device-ledger.controller';
 import { DatabaseService } from './db/database.service';
+import { DeviceKeyService } from './device-key.service';
 import { DeviceLedgerService } from './device-ledger.service';
 import { StatsService } from './stats/stats.service';
 import { TopologyService } from './topology.service';
@@ -22,12 +24,12 @@ import { TopologyService } from './topology.service';
 @Module({
   controllers: [
     DataPlatformController, AlarmActionsController, CopilotController, DiagnosisController,
-    AiBriefController, ReportController, AiTraceController, DeviceLedgerController,
+    AiBriefController, ReportController, AiTraceController, DeviceLedgerController, DeviceKeyController,
   ],
   providers: [
     DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, StudioCopilotService,
-    DiagnosisService, ReportService, AiTraceService, DeviceLedgerService,
+    DiagnosisService, ReportService, AiTraceService, DeviceLedgerService, DeviceKeyService,
   ],
-  exports: [DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, StudioCopilotService, ReportService, AiTraceService, DeviceLedgerService],
+  exports: [DatabaseService, StatsService, TopologyService, ActionsService, CopilotService, StudioCopilotService, ReportService, AiTraceService, DeviceLedgerService, DeviceKeyService],
 })
 export class DataPlatformModule {}

@@ -14,7 +14,7 @@ const PUBLIC_PREFIXES = [
 ];
 
 /** 只允许管理端：后台的全域写读都在这里（含用户、角色、字典、配置、审计） */
-const ADMIN_PREFIXES = ['/api/admin/', '/api/agent/'];
+const ADMIN_PREFIXES = ['/api/admin/', '/api/agent/', '/api/v1/device-keys'];
 
 /** 读放开、写要管理端：页面配置、项目管理、数据平台、资源、安防 */
 const ADMIN_WRITE_PREFIXES = ['/api/configs/', '/api/studio/', '/api/projects/', '/api/data-platform/', '/api/assets/', '/api/security/', '/api/basemap/', '/api/v1/'];
@@ -42,6 +42,8 @@ export class AuthGuard implements CanActivate {
 
     const user = this.auth.fromRequest(req);
     if (!user) {
+      // 现场网关没有"人"的账号：带 X-Device-Key 的推数/探活请求交给业务层按网关凭证校验
+      if (this.isDeviceIngest(req, path, method)) return true;
       // 大屏首跳带 innerToken 时直接换取会话，省掉前端一次显式调用
       const raw = typeof req.query?.innerToken === 'string' ? req.query.innerToken : '';
       const inner = raw ? this.auth.inner(raw) : null;
@@ -65,6 +67,18 @@ export class AuthGuard implements CanActivate {
       return this.require(user.role, res, ['admin', 'doctor'], path);
     }
     return true;
+  }
+
+  /**
+   * 网关推数通道：只有「推读数」和「凭证自查」两条路开给设备凭证，
+   * 其余 /api/v1 一律仍要求会话。凭证本身的有效性与网关归属在 DeviceKeyService 里判。
+   */
+  private isDeviceIngest(req: any, path: string, method: string): boolean {
+    const hasKey = typeof req.headers?.['x-device-key'] === 'string' && req.headers['x-device-key'].length > 0;
+    if (!hasKey) return false;
+    if (method === 'POST' && /^\/api\/v1\/(points\/[^/]+\/reading|ingest\/[^/]+)$/.test(path)) return true;
+    if (method === 'GET' && path === '/api/v1/ingest/whoami') return true;
+    return false;
   }
 
   private require(role: Role, res: any, allowed: Role[], path: string): boolean {

@@ -68,6 +68,21 @@ CREATE TABLE IF NOT EXISTS point (
 );
 CREATE INDEX IF NOT EXISTS idx_point_asset ON point(tenant_id, asset_id, metric);
 
+-- 网关接入凭证：现场网关用 X-Device-Key 推数，一个 key 绑一个 gateway_id
+CREATE TABLE IF NOT EXISTS device_key (
+  id          TEXT PRIMARY KEY,
+  tenant_id   TEXT NOT NULL,
+  gateway_id  TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  prefix      TEXT NOT NULL,
+  key_hash    TEXT NOT NULL,
+  status      TEXT DEFAULT 'enabled',
+  last_used   TEXT,
+  created_at  TEXT,
+  created_by  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_device_key_gateway ON device_key(tenant_id, gateway_id);
+
 CREATE TABLE IF NOT EXISTS reading (
   point_id   TEXT NOT NULL,
   ts         TEXT NOT NULL,

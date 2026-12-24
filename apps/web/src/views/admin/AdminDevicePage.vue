@@ -334,7 +334,7 @@ function pointState(p: PointRow): { text: string; cls: string } {
       <p>
         网关读一次 Modbus / OPC UA / S7，把值推到 <code>POST /api/v1/points/:id/reading</code>，大屏即可实时。
         没配「协议地址」的测点只能靠演示数据，不会进真实采集。
-        推数接口目前要求管理员令牌或会话 cookie，现场网关还没有独立的设备接入凭证（待补设备级 key）。
+        现场网关用「网关凭证」签发的 X-Device-Key 推数，只能写自己网关下的点位；后台「回填」仍走管理员会话。
       </p>
     </div>
 

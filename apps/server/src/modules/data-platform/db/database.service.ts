@@ -75,6 +75,13 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       added.push(`${table}.${column}`);
     }
     if (added.length) this.logger.log(`台账列迁移完成：${added.join(', ')}`);
+
+    // 网关凭证表：老库也要补上，SCHEMA_SQL 只对新库首次生效
+    this.db.exec(`CREATE TABLE IF NOT EXISTS device_key (
+      id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, gateway_id TEXT NOT NULL, name TEXT NOT NULL,
+      prefix TEXT NOT NULL, key_hash TEXT NOT NULL, status TEXT DEFAULT 'enabled',
+      last_used TEXT, created_at TEXT, created_by TEXT
+    )`);
   }
 
   /** 访问前自愈：模块初始化钩子的执行顺序不保证，谁先用到库谁负责把它建起来 */
