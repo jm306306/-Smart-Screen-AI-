@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DatabaseService } from '../data-platform/db/database.service';
+import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
  * 智慧 HR · 人力数字化的"可视化外挂"数据层
@@ -126,7 +127,10 @@ function monthKey(d: Date): string {
 export class HrService implements OnModuleInit {
   private readonly logger = new Logger(HrService.name);
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly snap: HrSnapshotService,
+  ) {}
 
   onModuleInit(): void {
     this.db.exec(DDL);
@@ -199,9 +203,24 @@ export class HrService implements OnModuleInit {
         }
         used.add(name);
 
-        // 司龄：60% 落在 0.5~3 年，30% 3~6 年，10% 6 年以上；个别新入职在本月
-        const fresh = rnd() < 0.04; // 4% 是最近 20 天入职，首页"本月入职"才有数
-        const tenureY = fresh ? 0 : rnd() < 0.1 ? 1 : rnd() < 0.6 ? 0.5 + rnd() * 2.5 : rnd() < 0.9 ? 3 + rnd() * 3 : 6 + rnd() * 4;
+        // 司龄分档：4% 最近 20 天入职（首页"本月入职"才有数）；18% 近 1~6 个月；
+        // 其余按 1 年 / 0.6~3 年 / 3~6 年 / 6 年以上。
+        // "近 1~6 个月"这档不能省：原来只有 fresh(0~20 天) 和 0.5 年起，
+        // 中间 1~6 个月没有取值，结果入职日期只落在当月和半年前，中间 4~5 个月零入职，
+        // 趋势曲线就成了"平两个月再跳一格"，客户第一眼就会问是不是假数据。
+        const fresh = rnd() < 0.04;
+        const tenureRoll = rnd();
+        const tenureY = fresh
+          ? 0
+          : tenureRoll < 0.18
+            ? 0.12 + rnd() * 0.4
+            : tenureRoll < 0.28
+              ? 1
+              : tenureRoll < 0.72
+                ? 0.6 + rnd() * 2.4
+                : tenureRoll < 0.9
+                  ? 3 + rnd() * 3
+                  : 6 + rnd() * 4;
         const hireOffset = fresh ? -Math.floor(rnd() * 20) : -Math.round(tenureY * 365);
         const probation = fresh || tenureY < 0.25;
         const status = probation ? 'probation' : 'active';
@@ -365,6 +384,17 @@ export class HrService implements OnModuleInit {
     return this.scalar("SELECT COUNT(*) AS v FROM hr_employee WHERE tenant_id = ? AND status IN ('active','probation')", TENANT);
   }
 
+  /** 某月的入职 / 离职人数（月份键 yyyy-mm），用于"本月 vs 上月"的环比 */
+  private countMonth(kind: 'hire' | 'leave', month: string): number {
+    return kind === 'hire'
+      ? this.scalar('SELECT COUNT(*) AS v FROM hr_employee WHERE tenant_id = ? AND substr(hire_date,1,7) = ?', TENANT, month)
+      : this.scalar(
+          "SELECT COUNT(*) AS v FROM hr_employee WHERE tenant_id = ? AND status = 'resigned' AND substr(leave_date,1,7) = ?",
+          TENANT,
+          month,
+        );
+  }
+
   /** 首页：人力态势 */
   pageHome(): Record<string, unknown> {
     const now = new Date();
@@ -454,13 +484,24 @@ export class HrService implements OnModuleInit {
     );
     const gap = Math.max(0, plan - onBoard);
 
+    // 环比取"上月最后一天"的快照：编制被改过的历史只有快照记得住，
+    // 直接从 hr_department 现算会把今天的编制套到上个月，delta 永远等于 0
+    const momOnDuty = this.snap.deltaSince(this.snap.lastMonthEnd(), 'onDuty');
+    const momJoined = joined - this.countMonth('hire', monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1)));
+    const momLeft = left - this.countMonth('leave', monthKey(new Date(now.getFullYear(), now.getMonth() - 1, 1)));
+    const signed = (n: number | null, unit = ' 人'): string => {
+      if (n == null) return '较上月 —';
+      if (n === 0) return '较上月持平';
+      return `较上月 ${n > 0 ? '+' : ''}${n}${unit}`;
+    };
+
     return {
       m1: {
         items: [
-          { label: '在册人数', value: onBoard, unit: '人', delta: `编制 ${plan}` },
-          { label: '编制达成率', value: `${Math.round((onBoard / Math.max(1, plan)) * 100)}%`, delta: `缺口 ${gap} 人` },
-          { label: '本月入职', value: joined, unit: '人', delta: '含实习生' },
-          { label: '本月离职', value: left, unit: '人', delta: `流失率 ${((left / Math.max(1, onBoard)) * 100).toFixed(1)}%` },
+          { label: '在册人数', value: onBoard, unit: '人', trend: signed(momOnDuty) },
+          { label: '编制达成率', value: `${Math.round((onBoard / Math.max(1, plan)) * 100)}%`, trend: `缺口 ${gap} 人` },
+          { label: '本月入职', value: joined, unit: '人', trend: signed(momJoined) },
+          { label: '本月离职', value: left, unit: '人', trend: `流失率 ${((left / Math.max(1, onBoard)) * 100).toFixed(1)}%` },
         ],
       },
       m2: {
@@ -584,13 +625,21 @@ export class HrService implements OnModuleInit {
           { label: '业务占比', value: `${Math.round((bizActual / Math.max(1, actual)) * 100)}%` },
         ],
       },
-      m7: {
-        columns: [
-          { prop: 'level', label: '职级' },
-          { prop: 'count', label: '人数', align: 'right' },
-        ],
-        rows: levelRows.map((r) => ({ level: r.level, count: r.v })),
-      },
+      // 近 30 天缺口：从日快照读，不从部门表现算——现算只能得到"今天"，
+      // 而这条线的意义恰恰是"上个月缺口是多少、现在是在收窄还是扩大"
+      m7: (() => {
+        const snap = this.snap.range(30);
+        return {
+          categories: snap.map((r) => r.day.slice(5)),
+          series: [{ name: '组织缺口', data: snap.map((r) => r.gap) }],
+          summary: {
+            from: snap[0]?.gap ?? null,
+            to: snap[snap.length - 1]?.gap ?? null,
+            max: snap.length ? Math.max(...snap.map((r) => r.gap)) : null,
+            min: snap.length ? Math.min(...snap.map((r) => r.gap)) : null,
+          },
+        };
+      })(),
       m8: {
         categories: levelRows.map((r) => r.level),
         series: [{ name: '人数', data: levelRows.map((r) => r.v) }],
@@ -764,7 +813,7 @@ export class HrService implements OnModuleInit {
           { label: '在招岗位', value: jobs.length, unit: '个' },
           { label: '需求人数', value: hc, unit: '人' },
           { label: '已入职', value: onboarded, unit: '人' },
-          { label: '平均招聘周期', value: avgDays, unit: '天', delta: offered ? `offer 接受 ${Math.round((onboarded / Math.max(1, offered)) * 100)}%` : '' },
+          { label: '平均招聘周期', value: avgDays, unit: '天', trend: offered ? `offer 接受 ${Math.round((onboarded / Math.max(1, offered)) * 100)}%` : '' },
         ],
       },
       m2: {

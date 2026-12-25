@@ -437,12 +437,13 @@ export const HR_DOMAIN: DomainDef = {
   key: 'hr',
   name: '人力资源',
   status: 'ready',
-  summary: '组织编制、员工台账、招聘岗位、培训项目四张表的维护入口；改完即刻反映到大屏六页（大屏是实时聚合，不做二次同步）。',
+  summary: '组织编制、员工台账、招聘岗位、培训项目四张表的维护入口 + 每日人力快照；改完即刻反映到大屏六页（大屏是实时聚合，不做二次同步）。',
   menus: [
     { key: 'hr-employee', title: '员工台账', path: '/admin/hr/employees', icon: 'user', perm: 'hr:employee', group: '人力资源' },
     { key: 'hr-department', title: '组织编制', path: '/admin/hr/departments', icon: 'org', perm: 'hr:department', group: '人力资源' },
     { key: 'hr-job', title: '招聘岗位', path: '/admin/hr/jobs', icon: 'recruit', perm: 'hr:job', group: '人力资源' },
     { key: 'hr-training', title: '培训项目', path: '/admin/hr/trainings', icon: 'training', perm: 'hr:training', group: '人力资源' },
+    { key: 'hr-snapshot', title: '历史快照', path: '/admin/hr/snapshots', icon: 'chart', perm: 'hr:snapshot', group: '人力资源' },
   ],
   fields: [
     { key: 'empNo', label: '工号', type: 'text', width: 110, primary: true },
@@ -558,6 +559,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['hr:employee:create', '新增员工'],
   ['hr:employee:update', '编辑员工'],
   ['hr:employee:delete', '删除员工'],
+  ['hr:snapshot', '查看历史快照'],
   ['hr:employee:salary', '查看薪资档位'],
   ['hr:department', '组织编制（查看）'],
   ['hr:department:create', '新增部门'],

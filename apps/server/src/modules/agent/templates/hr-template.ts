@@ -86,6 +86,9 @@ const HOME: HrRegion[] = [
   }),
   r('home', 'left-middle', 'FreeChart', '近 12 个月在册与流动', 'mdi:chart-timeline-variant', 'm2', {
     chartType: 'dual',
+    // 左轴折线=在册（200 量级），右轴柱=离职（2~4 量级）；两个轴不标名，柱子会被读成"在册掉了 100 人"
+    unit: '在册(人)',
+    unit2: '离职(人)',
     categories: ['01月', '02月', '03月', '04月', '05月', '06月', '07月', '08月', '09月', '10月', '11月', '12月'],
     series: [
       { name: '在册人数', data: [196, 198, 201, 204, 206, 209, 212, 214, 216, 218, 219, 221] },
@@ -216,17 +219,18 @@ const ORG: HrPage = {
         { label: '业务占比', value: '53%' },
       ],
     }],
-    ['right-bottom', 'FreeTable', '职级分布', 'mdi:stairs', {
+    // 右下的"职级分布表"和底部的"职级人数柱"信息重复，换成近 30 天缺口趋势：
+    // 客户问"缺口是在收窄还是在扩大"，一张表答不了，一条线能答
+    ['right-bottom', 'FreeChart', '近 30 天组织缺口', 'mdi:chart-areaspline', {
       dataPath: 'm7',
-      variant: 'table',
-      fontSize: 12,
-      pageSize: 8,
-      scroll: true,
-      columns: [
-        { prop: 'level', label: '职级' },
-        { prop: 'count', label: '人数', align: 'right' },
-      ],
-      data: [{ level: 'P4', count: 48 }, { level: 'P5', count: 62 }],
+      chartType: 'area',
+      showLegend: false,
+      // 缺口常年在 45~55 之间波动，0 基线画出来就是一条平线；收窄到 40~60 才看得出"在收窄"。
+      // ChartBase.axisRange 会校验：数据一旦跑出这个区间就自动回退到自动量程，不会截断
+      axisMin: 40,
+      axisMax: 60,
+      categories: ['11/26', '12/01', '12/06', '12/11', '12/16', '12/21', '12/25'],
+      series: [{ name: '缺口', data: [49, 48, 51, 50, 49, 48, 47] }],
     }],
     ['bottom', 'FreeChart', '职级人数', 'mdi:chart-bar', {
       dataPath: 'm8',

@@ -1,5 +1,6 @@
-import { Controller, Get, NotFoundException, Param } from '@nestjs/common';
+import { Controller, Get, NotFoundException, Param, Query } from '@nestjs/common';
 import { HrService } from './hr.service';
+import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
  * 智慧 HR 取数接口
@@ -13,12 +14,39 @@ import { HrService } from './hr.service';
  */
 @Controller('hr')
 export class HrController {
-  constructor(private readonly hr: HrService) {}
+  constructor(
+    private readonly hr: HrService,
+    private readonly snap: HrSnapshotService,
+  ) {}
 
   @Get('page/:key')
   page(@Param('key') key: string) {
     const data = this.hr.page(key);
     if (!data) throw new NotFoundException(`HR 页面不存在：${key}（可用 home / org / attendance / recruit / training / risk）`);
     return data;
+  }
+
+  /**
+   * 日快照序列（默认 30 天，最多 90 天）
+   *
+   * 单独一个接口而不是塞进 page/*：趋势是"跨页共用"的数据，
+   * 组织页要看缺口、考勤页要看在册、将来预警页要看风险，各挂各的会算出三个口径。
+   */
+  @Get('snapshot')
+  snapshot(@Query('days') days?: string, @Query('deptId') deptId?: string) {
+    const n = Number(days ?? 30);
+    const rows = this.snap.range(Number.isFinite(n) ? n : 30, deptId || '');
+    return {
+      days: rows.map((r) => r.day),
+      onDuty: rows.map((r) => r.onDuty),
+      plan: rows.map((r) => r.plan),
+      gap: rows.map((r) => r.gap),
+      achieve: rows.map((r) => r.achieve),
+      hires: rows.map((r) => r.hires),
+      leaves: rows.map((r) => r.leaves),
+      riskHigh: rows.map((r) => r.riskHigh),
+      attendRate: rows.map((r) => r.attendRate),
+      planSrc: 'current',
+    };
   }
 }

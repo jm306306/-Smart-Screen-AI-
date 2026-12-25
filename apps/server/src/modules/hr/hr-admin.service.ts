@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
+import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
  * 智慧 HR 后台台账（可写）
@@ -85,9 +86,37 @@ export class HrAdminService {
   constructor(
     private readonly db: DatabaseService,
     private readonly admin: AdminService,
+    private readonly snap: HrSnapshotService,
   ) {}
 
   /* ============================ 工具 ============================ */
+
+  /**
+   * 写审计 + 失效当天快照
+   *
+   * 两件事必须绑在一起做：改了编制/人员，今天的快照如果还是旧值，
+   * 客户第二天看历史曲线就会发现"昨天的大屏和今天的快照对不上"。
+   * 审计本身不影响快照，但统一走一个口子比在 10 个地方各调一次靠谱。
+   */
+  private record(
+    actor: string,
+    action: string,
+    targetType: string,
+    targetId: string,
+    params: unknown,
+    result: string,
+    ip: string,
+  ): void {
+    this.admin.audit(actor, action, targetType, targetId, params, result, ip);
+    // 只有动到"人数/编制"的动作才需要重算；其余动作只是台账字段，重算一遍也无害但不必要
+    if (/^hr\.(employee|department)\.(create|update|delete)$/.test(action)) {
+      try {
+        this.snap.refreshToday(true);
+      } catch {
+        // 快照失败不能把业务写操作带崩：数据已经落库了，下一轮轮询会补上
+      }
+    }
+  }
 
   /** 审计主体只认会话，不认请求体（医疗模块同一套约定） */
   actorOf(req?: any): string {
@@ -264,7 +293,7 @@ export class HrAdminService {
   /** 展开薪资档位：这不是"读接口"，是一次敏感访问，要留痕 */
   revealSalary(req?: any) {
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.employee.salary_reveal', 'hr_employee', '*', { scope: 'list' }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.employee.salary_reveal', 'hr_employee', '*', { scope: 'list' }, 'ok', this.ipOf(req));
     return { ok: true, actor };
   }
 
@@ -313,7 +342,7 @@ export class HrAdminService {
       status === 'resigned' ? '手工登记离职' : '',
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.employee.create', 'hr_employee', id, { empNo, name, deptId, status, level, perf, band }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.employee.create', 'hr_employee', id, { empNo, name, deptId, status, level, perf, band }, 'ok', this.ipOf(req));
     return { ok: true, id, empNo, risk };
   }
 
@@ -362,7 +391,7 @@ export class HrAdminService {
       name, deptId, position, level, status, hireDate, leaveDate, gender, birthYear, edu, band, perf, risk, riskReason, id,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.employee.update', 'hr_employee', id, {
+    this.record(actor, 'hr.employee.update', 'hr_employee', id, {
       from: { deptId: cur.dept_id, status: cur.status, level: cur.level, perf: cur.perf },
       to: { deptId, status, level, perf, band },
     }, 'ok', this.ipOf(req));
@@ -383,7 +412,7 @@ export class HrAdminService {
       this.db.run('DELETE FROM hr_employee WHERE id = ?', id);
     });
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.employee.delete', 'hr_employee', id, { empNo: cur.emp_no, name: cur.name, deletedAttendance: att }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.employee.delete', 'hr_employee', id, { empNo: cur.emp_no, name: cur.name, deletedAttendance: att }, 'ok', this.ipOf(req));
     return { ok: true, id, deletedAttendance: att };
   }
 
@@ -430,7 +459,7 @@ export class HrAdminService {
       id, TENANT, name, kind, city, plan, maxSort + 1,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.department.create', 'hr_department', id, { name, kind, plan }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.department.create', 'hr_department', id, { name, kind, plan }, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -451,7 +480,7 @@ export class HrAdminService {
       name, kind, city, plan, id,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.department.update', 'hr_department', id, { name, kind, plan, fromPlan: cur.headcount_plan }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.department.update', 'hr_department', id, { name, kind, plan, fromPlan: cur.headcount_plan }, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -464,7 +493,7 @@ export class HrAdminService {
     if (jobs > 0) throw new ConflictException(`${cur.name} 下还有 ${jobs} 个在招岗位，先删岗位。`);
     this.db.run('DELETE FROM hr_department WHERE id = ?', id);
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.department.delete', 'hr_department', id, { name: cur.name }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.department.delete', 'hr_department', id, { name: cur.name }, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -534,7 +563,7 @@ export class HrAdminService {
       p.applied, p.screened, p.interviewed, p.offered, p.onboarded, Math.max(0, daysBetween(p.openedDay, todayStr())),
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.job.create', 'hr_job', id, p, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.job.create', 'hr_job', id, p, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -555,7 +584,7 @@ export class HrAdminService {
       p.interviewed, p.offered, p.onboarded, Math.max(0, daysBetween(p.openedDay, todayStr())), id,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.job.update', 'hr_job', id, p, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.job.update', 'hr_job', id, p, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -564,7 +593,7 @@ export class HrAdminService {
     if (!cur) throw new NotFoundException(`岗位不存在：${id}`);
     this.db.run('DELETE FROM hr_job WHERE id = ?', id);
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.job.delete', 'hr_job', id, { title: cur.title }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.job.delete', 'hr_job', id, { title: cur.title }, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -618,7 +647,7 @@ export class HrAdminService {
       id, TENANT, p.name, p.kind, p.planCnt, p.doneCnt, p.passRate, p.startDay, p.endDay, p.status,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.training.create', 'hr_training', id, p, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.training.create', 'hr_training', id, p, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -635,7 +664,7 @@ export class HrAdminService {
       p.name, p.kind, p.planCnt, p.doneCnt, p.passRate, p.startDay, p.endDay, p.status, id,
     );
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.training.update', 'hr_training', id, p, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.training.update', 'hr_training', id, p, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 
@@ -644,7 +673,7 @@ export class HrAdminService {
     if (!cur) throw new NotFoundException(`培训项目不存在：${id}`);
     this.db.run('DELETE FROM hr_training WHERE id = ?', id);
     const actor = this.actorOf(req);
-    this.admin.audit(actor, 'hr.training.delete', 'hr_training', id, { name: cur.name }, 'ok', this.ipOf(req));
+    this.record(actor, 'hr.training.delete', 'hr_training', id, { name: cur.name }, 'ok', this.ipOf(req));
     return { ok: true, id };
   }
 }

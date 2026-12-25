@@ -38,6 +38,8 @@ interface ChartOpts {
   valueField?: string;
   targetField?: string;
   unit?: string;
+  /** 双轴图右轴单位：左轴（折线）用 unit，右轴（柱）用 unit2，两轴数量级差 50 倍时没有轴标就是误读 */
+  unit2?: string;
   colors?: string[];
   /** 数值轴最小值：趋势波动小（如供气量 268—286）时避免曲线贴顶变成直线 */
   axisMin?: number;
@@ -330,8 +332,8 @@ function optionFromSeries(users: ChartSeries[], catsOverride?: string[]): Record
       grid: { left: 44, right: 44, top: 34, bottom: 24, containLabel: true },
       xAxis: { type: 'category', data: cats, ...axis, splitLine: { show: false } },
       yAxis: [
-        { type: 'value', name: '', ...axis },
-        { type: 'value', name: '', ...axis, splitLine: { show: false } },
+        { type: 'value', name: props.unit ?? '', ...axis },
+        { type: 'value', name: props.unit2 ?? '', ...axis, splitLine: { show: false } },
       ],
       series: users.map((u, i) => ({
         name: u.name ?? '',
@@ -564,8 +566,11 @@ function buildOption(): Record<string, unknown> {
   // 类目一多（部门/岗位这类 10~12 项）、或类目名偏长（培训项目名 5 字以上），
   // hideOverlap 会把标签吃掉一半、只留 3~4 个，看的人根本对不上是哪根柱子：
   // 超过 7 类、或 4 类以上且名字较长时，整体斜排 30° 全量显示，牺牲一点高度换可读性
+  // 时间序列（近 30 天/90 天）另走一条路：类目是日期、可能有 30 个，
+  // 全量斜排 30 个日期会糊成一片黑边，改为按"每隔几个取一个"抽稀，标签保持水平
+  const denseDates = categories.length > 16 && categories.every((c) => /^\d{1,2}[-/]\d{1,2}$/.test(String(c ?? '')));
   const manyCats =
-    categories.length > 7 || (categories.length > 3 && categories.some((c) => String(c ?? '').length >= 5));
+    !denseDates && (categories.length > 7 || (categories.length > 3 && categories.some((c) => String(c ?? '').length >= 5)));
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
@@ -576,9 +581,17 @@ function buildOption(): Record<string, unknown> {
       data: categories,
       ...axis,
       splitLine: { show: false },
-      axisLabel: manyCats
-        ? { ...(axis.axisLabel as Record<string, unknown>), fontSize: Math.max(9, dn.fontSize - 1), rotate: 30, interval: 0, hideOverlap: false }
-        : { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize, hideOverlap: true },
+      axisLabel: denseDates
+        ? {
+            ...(axis.axisLabel as Record<string, unknown>),
+            fontSize: Math.max(9, dn.fontSize - 1),
+            rotate: 0,
+            interval: Math.max(0, Math.ceil(categories.length / 6) - 1),
+            hideOverlap: false,
+          }
+        : manyCats
+          ? { ...(axis.axisLabel as Record<string, unknown>), fontSize: Math.max(9, dn.fontSize - 1), rotate: 30, interval: 0, hideOverlap: false }
+          : { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize, hideOverlap: true },
     },
     // 单序列但数值量大（近 7 日门诊 8200~8642）时，从 0 起算就是一条直线，
     // 后台可传 axisMin 收窄量程；不传则保持 0 基线，不做偷偷截断

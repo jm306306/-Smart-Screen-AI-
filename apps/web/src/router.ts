@@ -34,6 +34,7 @@ const router = createRouter({
         { path: 'hr/departments', name: 'admin-hr-departments', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '组织编制' } },
         { path: 'hr/jobs', name: 'admin-hr-jobs', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '招聘岗位' } },
         { path: 'hr/trainings', name: 'admin-hr-trainings', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '培训项目' } },
+        { path: 'hr/snapshots', name: 'admin-hr-snapshots', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '历史快照' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },
         { path: 'system/users', name: 'admin-users', component: () => import('./views/admin/AdminSystemPage.vue'), meta: { title: '用户管理' } },

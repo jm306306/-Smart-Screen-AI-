@@ -12,9 +12,9 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type TrainingRow } from './hr-api';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type SnapshotOverview, type TrainingRow } from './hr-api';
 
-type Resource = 'employees' | 'departments' | 'jobs' | 'trainings';
+type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
 type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
 
 interface FieldDef {
@@ -31,7 +31,7 @@ interface FieldDef {
 const route = useRoute();
 const resource = computed<Resource>(() => {
   const seg = route.path.split('/').pop() ?? 'employees';
-  return (['employees', 'departments', 'jobs', 'trainings'].includes(seg) ? seg : 'employees') as Resource;
+  return (['employees', 'departments', 'jobs', 'trainings', 'snapshots'].includes(seg) ? seg : 'employees') as Resource;
 });
 
 const meta = ref<HrMeta | null>(null);
@@ -52,6 +52,8 @@ const statusFilter = ref('');
 const page = ref(1);
 const pageSize = ref(12);
 const revealSalary = ref(false);
+const snap = ref<SnapshotOverview | null>(null);
+const snapDays = ref(30);
 
 const modal = reactive<{ open: boolean; mode: 'create' | 'edit'; id: string }>({ open: false, mode: 'create', id: '' });
 const form = ref<Record<string, any>>({});
@@ -64,6 +66,7 @@ const TITLE: Record<Resource, string> = {
   departments: '组织编制',
   jobs: '招聘岗位',
   trainings: '培训项目',
+  snapshots: '历史快照',
 };
 
 const DESC: Record<Resource, string> = {
@@ -71,6 +74,7 @@ const DESC: Record<Resource, string> = {
   departments: '编制与在岗按部门对账，缺口一眼可见；部门下还有人时禁止删除。',
   jobs: '在招岗位与招聘漏斗；在招天数按开启日期实时算，不读存量字段。',
   trainings: '培训项目的计划/完成/通过率；完成人次不能超过计划，通过率按 0~1 存、按百分比展示。',
+  snapshots: '每天零点留一份人力水位：编制、在册、缺口、入职、离职、风险人数、出勤率。编制是可覆盖字段，改了历史就没了，只能靠快照记住。',
 };
 
 const searchHint = computed(() => ({
@@ -78,6 +82,7 @@ const searchHint = computed(() => ({
   departments: '搜索部门名称 / 城市',
   jobs: '搜索岗位名称 / 部门',
   trainings: '搜索项目名称',
+  snapshots: '按日期搜索（如 2026-12）',
 }[resource.value]));
 
 const deptOptions = computed(() => (meta.value?.departments ?? []).map((d) => ({ value: d.id, label: d.name })));
@@ -167,6 +172,7 @@ const FIELDS = computed<Record<Resource, FieldDef[]>>(() => ({
     { key: 'startDay', label: '开始日期', type: 'date' },
     { key: 'endDay', label: '结束日期', type: 'date' },
   ],
+  snapshots: [],
 }));
 
 /* ------------------------------ 统计条 ------------------------------ */
@@ -198,6 +204,17 @@ const stats = computed(() => {
       { label: '需求合计', value: jobRows.value.reduce((a, r) => a + r.headcount, 0), unit: '人', tone: '' },
       { label: '累计投递', value: applied, unit: '份', tone: '' },
       { label: '已入职', value: onboarded, unit: '人', tone: 'ok' },
+    ];
+  }
+  if (resource.value === 'snapshots') {
+    const k = snap.value?.kpi;
+    if (!k) return [];
+    const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `${n}` : '持平');
+    return [
+      { label: '当前在册', value: k.onDutyNow, unit: `人（较区间初 ${signed(k.onDutyDelta)}）`, tone: 'ok' },
+      { label: '当前缺口', value: k.gapNow, unit: `人（${signed(k.gapDelta)}）`, tone: k.gapNow > 0 ? 'warn' : 'ok' },
+      { label: '区间入职', value: k.hiresSum, unit: '人次', tone: '' },
+      { label: '区间离职', value: k.leavesSum, unit: '人次', tone: k.leavesSum > k.hiresSum ? 'warn' : '' },
     ];
   }
   const plan = trainRows.value.reduce((a, r) => a + r.planCnt, 0);
@@ -234,6 +251,8 @@ async function load() {
       deptRows.value = (await hrApi.departments()).rows;
     } else if (resource.value === 'jobs') {
       jobRows.value = (await hrApi.jobs({ deptId: deptFilter.value })).rows;
+    } else if (resource.value === 'snapshots') {
+      snap.value = await hrApi.snapshots(snapDays.value);
     } else {
       trainRows.value = (await hrApi.trainings()).rows;
     }
@@ -270,26 +289,33 @@ watch(resource, () => {
 });
 
 /** 非员工表走前端分页；员工表后端已分页 */
-const visibleRows = computed(() => {
+const filteredRows = computed<any[]>(() => {
   const kw = keyword.value.trim().toLowerCase();
   const base: any[] =
     resource.value === 'departments' ? deptRows.value
       : resource.value === 'jobs' ? jobRows.value
         : resource.value === 'trainings' ? trainRows.value
-          : empRows.value;
-  if (resource.value === 'employees') return base;
-  const filtered = kw
-    ? base.filter((r) => [r.name, r.title, r.deptName, r.city, r.kindLabel].some((v) => String(v ?? '').toLowerCase().includes(kw)))
-    : base;
-  return filtered.slice((page.value - 1) * pageSize.value, page.value * pageSize.value);
+          : resource.value === 'snapshots' ? [...(snap.value?.rows ?? [])].reverse()
+            : empRows.value;
+  if (!kw) return base;
+  // 快照表的字段是日期/人数，没有名字可搜，不参与关键词过滤
+  if (resource.value === 'snapshots') return base;
+  return base.filter((r) => [r.name, r.title, r.deptName, r.city, r.kindLabel].some((v) => String(v ?? '').toLowerCase().includes(kw)));
 });
+
+const visibleRows = computed(() => {
+  if (resource.value === 'employees') return empRows.value;
+  return filteredRows.value.slice((page.value - 1) * pageSize.value, page.value * pageSize.value);
+});
+
+// 之前 totalPages/rowCount 都取 visibleRows.length（只有一页的 12 条），
+// 结果"近 30 天"只显示 12 行、右下角还写"共 12 天"，翻页按钮永远灰着
+const rowCount = computed(() => (resource.value === 'employees' ? empTotal.value : filteredRows.value.length));
 
 const totalPages = computed(() => {
-  const total = resource.value === 'employees' ? empTotal.value : visibleRows.value.length;
+  const total = rowCount.value;
   return Math.max(1, Math.ceil(total / pageSize.value));
 });
-
-const rowCount = computed(() => (resource.value === 'employees' ? empTotal.value : visibleRows.value.length));
 
 /* ------------------------------ 表单 ------------------------------ */
 
@@ -443,6 +469,24 @@ function applyFilter() {
   load();
 }
 
+/** 导出当前区间的快照：客户要拿去做周会材料，不给导出等于没做 */
+function exportSnapCsv() {
+  const rows = snap.value?.rows ?? [];
+  if (!rows.length) return;
+  const head = ['日期', '在册', '编制', '缺口', '达成率%', '当日入职', '当日离职', '高风险', '中风险', '出勤率%'];
+  const lines = rows.map((r) => [
+    r.day, r.onDuty, r.plan, r.gap, r.achieve, r.hires, r.leaves,
+    r.riskHigh ?? '', r.riskMid ?? '', r.attendRate ?? '',
+  ].join(','));
+  // BOM：不加 Excel 打开中文表头是乱码
+  const blob = new Blob(['\ufeff' + [head.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `HR快照-${snap.value?.range.from ?? ''}至${snap.value?.range.to ?? ''}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
 const riskTone = (v: number) => (v >= 70 ? 'st-alarm' : v >= 40 ? 'st-warn' : 'st-ok');
 const statusTone = (v: string) => (v === 'active' ? 'st-ok' : v === 'probation' ? 'st-idle' : 'st-offline');
 const statusLabel = (v: string) => (v === 'active' ? '在册' : v === 'probation' ? '试用期' : '已离职');
@@ -466,7 +510,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button v-if="keyword" class="clear" title="清空" @click="keyword = ''; applyFilter()">×</button>
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
-        <button class="btn primary" @click="openCreate">＋ 新增</button>
+        <button v-if="resource !== 'snapshots'" class="btn primary" @click="openCreate">＋ 新增</button>
       </div>
     </div>
 
@@ -483,6 +527,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       <button v-if="resource === 'employees'" class="btn mini ghost" :class="{ on: revealSalary }" @click="toggleSalary">
         {{ revealSalary ? '隐藏薪资档位' : '显示薪资档位' }}
       </button>
+      <button v-if="resource === 'snapshots'" class="btn mini ghost" @click="exportSnapCsv">导出 CSV</button>
     </div>
 
     <div v-if="resource === 'employees'" class="filters">
@@ -498,6 +543,16 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </select>
       <span class="grow" />
       <span class="muted">共 {{ rowCount }} 条</span>
+    </div>
+    <div v-else-if="resource === 'snapshots'" class="filters">
+      <select v-model.number="snapDays" class="inp" @change="load">
+        <option :value="7">近 7 天</option>
+        <option :value="30">近 30 天</option>
+        <option :value="90">近 90 天</option>
+      </select>
+      <span class="muted">编制取当前值（历史编制改过就回不去了，只能从现在开始记）</span>
+      <span class="grow" />
+      <span class="muted">共 {{ rowCount }} 天</span>
     </div>
     <div v-else-if="resource === 'jobs'" class="filters">
       <select v-model="deptFilter" class="inp" @change="applyFilter">
@@ -592,6 +647,52 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </tbody>
       </table>
 
+      <!-- 历史快照 -->
+      <template v-else-if="resource === 'snapshots'">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>日期</th><th>在册</th><th>编制</th><th>缺口</th><th>达成率</th>
+              <th>入职</th><th>离职</th><th>高风险</th><th>中风险</th><th>出勤率</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in visibleRows" :key="r.day">
+              <td class="mono">{{ r.day }}</td>
+              <td class="num">{{ r.onDuty }}</td>
+              <td class="num dim">{{ r.plan }}</td>
+              <td><span class="badge" :class="r.gap > 0 ? 'st-warn' : 'st-ok'">{{ r.gap }}</span></td>
+              <td class="dim">{{ r.achieve }}%</td>
+              <td class="dim">{{ r.hires || '—' }}</td>
+              <td class="dim">{{ r.leaves || '—' }}</td>
+              <td class="dim">{{ r.riskHigh ?? '—' }}</td>
+              <td class="dim">{{ r.riskMid ?? '—' }}</td>
+              <td class="dim">{{ r.attendRate == null ? '—' : r.attendRate + '%' }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="snap-sub">
+          <b>部门环比</b>
+          <span class="muted">区间首尾两天的在岗差；负数是净流失</span>
+        </div>
+        <table class="tbl">
+          <thead>
+            <tr><th>部门</th><th>区间初在岗</th><th>当前在岗</th><th>净变化</th><th>当前编制</th><th>当前缺口</th></tr>
+          </thead>
+          <tbody>
+            <tr v-for="d in snap?.depts ?? []" :key="d.deptId">
+              <td class="role-name">{{ d.deptName }}</td>
+              <td class="num dim">{{ d.onDutyFrom }}</td>
+              <td class="num">{{ d.onDutyNow }}</td>
+              <td><span class="badge" :class="d.delta > 0 ? 'st-ok' : d.delta < 0 ? 'st-alarm' : 'st-idle'">{{ d.delta > 0 ? '+' : '' }}{{ d.delta }}</span></td>
+              <td class="num dim">{{ d.planNow }}</td>
+              <td class="dim">{{ d.gapNow }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </template>
+
       <!-- 培训项目 -->
       <table v-else class="tbl">
         <thead>
@@ -615,7 +716,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </tbody>
       </table>
 
-      <div v-if="!visibleRows.length && !loading" class="empty">没有数据；换个筛选条件，或点右上角「＋ 新增」</div>
+      <div v-if="!visibleRows.length && !loading" class="empty">
+        {{ resource === 'snapshots' ? '这个区间还没有快照' : '没有数据；换个筛选条件，或点右上角「＋ 新增」' }}
+      </div>
     </div>
 
     <div class="pager">
@@ -767,4 +870,13 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .dlg-note { flex: 1; font-size: 10.5px; color: #6f8fb6; }
 .confirm-text { margin: 4px 0; font-size: 12px; line-height: 1.9; color: #cfe3fa; white-space: pre-line; }
 .loading { color: #4f9bc4; }
+.snap-sub {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 14px 16px 6px;
+  border-top: 1px solid rgba(120, 160, 220, 0.12);
+}
+.snap-sub b { font-size: 13px; }
+.snap-sub .muted { font-size: 12px; }
 </style>

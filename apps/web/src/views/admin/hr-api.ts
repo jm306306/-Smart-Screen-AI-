@@ -55,8 +55,27 @@ export interface TrainingRow {
   donePct: number; startDay: string; endDay: string; status: string;
 }
 
+export interface SnapshotDayRow {
+  day: string; onDuty: number; plan: number; gap: number; achieve: number;
+  hires: number; leaves: number; riskHigh: number | null; riskMid: number | null; attendRate: number | null;
+}
+
+export interface SnapshotOverview {
+  range: { days: number; from: string | null; to: string | null };
+  planSrc: 'current';
+  rows: SnapshotDayRow[];
+  kpi: {
+    onDutyNow: number; onDutyDelta: number; gapNow: number; gapDelta: number;
+    hiresSum: number; leavesSum: number; achieveNow: number;
+  };
+  depts: Array<{ deptId: string; deptName: string; onDutyFrom: number; onDutyNow: number; delta: number; planNow: number; gapNow: number }>;
+}
+
 export const hrApi = {
   meta: () => req<HrMeta>('/api/admin/hr/meta'),
+
+  snapshots: (days = 30, deptId = '') =>
+    req<SnapshotOverview>(`/api/admin/hr/snapshots?days=${days}${deptId ? `&deptId=${encodeURIComponent(deptId)}` : ''}`),
 
   employees: (params: Record<string, string | number | undefined>) => {
     const q = new URLSearchParams();

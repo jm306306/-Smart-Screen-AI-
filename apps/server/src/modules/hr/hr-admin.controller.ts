@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { HrAdminService } from './hr-admin.service';
+import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
  * 智慧 HR 后台台账接口（/api/admin/hr/*）
@@ -9,11 +10,21 @@ import { HrAdminService } from './hr-admin.service';
  */
 @Controller('admin/hr')
 export class HrAdminController {
-  constructor(private readonly hr: HrAdminService) {}
+  constructor(
+    private readonly hr: HrAdminService,
+    private readonly snap: HrSnapshotService,
+  ) {}
 
   @Get('meta')
   meta() {
     return this.hr.meta();
+  }
+
+  /** 历史快照：区间行 + 期初期末对比 + 部门环比（只读，没有写入口——快照是结果，不是台账） */
+  @Get('snapshots')
+  snapshots(@Query('days') days?: string, @Query('deptId') deptId?: string) {
+    const n = Number(days ?? 30);
+    return this.snap.overview(Number.isFinite(n) ? n : 30, deptId || '');
   }
 
   /* ---------- 员工 ---------- */
