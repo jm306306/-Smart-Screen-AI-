@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
+import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
@@ -87,6 +88,7 @@ export class HrAdminService {
     private readonly db: DatabaseService,
     private readonly admin: AdminService,
     private readonly snap: HrSnapshotService,
+    private readonly planSvc: HrPlanService,
   ) {}
 
   /* ============================ 工具 ============================ */
@@ -109,7 +111,7 @@ export class HrAdminService {
   ): void {
     this.admin.audit(actor, action, targetType, targetId, params, result, ip);
     // 只有动到"人数/编制"的动作才需要重算；其余动作只是台账字段，重算一遍也无害但不必要
-    if (/^hr\.(employee|department)\.(create|update|delete)$/.test(action)) {
+    if (/^hr\.(employee|department)\.(create|update|delete)$/.test(action) || action === 'hr.plan.version') {
       try {
         this.snap.refreshToday(true);
       } catch {
@@ -480,8 +482,47 @@ export class HrAdminService {
       name, kind, city, plan, id,
     );
     const actor = this.actorOf(req);
+    // 编制是"会变的历史事实"，改一次就得留一条版本，否则昨天的缺口明天就算不回去
+    // （record 内部会把 headcount_plan 同步成最新版本值，这里再写一遍同一个数是幂等的）
+    if (plan !== Number(cur.headcount_plan)) {
+      try {
+        this.planSvc.record({
+          deptId: id,
+          plan,
+          note: `后台调整编制：${cur.headcount_plan} → ${plan}`,
+          operator: actor,
+        });
+      } catch {
+        // 版本写入失败不能把部门改名/改类型一起带崩；审计里仍有 fromPlan 可回溯
+      }
+    }
     this.record(actor, 'hr.department.update', 'hr_department', id, { name, kind, plan, fromPlan: cur.headcount_plan }, 'ok', this.ipOf(req));
     return { ok: true, id };
+  }
+
+  /** 手工补录一条编制版本（导入客户历史 / 纠正录错的生效日） */
+  createPlanVersion(body: Record<string, unknown>, req?: any) {
+    const deptId = this.text(body.deptId, '部门', 1, 40);
+    const plan = this.num(body.plan, '编制人数', 0, 9999);
+    const effectiveDay = body.effectiveDay === undefined
+      ? undefined
+      : (this.text(body.effectiveDay, '生效日期', 8, 10) || undefined);
+    const note = this.text(body.note, '备注', 0, 80, false) || '';
+    const actor = this.actorOf(req);
+    const row = this.planSvc.record({ deptId, plan, effectiveDay, note, operator: actor });
+    // 补录的是过去的生效日 → 那天到今天的历史快照口径已经变了，必须重算，否则曲线还是旧编制
+    if (row.effectiveDay < todayStr()) {
+      try {
+        this.snap.rebuildFrom(row.effectiveDay);
+      } catch {
+        // 重算失败不回滚已落库的版本：下次刷新/重启后的 ensure 仍可修正
+      }
+    }
+    this.record(
+      actor, 'hr.plan.version', 'hr_plan_version', `${deptId}@${row.effectiveDay}`,
+      { plan, note, deptName: row.deptName }, 'ok', this.ipOf(req),
+    );
+    return { ok: true, row };
   }
 
   removeDepartment(id: string, req?: any) {

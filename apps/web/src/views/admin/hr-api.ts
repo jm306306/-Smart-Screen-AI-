@@ -56,19 +56,24 @@ export interface TrainingRow {
 }
 
 export interface SnapshotDayRow {
-  day: string; onDuty: number; plan: number; gap: number; achieve: number;
+  day: string; onDuty: number; plan: number; planSrc?: 'version' | 'current'; gap: number; achieve: number;
   hires: number; leaves: number; riskHigh: number | null; riskMid: number | null; attendRate: number | null;
 }
 
 export interface SnapshotOverview {
   range: { days: number; from: string | null; to: string | null };
-  planSrc: 'current';
+  planSrc: 'version' | 'current' | 'mixed';
   rows: SnapshotDayRow[];
   kpi: {
     onDutyNow: number; onDutyDelta: number; gapNow: number; gapDelta: number;
     hiresSum: number; leavesSum: number; achieveNow: number;
   };
   depts: Array<{ deptId: string; deptName: string; onDutyFrom: number; onDutyNow: number; delta: number; planNow: number; gapNow: number }>;
+}
+
+export interface PlanVersionRow {
+  deptId: string; deptName: string; effectiveDay: string; plan: number;
+  note: string; operator: string; createdAt: string;
 }
 
 export const hrApi = {
@@ -102,6 +107,12 @@ export const hrApi = {
     req<{ ok: boolean }>(`/api/admin/hr/departments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteDepartment: (id: string) =>
     req<{ ok: boolean }>(`/api/admin/hr/departments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  /** 编制变更史：新的在前，可按部门过滤 */
+  planVersions: (deptId = '') =>
+    req<{ rows: PlanVersionRow[] }>(`/api/admin/hr/plan-versions${deptId ? `?deptId=${encodeURIComponent(deptId)}` : ''}`),
+  createPlanVersion: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; row: PlanVersionRow }>('/api/admin/hr/plan-versions', { method: 'POST', body: JSON.stringify(body) }),
 
   jobs: (params: Record<string, string | undefined> = {}) => {
     const q = new URLSearchParams();

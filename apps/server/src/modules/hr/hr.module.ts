@@ -3,6 +3,7 @@ import { AdminModule } from '../admin/admin.module';
 import { DataPlatformModule } from '../data-platform/data-platform.module';
 import { HrAdminController } from './hr-admin.controller';
 import { HrAdminService } from './hr-admin.service';
+import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 import { HrController } from './hr.controller';
 import { HrService } from './hr.service';
@@ -11,12 +12,13 @@ import { HrService } from './hr.service';
  * 智慧 HR
  *  - HrController / HrService：只读聚合，给大屏六页（一页一个接口）
  *  - HrAdminController / HrAdminService：台账增删改查，给后台（审计复用 AdminService）
+ *  - HrPlanService：编制版本（带生效日），快照算"那天编制是多少"靠它
  *  - HrSnapshotService：日快照，读写两侧都依赖（大屏要趋势、后台要历史），单独成 service 不塞进任何一边
  */
 @Module({
   imports: [DataPlatformModule, AdminModule],
   controllers: [HrController, HrAdminController],
-  providers: [HrService, HrAdminService, HrSnapshotService],
-  exports: [HrSnapshotService],
+  providers: [HrService, HrAdminService, HrPlanService, HrSnapshotService],
+  exports: [HrSnapshotService, HrPlanService],
 })
 export class HrModule {}

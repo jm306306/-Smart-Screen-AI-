@@ -12,7 +12,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type SnapshotOverview, type TrainingRow } from './hr-api';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
 type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
@@ -60,6 +60,68 @@ const form = ref<Record<string, any>>({});
 const confirmState = reactive<{ open: boolean; title: string; message: string; run: null | (() => Promise<void>) }>({
   open: false, title: '', message: '', run: null,
 });
+
+/**
+ * 编制变更史弹窗：列表 + 补录一条。
+ * 编制是"会变的历史事实"，所以这里不是"改数"，是"追加一个生效版本"；
+ * 同一天重复提交按修正处理（后端 upsert），历史那天不会多行。
+ */
+const planDlg = reactive({
+  open: false,
+  deptId: '',
+  deptName: '',
+  rows: [] as PlanVersionRow[],
+  plan: 0,
+  day: '',
+  note: '',
+  saving: false,
+  error: '',
+  today: (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })(),
+});
+
+async function openPlanHistory(r: DepartmentRow) {
+  planDlg.open = true;
+  planDlg.deptId = r.id;
+  planDlg.deptName = r.name;
+  planDlg.plan = r.headcountPlan;
+  planDlg.day = planDlg.today;
+  planDlg.note = '';
+  planDlg.error = '';
+  planDlg.rows = [];
+  await loadPlanHistory();
+}
+
+async function loadPlanHistory() {
+  try {
+    planDlg.rows = (await hrApi.planVersions(planDlg.deptId)).rows;
+  } catch (e: any) {
+    planDlg.error = e?.message ?? '变更史加载失败';
+  }
+}
+
+async function submitPlan() {
+  planDlg.error = '';
+  planDlg.saving = true;
+  try {
+    const res = await hrApi.createPlanVersion({
+      deptId: planDlg.deptId,
+      plan: Number(planDlg.plan),
+      effectiveDay: planDlg.day,
+      note: planDlg.note,
+    });
+    toast.value = `${planDlg.deptName} 编制自 ${res.row.effectiveDay} 起为 ${res.row.plan} 人`;
+    setTimeout(() => { toast.value = ''; }, 3200);
+    await load();
+    await loadPlanHistory();
+  } catch (e: any) {
+    planDlg.error = e?.message ?? '保存失败';
+  } finally {
+    planDlg.saving = false;
+  }
+}
 
 const TITLE: Record<Resource, string> = {
   employees: '员工台账',
@@ -550,7 +612,12 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <option :value="30">近 30 天</option>
         <option :value="90">近 90 天</option>
       </select>
-      <span class="muted">编制取当前值（历史编制改过就回不去了，只能从现在开始记）</span>
+      <span class="muted">
+        编制按「当天生效的版本」取；
+        <b class="plan-ok" v-if="snap?.planSrc === 'version'">本区间全部有版本</b>
+        <b class="plan-warn" v-else-if="snap?.planSrc === 'mixed'">本区间新旧口径混合</b>
+        <b class="plan-warn" v-else>暂无版本，退化为当前编制</b>
+      </span>
       <span class="grow" />
       <span class="muted">共 {{ rowCount }} 天</span>
     </div>
@@ -612,6 +679,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <td class="dim">{{ r.achievePct }}%</td>
             <td class="dim">{{ r.jobOpen }}</td>
             <td class="ops">
+              <button class="op" @click="openPlanHistory(r)">变更史</button>
               <button class="op" @click="openEdit(r)">编辑</button>
               <button class="op danger" @click="confirmDelete(r)">删除</button>
             </td>
@@ -660,7 +728,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <tr v-for="r in visibleRows" :key="r.day">
               <td class="mono">{{ r.day }}</td>
               <td class="num">{{ r.onDuty }}</td>
-              <td class="num dim">{{ r.plan }}</td>
+              <td class="num dim">
+                {{ r.plan }}<i v-if="r.planSrc === 'current'" class="plan-flag" title="这天的编制取的是当前值：当时还没有版本留痕">*</i>
+              </td>
               <td><span class="badge" :class="r.gap > 0 ? 'st-warn' : 'st-ok'">{{ r.gap }}</span></td>
               <td class="dim">{{ r.achieve }}%</td>
               <td class="dim">{{ r.hires || '—' }}</td>
@@ -671,6 +741,19 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             </tr>
           </tbody>
         </table>
+
+        <p class="plan-note" v-if="snap?.planSrc === 'version'">
+          <i class="plan-flag ok">✓</i>
+          本区间编制全部按「当天生效的编制版本」计算 —— 历史缺口是当时的真缺口，不是拿今天的编制倒推的。
+        </p>
+        <p class="plan-note" v-else-if="snap?.planSrc === 'mixed'">
+          <i class="plan-flag">*</i>
+          标 * 的行没有版本记录，只能退化为当前编制（缺口会偏大）；其余行已按生效版本。
+        </p>
+        <p class="plan-note" v-else>
+          <i class="plan-flag">*</i>
+          所有行都没有编制版本，全部退化为当前编制；去「组织编制 → 变更史」补录生效日即可修正。
+        </p>
 
         <div class="snap-sub">
           <b>部门环比</b>
@@ -769,6 +852,52 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </div>
     </div>
 
+    <!-- 编制变更史（追加版本，不是改数） -->
+    <div v-if="planDlg.open" class="dlg-mask" @click.self="planDlg.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>{{ planDlg.deptName }} · 编制变更史</b>
+            <small>编制按生效日留版本，历史缺口用「那一天生效的编制」算，不是拿今天的数倒推</small>
+          </div>
+          <button class="dlg-close" @click="planDlg.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="planDlg.error" class="form-err">{{ planDlg.error }}</div>
+          <div class="plan-form">
+            <label class="field"><span>生效日</span>
+              <input v-model="planDlg.day" class="inp" type="date" :max="planDlg.today" />
+            </label>
+            <label class="field"><span>编制人数</span>
+              <input v-model.number="planDlg.plan" class="inp" type="number" min="0" />
+            </label>
+            <label class="field"><span>备注</span>
+              <input v-model="planDlg.note" class="inp" placeholder="例：Q1 预算批准，扩编 4 人" />
+            </label>
+            <button class="btn primary" :disabled="planDlg.saving" @click="submitPlan">
+              {{ planDlg.saving ? '保存中…' : '记一条' }}
+            </button>
+          </div>
+          <table class="tbl plan-tbl">
+            <thead><tr><th>生效日</th><th>编制</th><th>备注</th><th>操作人</th></tr></thead>
+            <tbody>
+              <tr v-for="v in planDlg.rows" :key="v.effectiveDay">
+                <td class="dim">{{ v.effectiveDay }}</td>
+                <td class="num">{{ v.plan }}</td>
+                <td class="dim">{{ v.note || '—' }}</td>
+                <td class="dim">{{ v.operator }}</td>
+              </tr>
+              <tr v-if="!planDlg.rows.length"><td colspan="4" class="dim">还没有版本记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">同一天重复提交按修正处理，历史那天不会多出一行。</span>
+          <button class="btn ghost" @click="planDlg.open = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 删除确认 -->
     <div v-if="confirmState.open" class="dlg-mask" @click.self="confirmState.open = false">
       <div class="dlg dlg-confirm">
@@ -853,6 +982,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .dlg-mask { position: fixed; inset: 0; z-index: 250; display: flex; align-items: center; justify-content: center; background: rgba(3, 8, 16, 0.66); backdrop-filter: blur(3px); }
 .dlg { width: 780px; max-height: calc(100vh - 64px); display: flex; flex-direction: column; border: 1px solid rgba(57, 214, 246, 0.38); background: linear-gradient(180deg, #0d2038, #081728 60%, #071120); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55); }
 .dlg-confirm { width: 620px; }
+.dlg-wide { width: 900px; }
 .dlg-h { display: flex; align-items: flex-start; justify-content: space-between; padding: 14px 18px 12px; border-bottom: 1px solid rgba(80, 130, 200, 0.24); background: linear-gradient(90deg, rgba(57, 214, 246, 0.08), transparent); }
 .dlg-h b { display: block; font-size: 14px; color: #eaf7ff; letter-spacing: 0.4px; }
 .dlg-h small { display: block; margin-top: 4px; font-size: 10.5px; color: #7d9dc4; }
@@ -879,4 +1009,36 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 }
 .snap-sub b { font-size: 13px; }
 .snap-sub .muted { font-size: 12px; }
+
+/* 编制变更史弹窗 */
+.plan-form {
+  display: grid;
+  grid-template-columns: 150px 120px minmax(260px, 1fr) auto;
+  align-items: end;
+  gap: 10px 12px;
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid rgba(80, 130, 200, 0.22);
+  background: rgba(11, 30, 50, 0.5);
+}
+.plan-form .span2 { grid-column: span 2; }
+.plan-form .btn { height: 30px; }
+.plan-tbl { max-height: 320px; }
+.plan-tbl td { font-size: 12px; }
+.plan-flag {
+  margin-left: 3px;
+  font-style: normal;
+  font-size: 12px;
+  color: #ffb454;
+  cursor: help;
+}
+.plan-flag.ok { color: #35d6a4; }
+.plan-ok { color: #35d6a4; font-weight: 600; }
+.plan-warn { color: #ffb454; font-weight: 600; }
+.plan-note {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.8;
+  color: #7d9dc4;
+}
 </style>

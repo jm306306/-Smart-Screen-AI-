@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { DatabaseService } from '../data-platform/db/database.service';
+import { HrPlanService } from './hr-plan.service';
 
 /**
  * 智慧 HR · 人力日快照
@@ -45,7 +46,7 @@ CREATE INDEX IF NOT EXISTS idx_hr_snap_day ON hr_snapshot(day);
 `;
 
 interface SnapCalc {
-  deptId: string; onDuty: number; plan: number; gap: number; achieve: number;
+  deptId: string; onDuty: number; plan: number; planSrc: 'version' | 'current'; gap: number; achieve: number;
   hires: number; leaves: number; riskHigh: number | null; riskMid: number | null; attendRate: number | null;
 }
 
@@ -85,7 +86,7 @@ function todayStr(): string {
 }
 
 @Injectable()
-export class HrSnapshotService {
+export class HrSnapshotService implements OnModuleInit {
   private readonly logger = new Logger(HrSnapshotService.name);
   private ready = false;
   /** 活跃的"当天"缓存：同一天内不重复重算，写操作会显式失效 */
@@ -94,7 +95,28 @@ export class HrSnapshotService {
   /** 回填多长：90 天足够覆盖"这个季度"和"本月 vs 上月"，再长数据没意义也占库 */
   static readonly WINDOW = 90;
 
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly plan: HrPlanService,
+  ) {}
+
+  /**
+   * 定时落当日快照：没人打开大屏的日子，历史里也不该留空洞。
+   * 只做"今天"这一行，不碰回填（回填必须等员工种子灌完，交给 ensure）。
+   */
+  onModuleInit(): void {
+    const tick = () => {
+      try {
+        const n = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM hr_employee WHERE tenant_id = ?', TENANT);
+        if (!n || Number(n.c) === 0) return; // 种子还没灌，等下一轮
+        this.refreshToday(true);
+      } catch (e) {
+        this.logger.warn(`定时快照失败（不影响业务）：${(e as Error).message}`);
+      }
+    };
+    const timer = setInterval(tick, 10 * 60 * 1000);
+    timer.unref?.();
+  }
 
   /* ============================== 初始化 ============================== */
 
@@ -154,6 +176,7 @@ export class HrSnapshotService {
     return new Map(rows.map((r) => [r.dept_id, Number(r.v)]));
   }
 
+  /** 旧接口保留给"部门当前编制"以外的场景；快照一律走 HrPlanService.plansOn(day) */
   private plans(): Map<string, number> {
     const rows = this.db.all<{ id: string; plan: number }>(
       'SELECT id, headcount_plan AS plan FROM hr_department WHERE tenant_id = ?',
@@ -178,7 +201,8 @@ export class HrSnapshotService {
 
   /** 建一天的全公司 + 部门行；live=true 时才写风险人数（历史无法回推，宁缺毋假） */
   private build(day: string, live: boolean): SnapCalc[] {
-    const plans = this.plans();
+    // 编制取"那一天生效的版本"，不是今天的编制——这是 §22 修掉的口径错误
+    const plans = this.plan.plansOn(day);
     const duty = this.onDutyByDeptOn(day);
     const hires = this.byDeptOn('hire_date', day);
     const leaves = this.byDeptOn('leave_date', day);
@@ -201,21 +225,24 @@ export class HrSnapshotService {
 
     const out: SnapCalc[] = [];
     let tOn = 0, tPlan = 0, tHire = 0, tLeave = 0, tRH = 0, tRM = 0;
-    for (const [id, plan] of plans) {
+    let allVersioned = true;
+    for (const [id, p] of plans) {
       const on = duty.get(id) ?? 0;
       const h = hires.get(id) ?? 0;
       const l = leaves.get(id) ?? 0;
       const rh = live ? riskHigh.get(id) ?? 0 : null;
       const rm = live ? riskMid.get(id) ?? 0 : null;
-      tOn += on; tPlan += plan; tHire += h; tLeave += l;
+      if (p.src !== 'version') allVersioned = false;
+      tOn += on; tPlan += p.plan; tHire += h; tLeave += l;
       if (rh != null) tRH += rh;
       if (rm != null) tRM += rm;
       out.push({
         deptId: id,
         onDuty: on,
-        plan,
-        gap: Math.max(0, plan - on),
-        achieve: plan ? Math.round((on / plan) * 1000) / 10 : 0,
+        plan: p.plan,
+        planSrc: p.src,
+        gap: Math.max(0, p.plan - on),
+        achieve: p.plan ? Math.round((on / p.plan) * 1000) / 10 : 0,
         hires: h,
         leaves: l,
         riskHigh: rh,
@@ -227,6 +254,7 @@ export class HrSnapshotService {
       deptId: TOTAL,
       onDuty: tOn,
       plan: tPlan,
+      planSrc: allVersioned ? 'version' : 'current',
       gap: Math.max(0, tPlan - tOn),
       achieve: tPlan ? Math.round((tOn / tPlan) * 1000) / 10 : 0,
       hires: tHire,
@@ -247,15 +275,16 @@ export class HrSnapshotService {
           `INSERT INTO hr_snapshot
              (tenant_id, day, dept_id, on_duty, plan, plan_src, gap, achieve, hires, leaves,
               risk_high, risk_mid, attend_rate, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'current', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(tenant_id, day, dept_id) DO UPDATE SET
-             on_duty = excluded.on_duty, plan = excluded.plan, gap = excluded.gap,
+             on_duty = excluded.on_duty, plan = excluded.plan, plan_src = excluded.plan_src,
+             gap = excluded.gap,
              achieve = excluded.achieve, hires = excluded.hires, leaves = excluded.leaves,
              risk_high = COALESCE(excluded.risk_high, hr_snapshot.risk_high),
              risk_mid  = COALESCE(excluded.risk_mid,  hr_snapshot.risk_mid),
              attend_rate = COALESCE(excluded.attend_rate, hr_snapshot.attend_rate),
              updated_at = excluded.updated_at`,
-          TENANT, day, r.deptId, r.onDuty, r.plan, r.gap, r.achieve, r.hires, r.leaves,
+          TENANT, day, r.deptId, r.onDuty, r.plan, r.planSrc, r.gap, r.achieve, r.hires, r.leaves,
           r.riskHigh, r.riskMid, r.attendRate, ts, ts,
         );
       }
@@ -278,6 +307,29 @@ export class HrSnapshotService {
     this.db.exec(DDL);
     this.write(day, true);
     this.lastRefresh = { day, at: Date.now() };
+  }
+
+  /**
+   * 从某天起重算到昨天（今天另由 refreshToday 负责），返回重算的天数。
+   *
+   * 为什么需要：快照行是"按当时口径算出来的"，不是拍照。补录一条生效日在过去的编制版本后，
+   * 那之后到昨天的 plan / gap / achieve 全部过期（还停留在旧编制），必须显式重算。
+   * 重算只覆盖 plan 相关列，risk/attend 用 COALESCE 保留写过的真实留痕（write(day,false) 传 null）。
+   * 上限 400 天，防止误传一个远古日期把库刷穿。
+   */
+  rebuildFrom(fromDay: string): number {
+    const day0 = String(fromDay ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day0)) return 0;
+    const today = todayStr();
+    if (day0 > today) return 0;
+    this.db.exec(DDL);
+    let n = 0;
+    for (let d = day0; d < today && n < 400; d = shiftDay(d, 1)) {
+      this.write(d, false);
+      n += 1;
+    }
+    this.refreshToday(true);
+    return n;
   }
 
   /* ============================== 读 ============================== */
@@ -379,11 +431,13 @@ export class HrSnapshotService {
 
     return {
       range: { days: rows.length, from: rows[0]?.day ?? null, to: last?.day ?? null },
-      planSrc: 'current',
+      // 逐日返回 planSrc：编制版本化之后，同一区间里可能前半个月是 version、后半个月是 current
+      planSrc: rows.every((r) => r.planSrc === 'version') ? 'version' : rows.some((r) => r.planSrc === 'version') ? 'mixed' : 'current',
       rows: rows.map((r) => ({
         day: r.day,
         onDuty: r.onDuty,
         plan: r.plan,
+        planSrc: r.planSrc,
         gap: r.gap,
         achieve: r.achieve,
         hires: r.hires,

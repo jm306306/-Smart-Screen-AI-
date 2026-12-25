@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { HrAdminService } from './hr-admin.service';
+import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
@@ -13,6 +14,7 @@ export class HrAdminController {
   constructor(
     private readonly hr: HrAdminService,
     private readonly snap: HrSnapshotService,
+    private readonly plan: HrPlanService,
   ) {}
 
   @Get('meta')
@@ -81,6 +83,20 @@ export class HrAdminController {
   @Delete('departments/:id')
   removeDepartment(@Param('id') id: string, @Req() req?: any) {
     return this.hr.removeDepartment(id, req);
+  }
+
+  /* ---------- 编制版本（编制变更史） ---------- */
+
+  /** 改动历史：新的在前；可按部门过滤 */
+  @Get('plan-versions')
+  planVersions(@Query('deptId') deptId?: string) {
+    return { rows: this.plan.list(deptId || undefined) };
+  }
+
+  /** 补录/调整一条编制版本；生效日 ≤ 今天，落库后同步部门当前编制并重算当日快照 */
+  @Post('plan-versions')
+  createPlanVersion(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.createPlanVersion(body, req);
   }
 
   /* ---------- 招聘岗位 ---------- */
