@@ -1,0 +1,770 @@
+<script setup lang="ts">
+/**
+ * 智慧 HR 后台台账页
+ *
+ * 四个资源共用一套骨架：一个表格 + 一个弹窗表单 + 一次删除确认。
+ * 差异全部收敛到 FIELDS / COLS 两张声明表里，加字段只改声明，不动机板逻辑。
+ *
+ * 几个刻意的产品决定：
+ *  - 薪资档位默认脱敏，点「显示档位」才取数，且这次点击会写进操作日志
+ *  - 员工删除只对「已离职」开放，删除会连带清考勤，所以确认文案必须写明
+ *  - 保存成功后不整页刷新，只重载当前表；大屏那边是实时聚合，下一次轮询自己会变
+ */
+import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type TrainingRow } from './hr-api';
+
+type Resource = 'employees' | 'departments' | 'jobs' | 'trainings';
+type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
+
+interface FieldDef {
+  key: string;
+  label: string;
+  type: FieldType;
+  options?: Array<{ value: string | number; label: string }>;
+  span?: 1 | 2;
+  hint?: string;
+  required?: boolean;
+  disabledOnEdit?: boolean;
+}
+
+const route = useRoute();
+const resource = computed<Resource>(() => {
+  const seg = route.path.split('/').pop() ?? 'employees';
+  return (['employees', 'departments', 'jobs', 'trainings'].includes(seg) ? seg : 'employees') as Resource;
+});
+
+const meta = ref<HrMeta | null>(null);
+const empRows = ref<EmployeeRow[]>([]);
+const deptRows = ref<DepartmentRow[]>([]);
+const jobRows = ref<JobRow[]>([]);
+const trainRows = ref<TrainingRow[]>([]);
+const empTotal = ref(0);
+
+const loading = ref(false);
+const saving = ref(false);
+const error = ref('');
+const formError = ref('');
+const toast = ref('');
+const keyword = ref('');
+const deptFilter = ref('');
+const statusFilter = ref('');
+const page = ref(1);
+const pageSize = ref(12);
+const revealSalary = ref(false);
+
+const modal = reactive<{ open: boolean; mode: 'create' | 'edit'; id: string }>({ open: false, mode: 'create', id: '' });
+const form = ref<Record<string, any>>({});
+const confirmState = reactive<{ open: boolean; title: string; message: string; run: null | (() => Promise<void>) }>({
+  open: false, title: '', message: '', run: null,
+});
+
+const TITLE: Record<Resource, string> = {
+  employees: '员工台账',
+  departments: '组织编制',
+  jobs: '招聘岗位',
+  trainings: '培训项目',
+};
+
+const DESC: Record<Resource, string> = {
+  employees: '在册、试用、离职三种状态的统一台账；改完大屏下次轮询即生效。薪资只存档位，且默认脱敏。',
+  departments: '编制与在岗按部门对账，缺口一眼可见；部门下还有人时禁止删除。',
+  jobs: '在招岗位与招聘漏斗；在招天数按开启日期实时算，不读存量字段。',
+  trainings: '培训项目的计划/完成/通过率；完成人次不能超过计划，通过率按 0~1 存、按百分比展示。',
+};
+
+const searchHint = computed(() => ({
+  employees: '搜索姓名 / 工号 / 岗位',
+  departments: '搜索部门名称 / 城市',
+  jobs: '搜索岗位名称 / 部门',
+  trainings: '搜索项目名称',
+}[resource.value]));
+
+const deptOptions = computed(() => (meta.value?.departments ?? []).map((d) => ({ value: d.id, label: d.name })));
+const dict = computed(() => meta.value?.dicts);
+
+/* ------------------------------ 字段声明 ------------------------------ */
+
+const FIELDS = computed<Record<Resource, FieldDef[]>>(() => ({
+  employees: [
+    { key: 'name', label: '姓名', type: 'text', required: true },
+    { key: 'empNo', label: '工号', type: 'text', hint: '留空自动生成，沿用现有 HR 前缀', disabledOnEdit: true },
+    { key: 'deptId', label: '所属部门', type: 'select', options: deptOptions.value, required: true },
+    { key: 'position', label: '岗位', type: 'text' },
+    { key: 'level', label: '职级', type: 'select', options: (dict.value?.levels ?? []).map((v) => ({ value: v, label: v })) },
+    {
+      key: 'status', label: '在职状态', type: 'select',
+      options: [
+        { value: 'active', label: '在册' },
+        { value: 'probation', label: '试用期' },
+        { value: 'resigned', label: '已离职' },
+      ],
+    },
+    { key: 'hireDate', label: '入职日期', type: 'date' },
+    { key: 'leaveDate', label: '离职日期', type: 'date', hint: '状态为已离职时生效，留空取今天' },
+    {
+      key: 'perf', label: '绩效', type: 'select',
+      options: (dict.value?.perfs ?? []).map((v) => ({ value: v, label: v })),
+    },
+    {
+      key: 'salaryBand', label: '薪资档位', type: 'select',
+      options: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: n, label: `第 ${n} 档` })),
+      hint: '库里只有档位，没有金额',
+    },
+    {
+      key: 'edu', label: '学历', type: 'select',
+      options: (dict.value?.edus ?? []).map((v) => ({ value: v, label: v })),
+    },
+    {
+      key: 'gender', label: '性别', type: 'select',
+      options: [{ value: 'M', label: '男' }, { value: 'F', label: '女' }],
+    },
+    { key: 'birthYear', label: '出生年份', type: 'number', hint: '用于年龄分布，可留空' },
+  ],
+  departments: [
+    { key: 'name', label: '部门名称', type: 'text', required: true },
+    {
+      key: 'kind', label: '部门类型', type: 'select',
+      options: [{ value: 'fn', label: '职能' }, { value: 'biz', label: '业务' }],
+    },
+    { key: 'city', label: '所在城市', type: 'text' },
+    { key: 'headcountPlan', label: '编制人数', type: 'number', hint: '大屏「编制达成率」的分母' },
+  ],
+  jobs: [
+    { key: 'title', label: '岗位名称', type: 'text', required: true, span: 2 },
+    { key: 'deptId', label: '所属部门', type: 'select', options: deptOptions.value, required: true },
+    { key: 'headcount', label: '需求人数', type: 'number' },
+    { key: 'openedDay', label: '开启日期', type: 'date', hint: '在招天数从这里算' },
+    { key: 'owner', label: '招聘负责人', type: 'text' },
+    { key: 'applied', label: '累计投递', type: 'number' },
+    { key: 'screened', label: '初筛通过', type: 'number' },
+    { key: 'interviewed', label: '已面试', type: 'number' },
+    { key: 'offered', label: '已发 Offer', type: 'number' },
+    { key: 'onboarded', label: '已入职', type: 'number', hint: '不能超过需求人数' },
+  ],
+  trainings: [
+    { key: 'name', label: '项目名称', type: 'text', required: true, span: 2 },
+    {
+      key: 'kind', label: '培训类型', type: 'select',
+      options: [
+        { value: 'onboarding', label: '入职培训' },
+        { value: 'leadership', label: '领导力' },
+        { value: 'compliance', label: '合规必修' },
+        { value: 'skill', label: '专业技能' },
+      ],
+    },
+    {
+      key: 'status', label: '项目状态', type: 'select',
+      options: [
+        { value: 'planning', label: '待开始' },
+        { value: 'running', label: '进行中' },
+        { value: 'done', label: '已完成' },
+      ],
+    },
+    { key: 'planCnt', label: '计划人次', type: 'number' },
+    { key: 'doneCnt', label: '完成人次', type: 'number' },
+    { key: 'passRatePct', label: '通过率（%）', type: 'number', hint: '填 0~100，库里存 0~1' },
+    { key: 'startDay', label: '开始日期', type: 'date' },
+    { key: 'endDay', label: '结束日期', type: 'date' },
+  ],
+}));
+
+/* ------------------------------ 统计条 ------------------------------ */
+
+const stats = computed(() => {
+  const s = meta.value?.stats;
+  if (!s) return [];
+  if (resource.value === 'employees') {
+    return [
+      { label: '在册', value: s.onDuty, unit: '人', tone: 'ok' },
+      { label: '编制', value: s.headcountPlan, unit: '人', tone: '' },
+      { label: '缺口', value: s.gap, unit: '人', tone: s.gap > 0 ? 'warn' : 'ok' },
+      { label: '已离职', value: s.resigned, unit: '人', tone: '' },
+    ];
+  }
+  if (resource.value === 'departments') {
+    return [
+      { label: '编制', value: s.headcountPlan, unit: '人', tone: '' },
+      { label: '在岗', value: s.onDuty, unit: '人', tone: 'ok' },
+      { label: '缺口', value: s.gap, unit: '人', tone: s.gap > 0 ? 'warn' : 'ok' },
+      { label: '达成率', value: `${s.achievePct}%`, unit: '', tone: '' },
+    ];
+  }
+  if (resource.value === 'jobs') {
+    const applied = jobRows.value.reduce((a, r) => a + r.applied, 0);
+    const onboarded = jobRows.value.reduce((a, r) => a + r.onboarded, 0);
+    return [
+      { label: '在招岗位', value: jobRows.value.length, unit: '个', tone: 'idle' },
+      { label: '需求合计', value: jobRows.value.reduce((a, r) => a + r.headcount, 0), unit: '人', tone: '' },
+      { label: '累计投递', value: applied, unit: '份', tone: '' },
+      { label: '已入职', value: onboarded, unit: '人', tone: 'ok' },
+    ];
+  }
+  const plan = trainRows.value.reduce((a, r) => a + r.planCnt, 0);
+  const done = trainRows.value.reduce((a, r) => a + r.doneCnt, 0);
+  const pass = trainRows.value.length
+    ? Math.round((trainRows.value.reduce((a, r) => a + r.passRate, 0) / trainRows.value.length) * 1000) / 10
+    : 0;
+  return [
+    { label: '项目数', value: trainRows.value.length, unit: '项', tone: 'idle' },
+    { label: '计划人次', value: plan, unit: '人次', tone: '' },
+    { label: '完成人次', value: done, unit: '人次', tone: 'ok' },
+    { label: '平均通过率', value: `${pass}%`, unit: '', tone: '' },
+  ];
+});
+
+/* ------------------------------ 加载 ------------------------------ */
+
+async function load() {
+  loading.value = true;
+  error.value = '';
+  try {
+    if (resource.value === 'employees') {
+      const res = await hrApi.employees({
+        q: keyword.value.trim(),
+        deptId: deptFilter.value,
+        status: statusFilter.value,
+        page: page.value,
+        pageSize: pageSize.value,
+        revealSalary: revealSalary.value ? '1' : '',
+      });
+      empRows.value = res.rows;
+      empTotal.value = res.total;
+    } else if (resource.value === 'departments') {
+      deptRows.value = (await hrApi.departments()).rows;
+    } else if (resource.value === 'jobs') {
+      jobRows.value = (await hrApi.jobs({ deptId: deptFilter.value })).rows;
+    } else {
+      trainRows.value = (await hrApi.trainings()).rows;
+    }
+  } catch (e: any) {
+    error.value = e?.message ?? '加载失败';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function loadMeta() {
+  try {
+    meta.value = await hrApi.meta();
+  } catch (e: any) {
+    error.value = e?.message ?? '基础数据加载失败';
+  }
+}
+
+onMounted(async () => {
+  await loadMeta();
+  await load();
+});
+
+watch(resource, () => {
+  // 切 tab 必须把弹窗关掉：否则员工表单会套进部门字段，看着像数据错乱
+  modal.open = false;
+  confirmState.open = false;
+  formError.value = '';
+  keyword.value = '';
+  deptFilter.value = '';
+  statusFilter.value = '';
+  page.value = 1;
+  load();
+});
+
+/** 非员工表走前端分页；员工表后端已分页 */
+const visibleRows = computed(() => {
+  const kw = keyword.value.trim().toLowerCase();
+  const base: any[] =
+    resource.value === 'departments' ? deptRows.value
+      : resource.value === 'jobs' ? jobRows.value
+        : resource.value === 'trainings' ? trainRows.value
+          : empRows.value;
+  if (resource.value === 'employees') return base;
+  const filtered = kw
+    ? base.filter((r) => [r.name, r.title, r.deptName, r.city, r.kindLabel].some((v) => String(v ?? '').toLowerCase().includes(kw)))
+    : base;
+  return filtered.slice((page.value - 1) * pageSize.value, page.value * pageSize.value);
+});
+
+const totalPages = computed(() => {
+  const total = resource.value === 'employees' ? empTotal.value : visibleRows.value.length;
+  return Math.max(1, Math.ceil(total / pageSize.value));
+});
+
+const rowCount = computed(() => (resource.value === 'employees' ? empTotal.value : visibleRows.value.length));
+
+/* ------------------------------ 表单 ------------------------------ */
+
+function defaults(r: Resource): Record<string, any> {
+  const today = new Date();
+  const ymd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  if (r === 'employees') {
+    return { name: '', empNo: '', deptId: deptOptions.value[0]?.value ?? '', position: '', level: 'P5', status: 'active', hireDate: ymd, leaveDate: '', perf: 'B', salaryBand: 4, edu: '本科', gender: 'M', birthYear: '' };
+  }
+  if (r === 'departments') return { name: '', kind: 'biz', city: '北京', headcountPlan: 0 };
+  if (r === 'jobs') return { title: '', deptId: deptOptions.value[0]?.value ?? '', headcount: 1, openedDay: ymd, owner: '', applied: 0, screened: 0, interviewed: 0, offered: 0, onboarded: 0 };
+  return { name: '', kind: 'skill', status: 'planning', planCnt: 0, doneCnt: 0, passRatePct: 0, startDay: ymd, endDay: ymd };
+}
+
+function openCreate() {
+  form.value = defaults(resource.value);
+  modal.mode = 'create';
+  modal.id = '';
+  formError.value = '';
+  modal.open = true;
+}
+
+function openEdit(row: any) {
+  modal.mode = 'edit';
+  modal.id = row.id;
+  formError.value = '';
+  if (resource.value === 'employees') {
+    form.value = {
+      name: row.name, empNo: row.empNo, deptId: row.deptId, position: row.position, level: row.level,
+      status: row.status, hireDate: row.hireDate, leaveDate: row.leaveDate, perf: row.perf,
+      salaryBand: row.salaryBand ?? 4, edu: row.edu, gender: row.gender || 'M', birthYear: row.birthYear ?? '',
+    };
+  } else if (resource.value === 'departments') {
+    form.value = { name: row.name, kind: row.kind, city: row.city, headcountPlan: row.headcountPlan };
+  } else if (resource.value === 'jobs') {
+    form.value = {
+      title: row.title, deptId: row.deptId, headcount: row.headcount, openedDay: row.openedDay,
+      owner: row.owner, applied: row.applied, screened: row.screened, interviewed: row.interviewed,
+      offered: row.offered, onboarded: row.onboarded,
+    };
+  } else {
+    form.value = {
+      name: row.name, kind: row.kind, status: row.status, planCnt: row.planCnt, doneCnt: row.doneCnt,
+      passRatePct: Math.round(row.passRate * 1000) / 10, startDay: row.startDay, endDay: row.endDay,
+    };
+  }
+  modal.open = true;
+}
+
+async function save() {
+  saving.value = true;
+  formError.value = '';
+  try {
+    const f = { ...form.value };
+    if (resource.value === 'trainings') {
+      f.passRate = Math.max(0, Math.min(1, Number(f.passRatePct ?? 0) / 100));
+      delete f.passRatePct;
+    }
+    if (resource.value === 'employees' && !f.empNo) delete f.empNo;
+    if (resource.value === 'employees' && f.status !== 'resigned') delete f.leaveDate;
+    let msg = '';
+    if (modal.mode === 'create') {
+      const res: any = resource.value === 'employees' ? await hrApi.createEmployee(f)
+        : resource.value === 'departments' ? await hrApi.createDepartment(f)
+          : resource.value === 'jobs' ? await hrApi.createJob(f)
+            : await hrApi.createTraining(f);
+      msg = resource.value === 'employees'
+        ? `已新增 ${res.empNo}，离职风险分 ${res.risk}`
+        : '已新增';
+    } else {
+      if (resource.value === 'employees') await hrApi.updateEmployee(modal.id, f);
+      else if (resource.value === 'departments') await hrApi.updateDepartment(modal.id, f);
+      else if (resource.value === 'jobs') await hrApi.updateJob(modal.id, f);
+      else await hrApi.updateTraining(modal.id, f);
+      msg = '已保存，大屏下次轮询即更新';
+    }
+    modal.open = false;
+    toast.value = msg;
+    setTimeout(() => { toast.value = ''; }, 3200);
+    await Promise.all([loadMeta(), load()]);
+  } catch (e: any) {
+    formError.value = e?.message ?? '保存失败';
+  } finally {
+    saving.value = false;
+  }
+}
+
+function confirmDelete(row: any) {
+  const name = row.name ?? row.title ?? row.id;
+  let message = '';
+  if (resource.value === 'employees') {
+    message = `将删除员工「${name}」及其全部考勤记录，不可恢复。\n如果只是离职，请编辑状态为「已离职」，不要删除。`;
+  } else if (resource.value === 'departments') {
+    message = `将删除部门「${name}」。部门下还有员工或在招岗位时会被拒绝。`;
+  } else if (resource.value === 'jobs') {
+    message = `将删除岗位「${name}」及其漏斗数据。`;
+  } else {
+    message = `将删除培训项目「${name}」。`;
+  }
+  confirmState.title = `删除确认 · ${TITLE[resource.value]}`;
+  confirmState.message = message;
+  confirmState.run = async () => {
+    try {
+      if (resource.value === 'employees') {
+        const res = await hrApi.deleteEmployee(row.id);
+        toast.value = `已删除，连带清掉 ${res.deletedAttendance} 条考勤`;
+      } else if (resource.value === 'departments') {
+        await hrApi.deleteDepartment(row.id);
+        toast.value = '部门已删除';
+      } else if (resource.value === 'jobs') {
+        await hrApi.deleteJob(row.id);
+        toast.value = '岗位已删除';
+      } else {
+        await hrApi.deleteTraining(row.id);
+        toast.value = '培训项目已删除';
+      }
+      setTimeout(() => { toast.value = ''; }, 3200);
+      await Promise.all([loadMeta(), load()]);
+    } catch (e: any) {
+      error.value = e?.message ?? '删除失败';
+    }
+  };
+  confirmState.open = true;
+}
+
+async function doDelete() {
+  const run = confirmState.run;
+  confirmState.open = false;
+  if (run) await run();
+}
+
+async function toggleSalary() {
+  if (revealSalary.value) {
+    revealSalary.value = false;
+    await load();
+    return;
+  }
+  try {
+    await hrApi.revealSalary();
+    revealSalary.value = true;
+    toast.value = '已展开薪资档位，本次操作已记入日志';
+    setTimeout(() => { toast.value = ''; }, 3200);
+    await load();
+  } catch (e: any) {
+    error.value = e?.message ?? '展开失败';
+  }
+}
+
+function applyFilter() {
+  page.value = 1;
+  load();
+}
+
+const riskTone = (v: number) => (v >= 70 ? 'st-alarm' : v >= 40 ? 'st-warn' : 'st-ok');
+const statusTone = (v: string) => (v === 'active' ? 'st-ok' : v === 'probation' ? 'st-idle' : 'st-offline');
+const statusLabel = (v: string) => (v === 'active' ? '在册' : v === 'probation' ? '试用期' : '已离职');
+const trainKindLabel: Record<string, string> = { onboarding: '入职培训', leadership: '领导力', compliance: '合规必修', skill: '专业技能' };
+const trainStatusLabel: Record<string, string> = { planning: '待开始', running: '进行中', done: '已完成' };
+const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running' ? 'st-warn' : 'st-idle');
+</script>
+
+<template>
+  <div class="page">
+    <div class="head">
+      <div class="head-copy">
+        <div class="eyebrow">HR / {{ resource.toUpperCase() }}</div>
+        <b>{{ TITLE[resource] }}</b>
+        <p>{{ DESC[resource] }}</p>
+      </div>
+      <div class="head-actions">
+        <div class="search">
+          <span class="search-ico">⌕</span>
+          <input v-model="keyword" :placeholder="searchHint" @keyup.enter="applyFilter" @input="page = 1" />
+          <button v-if="keyword" class="clear" title="清空" @click="keyword = ''; applyFilter()">×</button>
+        </div>
+        <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
+        <button class="btn primary" @click="openCreate">＋ 新增</button>
+      </div>
+    </div>
+
+    <div v-if="error" class="err"><span>{{ error }}</span><button @click="error = ''">×</button></div>
+
+    <div class="meta-line">
+      <template v-for="(s, i) in stats" :key="s.label">
+        <span v-if="i" class="sep" />
+        <span :class="s.tone">{{ s.label }} <b>{{ s.value }}</b>{{ s.unit }}</span>
+      </template>
+      <span class="sep" />
+      <span class="muted">租户 {{ meta?.stats.tenantId ?? '—' }}</span>
+      <span class="grow" />
+      <button v-if="resource === 'employees'" class="btn mini ghost" :class="{ on: revealSalary }" @click="toggleSalary">
+        {{ revealSalary ? '隐藏薪资档位' : '显示薪资档位' }}
+      </button>
+    </div>
+
+    <div v-if="resource === 'employees'" class="filters">
+      <select v-model="deptFilter" class="inp" @change="applyFilter">
+        <option value="">全部部门</option>
+        <option v-for="d in meta?.departments ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
+      </select>
+      <select v-model="statusFilter" class="inp" @change="applyFilter">
+        <option value="">全部状态</option>
+        <option value="active">在册</option>
+        <option value="probation">试用期</option>
+        <option value="resigned">已离职</option>
+      </select>
+      <span class="grow" />
+      <span class="muted">共 {{ rowCount }} 条</span>
+    </div>
+    <div v-else-if="resource === 'jobs'" class="filters">
+      <select v-model="deptFilter" class="inp" @change="applyFilter">
+        <option value="">全部部门</option>
+        <option v-for="d in meta?.departments ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
+      </select>
+      <span class="grow" />
+      <span class="muted">共 {{ rowCount }} 条</span>
+    </div>
+
+    <div class="card">
+      <!-- 员工 -->
+      <table v-if="resource === 'employees'" class="tbl">
+        <thead>
+          <tr>
+            <th>工号</th><th>姓名</th><th>部门</th><th>岗位</th><th>职级</th><th>状态</th>
+            <th>入职</th><th>司龄</th><th>绩效</th><th>离职风险</th><th>薪资档位</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in visibleRows" :key="r.id">
+            <td class="mono">{{ r.empNo }}</td>
+            <td class="role-name">{{ r.name }}</td>
+            <td>{{ r.deptName }}</td>
+            <td class="dim">{{ r.position || '—' }}</td>
+            <td>{{ r.level || '—' }}</td>
+            <td><span class="badge" :class="statusTone(r.status)">{{ statusLabel(r.status) }}</span></td>
+            <td class="mono dim">{{ r.hireDate }}</td>
+            <td class="dim">{{ r.tenureYears }} 年</td>
+            <td>{{ r.perf || '—' }}</td>
+            <td><span class="badge" :class="riskTone(r.risk)">{{ r.risk }}</span></td>
+            <td>
+              <span v-if="r.salaryBand === null" class="masked" title="点击右上角「显示薪资档位」">••</span>
+              <span v-else>第 {{ r.salaryBand }} 档</span>
+            </td>
+            <td class="ops">
+              <button class="op" @click="openEdit(r)">编辑</button>
+              <button class="op danger" :disabled="r.status !== 'resigned'" :title="r.status !== 'resigned' ? '在册员工不允许删除，请先改状态为已离职' : ''" @click="confirmDelete(r)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- 组织编制 -->
+      <table v-else-if="resource === 'departments'" class="tbl">
+        <thead>
+          <tr><th>部门</th><th>类型</th><th>城市</th><th>编制</th><th>在岗</th><th>缺口</th><th>达成率</th><th>在招岗位</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in visibleRows" :key="r.id">
+            <td class="role-name">{{ r.name }}</td>
+            <td><span class="badge" :class="r.kind === 'fn' ? 'st-idle' : 'st-ok'">{{ r.kindLabel }}</span></td>
+            <td class="dim">{{ r.city }}</td>
+            <td class="num">{{ r.headcountPlan }}</td>
+            <td class="num">{{ r.onDuty }}</td>
+            <td><span class="badge" :class="r.gap > 0 ? 'st-warn' : 'st-ok'">{{ r.gap > 0 ? `缺 ${r.gap}` : '满编' }}</span></td>
+            <td class="dim">{{ r.achievePct }}%</td>
+            <td class="dim">{{ r.jobOpen }}</td>
+            <td class="ops">
+              <button class="op" @click="openEdit(r)">编辑</button>
+              <button class="op danger" @click="confirmDelete(r)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- 招聘岗位 -->
+      <table v-else-if="resource === 'jobs'" class="tbl">
+        <thead>
+          <tr>
+            <th>岗位</th><th>部门</th><th>需求</th><th>在招天数</th><th>投递</th><th>初筛</th>
+            <th>面试</th><th>Offer</th><th>入职</th><th>满足率</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in visibleRows" :key="r.id">
+            <td class="role-name">{{ r.title }}</td>
+            <td class="dim">{{ r.deptName }}</td>
+            <td class="num">{{ r.headcount }}</td>
+            <td><span class="badge" :class="r.daysOpen > 45 ? 'st-warn' : 'st-idle'">{{ r.daysOpen }} 天</span></td>
+            <td class="dim">{{ r.applied }}</td>
+            <td class="dim">{{ r.screened }}</td>
+            <td class="dim">{{ r.interviewed }}</td>
+            <td class="dim">{{ r.offered }}</td>
+            <td class="num">{{ r.onboarded }}</td>
+            <td class="dim">{{ r.fillPct }}%</td>
+            <td class="ops">
+              <button class="op" @click="openEdit(r)">编辑</button>
+              <button class="op danger" @click="confirmDelete(r)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- 培训项目 -->
+      <table v-else class="tbl">
+        <thead>
+          <tr><th>项目</th><th>类型</th><th>计划</th><th>完成</th><th>完成率</th><th>通过率</th><th>起止</th><th>状态</th><th>操作</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="r in visibleRows" :key="r.id">
+            <td class="role-name">{{ r.name }}</td>
+            <td class="dim">{{ trainKindLabel[r.kind] ?? r.kind }}</td>
+            <td class="num">{{ r.planCnt }}</td>
+            <td class="num">{{ r.doneCnt }}</td>
+            <td class="dim">{{ r.donePct }}%</td>
+            <td class="dim">{{ Math.round(r.passRate * 1000) / 10 }}%</td>
+            <td class="mono dim">{{ r.startDay }} ~ {{ r.endDay }}</td>
+            <td><span class="badge" :class="trainStatusTone(r.status)">{{ trainStatusLabel[r.status] ?? r.status }}</span></td>
+            <td class="ops">
+              <button class="op" @click="openEdit(r)">编辑</button>
+              <button class="op danger" @click="confirmDelete(r)">删除</button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div v-if="!visibleRows.length && !loading" class="empty">没有数据；换个筛选条件，或点右上角「＋ 新增」</div>
+    </div>
+
+    <div class="pager">
+      <span class="grow" />
+      <button class="btn mini ghost" :disabled="page <= 1" @click="page--; load()">上一页</button>
+      <span>{{ page }} / {{ totalPages }}</span>
+      <button class="btn mini ghost" :disabled="page >= totalPages" @click="page++; load()">下一页</button>
+    </div>
+
+    <!-- 表单弹窗 -->
+    <div v-if="modal.open" class="dlg-mask" @click.self="modal.open = false">
+      <div class="dlg">
+        <div class="dlg-h">
+          <div>
+            <b>{{ modal.mode === 'create' ? '新增' : '编辑' }}{{ TITLE[resource] }}</b>
+            <small>{{ modal.mode === 'create' ? '保存后大屏下次轮询即生效' : '改动会写进操作日志' }}</small>
+          </div>
+          <button class="dlg-close" @click="modal.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="formError" class="form-err">{{ formError }}</div>
+          <div class="form-grid">
+            <label
+              v-for="f in FIELDS[resource]"
+              :key="f.key"
+              class="field"
+              :class="{ span2: f.span === 2 }"
+            >
+              <span>{{ f.label }}<em v-if="f.required">*</em><i v-if="f.hint" class="field-note">{{ f.hint }}</i></span>
+              <select v-if="f.type === 'select'" v-model="form[f.key]" class="inp wide">
+                <option v-for="o in f.options ?? []" :key="o.value" :value="o.value">{{ o.label }}</option>
+              </select>
+              <input
+                v-else
+                v-model="form[f.key]"
+                class="inp wide"
+                :type="f.type === 'number' ? 'number' : f.type === 'date' ? 'date' : 'text'"
+                :disabled="modal.mode === 'edit' && f.disabledOnEdit"
+              />
+            </label>
+          </div>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">员工薪资只存档位不存金额；删除仅用于录错。</span>
+          <button class="btn ghost" @click="modal.open = false">取消</button>
+          <button class="btn primary" :disabled="saving" @click="save">{{ saving ? '保存中…' : '保存' }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 删除确认 -->
+    <div v-if="confirmState.open" class="dlg-mask" @click.self="confirmState.open = false">
+      <div class="dlg dlg-confirm">
+        <div class="dlg-h">
+          <div><b>{{ confirmState.title }}</b></div>
+          <button class="dlg-close" @click="confirmState.open = false">×</button>
+        </div>
+        <div class="dlg-body"><p class="confirm-text">{{ confirmState.message }}</p></div>
+        <div class="dlg-f">
+          <span class="grow" />
+          <button class="btn ghost" @click="confirmState.open = false">取消</button>
+          <button class="btn danger" @click="doDelete">确认删除</button>
+        </div>
+      </div>
+    </div>
+
+    <div v-if="toast" class="toast">{{ toast }}</div>
+  </div>
+</template>
+
+<style scoped>
+.page { display: flex; flex-direction: column; gap: 12px; color: #cfe3fa; }
+.head { display: flex; align-items: flex-end; gap: 16px; }
+.head-copy { min-width: 0; }
+.eyebrow { font-size: 9.5px; letter-spacing: 2px; color: #4f7ba6; margin-bottom: 4px; }
+.head-copy b { font-size: 17px; color: #eaf7ff; letter-spacing: 0.4px; }
+.head-copy p { margin: 5px 0 0; font-size: 11.5px; color: #8fb0d8; }
+.head-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.search { display: flex; align-items: center; height: 32px; width: 280px; padding: 0 4px 0 10px; border: 1px solid rgba(80, 130, 200, 0.38); background: rgba(9, 22, 40, 0.9); }
+.search:focus-within { border-color: rgba(57, 214, 246, 0.6); }
+.search-ico { color: #4f9bc4; font-size: 15px; margin-right: 6px; }
+.search input { flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; outline: 0; color: #cfe3fa; font-size: 12px; }
+.search input::placeholder { color: #5f7fa4; }
+.clear { width: 20px; height: 20px; border: 0; background: transparent; color: #6f8fb6; cursor: pointer; font-size: 15px; }
+.btn { height: 30px; padding: 0 12px; color: #cfe3fa; background: rgba(28, 60, 96, 0.55); border: 1px solid rgba(80, 130, 200, 0.45); border-radius: 2px; font-size: 11.5px; cursor: pointer; white-space: nowrap; }
+.btn:hover { border-color: rgba(57, 214, 246, 0.55); color: #eaf7ff; }
+.btn.primary { color: #062231; background: linear-gradient(180deg, #4ce1ff, #22b8d8); border-color: #4ce1ff; font-weight: 600; }
+.btn.ghost { background: rgba(10, 24, 43, 0.75); }
+.btn.danger { color: #ffd7dc; background: rgba(255, 90, 110, 0.18); border-color: rgba(255, 90, 110, 0.58); }
+.btn.mini { height: 24px; padding: 0 9px; font-size: 10.5px; }
+.btn.on { color: #062231; background: linear-gradient(180deg, #4ce1ff, #22b8d8); border-color: #4ce1ff; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.err { display: flex; align-items: center; justify-content: space-between; padding: 7px 12px; border: 1px solid rgba(255, 90, 110, 0.5); background: rgba(255, 90, 110, 0.08); color: #ff8f9c; font-size: 12px; }
+.err button { border: 0; background: transparent; color: #ff8f9c; cursor: pointer; }
+.meta-line { display: flex; align-items: center; gap: 10px; height: 24px; font-size: 11px; color: #7d9dc4; }
+.meta-line b { color: #dfefff; font-weight: 600; font-size: 12.5px; }
+.meta-line .sep { width: 1px; height: 10px; background: rgba(80, 130, 200, 0.32); }
+.meta-line .ok b { color: #2ee5a0; }
+.meta-line .warn b { color: #ffb020; }
+.meta-line .idle b { color: #39d6f6; }
+.meta-line .muted { color: #6f8fb6; }
+.grow { flex: 1; }
+.filters { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #7d9dc4; }
+.inp { height: 30px; padding: 0 10px; color: #cfe3fa; background: rgba(10, 24, 43, 0.9); border: 1px solid rgba(80, 130, 200, 0.35); border-radius: 2px; font-size: 12px; outline: 0; }
+.inp:focus { border-color: rgba(57, 214, 246, 0.6); }
+.inp:disabled { color: #7d9dc4; background: rgba(16, 36, 60, 0.55); border-color: rgba(80, 130, 200, 0.22); cursor: not-allowed; }
+.inp.wide { width: 100%; }
+.card { border: 1px solid rgba(80, 130, 200, 0.25); background: rgba(8, 18, 32, 0.6); min-height: 420px; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.tbl th { padding: 10px 12px; text-align: left; font-weight: 500; color: #8fb0d8; background: rgba(16, 36, 60, 0.6); border-bottom: 1px solid rgba(80, 130, 200, 0.22); white-space: nowrap; }
+.tbl td { padding: 9px 12px; border-bottom: 1px solid rgba(80, 130, 200, 0.12); color: #cfe3fa; vertical-align: middle; }
+.tbl tbody tr:hover { background: rgba(57, 214, 246, 0.035); }
+.mono { font-family: ui-monospace, Menlo, monospace; color: #9fd8ff; }
+.dim { color: #8fb0d8; }
+.num { color: #eaf7ff; font-weight: 600; }
+.role-name { color: #eaf7ff; font-weight: 500; }
+.masked { letter-spacing: 2px; color: #5f7fa4; }
+.ops { display: flex; gap: 2px; }
+.op { padding: 3px 7px; border: 0; background: transparent; color: #7fc7e8; font-size: 11px; cursor: pointer; border-radius: 2px; white-space: nowrap; }
+.op:hover { color: #d9f6ff; background: rgba(57, 214, 246, 0.1); }
+.op.danger:hover { color: #ff8f9c; background: rgba(255, 90, 110, 0.12); }
+.op:disabled { color: #536f92; cursor: not-allowed; background: transparent; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 2px; font-size: 10.5px; border: 1px solid transparent; }
+.st-ok { color: #2ee5a0; border-color: rgba(46, 229, 160, 0.4); background: rgba(46, 229, 160, 0.08); }
+.st-warn { color: #ffb020; border-color: rgba(255, 176, 32, 0.4); background: rgba(255, 176, 32, 0.08); }
+.st-alarm { color: #ff5a6e; border-color: rgba(255, 90, 110, 0.45); background: rgba(255, 90, 110, 0.1); }
+.st-offline { color: #8fa6be; border-color: rgba(143, 166, 190, 0.4); background: rgba(143, 166, 190, 0.08); }
+.st-idle { color: #39d6f6; border-color: rgba(57, 214, 246, 0.4); background: rgba(57, 214, 246, 0.08); }
+.empty { padding: 44px 24px; text-align: center; color: #6f8fb6; }
+.pager { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #7d9dc4; }
+.toast { position: fixed; right: 26px; top: 72px; padding: 9px 16px; background: rgba(46, 229, 160, 0.14); border: 1px solid rgba(46, 229, 160, 0.5); color: #9ff5cd; font-size: 12px; z-index: 300; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); }
+.dlg-mask { position: fixed; inset: 0; z-index: 250; display: flex; align-items: center; justify-content: center; background: rgba(3, 8, 16, 0.66); backdrop-filter: blur(3px); }
+.dlg { width: 780px; max-height: calc(100vh - 64px); display: flex; flex-direction: column; border: 1px solid rgba(57, 214, 246, 0.38); background: linear-gradient(180deg, #0d2038, #081728 60%, #071120); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55); }
+.dlg-confirm { width: 620px; }
+.dlg-h { display: flex; align-items: flex-start; justify-content: space-between; padding: 14px 18px 12px; border-bottom: 1px solid rgba(80, 130, 200, 0.24); background: linear-gradient(90deg, rgba(57, 214, 246, 0.08), transparent); }
+.dlg-h b { display: block; font-size: 14px; color: #eaf7ff; letter-spacing: 0.4px; }
+.dlg-h small { display: block; margin-top: 4px; font-size: 10.5px; color: #7d9dc4; }
+.dlg-close { width: 24px; height: 24px; border: 0; background: transparent; color: #7d9dc4; font-size: 18px; cursor: pointer; line-height: 1; }
+.dlg-close:hover { color: #eaf7ff; }
+.dlg-body { padding: 16px 18px; overflow: auto; }
+.form-err { margin-bottom: 12px; padding: 7px 10px; border: 1px solid rgba(255, 90, 110, 0.48); background: rgba(255, 90, 110, 0.09); color: #ff9aa7; font-size: 11.5px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field > span { font-size: 11px; color: #9dbcdd; display: flex; align-items: baseline; gap: 6px; }
+.field em { color: #ff7d8c; font-style: normal; }
+.field-note { margin-left: auto; font-style: normal; font-size: 10px; color: #4f9bc4; }
+.span2 { grid-column: span 2; }
+.dlg-f { display: flex; align-items: center; gap: 8px; padding: 11px 18px; border-top: 1px solid rgba(80, 130, 200, 0.22); background: rgba(8, 18, 32, 0.6); }
+.dlg-note { flex: 1; font-size: 10.5px; color: #6f8fb6; }
+.confirm-text { margin: 4px 0; font-size: 12px; line-height: 1.9; color: #cfe3fa; white-space: pre-line; }
+.loading { color: #4f9bc4; }
+</style>

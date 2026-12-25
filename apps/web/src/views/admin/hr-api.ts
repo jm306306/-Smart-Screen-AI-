@@ -1,0 +1,106 @@
+/**
+ * 智慧 HR 后台台账 API（/api/admin/hr）
+ *
+ * 与 device-api 同一套约定：带后台登录态，写操作失败把后端 message 原样抛给用户
+ * （后端已经把可读原因写好了，前端再用「操作失败」盖掉就白瞎了）。
+ */
+import { authHeaders } from './admin-api';
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { ...init, headers: authHeaders(init?.headers) });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body.message ?? body.error ?? msg;
+      if (Array.isArray(msg)) msg = msg.join('；');
+    } catch { /* 非 JSON 响应，保留状态码 */ }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export interface HrMeta {
+  departments: Array<{ id: string; name: string; kind: string; city: string | null; headcount_plan: number }>;
+  dicts: {
+    empStatus: string[]; levels: string[]; perfs: string[]; edus: string[];
+    deptKinds: string[]; trainKinds: string[]; trainStatus: string[];
+  };
+  stats: {
+    onDuty: number; resigned: number; headcountPlan: number; gap: number; achievePct: number;
+    jobs: number; jobHeadcount: number; trainings: number; tenantId: string;
+  };
+}
+
+export interface EmployeeRow {
+  id: string; empNo: string; name: string; deptId: string; deptName: string; position: string;
+  level: string; status: string; hireDate: string; leaveDate: string; gender: string;
+  birthYear: number | null; age: number | null; edu: string; salaryBand: number | null;
+  perf: string; risk: number; riskReason: string; tenureYears: number;
+}
+
+export interface DepartmentRow {
+  id: string; name: string; kind: string; kindLabel: string; city: string;
+  headcountPlan: number; onDuty: number; gap: number; achievePct: number; jobOpen: number;
+}
+
+export interface JobRow {
+  id: string; title: string; deptId: string; deptName: string; headcount: number;
+  openedDay: string; daysOpen: number; owner: string; applied: number; screened: number;
+  interviewed: number; offered: number; onboarded: number; fillPct: number;
+}
+
+export interface TrainingRow {
+  id: string; name: string; kind: string; planCnt: number; doneCnt: number; passRate: number;
+  donePct: number; startDay: string; endDay: string; status: string;
+}
+
+export const hrApi = {
+  meta: () => req<HrMeta>('/api/admin/hr/meta'),
+
+  employees: (params: Record<string, string | number | undefined>) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v !== undefined && v !== '') q.set(k, String(v)); });
+    return req<{ total: number; page: number; pageSize: number; salaryMasked: boolean; rows: EmployeeRow[] }>(`/api/admin/hr/employees?${q}`);
+  },
+  employee: (id: string, revealSalary = false) =>
+    req<EmployeeRow & { attendanceCount: number; attendance: Array<{ day: string; status: string; lateMin: number; workHours: number }> }>(
+      `/api/admin/hr/employees/${encodeURIComponent(id)}?revealSalary=${revealSalary ? '1' : '0'}`,
+    ),
+  createEmployee: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string; empNo: string; risk: number }>('/api/admin/hr/employees', { method: 'POST', body: JSON.stringify(body) }),
+  updateEmployee: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string; risk: number }>(`/api/admin/hr/employees/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteEmployee: (id: string) =>
+    req<{ ok: boolean; deletedAttendance: number }>(`/api/admin/hr/employees/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** 展开薪资档位：先写审计再取数，前端必须在这里点过才有值 */
+  revealSalary: () => req<{ ok: boolean; actor: string }>('/api/admin/hr/employees/reveal-salary', { method: 'POST' }),
+
+  departments: () => req<{ rows: DepartmentRow[]; stats: { plan: number; onDuty: number; gap: number; achievePct: number } }>('/api/admin/hr/departments'),
+  createDepartment: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/hr/departments', { method: 'POST', body: JSON.stringify(body) }),
+  updateDepartment: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/hr/departments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteDepartment: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/hr/departments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  jobs: (params: Record<string, string | undefined> = {}) => {
+    const q = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => { if (v) q.set(k, String(v)); });
+    return req<{ rows: JobRow[] }>(`/api/admin/hr/jobs?${q}`);
+  },
+  createJob: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/hr/jobs', { method: 'POST', body: JSON.stringify(body) }),
+  updateJob: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/hr/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteJob: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/hr/jobs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  trainings: () => req<{ rows: TrainingRow[] }>('/api/admin/hr/trainings'),
+  createTraining: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/hr/trainings', { method: 'POST', body: JSON.stringify(body) }),
+  updateTraining: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/hr/trainings/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteTraining: (id: string) =>
+    req<{ ok: boolean }>(`/api/admin/hr/trainings/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+};

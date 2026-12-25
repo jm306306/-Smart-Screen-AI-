@@ -425,6 +425,117 @@ export const PROJECT_DOMAIN: DomainDef = {
   sources: [],
 };
 
+/**
+ * 人力资源域：编制 / 员工 / 招聘 / 培训的台账维护。
+ *
+ * 边界写在这里，免得实施时被客户问成 ERP：
+ *  - 这里维护的是"给大屏看的那份台账"，不是薪酬、个税、合同、排班的账本
+ *  - 员工只存 `salary_band`（1~8 档），库里没有工资金额，所以不存在"把工资单搬到可视化平台"的合规风险
+ *  - 薪资档位在列表默认脱敏，展开要单独请求并留痕（谁在什么时候看过谁，能查）
+ */
+export const HR_DOMAIN: DomainDef = {
+  key: 'hr',
+  name: '人力资源',
+  status: 'ready',
+  summary: '组织编制、员工台账、招聘岗位、培训项目四张表的维护入口；改完即刻反映到大屏六页（大屏是实时聚合，不做二次同步）。',
+  menus: [
+    { key: 'hr-employee', title: '员工台账', path: '/admin/hr/employees', icon: 'user', perm: 'hr:employee', group: '人力资源' },
+    { key: 'hr-department', title: '组织编制', path: '/admin/hr/departments', icon: 'org', perm: 'hr:department', group: '人力资源' },
+    { key: 'hr-job', title: '招聘岗位', path: '/admin/hr/jobs', icon: 'recruit', perm: 'hr:job', group: '人力资源' },
+    { key: 'hr-training', title: '培训项目', path: '/admin/hr/trainings', icon: 'training', perm: 'hr:training', group: '人力资源' },
+  ],
+  fields: [
+    { key: 'empNo', label: '工号', type: 'text', width: 110, primary: true },
+    { key: 'name', label: '姓名', type: 'text', width: 90 },
+    { key: 'deptName', label: '部门', type: 'text', width: 120, filter: true },
+    { key: 'position', label: '岗位', type: 'text', width: 130 },
+    { key: 'level', label: '职级', type: 'enum', width: 70, filter: true },
+    { key: 'status', label: '在职状态', type: 'badge', width: 90, filter: true },
+    { key: 'hireDate', label: '入职日期', type: 'datetime', width: 110 },
+    { key: 'salaryBand', label: '薪资档位', type: 'enum', width: 90 },
+    { key: 'perf', label: '绩效', type: 'badge', width: 70 },
+    { key: 'risk', label: '离职风险', type: 'number', width: 90 },
+  ],
+  statusField: 'status',
+  dictionaries: [
+    {
+      key: 'hr_emp_status',
+      name: '在职状态',
+      items: [
+        { value: 'active', label: '在册', color: 'ok' },
+        { value: 'probation', label: '试用期', color: 'idle' },
+        { value: 'resigned', label: '已离职', color: 'offline' },
+      ],
+    },
+    {
+      key: 'hr_level',
+      name: '职级',
+      items: [
+        { value: 'P4', label: 'P4 初级' }, { value: 'P5', label: 'P5' }, { value: 'P6', label: 'P6 高级' },
+        { value: 'P7', label: 'P7 专家' }, { value: 'P8', label: 'P8 资深专家' },
+        { value: 'M1', label: 'M1 主管' }, { value: 'M2', label: 'M2 经理' },
+      ],
+    },
+    {
+      key: 'hr_perf',
+      name: '绩效等级',
+      items: [
+        { value: 'A', label: 'A 优秀', color: 'ok' },
+        { value: 'B+', label: 'B+ 良好', color: 'idle' },
+        { value: 'B', label: 'B 合格' },
+        { value: 'C', label: 'C 待改进', color: 'warn' },
+      ],
+    },
+    {
+      key: 'hr_dept_kind',
+      name: '部门类型',
+      items: [{ value: 'fn', label: '职能' }, { value: 'biz', label: '业务' }],
+    },
+    {
+      key: 'hr_training_kind',
+      name: '培训类型',
+      items: [
+        { value: 'onboarding', label: '入职培训' },
+        { value: 'leadership', label: '领导力' },
+        { value: 'compliance', label: '合规必修' },
+        { value: 'skill', label: '专业技能' },
+      ],
+    },
+    {
+      key: 'hr_training_status',
+      name: '培训状态',
+      items: [
+        { value: 'planning', label: '待开始', color: 'idle' },
+        { value: 'running', label: '进行中', color: 'warn' },
+        { value: 'done', label: '已完成', color: 'ok' },
+      ],
+    },
+  ],
+  actions: [],
+  workflow: [],
+  help: [
+    { title: '改一条数据，大屏什么时候能看到', steps: [
+      '大屏六页取的是实时聚合接口（/api/hr/page/*），不是缓存快照。',
+      '后台保存后，等大屏下一次轮询（15 秒）就会变；不用重新发布、不用重启服务。',
+      '如果数字没动，先确认改的是同一租户（默认 local-bjgd），再看部门/状态筛选是否把这条过滤掉了。',
+    ] },
+    { title: '为什么薪资只有档位、没有金额', steps: [
+      '工资金额属于客户原 HR 系统的账本，搬进可视化平台就是一次合规风险。',
+      '这里只存 1~8 档，用来做"低档位 + 低绩效 → 离职风险"的分析，够用且不泄密。',
+      '列表默认脱敏；点「显示档位」才会取到值，并且这次操作会进操作日志。',
+    ] },
+    { title: '员工离职怎么处理', steps: [
+      '正常离职：把员工状态改成「已离职」并填离职日期，人从在册里减掉、进流失率统计。',
+      '录错了才用「删除」，删除会连带清掉这个人的考勤记录，且不可恢复。',
+      '部门下还有人时不允许删除部门，先调整人员归属。',
+    ] },
+  ],
+  sources: [
+    { name: '客户原 HR 系统', protocol: 'HTTP / 定时导出', note: '组织、员工、考勤由原系统给数据，这里只做聚合呈现与台账兜底' },
+    { name: '招聘系统', protocol: 'HTTP / 手工录入', note: '在招岗位与漏斗阶段可对接 ATS，也可手工维护' },
+  ],
+};
+
 /** 系统管理细粒度权限：菜单权限负责“能进页面”，动作权限负责“能改数据” */
 export const SYSTEM_PERMS: Array<[string, string]> = [
   ['system:user', '用户管理（查看）'],
@@ -443,12 +554,29 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['system:audit', '操作日志（查看）'],
   ['system:config', '系统配置（查看）'],
   ['system:config:update', '修改系统配置'],
+  ['hr:employee', '员工台账（查看）'],
+  ['hr:employee:create', '新增员工'],
+  ['hr:employee:update', '编辑员工'],
+  ['hr:employee:delete', '删除员工'],
+  ['hr:employee:salary', '查看薪资档位'],
+  ['hr:department', '组织编制（查看）'],
+  ['hr:department:create', '新增部门'],
+  ['hr:department:update', '编辑部门 / 编制'],
+  ['hr:department:delete', '删除部门'],
+  ['hr:job', '招聘岗位（查看）'],
+  ['hr:job:create', '新增岗位'],
+  ['hr:job:update', '编辑岗位 / 漏斗'],
+  ['hr:job:delete', '删除岗位'],
+  ['hr:training', '培训项目（查看）'],
+  ['hr:training:create', '新增培训项目'],
+  ['hr:training:update', '编辑培训项目'],
+  ['hr:training:delete', '删除培训项目'],
   ['project:create', '一键创建项目'],
   ['project:binding:update', '修改页面数据源'],
   ['project:publish', '发布项目'],
 ];
 
-export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, SYSTEM_DOMAIN];
+export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, HR_DOMAIN, SYSTEM_DOMAIN];
 
 export function allMenus() {
   return DOMAINS.flatMap((d) => d.menus);

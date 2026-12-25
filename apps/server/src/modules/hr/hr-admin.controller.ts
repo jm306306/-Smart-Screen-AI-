@@ -1,0 +1,118 @@
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { HrAdminService } from './hr-admin.service';
+
+/**
+ * 智慧 HR 后台台账接口（/api/admin/hr/*）
+ *
+ * 与 /api/hr/page/* 的区别：那边是只读聚合（大屏用），这边是增删改查（后台用）。
+ * 所有写操作的主体取自会话（AuthGuard 注入 req.user），审计里不信请求体。
+ */
+@Controller('admin/hr')
+export class HrAdminController {
+  constructor(private readonly hr: HrAdminService) {}
+
+  @Get('meta')
+  meta() {
+    return this.hr.meta();
+  }
+
+  /* ---------- 员工 ---------- */
+
+  @Get('employees')
+  employees(@Query() q: Record<string, string>) {
+    return this.hr.listEmployees(q);
+  }
+
+  @Get('employees/:id')
+  employee(@Param('id') id: string, @Query('revealSalary') revealSalary?: string) {
+    return this.hr.employeeDetail(id, revealSalary === '1');
+  }
+
+  @Post('employees')
+  createEmployee(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.createEmployee(body, req);
+  }
+
+  @Patch('employees/:id')
+  updateEmployee(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.updateEmployee(id, body, req);
+  }
+
+  @Delete('employees/:id')
+  removeEmployee(@Param('id') id: string, @Req() req?: any) {
+    return this.hr.removeEmployee(id, req);
+  }
+
+  /** 展开薪资档位：写审计后再给数据，谁看过谁可查 */
+  @Post('employees/reveal-salary')
+  @HttpCode(200)
+  revealSalary(@Req() req?: any) {
+    return this.hr.revealSalary(req);
+  }
+
+  /* ---------- 组织编制 ---------- */
+
+  @Get('departments')
+  departments() {
+    return this.hr.listDepartments();
+  }
+
+  @Post('departments')
+  createDepartment(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.createDepartment(body, req);
+  }
+
+  @Patch('departments/:id')
+  updateDepartment(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.updateDepartment(id, body, req);
+  }
+
+  @Delete('departments/:id')
+  removeDepartment(@Param('id') id: string, @Req() req?: any) {
+    return this.hr.removeDepartment(id, req);
+  }
+
+  /* ---------- 招聘岗位 ---------- */
+
+  @Get('jobs')
+  jobs(@Query() q: Record<string, string>) {
+    return this.hr.listJobs(q);
+  }
+
+  @Post('jobs')
+  createJob(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.createJob(body, req);
+  }
+
+  @Patch('jobs/:id')
+  updateJob(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.updateJob(id, body, req);
+  }
+
+  @Delete('jobs/:id')
+  removeJob(@Param('id') id: string, @Req() req?: any) {
+    return this.hr.removeJob(id, req);
+  }
+
+  /* ---------- 培训项目 ---------- */
+
+  @Get('trainings')
+  trainings() {
+    return this.hr.listTrainings();
+  }
+
+  @Post('trainings')
+  createTraining(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.createTraining(body, req);
+  }
+
+  @Patch('trainings/:id')
+  updateTraining(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.updateTraining(id, body, req);
+  }
+
+  @Delete('trainings/:id')
+  removeTraining(@Param('id') id: string, @Req() req?: any) {
+    return this.hr.removeTraining(id, req);
+  }
+}

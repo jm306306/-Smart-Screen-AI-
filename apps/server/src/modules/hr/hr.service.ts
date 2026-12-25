@@ -298,7 +298,7 @@ export class HrService implements OnModuleInit {
       ['算法工程师（NLP）', 'd-rd', 3, 18, 44, 22, 9, 3, 1],
       ['产品经理（B 端）', 'd-pd', 3, 32, 68, 34, 12, 4, 2],
       ['解决方案经理', 'd-s1', 4, 26, 58, 30, 14, 6, 3],
-      ['大客户销售', 'd-s2', 3, 44, 82, 40, 16, 7, 4],
+      ['大客户销售', 'd-s2', 3, 44, 82, 40, 16, 7, 3],
       ['客户成功经理', 'd-cs', 3, 22, 46, 24, 10, 4, 2],
       ['交付实施工程师', 'd-del', 2, 18, 36, 18, 7, 3, 1],
     ];
@@ -318,7 +318,8 @@ export class HrService implements OnModuleInit {
         screened,
         interviewed,
         offered,
-        onboarded,
+        // 双保险：入职人数不得超过需求，否则"岗位满足率"会算出 133% 这种一眼假的数据
+        Math.min(hc, onboarded),
         days,
       );
     });
