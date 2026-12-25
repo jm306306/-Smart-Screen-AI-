@@ -426,7 +426,8 @@ export class ProjectStudioService implements OnModuleInit {
       key: t.key,
       name: t.name,
       industry: t.industry.join(' / '),
-      pages: Math.min(5, 1 + (t.subPages?.length ?? 0)),
+      // 与 createIndustryProject 的默认页数保持一致，否则列表显示 5 页、建出来 6 页
+      pages: Math.min(8, 1 + (t.subPages?.length ?? 0)),
       pagePool: 1 + (t.subPages?.length ?? 0),
       description: t.description,
       theme: t.theme,
@@ -787,7 +788,10 @@ export class ProjectStudioService implements OnModuleInit {
     }
 
     const pool = 1 + (tpl.subPages?.length ?? 0);
-    const pageCount = input.pageCount == null ? Math.min(5, pool) : Number(input.pageCount);
+    // 默认把模板里有内容的页全部生成（上限 8 只是防脏数据）。
+    // 以前写死 Math.min(5, pool)：智慧 HR 有 6 页就永远少一页，
+    // 而且客户要"4 页就够 / 我要 7 页"时还得回头改代码。页数是入参，不是常量。
+    const pageCount = input.pageCount == null ? Math.min(8, pool) : Number(input.pageCount);
     if (!Number.isInteger(pageCount) || pageCount < 2 || pageCount > pool) {
       throw new BadRequestException(`页数只能取 2~${pool}（该行业页面池共 ${pool} 页）`);
     }

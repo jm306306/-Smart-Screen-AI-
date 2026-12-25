@@ -1296,6 +1296,57 @@ const GAS_LONGHAUL: Scene = {
 };
 
 /** 园区总览：2.5D 楼宇 + 环形道路 + 门禁/视频点位，回答“园区里有什么、哪里在动” */
+/* ---------- 智慧 HR：总部园区（研发 / 产品 / 销售 / 职能 四中心） ---------- */
+const HR_HQ: Scene = {
+  vb: '0 0 1000 1280',
+  areas: [
+    { d: 'M 40 40 L 960 40 L 960 1240 L 40 1240 Z', tone: 'yard' },
+    { d: 'M 700 700 L 900 700 L 900 980 L 700 980 Z', tone: 'green', label: '中央绿地', labelAt: { x: 800, y: 840 } },
+    { d: 'M 120 1040 L 440 1040 L 440 1180 L 120 1180 Z', tone: 'pit', label: '访客停车 · 86 位', labelAt: { x: 280, y: 1115 } },
+  ],
+  blocks: [
+    { x: 120, y: 120, w: 320, h: 140, kind: 'bld', label: 'A 栋 · 研发中心', status: 'ok', hgt: 34 },
+    { x: 500, y: 120, w: 340, h: 140, kind: 'bld', label: 'B 栋 · 总部职能', status: 'ok', hgt: 30 },
+    { x: 120, y: 330, w: 300, h: 120, kind: 'bld', label: 'C 栋 · 产品与设计', status: 'warn', hgt: 24 },
+    { x: 480, y: 330, w: 280, h: 120, kind: 'bld', label: 'D 栋 · 销售与客户成功', status: 'ok', hgt: 24 },
+    { x: 120, y: 520, w: 260, h: 110, kind: 'bld', label: '人才发展中心', status: 'ok', hgt: 18 },
+    { x: 440, y: 520, w: 200, h: 110, kind: 'bld', label: '员工餐厅', status: 'ok', hgt: 12 },
+    { x: 700, y: 520, w: 160, h: 110, kind: 'bld', label: 'HR 数据中心', status: 'ok', hgt: 20 },
+    { x: 460, y: 42, w: 120, h: 24, kind: 'gate', label: '北门' },
+    { x: 460, y: 1212, w: 120, h: 24, kind: 'gate', label: '南门' },
+  ],
+  paths: [
+    { d: 'M 460 80 L 460 1220', tone: 'road', label: '园区主路', labelAt: { x: 470, y: 300 } },
+    { d: 'M 70 290 L 940 290', tone: 'road' },
+    { d: 'M 70 470 L 940 470', tone: 'road' },
+    { d: 'M 70 660 L 940 660', tone: 'road' },
+    { d: 'M 70 1000 L 940 1000', tone: 'road' },
+    { d: 'M 70 70 L 940 70', tone: 'align', dashed: true, label: '周界 1.2 km', labelAt: { x: 875, y: 60 } },
+    { d: 'M 70 1210 L 940 1210', tone: 'align', dashed: true },
+    { d: 'M 380 632 C 410 636 420 640 440 644', tone: 'flow', label: '人才动线', labelAt: { x: 405, y: 620 } },
+  ],
+  nodes: [
+    { x: 460, y: 80, label: '', status: 'ok', r: 6 },
+    { x: 460, y: 1210, label: '', status: 'ok', r: 6 },
+    { x: 280, y: 290, label: '', status: 'ok', r: 4 },
+    { x: 640, y: 290, label: '', status: 'ok', r: 4 },
+    { x: 280, y: 470, label: '', status: 'warn', r: 5 },
+    { x: 640, y: 470, label: '', status: 'ok', r: 4 },
+    { x: 760, y: 660, label: '', status: 'ok', r: 4 },
+    { x: 280, y: 1000, label: '', status: 'idle', r: 5 },
+  ],
+  texts: [
+    { x: 130, y: 285, text: '研发 66 人 · 编制 72', size: 11, tone: 'value' },
+    { x: 510, y: 285, text: '职能 104 人 · 编制 112', size: 11, tone: 'value' },
+    { x: 130, y: 480, text: '产品 19 人 · 缺口 5', size: 10, tone: 'hint' },
+    { x: 490, y: 480, text: '销售 / 客户成功 51 人', size: 10, tone: 'hint' },
+    { x: 130, y: 655, text: '本月新人 8 · 培训 6 项', size: 10, tone: 'hint' },
+    { x: 710, y: 655, text: '在册 221 / 编制 268', size: 10, tone: 'hint' },
+    { x: 120, y: 1030, text: '● 今日出勤 97.2% · 迟到 9 人次', size: 11, tone: 'value' },
+    { x: 900, y: 1000, text: '离职风险 10 人', size: 10, tone: 'hint', anchor: 'end' },
+  ],
+};
+
 const PARK_OVERVIEW: Scene = {
   vb: '0 0 1000 1280',
   areas: [
@@ -5426,6 +5477,8 @@ export const SCENES: Record<string, Scene> = {
   'park-energy': PARK_ENERGY,
   'park-security': PARK_SECURITY,
   'park-investment': PARK_INVESTMENT,
+  hr: HR_HQ,
+  'hr-hq': HR_HQ,
   home: GENERIC,
   iot: GENERIC,
 };

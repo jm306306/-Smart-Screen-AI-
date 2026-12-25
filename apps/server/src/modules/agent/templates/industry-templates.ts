@@ -15,6 +15,8 @@
  * 不依赖任何客户私有组件 —— 任何行业/任何环境都能渲染。
  */
 
+import { HR_TEMPLATE } from './hr-template';
+
 export interface IndustryPageRegion {
   id: string;
   zone: string;
@@ -2527,3 +2529,13 @@ applyListVariants();
 applyChartVariants();
 applyRegionIcons();
 applyHeroCards();
+
+/* ============================================================
+ * 智慧 HR（2026-12-25）
+ *
+ * 放在所有 apply* 之后 push，是刻意的：applySubPages 会用 buildSubPages()
+ * 按菜单批量生成通用子页，applyChartVariants 还会按标题猜形态；
+ * HR 的 5 个子页每个区域都绑了 /api/hr/page/<key> 和独立 dataPath，
+ * 一旦被通用逻辑覆盖，取数就全串了（正中 18.4 那次"跟随模板"的坑）。
+ * ============================================================ */
+INDUSTRY_TEMPLATES.push(HR_TEMPLATE);

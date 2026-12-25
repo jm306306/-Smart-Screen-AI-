@@ -436,7 +436,13 @@ function buildOption(): Record<string, unknown> {
     if (props.option) return props.option as Record<string, unknown>;
     if (props.series?.length && props.chartType !== 'gauge') return optionFromSeries(props.series);
   }
-  const raw = preferSource.value ? props.source?.data.value : (props.source?.data.value ?? props.data);
+  // 一页一个接口（{m1..m8}）时，必须先用 dataPath 取出本区那一段再归一化。
+  // 这里以前直接 normalize 整包，结果 bar/line/dual 拿到的是 8 个对象、series 恒空：
+  // 图只剩坐标轴，饼图退回"分类1"，而卡片/表格因为各自单独实现 dataPath 又是好的，
+  // 看上去像"只有图表坏了"。取不到再回落整包，保持旧行为。
+  const rawAll = preferSource.value ? props.source?.data.value : (props.source?.data.value ?? props.data);
+  const picked = pickFromPayload(rawAll, props.dataPath);
+  const raw = picked ?? rawAll;
   const { categories, series } = normalizeData(raw);
   const colors = props.colors?.length ? props.colors : ['#3AD6F6', '#1B7BE6', '#2BD9B0', '#F7B731'];
   const textColor = '#cfe3ff';
@@ -555,6 +561,11 @@ function buildOption(): Record<string, unknown> {
   const type: 'line' | 'bar' = props.chartType === 'line' || isArea2 ? 'line' : 'bar';
   const dn = density();
   const showLegend2 = props.showLegend !== false && (yFields.length > 1 || series.length > 1);
+  // 类目一多（部门/岗位这类 10~12 项）、或类目名偏长（培训项目名 5 字以上），
+  // hideOverlap 会把标签吃掉一半、只留 3~4 个，看的人根本对不上是哪根柱子：
+  // 超过 7 类、或 4 类以上且名字较长时，整体斜排 30° 全量显示，牺牲一点高度换可读性
+  const manyCats =
+    categories.length > 7 || (categories.length > 3 && categories.some((c) => String(c ?? '').length >= 5));
   return {
     color: colors,
     tooltip: { trigger: 'axis', confine: true },
@@ -565,7 +576,9 @@ function buildOption(): Record<string, unknown> {
       data: categories,
       ...axis,
       splitLine: { show: false },
-      axisLabel: { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize, hideOverlap: true },
+      axisLabel: manyCats
+        ? { ...(axis.axisLabel as Record<string, unknown>), fontSize: Math.max(9, dn.fontSize - 1), rotate: 30, interval: 0, hideOverlap: false }
+        : { ...(axis.axisLabel as Record<string, unknown>), fontSize: dn.fontSize, hideOverlap: true },
     },
     // 单序列但数值量大（近 7 日门诊 8200~8642）时，从 0 起算就是一条直线，
     // 后台可传 axisMin 收窄量程；不传则保持 0 基线，不做偷偷截断
@@ -634,6 +647,8 @@ function render() {
 }
 
 let ro: ResizeObserver | undefined;
+let roRaf = 0;
+let settleTimer: ReturnType<typeof setTimeout> | undefined;
 onMounted(() => {
   if (!el.value) return;
   chart = echarts.init(el.value, 'ssai-dark');
@@ -642,14 +657,21 @@ onMounted(() => {
   // 容器尺寸变化（拖拽/自由布局改宽高）自动重绘，解决模块变宽图表不变问题
   ro = new ResizeObserver(() => {
     chart?.resize();
-    // 首次 render 可能发生在格子还没布局完（宽度按整屏算），图例开关/环半径会算错，
-    // 所以宽度明显变化时补一次重绘，而不是只 resize
-    const rect = el.value?.getBoundingClientRect();
-    const w = Math.round(rect?.width || 0);
-    const h = Math.round(rect?.height || 0);
-    if (Math.abs(w - boxW) > 20 || Math.abs(h - boxH) > 20) render();
+    // 首次 render 常常发生在格子还没布局完（center 铺底区尤其明显）：
+    // 画布尺寸后来对了，但 grid/类目轴仍按旧尺寸算，柱子会溢出面板、横条铺满整屏。
+    // 因此尺寸只要有 2px 以上变化就合并到下一帧重算 option（阈值 20px 会漏掉 300→600 这种中间态）。
+    if (roRaf) return;
+    roRaf = requestAnimationFrame(() => {
+      roRaf = 0;
+      const rect = el.value?.getBoundingClientRect();
+      const w = Math.round(rect?.width || 0);
+      const h = Math.round(rect?.height || 0);
+      if (Math.abs(w - boxW) > 2 || Math.abs(h - boxH) > 2) render();
+    });
   });
   ro.observe(el.value);
+  // 布局落定后再无条件重绘一次：center 区/自由布局首帧拿到的尺寸不可信
+  settleTimer = setTimeout(() => render(), 180);
 });
 
 function resize() {
@@ -660,6 +682,8 @@ watch(() => [props.option, props.chartType, props.series, props.categories, prop
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resize);
+  if (roRaf) cancelAnimationFrame(roRaf);
+  if (settleTimer) clearTimeout(settleTimer);
   ro?.disconnect();
   chart?.dispose();
 });

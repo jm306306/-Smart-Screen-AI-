@@ -15,6 +15,7 @@ import { SecurityModule } from './modules/security/security.module';
 import { MockModule } from './modules/mock/mock.module';
 import { CampusModule } from './modules/campus/campus.module';
 import { MedicalModule } from './modules/medical/medical.module';
+import { HrModule } from './modules/hr/hr.module';
 
 @Module({
   imports: [
@@ -33,6 +34,7 @@ import { MedicalModule } from './modules/medical/medical.module';
     MockModule,
     MedicalModule,
     CampusModule,
+    HrModule,
   ],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

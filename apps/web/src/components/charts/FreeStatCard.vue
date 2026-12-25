@@ -236,7 +236,7 @@ function trendText(t?: string): string {
     </div>
   </div>
 
-  <div v-else class="free-stat-card" :style="gridStyle">
+  <div v-else class="free-stat-card" :class="{ 'is-dense': statItems.length > columns }" :style="gridStyle">
     <div
       v-for="(c, i) in statItems"
       :key="i"
@@ -264,7 +264,24 @@ function trendText(t?: string): string {
 .free-stat-card {
   height: 100%;
   align-content: stretch;
+  overflow: hidden;
 }
+/* 指标数超过列数 → 卡片折成两行，行高只剩一半。
+   若仍按"标签在上、数值在下"的竖排，两行指标就要占四行文字，
+   108px 的卡片必然压字（HR 首页实测：上一行数字压到下一行标签）。
+   所以密集模式把每项改成"标签左 + 数值右"的单行，两行指标 = 两行文字，
+   行高由 grid-auto-rows 均分，溢出彻底消失；单行 KPI 条不受影响。 */
+.free-stat-card.is-dense { grid-auto-rows: minmax(0, 1fr); }
+.free-stat-card.is-dense .fsc-item {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 10px;
+}
+.free-stat-card.is-dense .fsc-label { min-height: 0; line-height: 1.25; font-size: 11.5px; flex: 1 1 auto; min-width: 0; }
+.free-stat-card.is-dense .fsc-value { margin-top: 0; font-size: clamp(16px, 1.16vw, 25px); flex: none; }
+.free-stat-card.is-dense .fsc-trend { margin-top: 0; font-size: 10px; flex: none; opacity: 0.8; }
 .fsc-item {
   display: flex;
   flex-direction: column;
