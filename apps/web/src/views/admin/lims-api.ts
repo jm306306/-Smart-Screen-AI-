@@ -1,0 +1,115 @@
+/**
+ * 检测实验室（LIMS）后台 API（/api/admin/lims）
+ *
+ * 与 hr-api 同一套约定：带后台登录态；失败把后端 message 原样抛出。
+ * 这里特别重要的一点：签名请求只带"步骤 + 密码 + 意见"，不带签名人——
+ * 签名人由服务端从会话取，前端说自己是谁不算数。
+ */
+import { authHeaders } from './admin-api';
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, { ...init, headers: authHeaders(init?.headers) });
+  if (!res.ok) {
+    let msg = `HTTP ${res.status}`;
+    try {
+      const body = await res.json();
+      msg = body.message ?? body.error ?? msg;
+      if (Array.isArray(msg)) msg = msg.join('；');
+    } catch { /* 非 JSON 响应，保留状态码 */ }
+    throw new Error(msg);
+  }
+  return (await res.json()) as T;
+}
+
+export interface LimsCategory {
+  id: string; code: string; name: string; matrix: string | null;
+  standardCode: string | null; standardName: string | null;
+}
+export interface LimsItem {
+  id: string; code: string; name: string; categoryId: string; categoryName: string | null;
+  unit: string; limitOp: string; limitValue: number; decimals: number;
+  methodCode: string | null; methodName: string | null;
+}
+export interface LimsSignStep { step: string; label: string; perm: string; from: string; to: string }
+
+export interface LimsMeta {
+  categories: LimsCategory[];
+  items: LimsItem[];
+  standards: Array<{ id: string; code: string; name: string; version: string; effectiveDate: string }>;
+  methods: Array<{ id: string; code: string; name: string; version: string }>;
+  flow: LimsSignStep[];
+  statusLabels: Record<string, string>;
+  stats: {
+    tasks: number; pending: number; entered: number; crossed: number; reviewed: number; approved: number; fail: number;
+    entrusts: number; samples: number; signs: number;
+  };
+  tenantId: string;
+}
+
+export interface EntrustRow {
+  id: string; no: string; client: string; contractNo: string | null; bizType: string;
+  status: string; dueAt: string | null; note: string | null; createdAt: string;
+  sampleCount: number; taskCount: number; approvedCount: number; failCount: number;
+}
+
+export interface TaskRow {
+  id: string; entrustId: string; entrustNo: string; client: string; dueAt: string | null;
+  sampleId: string; sampleCode: string; sampleName: string; sampleKind: string;
+  itemId: string; itemCode: string; itemName: string;
+  unit: string | null; limitOp: string | null; limitValue: number | null;
+  analyst: string | null; result: string | null; judge: string | null; status: string;
+  signCount: number; lastSigner: string | null; lastStep: string | null;
+  enteredAt: string | null; updatedAt: string;
+}
+
+export interface SignRow {
+  id: string; step: string; signerName: string; signerAccount: string;
+  reason: string | null; payloadHash: string; hash: string; signedAt: string;
+}
+
+export interface AuditRow {
+  id: string; entity: string; entityId: string | null; action: string;
+  detail: string | null; actor: string | null; createdAt: string; hash: string;
+}
+
+export const limsApi = {
+  meta: () => req<LimsMeta>('/api/admin/lims/meta'),
+  entrusts: (q: { status?: string; keyword?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.status) p.set('status', q.status);
+    if (q.keyword) p.set('keyword', q.keyword);
+    return req<{ rows: EntrustRow[] }>(`/api/admin/lims/entrusts${p.toString() ? `?${p}` : ''}`);
+  },
+  createEntrust: (body: Record<string, unknown>) =>
+    req<{ id: string; no: string; sampleCount: number; taskCount: number }>('/api/admin/lims/entrusts', {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string } = {}) => {
+    const p = new URLSearchParams();
+    Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
+    return req<{ rows: TaskRow[]; labels: Record<string, string>; steps: LimsSignStep[] }>(
+      `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
+    );
+  },
+  enterResult: (id: string, result: string) =>
+    req<{ result: string; judge: string; status: string }>(`/api/admin/lims/tasks/${id}/result`, {
+      method: 'PATCH', body: JSON.stringify({ result }),
+    }),
+  sign: (id: string, step: string, password: string, reason: string) =>
+    req<{ step: string; status: string; hash: string }>(`/api/admin/lims/tasks/${id}/sign`, {
+      method: 'POST', body: JSON.stringify({ step, password, reason }),
+    }),
+  signs: (targetId: string) => req<{ rows: SignRow[]; chainOk: boolean }>(`/api/admin/lims/signs?targetId=${encodeURIComponent(targetId)}`),
+  audit: (q: { entityId?: string; action?: string; limit?: number } = {}) => {
+    const p = new URLSearchParams();
+    if (q.entityId) p.set('entityId', q.entityId);
+    if (q.action) p.set('action', q.action);
+    p.set('limit', String(q.limit ?? 100));
+    return req<{ rows: AuditRow[]; verify: { ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } }>(
+      `/api/admin/lims/audit?${p}`,
+    );
+  },
+  verifyAudit: () => req<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number }>(
+    '/api/admin/lims/audit/verify', { method: 'POST' },
+  ),
+};

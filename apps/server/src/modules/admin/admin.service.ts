@@ -433,12 +433,39 @@ export class AdminService implements OnModuleInit {
   }
 
   /**
+   * 单独的口令校验，给"电子签名"用：签名不能只认已登录的会话，
+   * 必须让本人再输一次密码。逻辑与登录同源，避免两套哈希。
+   */
+  verifyPassword(account: string, password: string): boolean {
+    if (!account || !password) return false;
+    const row = this.db.get<{ password_hash: string | null; status: string }>(
+      'SELECT password_hash, status FROM admin_user WHERE account = ?', account,
+    );
+    if (!row || row.status !== 'enabled' || !row.password_hash) return false;
+    const [salt, hash] = row.password_hash.split(':');
+    if (!salt || !hash) return false;
+    const calc = scryptSync(password, salt, 32);
+    const expect = Buffer.from(hash, 'hex');
+    return calc.length === expect.length && timingSafeEqual(calc, expect);
+  }
+
+  /** LIMS 演示账号的初始口令：只补空哈希，不覆盖客户已改过的密码 */
+  ensureLabPasswords(ids: string[]) {
+    for (const id of ids) {
+      const row = this.db.get<{ password_hash: string | null }>('SELECT password_hash FROM admin_user WHERE id = ?', id);
+      if (row && !row.password_hash) {
+        this.db.run('UPDATE admin_user SET password_hash = ? WHERE id = ?', hashPassword('Lab@1234'), id);
+      }
+    }
+  }
+
+  /**
    * 账号密码校验（供 AuthService 使用）：只认 enabled 用户 + scrypt 加盐哈希。
    * 失败一律返回 null，不区分"账号不存在 / 密码错误 / 用户禁用"，避免账号枚举。
    */
   verifyCredentials(account: string, password: string): {
     id: string; account: string; name: string;
-    role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator';
+    role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'lab' | 'operator';
     perms: string[];
     dataScope: 'all' | 'dept';
     deptId?: string;
@@ -468,7 +495,7 @@ export class AdminService implements OnModuleInit {
     // 角色决定会话能进哪个域。这里必须显式白名单：
     // 旧写法是「不是 r-hr 就当 admin」，等于把 r-duty / r-hse / r-shift 这些站点角色
     // 全部升格成超级管理员——值班员能删员工、能看审计，这是售卖前必须堵的洞。
-    const role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator' = roleIds.includes('r-admin')
+    const role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'lab' | 'operator' = roleIds.includes('r-admin')
       ? 'admin'
       : roleIds.includes('r-hr')
         ? 'hr'
@@ -476,7 +503,9 @@ export class AdminService implements OnModuleInit {
           ? 'deptmgr'
           : roleIds.includes('r-gm')
             ? 'gm'
-            : 'operator';
+            : roleIds.includes('r-lab')
+              ? 'lab'
+              : 'operator';
     const deptId = dataScope === 'dept' ? (row.dept_id ?? '__none__') : undefined;
     const deptName = deptId
       ? (this.db.get<{ name: string }>('SELECT name FROM hr_department WHERE id = ?', deptId)?.name ?? '未绑定部门')

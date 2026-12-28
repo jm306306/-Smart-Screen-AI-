@@ -582,12 +582,66 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['hr:training:create', '新增培训项目'],
   ['hr:training:update', '编辑培训项目'],
   ['hr:training:delete', '删除培训项目'],
+  ['lims:entrust', '委托任务单（查看）'],
+  ['lims:entrust:create', '新建委托任务单'],
+  ['lims:task', '检测任务（查看）'],
+  ['lims:task:enter', '录入检测结果'],
+  ['lims:task:cross', '校核签名'],
+  ['lims:task:review', '审核签名'],
+  ['lims:task:approve', '批准签名'],
+  ['lims:audit', '审计链与签名记录（查看 / 校验）'],
   ['project:create', '一键创建项目'],
   ['project:binding:update', '修改页面数据源'],
   ['project:publish', '发布项目'],
 ];
 
-export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, HR_DOMAIN, SYSTEM_DOMAIN];
+/**
+ * 检测实验室域（LIMS 竖切版）
+ *
+ * 边界：这里只做"任务单 → 样品 → 检测项 → 录入 → 校核 → 审核 → 批准"，含电子签名与审计链。
+ * 采样排单、报告模板、仪器协议、试剂库存属于后续批次，不在本轮。
+ */
+export const LIMS_DOMAIN: DomainDef = {
+  key: 'lims',
+  name: '检测实验室',
+  status: 'ready',
+  summary: '委托任务单、样品与检测项台账；结果录入后必须由另一个人校核、再审核、再批准，每一步签名都要重输密码并绑定结果哈希；所有写操作进哈希链审计。',
+  menus: [
+    { key: 'lims-entrust', title: '委托任务单', path: '/admin/lims/entrusts', icon: 'project', perm: 'lims:entrust', group: '检测实验室' },
+    { key: 'lims-task', title: '检测任务', path: '/admin/lims/tasks', icon: 'chart', perm: 'lims:task', group: '检测实验室' },
+    { key: 'lims-audit', title: '审计与签名', path: '/admin/lims/audit', icon: 'shield', perm: 'lims:audit', group: '检测实验室' },
+  ],
+  fields: [],
+  dictionaries: [
+    {
+      key: 'lims_task_status',
+      name: '检测项状态',
+      items: [
+        { value: 'pending', label: '待录入', color: 'idle' },
+        { value: 'entered', label: '待校核', color: 'warn' },
+        { value: 'crossed', label: '待审核', color: 'warn' },
+        { value: 'reviewed', label: '待批准', color: 'warn' },
+        { value: 'approved', label: '已批准', color: 'ok' },
+      ],
+    },
+  ],
+  actions: [],
+  workflow: [],
+  help: [
+    { title: '一条检测数据要走几步', steps: [
+      '建任务单：填客户、合同号、样品类别、样品数量、检测项目，系统按编号规则生成任务单号与样品编号。',
+      '录入：分析员填结果，系统按限值自动判定合格/超标；这时还没有签名。',
+      '校核 → 审核 → 批准：每一步必须是不同的人，且要重新输自己的登录密码。',
+    ] },
+    { title: '为什么签完就改不了数', steps: [
+      '签名绑定了"签名时点的结果内容哈希"，签完再改数，签名就对不上。',
+      '要改只能在批准前由本人撤回，或走变更申请——这一版只做了锁定，变更单在下一批。',
+    ] },
+  ],
+  sources: [],
+};
+
+export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, HR_DOMAIN, LIMS_DOMAIN, SYSTEM_DOMAIN];
 
 export function allMenus() {
   return DOMAINS.flatMap((d) => d.menus);

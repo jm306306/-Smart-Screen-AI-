@@ -37,6 +37,16 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/hr\/plan-versions\/import$/, 'hr:plan:import'],
   ['POST', /^\/api\/admin\/hr\/plan-imports\/[^/]+\/revert$/, 'hr:plan:import'],
   ['POST', /^\/api\/admin\/hr\/snapshots\/rebuild$/, 'hr:snapshot:rebuild'],
+  // 检测实验室：读按域，写按动作；签名的步骤权限在 service 里按 step 再判一次
+  ['GET', /^\/api\/admin\/lims\/meta$/, 'lims:task'],
+  ['GET', /^\/api\/admin\/lims\/entrusts(\/[^/]+)?$/, 'lims:entrust'],
+  ['POST', /^\/api\/admin\/lims\/entrusts$/, 'lims:entrust:create'],
+  ['GET', /^\/api\/admin\/lims\/tasks$/, 'lims:task'],
+  ['PATCH', /^\/api\/admin\/lims\/tasks\/[^/]+\/result$/, 'lims:task:enter'],
+  ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/sign$/, 'lims:task'],
+  ['GET', /^\/api\/admin\/lims\/signs$/, 'lims:audit'],
+  ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
+  ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],
   ['PATCH', /^\/api\/admin\/hr\/jobs\/[^/]+$/, 'hr:job:update'],
   ['DELETE', /^\/api\/admin\/hr\/jobs\/[^/]+$/, 'hr:job:delete'],
@@ -126,7 +136,8 @@ export class AuthGuard implements CanActivate {
     req.user = user;
     // HR 专员能进后台，但只到 HR 域：具体某个写操作再按 PERM_RULES 收口
     if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) {
-      this.require(user.role, res, ['admin', 'hr', 'deptmgr', 'gm'], path);
+      // 实验室角色（lab）只进 LIMS 域：能不能点某个写按钮由 PERM_RULES 逐条判，不靠角色粗放放行
+      this.require(user.role, res, ['admin', 'hr', 'deptmgr', 'gm', 'lab'], path);
       return this.requirePerm(user, path, method, req);
     }
     // 大屏报警处置：站点角色（operator）靠 alarm:handle 放行，admin 直通。

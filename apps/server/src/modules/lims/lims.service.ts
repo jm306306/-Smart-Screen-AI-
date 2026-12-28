@@ -1,0 +1,667 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { AdminService } from '../admin/admin.service';
+import { DatabaseService } from '../data-platform/db/database.service';
+
+/**
+ * 检测实验室（LIMS）· 最小可交付闭环
+ *
+ * 这一版只做"一条链"：任务单 → 样品 → 检测项 → 录入 → 校核 → 审核 → 批准。
+ * 不做采样排单、报告排版、仪器协议、试剂库存——那些是后续批次，见方案文档。
+ *
+ * 三条设计底线（也是 LIMS 和普通业务后台的区别）：
+ *  1. 结果一旦签过字就锁死。改数只能走"变更申请"，不能在原记录上覆盖。
+ *  2. 签名必须重新输密码，且签名绑定"当时的结果内容"哈希。事后改数会让签名对不上。
+ *  3. 审计只追加、按哈希链串起来，任何一条被改/被删都能被 verify 检出来。
+ */
+
+const TENANT = 'local-bjgd';
+
+/** 检测项状态机：只允许沿这条线走，不允许回退或跳跃 */
+export const TASK_FLOW = ['pending', 'entered', 'crossed', 'reviewed', 'approved'] as const;
+export type TaskStatus = (typeof TASK_FLOW)[number];
+
+export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
+  pending: '待录入',
+  entered: '待校核',
+  crossed: '待审核',
+  reviewed: '待批准',
+  approved: '已批准',
+};
+
+/**
+ * 签字步骤是"配置"不是"if 堆"：
+ * 客户要加一级"技术负责人复核"，只在这张表里加一行，状态机、权限校验、界面按钮都跟着走。
+ */
+export const SIGN_STEPS: Array<{
+  step: string; label: string; perm: string; from: TaskStatus; to: TaskStatus;
+}> = [
+  { step: 'cross', label: '校核', perm: 'lims:task:cross', from: 'entered', to: 'crossed' },
+  { step: 'review', label: '审核', perm: 'lims:task:review', from: 'crossed', to: 'reviewed' },
+  { step: 'approve', label: '批准', perm: 'lims:task:approve', from: 'reviewed', to: 'approved' },
+];
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS lims_standard (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT,
+  effective_date TEXT,
+  issuer TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_category (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  matrix TEXT,                       -- 介质：空气 / 水 / 土壤 / 废气
+  standard_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS lims_method (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version TEXT,
+  standard_id TEXT,
+  principle TEXT
+);
+
+CREATE TABLE IF NOT EXISTS lims_item (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category_id TEXT,
+  method_id TEXT,
+  unit TEXT,
+  limit_op TEXT,                     -- ≤ / ≥ / 区间（区间暂不支持）
+  limit_value REAL,
+  decimals INTEGER DEFAULT 2,
+  sort INTEGER DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS lims_entrust (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  no TEXT NOT NULL,
+  client TEXT NOT NULL,
+  contract_no TEXT,
+  biz_type TEXT NOT NULL DEFAULT 'sample',  -- sample=送样 / sampling=采样 / compare=比对
+  status TEXT NOT NULL DEFAULT 'received',
+  due_at TEXT,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_sample (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'normal',      -- normal / 现场平行 / 运输空白 ...
+  status TEXT NOT NULL DEFAULT 'received',
+  received_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_task (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  sample_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  analyst_id TEXT,
+  analyst TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  result TEXT,
+  unit TEXT,
+  judge TEXT,                              -- pass / fail / na
+  entered_at TEXT,
+  crossed_at TEXT,
+  reviewed_at TEXT,
+  approved_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_sign (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  target_type TEXT NOT NULL,               -- task / report / entrust
+  target_id TEXT NOT NULL,
+  step TEXT NOT NULL,
+  signer_id TEXT NOT NULL,
+  signer_account TEXT,
+  signer_name TEXT NOT NULL,
+  reason TEXT,
+  payload_hash TEXT NOT NULL,              -- 签名时点的业务内容指纹
+  prev_hash TEXT,
+  hash TEXT NOT NULL,                      -- 链式哈希：prev + 本签名
+  signed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_audit (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entity TEXT NOT NULL,
+  entity_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT,
+  actor TEXT,
+  created_at TEXT NOT NULL,
+  prev_hash TEXT,
+  hash TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_seq (
+  tenant_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  day TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (tenant_id, key, day)
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
+CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
+CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
+`;
+
+function now(): string {
+  return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+}
+function day(): string {
+  return now().slice(0, 10);
+}
+function sha1(s: string): string {
+  return createHash('sha1').update(s).digest('hex').slice(0, 24);
+}
+function num(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+@Injectable()
+export class LimsService implements OnModuleInit {
+  constructor(private readonly db: DatabaseService, private readonly admin: AdminService) {}
+
+  onModuleInit(): void {
+    this.db.exec(SCHEMA);
+    this.seedStatic();
+    this.ensureLabOrg();
+    this.seedDemo();
+  }
+
+  // ── 基础数据 ────────────────────────────────────────────────
+
+  /**
+   * 静态数据全部是"数据"不是"代码"：
+   * 换一家检测公司，标准、项目、限值、方法通过后台维护或导入工具灌进来，不改代码。
+   */
+  private seedStatic(): void {
+    const exists = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_category');
+    if (exists && Number(exists.c) > 0) return;
+    const t = now();
+    const standards: Array<[string, string, string, string, string]> = [
+      ['std-gb3095', 'GB 3095-2012', '环境空气质量标准', '2012', '2016-01-01'],
+      ['std-gb8978', 'GB 8978-1996', '污水综合排放标准', '1996', '1998-01-01'],
+      ['std-hj644', 'HJ 644-2013', '环境空气 挥发性有机物的测定 吸附管采样-热脱附/气相色谱-质谱法', '2013', '2013-08-01'],
+      ['std-gb37822', 'GB 37822-2019', '挥发性有机物无组织排放控制标准', '2019', '2019-07-01'],
+    ];
+    for (const [id, code, name, version, eff] of standards) {
+      this.db.run(
+        'INSERT INTO lims_standard (id, tenant_id, code, name, version, effective_date, issuer, created_at) VALUES (?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, version, eff, '生态环境部', t,
+      );
+    }
+
+    const methods: Array<[string, string, string, string, string, string]> = [
+      ['m-hj644', 'HJ 644-2013', '热脱附/气相色谱-质谱法', '2013', 'std-hj644', '吸附管富集，热脱附后 GC-MS 定性定量'],
+      ['m-hj618', 'HJ 618-2011', '重量法', '2011', 'std-gb3095', '滤膜采集，恒温恒湿称重'],
+      ['m-gb11914', 'GB 11914-1989', '重铬酸钾法', '1989', 'std-gb8978', '重铬酸钾氧化，滴定或比色'],
+      ['m-hj535', 'HJ 535-2009', '纳氏试剂分光光度法', '2009', 'std-gb8978', '纳氏试剂显色，420nm 比色'],
+      ['m-gb37822', 'GB 37822-2019', '气相色谱法（FID）', '2019', 'std-gb37822', '直接进样或吸附管，FID 检测'],
+    ];
+    for (const [id, code, name, version, stdId, principle] of methods) {
+      this.db.run(
+        'INSERT INTO lims_method (id, tenant_id, code, name, version, standard_id, principle) VALUES (?,?,?,?,?,?,?)',
+        id, TENANT, code, name, version, stdId, principle,
+      );
+    }
+
+    const cats: Array<[string, string, string, string, string]> = [
+      ['cat-air', 'AIR', '环境空气', '空气', 'std-gb3095'],
+      ['cat-water', 'WATER', '废水', '水', 'std-gb8978'],
+      ['cat-gas', 'GAS', '无组织废气', '废气', 'std-gb37822'],
+    ];
+    for (const [id, code, name, matrix, stdId] of cats) {
+      this.db.run('INSERT INTO lims_category (id, tenant_id, code, name, matrix, standard_id) VALUES (?,?,?,?,?,?)', id, TENANT, code, name, matrix, stdId);
+    }
+
+    const items: Array<[string, string, string, string, string, string, string, number, number]> = [
+      ['item-benzene', 'BENZENE', '苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.1, 3],
+      ['item-toluene', 'TOLUENE', '甲苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.2, 3],
+      ['item-pm10', 'PM10', '颗粒物（PM10）', 'cat-air', 'm-hj618', 'mg/m³', '≤', 0.15, 3],
+      ['item-cod', 'COD', '化学需氧量', 'cat-water', 'm-gb11914', 'mg/L', '≤', 100, 1],
+      ['item-nh3n', 'NH3N', '氨氮', 'cat-water', 'm-hj535', 'mg/L', '≤', 15, 2],
+      ['item-nmhc', 'NMHC', '非甲烷总烃', 'cat-gas', 'm-gb37822', 'mg/m³', '≤', 60, 2],
+    ];
+    items.forEach(([id, code, name, catId, methodId, unit, op, limit, decimals], i) => {
+      this.db.run(
+        'INSERT INTO lims_item (id, tenant_id, code, name, category_id, method_id, unit, limit_op, limit_value, decimals, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, catId, methodId, unit, op, limit, decimals, i,
+      );
+    });
+  }
+
+  /**
+   * 实验室自己的角色与账号：LIMS 的四眼原则（录入人 ≠ 校核人 ≠ 审核人）必须靠"真人账号"落地。
+   * 这三个是演示账号，权限只到 LIMS 域，和 HR 的 r-hr 互不越界。
+   */
+  private ensureLabOrg(): void {
+    const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-lab'");
+    // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:audit'];
+    if (!role) {
+      this.db.run(
+        'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
+        'r-lab', 'lab', '实验室', JSON.stringify(perms), 'enabled', 'all', now(),
+      );
+    } else {
+      this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify(perms), 'r-lab');
+    }
+    const users: Array<[string, string, string, string, string]> = [
+      ['u-lab01', 'lab01', '李静', '13800000031', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:enter'])],
+      ['u-lab02', 'lab02', '张伟', '13800000032', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:cross'])],
+      ['u-lab03', 'lab03', '王建国', '13800000033', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:review', 'lims:task:approve', 'lims:audit'])],
+    ];
+    for (const [id, account, name, phone, userPerms] of users) {
+      const row = this.db.get<{ id: string }>('SELECT id FROM admin_user WHERE account = ?', account);
+      if (row) continue;
+      // 密码走 admin 域同一套 scrypt；这里直接调 AdminService 的重置能力，避免两套哈希
+      this.db.run(
+        'INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, dept_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        id, account, name, '实验室', phone, 'r-lab', 'enabled', null, 'd-lab', now(),
+      );
+    }
+    // 密码统一由 admin 域补：这里只声明"这些账号该有密码"，不自己算哈希
+    this.admin.ensureLabPasswords?.(users.map((u) => u[0]));
+  }
+
+  private seedDemo(): void {
+    const row = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_entrust');
+    if (row && Number(row.c) > 0) return;
+    this.createEntrust(
+      { client: '北京京诚环保科技有限公司', contractNo: 'HT-2026-0412', bizType: 'sampling', categoryId: 'cat-air', sampleCount: 2, itemIds: ['item-benzene', 'item-toluene', 'item-pm10'], dueAt: '2027-01-10', note: '季度例行监测' },
+      { id: 'u-admin', account: 'admin', name: '系统管理员' },
+    );
+    const second = this.createEntrust(
+      { client: '北方化工集团', contractNo: 'HT-2026-0418', bizType: 'sample', categoryId: 'cat-water', sampleCount: 1, itemIds: ['item-cod', 'item-nh3n'], dueAt: '2027-01-06', note: '送样，加急' },
+      { id: 'u-admin', account: 'admin', name: '系统管理员' },
+    );
+    // 第二单预置一条已录入未校核的数据，方便一进系统就能看到"待校核"
+    const task = this.db.get<{ id: string }>('SELECT id FROM lims_task WHERE entrust_id = ? AND item_id = ?', second.id, 'item-cod');
+    if (task) {
+      this.db.run("UPDATE lims_task SET result = '86', judge = 'pass', analyst = '李静', analyst_id = 'u-lab01', status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?", now(), now(), task.id);
+      this.audit('task', task.id, 'task.result', { result: '86', judge: 'pass' }, 'lab01');
+    }
+  }
+
+  // ── 查询 ────────────────────────────────────────────────────
+
+  meta() {
+    const categories = this.db.all<any>(
+      `SELECT c.id, c.code, c.name, c.matrix, s.code AS standardCode, s.name AS standardName
+         FROM lims_category c LEFT JOIN lims_standard s ON s.id = c.standard_id
+        WHERE c.tenant_id = ? ORDER BY c.code`, TENANT,
+    );
+    const items = this.db.all<any>(
+      `SELECT i.id, i.code, i.name, i.category_id AS categoryId, i.unit, i.limit_op AS limitOp,
+              i.limit_value AS limitValue, i.decimals, m.code AS methodCode, m.name AS methodName,
+              c.name AS categoryName
+         FROM lims_item i
+         LEFT JOIN lims_method m ON m.id = i.method_id
+         LEFT JOIN lims_category c ON c.id = i.category_id
+        WHERE i.tenant_id = ? ORDER BY i.sort, i.code`, TENANT,
+    );
+    const stats = this.db.get<any>(
+      `SELECT COUNT(*) AS tasks,
+              SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN status = 'entered' THEN 1 ELSE 0 END) AS entered,
+              SUM(CASE WHEN status = 'crossed' THEN 1 ELSE 0 END) AS crossed,
+              SUM(CASE WHEN status = 'reviewed' THEN 1 ELSE 0 END) AS reviewed,
+              SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+              SUM(CASE WHEN judge = 'fail' THEN 1 ELSE 0 END) AS fail
+         FROM lims_task WHERE tenant_id = ?`, TENANT,
+    );
+    const counts = this.db.get<any>(
+      `SELECT (SELECT COUNT(*) FROM lims_entrust WHERE tenant_id = ?) AS entrusts,
+              (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ?) AS samples,
+              (SELECT COUNT(*) FROM lims_sign WHERE tenant_id = ?) AS signs`,
+      TENANT, TENANT, TENANT,
+    );
+    return {
+      categories, items,
+      standards: this.db.all<any>('SELECT id, code, name, version, effective_date AS effectiveDate FROM lims_standard WHERE tenant_id = ? ORDER BY code', TENANT),
+      methods: this.db.all<any>('SELECT id, code, name, version FROM lims_method WHERE tenant_id = ? ORDER BY code', TENANT),
+      flow: SIGN_STEPS,
+      statusLabels: TASK_STATUS_LABEL,
+      stats: { ...stats, ...counts },
+      tenantId: TENANT,
+    };
+  }
+
+  listEntrusts(q: { status?: string; keyword?: string; limit?: string }) {
+    const where = ['e.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('e.status = ?'); params.push(q.status); }
+    if (q.keyword) { where.push('(e.no LIKE ? OR e.client LIKE ? OR e.contract_no LIKE ?)'); const k = `%${q.keyword}%`; params.push(k, k, k); }
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
+    const rows = this.db.all<any>(
+      `SELECT e.*,
+              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS sampleCount,
+              (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id) AS taskCount,
+              (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id AND t.status = 'approved') AS approvedCount,
+              (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id AND t.judge = 'fail') AS failCount
+         FROM lims_entrust e
+        WHERE ${where.join(' AND ')}
+        ORDER BY e.created_at DESC LIMIT ${limit}`, ...params,
+    );
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, no: r.no, client: r.client, contractNo: r.contract_no, bizType: r.biz_type,
+        status: r.status, dueAt: r.due_at, note: r.note, createdAt: r.created_at,
+        sampleCount: r.sampleCount, taskCount: r.taskCount, approvedCount: r.approvedCount, failCount: r.failCount,
+      })),
+    };
+  }
+
+  entrustDetail(id: string) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('任务单不存在');
+    const samples = this.db.all<any>(
+      `SELECT s.*, c.name AS categoryName FROM lims_sample s
+         LEFT JOIN lims_category c ON c.id = s.category_id
+        WHERE s.entrust_id = ? ORDER BY s.code`, id,
+    );
+    const tasks = this.db.all<any>(
+      `SELECT t.*, i.code AS itemCode, i.name AS itemName, i.unit AS itemUnit, i.limit_op AS limitOp, i.limit_value AS limitValue
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+        WHERE t.entrust_id = ? ORDER BY t.created_at, i.sort`, id,
+    );
+    return {
+      entrust: { id: e.id, no: e.no, client: e.client, contractNo: e.contract_no, bizType: e.biz_type, status: e.status, dueAt: e.due_at, note: e.note },
+      samples: samples.map((s) => ({ id: s.id, code: s.code, name: s.name, kind: s.kind, categoryName: s.categoryName, status: s.status })),
+      tasks: tasks.map((t) => ({
+        id: t.id, sampleId: t.sample_id, itemCode: t.itemCode, itemName: t.itemName,
+        unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
+        result: t.result, judge: t.judge, status: t.status, analyst: t.analyst,
+      })),
+    };
+  }
+
+  listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string }, viewer?: { id?: string }) {
+    const where = ['t.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('t.status = ?'); params.push(q.status); }
+    if (q.entrustId) { where.push('t.entrust_id = ?'); params.push(q.entrustId); }
+    if (q.mine === '1' && viewer?.id) { where.push('t.analyst_id = ?'); params.push(viewer.id); }
+    if (q.keyword) {
+      where.push('(s.code LIKE ? OR s.name LIKE ? OR i.name LIKE ? OR e.no LIKE ? OR e.client LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k, k, k);
+    }
+    const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const rows = this.db.all<any>(
+      `SELECT t.*, s.code AS sampleCode, s.name AS sampleName, s.kind AS sampleKind,
+              e.no AS entrustNo, e.client, e.due_at AS dueAt,
+              i.code AS itemCode, i.name AS itemName, i.unit AS itemUnit,
+              i.limit_op AS limitOp, i.limit_value AS limitValue,
+              (SELECT COUNT(*) FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id) AS signCount,
+              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC LIMIT 1) AS lastSigner,
+              (SELECT g.step FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC LIMIT 1) AS lastStep
+         FROM lims_task t
+         JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_entrust e ON e.id = t.entrust_id
+         JOIN lims_item i ON i.id = t.item_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY CASE t.status WHEN 'pending' THEN 0 WHEN 'entered' THEN 1 WHEN 'crossed' THEN 2 WHEN 'reviewed' THEN 3 ELSE 4 END,
+                 e.due_at, s.code, i.sort
+        LIMIT ${limit}`, ...params,
+    );
+    return {
+      rows: rows.map((t) => ({
+        id: t.id, entrustId: t.entrust_id, entrustNo: t.entrustNo, client: t.client, dueAt: t.dueAt,
+        sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,
+        itemId: t.item_id, itemCode: t.itemCode, itemName: t.itemName,
+        unit: t.itemUnit ?? t.unit, limitOp: t.limitOp, limitValue: t.limitValue,
+        analyst: t.analyst, result: t.result, judge: t.judge, status: t.status,
+        signCount: t.signCount, lastSigner: t.lastSigner, lastStep: t.lastStep,
+        enteredAt: t.entered_at, updatedAt: t.updated_at,
+      })),
+      labels: TASK_STATUS_LABEL,
+      steps: SIGN_STEPS,
+    };
+  }
+
+  signs(targetId: string) {
+    const rows = this.db.all<any>(
+      `SELECT * FROM lims_sign WHERE tenant_id = ? AND target_type = 'task' AND target_id = ? ORDER BY signed_at`, TENANT, targetId,
+    );
+    let prev = '';
+    let ok = true;
+    for (const r of rows) {
+      if (r.prev_hash !== prev) ok = false;
+      prev = r.hash;
+    }
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, step: r.step, signerName: r.signer_name, signerAccount: r.signer_account,
+        reason: r.reason, payloadHash: r.payload_hash, hash: r.hash, signedAt: r.signed_at,
+      })),
+      chainOk: ok,
+    };
+  }
+
+  listAudit(q: { entityId?: string; action?: string; limit?: string }) {
+    const where = ['tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.entityId) { where.push('entity_id = ?'); params.push(q.entityId); }
+    if (q.action) { where.push('action LIKE ?'); params.push(`${q.action}%`); }
+    const limit = Math.min(500, Math.max(1, Number(q.limit) || 100));
+    const rows = this.db.all<any>(
+      `SELECT * FROM lims_audit WHERE ${where.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`, ...params,
+    );
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, entity: r.entity, entityId: r.entity_id, action: r.action,
+        detail: r.detail, actor: r.actor, createdAt: r.created_at, hash: r.hash,
+      })),
+      verify: this.verifyAudit(),
+    };
+  }
+
+  /** 审计链校验：从最早一条重算，任何改写/删除都会让后续哈希对不上 */
+  verifyAudit() {
+    const rows = this.db.all<any>('SELECT * FROM lims_audit WHERE tenant_id = ? ORDER BY rowid', TENANT);
+    let prev = '';
+    for (let i = 0; i < rows.length; i += 1) {
+      const r = rows[i];
+      const expect = sha1([prev, r.entity, r.entity_id ?? '', r.action, r.detail ?? '', r.actor ?? '', r.created_at].join('|'));
+      if (r.prev_hash !== prev || r.hash !== expect) {
+        return { ok: false, total: rows.length, brokenAt: r.id, brokenIndex: i + 1 };
+      }
+      prev = r.hash;
+    }
+    return { ok: true, total: rows.length, brokenAt: null as string | null, brokenIndex: 0 };
+  }
+
+  // ── 写操作 ──────────────────────────────────────────────────
+
+  createEntrust(body: any, actor: { id?: string; account?: string; name?: string }) {
+    const client = String(body?.client ?? '').trim();
+    if (!client) throw new BadRequestException('客户名称必填');
+    const categoryId = String(body?.categoryId ?? '').trim();
+    const cat = this.db.get<any>('SELECT * FROM lims_category WHERE tenant_id = ? AND id = ?', TENANT, categoryId);
+    if (!cat) throw new BadRequestException('样品类别不存在');
+    const itemIds: string[] = Array.isArray(body?.itemIds) ? body.itemIds.map(String) : [];
+    if (!itemIds.length) throw new BadRequestException('至少选一个检测项目');
+    const itemRows = this.db.all<any>(
+      `SELECT * FROM lims_item WHERE tenant_id = ? AND id IN (${itemIds.map(() => '?').join(',')})`, TENANT, ...itemIds,
+    );
+    if (itemRows.length !== itemIds.length) throw new BadRequestException('检测项目里有已下线的项');
+    const sampleCount = Math.min(50, Math.max(1, Number(body?.sampleCount) || 1));
+    const t = now();
+    const no = this.nextNo('WT');
+    const id = `ent-${randomUUID().slice(0, 8)}`;
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_entrust (id, tenant_id, no, client, contract_no, biz_type, status, due_at, note, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, no, client, String(body?.contractNo ?? '').trim() || null,
+        ['sample', 'sampling', 'compare'].includes(String(body?.bizType)) ? String(body.bizType) : 'sample',
+        'received', body?.dueAt ? String(body.dueAt) : null, String(body?.note ?? '').trim() || null,
+        actor?.name ?? '-', t, t,
+      );
+      for (let i = 1; i <= sampleCount; i += 1) {
+        const sampleId = `sam-${randomUUID().slice(0, 8)}`;
+        const code = this.nextNo('YP');
+        this.db.run(
+          'INSERT INTO lims_sample (id, tenant_id, entrust_id, code, name, category_id, kind, status, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+          sampleId, TENANT, id, code, `${cat.name}-${i}`, cat.id, 'normal', 'received', t, t,
+        );
+        for (const item of itemRows) {
+          this.db.run(
+            'INSERT INTO lims_task (id, tenant_id, entrust_id, sample_id, item_id, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)',
+            `tsk-${randomUUID().slice(0, 8)}`, TENANT, id, sampleId, item.id, 'pending', t, t,
+          );
+        }
+      }
+    });
+    this.audit('entrust', id, 'entrust.create', { no, client, sampleCount, items: itemRows.map((i) => i.code) }, actor?.account ?? '-');
+    return { id, no, sampleCount, taskCount: sampleCount * itemRows.length };
+  }
+
+  /**
+   * 结果录入。只允许 pending / entered 两个状态写——签过字再改就是篡改。
+   * 判定按限值自动算，算不出来（比如"未检出"这种文字结果）记 na，不硬判。
+   */
+  enterResult(taskId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const task = this.db.get<any>(
+      `SELECT t.*, i.limit_op AS limitOp, i.limit_value AS limitValue, i.unit AS itemUnit
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+        WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+    );
+    if (!task) throw new NotFoundException('检测任务不存在');
+    if (task.status !== 'pending' && task.status !== 'entered') {
+      throw new ForbiddenException(`当前已到「${TASK_STATUS_LABEL[task.status as TaskStatus]}」，结果已锁定；如需改数请提交变更申请`);
+    }
+    const result = String(body?.result ?? '').trim();
+    if (!result) throw new BadRequestException('结果不能为空');
+    if (result.length > 40) throw new BadRequestException('结果过长');
+    const value = num(result);
+    let judge = 'na';
+    if (value !== null && task.limitValue !== null && task.limitValue !== undefined) {
+      judge = task.limitOp === '≥' ? (value >= task.limitValue ? 'pass' : 'fail') : (value <= task.limitValue ? 'pass' : 'fail');
+    }
+    const t = now();
+    this.db.run(
+      "UPDATE lims_task SET result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
+      result, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
+    );
+    this.audit('task', taskId, 'task.result', { result, judge }, actor?.account ?? '-');
+    return { id: taskId, result, judge, status: 'entered' };
+  }
+
+  /**
+   * 电子签名。
+   *
+   * 做对了三件事才算"能卖"：
+   *  - 重新验密码（不是靠已登录的会话，签名是独立的法律意思表示）
+   *  - 四眼原则：同一人不能连签两步；录入人不能自校核
+   *  - 签名绑定内容哈希：签完再改数，签名验证直接对不上
+   */
+  sign(taskId: string, body: any, actor: { id?: string; account?: string; name?: string; perms?: string[] }) {
+    const stepKey = String(body?.step ?? '');
+    const rule = SIGN_STEPS.find((s) => s.step === stepKey);
+    if (!rule) throw new BadRequestException('未知的签字步骤');
+    const isAdmin = Array.isArray(actor?.perms) && actor!.perms!.includes('*');
+    if (!isAdmin && actor?.perms && !actor.perms.includes(rule.perm)) {
+      throw new ForbiddenException(`没有「${rule.label}」权限`);
+    }
+    const task = this.db.get<any>(
+      `SELECT t.*, i.limit_op AS limitOp, i.limit_value AS limitValue FROM lims_task t
+         JOIN lims_item i ON i.id = t.item_id WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+    );
+    if (!task) throw new NotFoundException('检测任务不存在');
+    if (task.status !== rule.from) {
+      throw new BadRequestException(`当前状态是「${TASK_STATUS_LABEL[task.status as TaskStatus]}」，${rule.label}要求先到「${TASK_STATUS_LABEL[rule.from]}」`);
+    }
+    if (stepKey === 'cross' && task.analyst_id && actor?.id && task.analyst_id === actor.id) {
+      throw new ForbiddenException('录入人不能自己校核（四眼原则）');
+    }
+    const last = this.db.get<any>(
+      "SELECT * FROM lims_sign WHERE target_type = 'task' AND target_id = ? ORDER BY signed_at DESC LIMIT 1", taskId,
+    );
+    if (last && actor?.id && last.signer_id === actor.id) {
+      const lastLabel = SIGN_STEPS.find((x) => x.step === last.step)?.label ?? last.step;
+      throw new ForbiddenException(`「${lastLabel}」和「${rule.label}」不能由同一人签（四眼原则）`);
+    }
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    const ok = this.admin.verifyPassword(actor.account, password);
+    if (!ok) throw new BadRequestException('密码不正确，签名未生成');
+
+    const t = now();
+    const payload = {
+      taskId, step: stepKey, result: task.result, unit: task.unit ?? null, judge: task.judge, analyst: task.analyst ?? null,
+    };
+    const payloadHash = sha1(JSON.stringify(payload));
+    const prevHash = last?.hash ?? '';
+    const hash = sha1([prevHash, payloadHash, actor.id, t].join('|'));
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        `sig-${randomUUID().slice(0, 8)}`, TENANT, 'task', taskId, stepKey, actor.id ?? '-', actor.account ?? '-',
+        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t,
+      );
+      const col = stepKey === 'cross' ? 'crossed_at' : stepKey === 'review' ? 'reviewed_at' : 'approved_at';
+      this.db.run(`UPDATE lims_task SET status = ?, ${col} = ?, updated_at = ? WHERE id = ?`, rule.to, t, t, taskId);
+    });
+    this.audit('task', taskId, `task.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor.account ?? '-');
+    return { id: taskId, step: stepKey, status: rule.to, payloadHash, hash };
+  }
+
+  // ── 内部工具 ────────────────────────────────────────────────
+
+  private nextNo(key: string) {
+    const d = day().replace(/-/g, '');
+    const row = this.db.get<any>('SELECT seq FROM lims_seq WHERE tenant_id = ? AND key = ? AND day = ?', TENANT, key, d);
+    const seq = (row?.seq ?? 0) + 1;
+    if (row) this.db.run('UPDATE lims_seq SET seq = ? WHERE tenant_id = ? AND key = ? AND day = ?', seq, TENANT, key, d);
+    else this.db.run('INSERT INTO lims_seq (tenant_id, key, day, seq) VALUES (?,?,?,?)', TENANT, key, d, seq);
+    return `${key}${d}${String(seq).padStart(4, '0')}`;
+  }
+
+  /** 只追加的审计：每条的 hash = f(上一条 hash + 本条内容)，verify 时逐条重算 */
+  private audit(entity: string, entityId: string, action: string, detail: unknown, actor: string) {
+    const prev = this.db.get<any>('SELECT hash FROM lims_audit WHERE tenant_id = ? ORDER BY rowid DESC LIMIT 1', TENANT)?.hash ?? '';
+    const t = now();
+    const body = JSON.stringify(detail ?? {});
+    const hash = sha1([prev, entity, entityId ?? '', action, body, actor ?? '', t].join('|'));
+    this.db.run(
+      'INSERT INTO lims_audit (id, tenant_id, entity, entity_id, action, detail, actor, created_at, prev_hash, hash) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      randomUUID(), TENANT, entity, entityId, action, body, actor, t, prev, hash,
+    );
+  }
+}

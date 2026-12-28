@@ -1,0 +1,77 @@
+import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { LimsService } from './lims.service';
+
+/**
+ * 检测实验室后台（/api/admin/lims）
+ *
+ * 所有写操作的主体都取自会话（AuthGuard 注入 req.user），前端传什么名字都不作数——
+ * 签名是要担责的，不能让调用方自己填"谁签的"。
+ */
+@Controller('admin/lims')
+export class LimsController {
+  constructor(private readonly lims: LimsService) {}
+
+  /** 会话 → 业务主体：签名与审计只认这里的 id/account，前端传什么名字都不作数 */
+  private who(req: any) {
+    const u = req?.user ?? {};
+    return { id: u.sub, account: u.account, name: u.name };
+  }
+
+  @Get('meta')
+  meta() {
+    return this.lims.meta();
+  }
+
+  @Get('entrusts')
+  entrusts(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listEntrusts({ status: q.status, keyword: q.keyword, limit: q.limit });
+  }
+
+  @Post('entrusts')
+  createEntrust(@Body() body: any, @Req() req: any) {
+    return this.lims.createEntrust(body, this.who(req));
+  }
+
+  @Get('entrusts/:id')
+  entrustDetail(@Param('id') id: string) {
+    return this.lims.entrustDetail(id);
+  }
+
+  @Get('tasks')
+  tasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    return this.lims.listTasks(
+      { status: q.status, entrustId: q.entrustId, mine: q.mine, keyword: q.keyword, limit: q.limit },
+      { id: req?.user?.sub },
+    );
+  }
+
+  @Patch('tasks/:id/result')
+  enterResult(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.enterResult(id, body, this.who(req));
+  }
+
+  @Post('tasks/:id/sign')
+  sign(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.sign(id, body, {
+      id: u.sub, account: u.account, name: u.name,
+      // admin 角色在会话里带全部权限，这里用 '*' 标记，服务端不必再查角色表
+      perms: u.role === 'admin' ? ['*'] : u.perms,
+    });
+  }
+
+  @Get('signs')
+  signs(@Query('targetId') targetId: string) {
+    return this.lims.signs(String(targetId ?? ''));
+  }
+
+  @Get('audit')
+  audit(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listAudit({ entityId: q.entityId, action: q.action, limit: q.limit });
+  }
+
+  @Post('audit/verify')
+  verifyAudit() {
+    return this.lims.verifyAudit();
+  }
+}
