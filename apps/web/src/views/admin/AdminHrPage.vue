@@ -13,7 +13,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow,
-  type EmpImportBatch, type EmpImportMode, type EmpImportPreview } from './hr-api';
+  type EmpImportBatch, type EmpImportMode, type EmpImportPreview, type ImportDraft } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
 import { empTemplateCsv, parseEmpFile, type EmpImportRowInput } from './emp-import';
 import { configApi, getBootstrap } from './admin-api';
@@ -268,7 +268,16 @@ const empImp = reactive({
   importing: false,
   error: '',
 });
-const empBatches = reactive({ open: false, rows: [] as EmpImportBatch[], loading: false, busy: '', error: '' });
+const empBatches = reactive({
+  open: false,
+  /** 批次 = 真导进去的；试算 = 只看没导的（留痕表），两件事不能混在一个列表里 */
+  tab: 'batch' as 'batch' | 'draft',
+  rows: [] as EmpImportBatch[],
+  drafts: [] as ImportDraft[],
+  loading: false,
+  busy: '',
+  error: '',
+});
 
 const EMP_TEXT: Record<string, string> = { create: '新增', update: '更新', noop: '无变化', error: '错误' };
 const EMP_CLASS: Record<string, string> = { create: 'st-ok', update: 'st-warn', noop: 'st-idle', error: 'st-alarm' };
@@ -310,6 +319,7 @@ async function onPickEmpFile(e: Event) {
       parsed.rows as unknown as Array<Record<string, unknown>>,
       empImp.mode,
       empImp.writeFields,
+      file.name,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '解析失败';
@@ -377,6 +387,7 @@ async function refreshEmpPreview() {
       empImp.rows as unknown as Array<Record<string, unknown>>,
       empImp.mode,
       empImp.writeFields,
+      empImp.fileName,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
@@ -398,6 +409,7 @@ async function toggleEmpField(key: string) {
       empImp.rows as unknown as Array<Record<string, unknown>>,
       empImp.mode,
       empImp.writeFields,
+      empImp.fileName,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
@@ -415,6 +427,7 @@ async function switchEmpMode(mode: EmpImportMode) {
       empImp.rows as unknown as Array<Record<string, unknown>>,
       mode,
       empImp.writeFields,
+      empImp.fileName,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
@@ -453,11 +466,26 @@ function exportEmpDiff() {
 async function openEmpBatches() {
   empBatches.open = true;
   empBatches.error = '';
+  empBatches.tab = 'batch';
   empBatches.loading = true;
   try {
     empBatches.rows = (await hrApi.empImportBatches(20)).rows;
   } catch (err: any) {
     empBatches.error = err?.message ?? '导入记录加载失败';
+  } finally {
+    empBatches.loading = false;
+  }
+}
+
+/** 试算记录：谁在什么时候拿哪个文件试算过、几行错、勾了哪些列 */
+async function loadDrafts() {
+  empBatches.tab = 'draft';
+  empBatches.error = '';
+  empBatches.loading = true;
+  try {
+    empBatches.drafts = (await hrApi.importDrafts(undefined, 40)).rows;
+  } catch (err: any) {
+    empBatches.error = err?.message ?? '试算记录加载失败';
   } finally {
     empBatches.loading = false;
   }
@@ -2040,15 +2068,50 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       <div class="dlg dlg-wide">
         <div class="dlg-h">
           <div>
-            <b>员工导入记录</b>
-            <small>每次导入是一个批次；导错了整批退回，导入后又被别人改过的人会跳过并说明原因，不覆盖别人的修改</small>
+            <b>导入记录</b>
+            <small>批次 = 真写进库的（可退回）；试算 = 只看过没导的（留痕：谁、什么时候、拿哪个文件、错几行）</small>
           </div>
           <button class="dlg-close" @click="empBatches.open = false">×</button>
         </div>
         <div class="dlg-body">
+          <div class="imp-tabs">
+            <button class="btn mini" :class="empBatches.tab === 'batch' ? 'primary' : 'ghost'" @click="openEmpBatches">导入批次</button>
+            <button class="btn mini" :class="empBatches.tab === 'draft' ? 'primary' : 'ghost'" @click="loadDrafts">试算记录</button>
+            <span v-if="empBatches.tab === 'draft'" class="muted">只记结论，不存花名册原文</span>
+          </div>
           <div v-if="empBatches.error" class="form-err">{{ empBatches.error }}</div>
           <div v-if="empBatches.loading" class="imp-empty">加载中…</div>
-          <div v-else-if="!empBatches.rows.length" class="imp-empty">
+          <template v-else-if="empBatches.tab === 'draft'">
+            <div v-if="!empBatches.drafts.length" class="imp-empty">
+              还没有试算记录。选文件试算一次，这里就会出现；同一个文件反复重算会合并成一条，只累加次数。
+            </div>
+            <div v-else class="imp-tbl-wrap">
+              <table class="tbl imp-tbl">
+                <thead>
+                  <tr><th>时间</th><th>类型</th><th>文件</th><th>模式</th><th>写入列</th><th>行数</th><th>结论</th><th>次数</th><th>操作人</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="d in empBatches.drafts" :key="d.id">
+                    <td class="mono dim nowrap">{{ d.updatedAt }}</td>
+                    <td><span class="badge" :class="d.kind === 'employee' ? 'st-ok' : 'st-warn'">{{ d.kind === 'employee' ? '员工' : '编制' }}</span></td>
+                    <td>{{ d.fileName || '（未命名）' }}</td>
+                    <td class="nowrap">{{ d.kind === 'plan' ? '—' : d.mode === 'update-only' ? '仅更新' : '允许新增' }}</td>
+                    <td class="nowrap">{{ d.kind === 'plan' ? '编制数' : (d.fields.length ? d.fields.length + ' 列' : '全部') }}</td>
+                    <td class="mono">{{ d.rows }}</td>
+                    <td class="nowrap">
+                      <span class="badge st-ok">新增 {{ d.summary.create }}</span>
+                      <span class="badge st-warn">更新 {{ d.summary.update }}</span>
+                      <span v-if="d.summary.error" class="badge st-alarm">错误 {{ d.summary.error }}</span>
+                    </td>
+                    <td class="mono dim">{{ d.hits }}</td>
+                    <td class="nowrap">{{ d.createdBy }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <template v-else>
+          <div v-if="!empBatches.rows.length" class="imp-empty">
             还没有导入记录。用「批量导入员工」导一次，这里就会出现批次。
           </div>
           <div v-else class="imp-tbl-wrap bat-wrap">
@@ -2093,12 +2156,15 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               </table>
             </section>
           </div>
-          <p class="imp-hint" style="margin-top: 10px">
+          </template>
+          <p v-if="empBatches.tab === 'batch'" class="imp-hint" style="margin-top: 10px">
             回退只撤「这次写过、且之后没人再改过」的记录：新增的删掉，更新的还原成导入前的值。当前值与导入后的快照不一致就跳过，避免抹掉别人的修改。
           </p>
         </div>
         <div class="dlg-f">
-          <span class="dlg-note">回退会写审计（hr.employee.import.revert）。</span>
+          <span class="dlg-note">
+            {{ empBatches.tab === 'batch' ? '回退会写审计（hr.employee.import.revert）。' : '试算记录只存结论，保留最近 200 条。' }}
+          </span>
           <button class="btn ghost" @click="empBatches.open = false">关闭</button>
         </div>
       </div>
@@ -2643,6 +2709,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .imp-old { color: #7d9dc4; }
 .imp-arrow { margin: 0 5px; color: #4f6b8c; }
 .imp-revert { height: 24px; padding: 0 10px; font-size: 11px; }
+
+/* 批次 / 试算两个 tab：同一个弹窗里的两种"记录"，别混成一列 */
+.imp-tabs { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 
 /* 白名单未勾的列：小字提示，不抢"改动"的视线 */
 .imp-ign { display: block; margin-top: 4px; font-style: normal; font-size: 11px; color: var(--fg-3); }

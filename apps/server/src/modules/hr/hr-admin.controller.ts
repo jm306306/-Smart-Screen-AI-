@@ -3,6 +3,7 @@ import { HrAdminService } from './hr-admin.service';
 import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 import { HrEmpImportService } from './hr-emp-import.service';
+import { HrImportDraftService } from './hr-import-draft.service';
 
 /**
  * 智慧 HR 后台台账接口（/api/admin/hr/*）
@@ -17,6 +18,7 @@ export class HrAdminController {
     private readonly snap: HrSnapshotService,
     private readonly plan: HrPlanService,
     private readonly empImport: HrEmpImportService,
+    private readonly drafts: HrImportDraftService,
   ) {}
 
   @Get('meta')
@@ -73,15 +75,31 @@ export class HrAdminController {
   /** 试算：只读，不写库，返回每行动作、差异和错误行 */
   @Post('employees/import/preview')
   @HttpCode(200)
-  employeeImportPreview(@Body() body: Record<string, unknown>) {
+  employeeImportPreview(@Body() body: Record<string, unknown>, @Req() req?: any) {
     const rows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
     if (!rows.length) throw new BadRequestException('没有可导入的行');
     if (rows.length > 2000) throw new BadRequestException('单次最多 2000 行，请拆分文件后分批导入');
-    return this.empImport.preview(
+    const mode = body.mode === 'update-only' ? 'update-only' : 'upsert';
+    const fields = Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null;
+    const preview = this.empImport.preview(rows, mode, fields);
+    // 试算留痕：客户问"上周试算过什么"要答得上（只记结论，不存行数据）
+    this.drafts.record({
+      kind: 'employee',
+      actor: String(req?.user?.name ?? 'system'),
+      fileName: String(body.fileName ?? ''),
+      mode,
+      fields,
       rows,
-      body.mode === 'update-only' ? 'update-only' : 'upsert',
-      Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null,
-    );
+      summary: preview.summary,
+    });
+    return preview;
+  }
+
+  /** 试算留痕：员工 / 编制两个导入入口共用，按最近的时间倒序 */
+  @Get('import-drafts')
+  importDrafts(@Query('kind') kind?: string, @Query('limit') limit?: string) {
+    const n = Number(limit ?? 30);
+    return this.drafts.list(kind === 'plan' || kind === 'employee' ? kind : undefined, Number.isFinite(n) ? n : 30);
   }
 
   @Post('employees/import')

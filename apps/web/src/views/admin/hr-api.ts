@@ -203,6 +203,11 @@ export interface EmpImportPreview {
   /** 这次真正允许写库的列（服务端回显，界面按它说"哪几列生效"） */
   fields?: string[];
 }
+export interface ImportDraft {
+  id: string; kind: 'employee' | 'plan'; fileName: string; mode: string; fields: string[];
+  rows: number; summary: { create: number; update: number; noop: number; error: number };
+  hits: number; createdBy: string; createdAt: string; updatedAt: string;
+}
 export interface EmpImportBatchRow {
   line: number; action: string; empNo: string; name: string; deptName: string; status: string; note: string;
 }
@@ -309,9 +314,12 @@ export const hrApi = {
 
   /** 员工导入：试算（只读）与落库是同一套判定，预览说几行、导入就几行 */
   /** mode：upsert=匹配不到就新建（首次交接）；update-only=只维护老员工，不给人凭空造人 */
-  previewEmpImport: (rows: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert', fields?: string[] | null) =>
+  previewEmpImport: (
+    rows: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert',
+    fields?: string[] | null, fileName = '',
+  ) =>
     req<EmpImportPreview>('/api/admin/hr/employees/import/preview',
-      { method: 'POST', body: JSON.stringify({ rows, mode, fields: fields ?? null }) }),
+      { method: 'POST', body: JSON.stringify({ rows, mode, fields: fields ?? null, fileName }) }),
   /** seen：试算时每人的 updated_at（empId→时间戳），后端拿它判断"试算后有没有人改过"；force=用户已确认覆盖 */
   importEmployees: (
     rows: Array<Record<string, unknown>>, fileName: string, mode: EmpImportMode = 'upsert',
@@ -319,6 +327,9 @@ export const hrApi = {
   ) =>
     req<{ batchId: string; summary: EmpImportPreview['summary'] }>('/api/admin/hr/employees/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, mode, ...opts }) }),
+  /** 试算留痕：kind 可选 employee / plan，不传=两类都看 */
+  importDrafts: (kind?: 'employee' | 'plan', limit = 30) =>
+    req<{ rows: ImportDraft[] }>(`/api/admin/hr/import-drafts?limit=${limit}${kind ? `&kind=${kind}` : ''}`),
   empImportBatches: (limit = 20) =>
     req<{ rows: EmpImportBatch[] }>(`/api/admin/hr/employee-imports?limit=${limit}`),
   revertEmpImport: (id: string) =>

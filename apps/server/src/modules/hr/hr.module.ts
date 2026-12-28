@@ -6,6 +6,7 @@ import { HrAdminService } from './hr-admin.service';
 import { HrPlanRequestController } from './hr-plan-request.controller';
 import { HrPlanRequestService } from './hr-plan-request.service';
 import { HrPlanService } from './hr-plan.service';
+import { HrImportDraftService } from './hr-import-draft.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 import { HrEmpImportService } from './hr-emp-import.service';
 import { HrController } from './hr.controller';
@@ -22,7 +23,7 @@ import { HrService } from './hr.service';
 @Module({
   imports: [DataPlatformModule, AdminModule],
   controllers: [HrController, HrAdminController, HrPlanRequestController],
-  providers: [HrEmpImportService, HrService, HrAdminService, HrPlanService, HrPlanRequestService, HrSnapshotService],
+  providers: [HrEmpImportService, HrService, HrAdminService, HrPlanService, HrPlanRequestService, HrSnapshotService, HrImportDraftService],
   exports: [HrEmpImportService, HrSnapshotService, HrPlanService],
 })
 export class HrModule {}

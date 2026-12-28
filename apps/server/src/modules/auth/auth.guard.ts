@@ -28,6 +28,8 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/hr\/employees\/import$/, 'hr:employee:create'],
   ['POST', /^\/api\/admin\/hr\/employees\/import\/preview$/, 'hr:employee:create'],
   ['GET', /^\/api\/admin\/hr\/employee-imports$/, 'hr:employee'],
+  // 试算留痕：员工侧按台账读权限，编制侧按编制历史读权限；两个入口共用一张表
+  ['GET', /^\/api\/admin\/hr\/import-drafts$/, 'hr:employee'],
   ['POST', /^\/api\/admin\/hr\/employee-imports\/[^/]+\/revert$/, 'hr:employee:delete'],
   ['POST', /^\/api\/admin\/hr\/departments$/, 'hr:department:create'],
   ['PATCH', /^\/api\/admin\/hr\/departments\/[^/]+$/, 'hr:department:update'],

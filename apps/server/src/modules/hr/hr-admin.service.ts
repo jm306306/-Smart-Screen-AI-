@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 import { HrPlanService, PlanImportRevertResult } from './hr-plan.service';
+import { HrImportDraftService } from './hr-import-draft.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
@@ -89,6 +90,7 @@ export class HrAdminService {
     private readonly admin: AdminService,
     private readonly snap: HrSnapshotService,
     private readonly planSvc: HrPlanService,
+    private readonly drafts: HrImportDraftService,
   ) {}
 
   /* ============================ 工具 ============================ */
@@ -584,7 +586,11 @@ export class HrAdminService {
     const fileName = this.text(body.fileName ?? '', '文件名', 0, 120, false) || '';
     const retryOf = this.text(body.retryOf ?? '', '重试批次', 0, 40, false) || '';
     if (dryRun) {
-      return { ok: true, dryRun: true, preview: this.planSvc.previewImport(rows), batchId: null, retryOf: retryOf || null };
+      const preview = this.planSvc.previewImport(rows);
+      this.drafts.record({
+        kind: 'plan', actor, fileName, mode: 'upsert', fields: null, rows, summary: preview.summary,
+      });
+      return { ok: true, dryRun: true, preview, batchId: null, retryOf: retryOf || null };
     }
     let preview: ReturnType<HrPlanService['previewImport']>;
     let batchId: string | null;
@@ -596,6 +602,7 @@ export class HrAdminService {
     }
 
     const { summary } = preview;
+    this.drafts.record({ kind: 'plan', actor, fileName, mode: 'upsert', fields: null, rows, summary });
     // 重试即使 0 行改动也要留审计：客户说"我改好了重导了"，这条记录就是证据
     if (summary.insert + summary.update > 0 || retryOf) {
       // 合并区间：一批里最早的生效日到最后一行，只重算一次
