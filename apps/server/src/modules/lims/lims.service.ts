@@ -232,6 +232,13 @@ CREATE TABLE IF NOT EXISTS lims_sample (
   kind TEXT NOT NULL DEFAULT 'normal',      -- normal / 现场平行 / 运输空白 ...
   status TEXT NOT NULL DEFAULT 'received',
   received_at TEXT,
+  container TEXT,                           -- 容器/包装：瓶、袋、吸收管等
+  amount_text TEXT,                         -- 数量/规格，保留“2×500mL”这类业务口径
+  preservation TEXT,                        -- 样品级保存条件；为空时继承委托单要求
+  location TEXT,                            -- 库位/货架/冰箱编号
+  anomaly TEXT,                             -- 接收或流转异常：破损、缺量、标签不清等
+  stored_at TEXT,
+  stored_by TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -596,6 +603,8 @@ export class LimsService implements OnModuleInit {
       ['collected_at', 'TEXT'], ['collected_by', 'TEXT'], ['collected_lat', 'REAL'], ['collected_lng', 'REAL'],
       ['collected_addr', 'TEXT'], ['received_by', 'TEXT'], ['received_lat', 'REAL'], ['received_lng', 'REAL'],
       ['cond', 'TEXT'], ['field_note', 'TEXT'],
+      ['container', 'TEXT'], ['amount_text', 'TEXT'], ['preservation', 'TEXT'], ['location', 'TEXT'],
+      ['anomaly', 'TEXT'], ['stored_at', 'TEXT'], ['stored_by', 'TEXT'],
     ];
     for (const [name, ddl] of sampleAdd) if (!sampleCols.has(name)) this.db.exec(`ALTER TABLE lims_sample ADD COLUMN ${name} ${ddl}`);
 
@@ -1086,6 +1095,8 @@ export class LimsService implements OnModuleInit {
     const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
     const rows = this.db.all<any>(
       `SELECT s.id, s.code, s.name, s.kind, s.status, s.received_at AS receivedAt, s.created_at AS createdAt,
+              s.container, s.amount_text AS amountText, s.location, s.anomaly,
+              COALESCE(s.preservation, e.preservation) AS preservation,
               e.id AS entrustId, e.no AS entrustNo, e.client,
               c.name AS categoryName,
               (SELECT COUNT(*) FROM lims_task t WHERE t.sample_id = s.id) AS taskCount,
@@ -1115,8 +1126,89 @@ export class LimsService implements OnModuleInit {
     }
     const t = now();
     this.db.run('UPDATE lims_sample SET status = ? WHERE tenant_id = ? AND id = ?', next, TENANT, sampleId);
-    this.audit('sample', sampleId, 'sample.status', { from: sample.status, to: next, reason: String(body?.reason ?? '').trim() }, actor?.account ?? '-');
-    return { id: sampleId, status: next, updatedAt: t };
+
+    // 入库时允许顺手补齐库位/容器/保存条件；只在传了字段时更新，保留旧的一键入库和移动端调用方式。
+    const extra: Record<string, string> = {};
+    if (next === 'stored') {
+      for (const [bodyKey, col] of [
+        ['location', 'location'], ['container', 'container'], ['amountText', 'amount_text'],
+        ['preservation', 'preservation'], ['anomaly', 'anomaly'],
+      ] as const) {
+        const v = typeof body?.[bodyKey] === 'string' ? body[bodyKey].trim() : '';
+        if (v) extra[col] = v.slice(0, 500);
+      }
+      if (Object.keys(extra).length) {
+        extra.stored_at = t;
+        extra.stored_by = actor?.name ?? '-';
+        const cols = Object.keys(extra);
+        this.db.run(
+          `UPDATE lims_sample SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE tenant_id = ? AND id = ?`,
+          ...cols.map((c) => extra[c]), TENANT, sampleId,
+        );
+      }
+    }
+
+    this.audit('sample', sampleId, 'sample.status', {
+      from: sample.status, to: next, reason: String(body?.reason ?? '').trim(), ...extra,
+    }, actor?.account ?? '-');
+    return this.sampleCard(sampleId);
+  }
+
+  /** 样品资料/库位/异常信息编辑：不改变状态机，只维护随样品流转的业务字段 */
+  updateSampleInfo(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const sample = this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id = ? AND id = ?', TENANT, sampleId);
+    if (!sample) throw new NotFoundException('样品不存在');
+
+    const fields: Array<[string, string, number]> = [
+      ['container', 'container', 100],
+      ['amountText', 'amount_text', 100],
+      ['preservation', 'preservation', 500],
+      ['location', 'location', 200],
+      ['anomaly', 'anomaly', 1000],
+    ];
+    const changes: Record<string, { from: string | null; to: string | null }> = {};
+    const sets: string[] = [];
+    const params: unknown[] = [];
+
+    for (const [bodyKey, col, max] of fields) {
+      if (!(bodyKey in (body ?? {}))) continue;
+      const raw = body[bodyKey];
+      if (raw !== null && raw !== undefined && typeof raw !== 'string') {
+        throw new BadRequestException(`${bodyKey} 必须是字符串`);
+      }
+      const nextValue = String(raw ?? '').trim().slice(0, max) || null;
+      const oldValue = sample[col] ?? null;
+      if (nextValue !== oldValue) {
+        sets.push(`${col} = ?`);
+        params.push(nextValue);
+        changes[bodyKey] = { from: oldValue, to: nextValue };
+      }
+    }
+
+    if (sets.length) {
+      this.db.run(
+        `UPDATE lims_sample SET ${sets.join(', ')} WHERE tenant_id = ? AND id = ?`,
+        ...params, TENANT, sampleId,
+      );
+      this.audit('sample', sampleId, 'sample.info_update', { changes }, actor?.account ?? '-');
+    }
+    return { ok: true, id: sampleId, changed: Object.keys(changes).length, sample: this.sampleCard(sampleId) };
+  }
+
+  sampleDetail(sampleId: string) {
+    const sample = this.sampleCard(sampleId);
+    const events = this.db.all<any>(
+      `SELECT action, detail, actor, created_at AS createdAt
+         FROM lims_audit
+        WHERE tenant_id = ? AND entity = 'sample' AND entity_id = ?
+        ORDER BY created_at DESC, rowid DESC LIMIT 30`,
+      TENANT, sampleId,
+    ).map((row) => {
+      let detail: unknown = {};
+      try { detail = JSON.parse(row.detail || '{}'); } catch { detail = { raw: row.detail }; }
+      return { action: row.action, actor: row.actor, createdAt: row.createdAt, detail };
+    });
+    return { sample, events };
   }
 
   listEntrusts(q: { status?: string; keyword?: string; limit?: string }) {
@@ -1154,7 +1246,9 @@ export class LimsService implements OnModuleInit {
     const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!e) throw new NotFoundException('任务单不存在');
     const samples = this.db.all<any>(
-      `SELECT s.*, c.name AS categoryName FROM lims_sample s
+      `SELECT s.*, c.name AS categoryName, e.preservation AS entrustPreservation
+         FROM lims_sample s
+         JOIN lims_entrust e ON e.id = s.entrust_id
          LEFT JOIN lims_category c ON c.id = s.category_id
         WHERE s.entrust_id = ? ORDER BY s.code`, id,
     );
@@ -1168,7 +1262,9 @@ export class LimsService implements OnModuleInit {
       samples: samples.map((s) => ({
         id: s.id, code: s.code, name: s.name, kind: s.kind, categoryName: s.categoryName, status: s.status,
         receivedAt: s.received_at ?? null, receivedBy: s.received_by ?? null, cond: s.cond ?? null,
-        preservation: s.preservation ?? null, fieldNote: s.field_note ?? null,
+        container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
+        anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
+        fieldNote: s.field_note ?? null,
       })),
       tasks: tasks.map((t) => ({
         id: t.id, sampleId: t.sample_id, itemCode: t.itemCode, itemName: t.itemName,
@@ -2437,7 +2533,8 @@ export class LimsService implements OnModuleInit {
   /** 样品卡片：扫码/点开都走它，字段和移动端一屏对得上 */
   private sampleCard(sampleId: string) {
     const s = this.db.get<any>(
-      `SELECT s.*, e.no AS entrustNo, e.client, e.biz_type AS bizType, c.name AS categoryName
+      `SELECT s.*, e.no AS entrustNo, e.client, e.biz_type AS bizType, e.preservation AS entrustPreservation,
+              c.name AS categoryName
          FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id
          LEFT JOIN lims_category c ON c.id = s.category_id
         WHERE s.tenant_id = ? AND s.id = ?`, TENANT, sampleId,
@@ -2456,6 +2553,9 @@ export class LimsService implements OnModuleInit {
       collectedAt: s.collected_at, collectedBy: s.collected_by,
       collectedLat: s.collected_lat, collectedLng: s.collected_lng, collectedAddr: s.collected_addr,
       fieldNote: s.field_note,
+      container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
+      anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
+      storedAt: s.stored_at ?? null, storedBy: s.stored_by ?? null,
       categoryName: s.categoryName,
       entrust: { id: s.entrust_id, no: s.entrustNo, client: s.client, bizType: s.bizType },
       tasks,
@@ -2508,14 +2608,28 @@ export class LimsService implements OnModuleInit {
     const lat = body?.lat === undefined || body?.lat === null ? null : Number(body.lat);
     const lng = body?.lng === undefined || body?.lng === null ? null : Number(body.lng);
     const cond = String(body?.cond ?? 'normal').trim();
-    if (!['normal', 'cold', 'frozen'].includes(cond)) throw new BadRequestException('保存条件只能是 常温/冷藏/冷冻');
+    if (!['normal', 'cold', 'frozen', 'damaged', 'leak', 'insufficient', 'label_missing'].includes(cond)) {
+      throw new BadRequestException('样品状态/运输条件取值不合法');
+    }
+    const cleanText = (v: unknown) => (typeof v === 'string' ? v.trim().slice(0, 1000) || null : null);
+    const preservation = cleanText(body?.preservation);
+    const container = cleanText(body?.container);
+    const amountText = cleanText(body?.amountText ?? body?.amount_text);
+    const anomaly = cleanText(body?.anomaly);
+    const fieldNote = cleanText(body?.note ?? body?.fieldNote);
     const t = now();
     this.db.run(
       `UPDATE lims_sample SET status = 'received', received_at = ?, received_by = ?, received_lat = ?, received_lng = ?,
-              cond = ? WHERE tenant_id = ? AND id = ?`,
-      t, actor?.name ?? '-', lat, lng, cond, TENANT, sampleId,
+              cond = ?, preservation = COALESCE(?, preservation), container = COALESCE(?, container),
+              amount_text = COALESCE(?, amount_text), anomaly = COALESCE(?, anomaly),
+              field_note = COALESCE(?, field_note)
+        WHERE tenant_id = ? AND id = ?`,
+      t, actor?.name ?? '-', lat, lng, cond, preservation, container, amountText, anomaly, fieldNote, TENANT, sampleId,
     );
-    this.audit('sample', sampleId, 'sample.receive', { at: t, lat, lng, cond, by: actor?.name, collectedAt: card.collectedAt }, actor?.account ?? '-');
+    this.audit('sample', sampleId, 'sample.receive', {
+      at: t, lat, lng, cond, preservation, container, amountText, anomaly, note: fieldNote,
+      by: actor?.name, collectedAt: card.collectedAt,
+    }, actor?.account ?? '-');
     return this.sampleCard(sampleId);
   }
 

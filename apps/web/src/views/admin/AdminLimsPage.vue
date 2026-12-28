@@ -16,6 +16,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
 import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
@@ -51,6 +52,7 @@ const auditRows = ref<AuditRow[]>([]);
 const auditVerify = ref<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } | null>(null);
 const loading = ref(false);
 const error = ref('');
+const sampleDrawerId = ref<string | null>(null);
 
 const statusFilter = ref('');
 const actionFilter = ref('');
@@ -122,6 +124,20 @@ const toast = ref('');
 function say(msg: string) {
   toast.value = msg;
   setTimeout(() => { toast.value = ''; }, 4200);
+}
+
+function openSampleDrawer(id: string) {
+  sampleDrawerId.value = id;
+}
+
+async function moveSample(id: string, status: string, okText: string) {
+  try {
+    await limsApi.sampleStatus(id, status);
+    say(okText);
+    await load();
+  } catch (e) {
+    say(e instanceof Error ? e.message : '状态更新失败');
+  }
 }
 
 // ── 质控 ────────────────────────────────────────────────────
@@ -915,10 +931,30 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <button v-for="f in [['', '全部'], ['received', '待入库'], ['stored', '在库'], ['outbound', '已领用'], ['completed', '已完成'], ['destroyed', '已销毁']]" :key="f[0]" class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
         <span class="grow" /><span class="muted">共 {{ samples.length }} 个样品</span>
       </div>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>样品编号</th><th>委托单位</th><th>类别</th><th>检测进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
-        <tr v-for="s in samples" :key="s.id"><td><div class="mono">{{ s.code }}</div><div class="muted sm">{{ s.name }}</div></td><td>{{ s.client }}<div class="muted sm">{{ s.entrustNo }}</div></td><td>{{ s.categoryName || '—' }}</td><td>{{ s.approvedCount }} / {{ s.taskCount }} 已批准</td><td><span class="badge" :class="s.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[s.status] || s.status }}</span></td><td class="ops" v-if="can('lims:sample:move')"><button v-if="s.status === 'received'" class="btn mini" @click="limsApi.sampleStatus(s.id, 'stored').then(() => { say('样品已入库'); load(); }).catch((e) => say(e.message))">确认入库</button><button v-if="s.status === 'stored'" class="btn mini" @click="limsApi.sampleStatus(s.id, 'outbound').then(() => { say('样品已领用'); load(); }).catch((e) => say(e.message))">领用</button><button v-if="s.status === 'outbound'" class="btn mini ghost" @click="limsApi.sampleStatus(s.id, 'stored').then(() => { say('样品已归还'); load(); }).catch((e) => say(e.message))">归还</button></td></tr>
-        <tr v-if="!samples.length && !loading"><td colspan="6" class="empty">暂无样品记录</td></tr>
+      <div class="tbl-wrap"><table class="tbl sample-tbl"><thead><tr>
+        <th>样品编号/名称</th><th>委托单位</th><th>容器/数量</th><th>保存条件</th><th>库位</th><th>异常</th><th>检测进度</th><th>状态</th><th>操作</th>
+      </tr></thead><tbody>
+        <tr v-for="s in samples" :key="s.id" :class="{ 'row-anomaly': s.anomaly }">
+          <td><div class="mono">{{ s.code }}</div><div class="muted sm">{{ s.name }}</div><div class="muted sm">{{ s.categoryName || '未分类' }}</div></td>
+          <td>{{ s.client }}<div class="muted sm">{{ s.entrustNo }}</div></td>
+          <td>{{ s.container || '—' }}<div class="muted sm">{{ s.amountText || '数量未登记' }}</div></td>
+          <td class="preservation-cell">{{ s.preservation || '按委托要求' }}</td>
+          <td class="mono">{{ s.location || '待分配' }}</td>
+          <td><span v-if="s.anomaly" class="anomaly-text" :title="s.anomaly">{{ s.anomaly }}</span><span v-else class="muted">正常</span></td>
+          <td>{{ s.approvedCount }} / {{ s.taskCount }} 已批准</td>
+          <td><span class="badge" :class="s.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ sampled: '待接样', received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[s.status] || s.status }}</span></td>
+          <td class="ops">
+            <button class="btn mini ghost" @click="openSampleDrawer(s.id)">档案/库位</button>
+            <template v-if="can('lims:sample:move')">
+              <button v-if="s.status === 'received'" class="btn mini primary" @click="openSampleDrawer(s.id)">接收入库</button>
+              <button v-if="s.status === 'stored'" class="btn mini" @click="moveSample(s.id, 'outbound', '样品已领用')">领用</button>
+              <button v-if="s.status === 'outbound'" class="btn mini ghost" @click="moveSample(s.id, 'stored', '样品已归还')">归还</button>
+            </template>
+          </td>
+        </tr>
+        <tr v-if="!samples.length && !loading"><td colspan="9" class="empty">暂无样品记录</td></tr>
       </tbody></table></div>
+      <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
     </template>
 
     <!-- 检测任务 -->
@@ -1825,4 +1861,12 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .qc-hist{border-top:1px dashed rgba(120,170,210,.35);padding-top:10px;display:flex;flex-direction:column;gap:6px}
 .qc-hist-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cfe3fa}
 .qc-hist-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
+.sample-tbl{min-width:1180px}
+.sample-tbl th:nth-child(4),.sample-tbl td:nth-child(4){max-width:190px}
+.sample-tbl td{vertical-align:top}
+.preservation-cell{font-size:12px;line-height:1.55;color:#cfe3fa}
+.anomaly-text{display:inline-block;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#ffb4ab;font-size:12px}
+.row-anomaly{background:rgba(179,69,58,.08)}
+.ops{white-space:nowrap}
+.ops .btn{margin:1px 2px}
 </style>

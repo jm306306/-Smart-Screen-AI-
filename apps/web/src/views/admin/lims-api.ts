@@ -58,6 +58,23 @@ export interface SampleRow {
   id: string; code: string; name: string; kind: string; status: string; receivedAt: string | null; createdAt: string;
   entrustId: string; entrustNo: string; client: string; categoryName: string | null;
   taskCount: number; approvedCount: number;
+  container?: string | null; amountText?: string | null; preservation?: string | null;
+  location?: string | null; anomaly?: string | null;
+}
+
+export interface SampleEvent {
+  action: string; actor: string | null; createdAt: string;
+  detail: Record<string, unknown>;
+}
+
+export interface SampleDetail {
+  sample: SampleRow & {
+    cond?: string | null; fieldNote?: string | null; receivedBy?: string | null;
+    collectedAt?: string | null; collectedBy?: string | null; collectedAddr?: string | null;
+    storedAt?: string | null; storedBy?: string | null;
+    entrust?: { id: string; no: string; client: string; bizType: string };
+  };
+  events: SampleEvent[];
 }
 
 export interface EntrustRow {
@@ -80,6 +97,7 @@ export interface EntrustDetail {
     id: string; code: string; name: string; kind: string; categoryName: string | null; status: string;
     receivedAt?: string | null; receivedBy?: string | null; cond?: string | null;
     preservation?: string | null; fieldNote?: string | null;
+    container?: string | null; amountText?: string | null; location?: string | null; anomaly?: string | null;
   }>;
   tasks: Array<{
     id: string; sampleId: string; itemCode: string; itemName: string; unit: string | null;
@@ -176,9 +194,14 @@ export const limsApi = {
     Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
     return req<{ rows: SampleRow[] }>(`/api/admin/lims/samples${p.toString() ? `?${p}` : ''}`);
   },
-  sampleStatus: (id: string, status: string, reason?: string) =>
+  sampleDetail: (id: string) => req<SampleDetail>(`/api/admin/lims/samples/${id}`),
+  updateSample: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string; changed: number }>(`/api/admin/lims/samples/${id}`, {
+      method: 'PATCH', body: JSON.stringify(body),
+    }),
+  sampleStatus: (id: string, status: string, reason?: string, extra: Record<string, unknown> = {}) =>
     req<{ id: string; status: string }>(`/api/admin/lims/samples/${id}/status`, {
-      method: 'POST', body: JSON.stringify({ status, reason }),
+      method: 'POST', body: JSON.stringify({ status, reason, ...extra }),
     }),
   entrusts: (q: { status?: string; keyword?: string } = {}) => {
     const p = new URLSearchParams();
@@ -380,6 +403,8 @@ export interface MobileSample {
   collectedAt: string | null; collectedBy: string | null;
   collectedLat: number | null; collectedLng: number | null; collectedAddr: string | null;
   fieldNote: string | null; categoryName: string | null;
+  container?: string | null; amountText?: string | null; preservation?: string | null;
+  location?: string | null; anomaly?: string | null;
   entrust: { id: string; no: string; client: string; bizType: string };
   tasks: MobileSampleTask[];
 }

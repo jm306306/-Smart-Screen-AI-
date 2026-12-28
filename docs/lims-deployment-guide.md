@@ -93,7 +93,7 @@
 | 表 | 作用 | 关键列 |
 |---|---|---|
 | `lims_entrust` | 委托单 | `client / biz_type / category_id / status / due_at`；商务扩展见 §4.2.1 |
-| `lims_sample` | 样品 | `code / status(sampled→received→stored→outbound→completed) / received_at / lat,lng` |
+| `lims_sample` | 样品 | `code / status(sampled→received→stored→outbound→completed) / received_at / lat,lng / container / amount_text / preservation / location / anomaly / stored_at,by` |
 | `lims_task` | 检测任务（样品 × 项目） | `status(pending→entered→crossed→reviewed→approved) / result / unit / judge / lod` |
 | `lims_report` | 报告 | `no / status(draft→checked→reviewed→approved→void) / snapshot / verify_code / fingerprint / supersedes / void_reason` |
 | `lims_sign` | 签名（任务三级 + 报告三级） | `step / user_id / pwd_hash / content_hash / signed_at` |
@@ -126,6 +126,25 @@
 - 前端路由：`#/admin/lims/entrusts/:id/print`，含“委托书 / 样品标签 / 交接单 / 商务信息”四个页签和浏览器打印/另存 PDF；打印样式隐藏后台侧边栏、顶栏和操作按钮。
 
 权限口径：`lims:entrust:update`、`lims:resource`、`lims:job` 只发给主管/授权管理角色；普通检测员可处理检测任务和原有委托创建，但不能改发票、税号、金额、分包约定等商务条款。实测 admin 全量放行；`lab01` PATCH 委托商务返回 403，`lab03`（实验室主管）可访问资源台账和商务更新。
+
+#### 4.2.2 样品实物信息、库位与异常闭环（2026-12-28 P0）
+
+`lims_sample` 在采样、接样、状态流转字段上平滑增加：
+
+- 包装数量：`container`（容器/包装）、`amount_text`（数量/规格，保留 `2×500mL` 这类业务文本）
+- 保存与库位：`preservation`（样品级保存要求；为空时详情和打印回退委托单保存要求）、`location`（冷库/样品架/格口）
+- 异常与入库：`anomaly`（破损、泄漏、缺量、标签或冷链异常）、`stored_at / stored_by`
+
+接口：
+
+- `GET /api/admin/lims/samples` 列表直接返回容器、数量、保存条件、库位和异常，支持关键字与状态筛选。
+- `GET /api/admin/lims/samples/:id` 返回样品卡片和最近 30 条样品审计事件；前端“档案/库位”抽屉展示资料表单与流转履历。
+- `PATCH /api/admin/lims/samples/:id` 仅允许 `container / amountText / preservation / location / anomaly`，字符串长度服务端截断，空字符串可清空样品级覆盖值；变更写 `sample.info_update`，记录字段前后值。
+- `POST /api/admin/lims/samples/:id/status` 保持原状态机；`received → stored` 时可顺带提交库位/容器/数量/保存条件/异常，写入 `stored_at / stored_by` 和 `sample.status` 审计。未传库位的旧一键入库仍可执行，不强制历史数据补录。
+- `POST /api/admin/lims/samples/:id/receive` 支持移动端接样时登记运输/外观状态、容器、数量、保存要求、异常和接样备注；异常枚举扩展为 `normal/cold/frozen/damaged/leak/insufficient/label_missing`。
+- 样品标签展示包装、样品级或委托级保存条件、库位；样品交接单展示包装数量与异常/外观说明。
+
+权限口径：样品资料和入库属于一线样品流转，接口使用 `lims:sample:move`，检测员、收样员和主管可操作；商务金额、资源台账、派工调度仍按更高权限收口。2026-12-28 本地实测：admin PATCH 正常写入，非字符串字段返回 400；`lab01` 具备 `lims:sample:move`，可更新库位；`lab03` 空 PATCH 返回 `changed:0`；样品详情可读取 `sample.status` 与 `sample.info_update`，审计表 `lims_audit` 有对应前后值记录。
 
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
@@ -387,7 +406,8 @@ curl -s localhost:8080/api/auth/health        # {"ok":true,...}
 
 - [ ] 建一张现场采样委托 → 补全联系人/费用/发票/保存要求 → 打印委托书、样品标签、样品交接单各一份，核对编号、保存条件和签字位
 - [ ] 用 `lab01` 尝试 PATCH 委托商务信息应返回 403；用主管账号保存成功且审计页可查 `entrust.biz_update`
-- [ ] 移动端接单到场 → 扫码接样 → 录 4 条结果（含单位换算、未检出、超标各 1 条）
+- [ ] 样品库核对容器/数量、保存条件、库位、异常列；打开“档案/库位”修改库位和异常，确认流转履历出现 `sample.info_update`；待入库样品执行“保存并确认入库”后状态、入库人和入库时间正确
+- [ ] 移动端接单到场 → 扫码接样，登记包装数量、冷链/破损/缺量等状态 → 录 4 条结果（含单位换算、未检出、超标各 1 条）
 - [ ] 质控做一次平行样，故意超差 → 出报告被拦 → 复测通过 → 出报告
 - [ ] 任务三级签名（校核/审核/批准，三个不同人），错密码被拒
 - [ ] 报告三级签发 → 打印 A4 单页 → 扫码验真 → 改一位指纹验真显示无效

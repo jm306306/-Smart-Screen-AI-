@@ -51,6 +51,10 @@ const sheet = ref(false);
 const busy = ref(false);
 const cond = ref('normal');
 const fieldNote = ref('');
+const receiveContainer = ref('');
+const receiveAmount = ref('');
+const receivePreservation = ref('');
+const receiveAnomaly = ref('');
 const qrSvg = ref('');
 const qrCode = ref('');
 const qrTarget = ref('');
@@ -462,6 +466,10 @@ async function openCard(s: MobileSample) {
   sheet.value = true;
   cond.value = s.cond ?? 'normal';
   fieldNote.value = s.fieldNote ?? '';
+  receiveContainer.value = s.container ?? '';
+  receiveAmount.value = s.amountText ?? '';
+  receivePreservation.value = s.preservation ?? '';
+  receiveAnomaly.value = s.anomaly ?? '';
   qrSvg.value = '';
   qrCode.value = '';
   void loadPhotos(s.id);
@@ -578,7 +586,11 @@ async function doReceive() {
   if (!sample.value) return;
   busy.value = true;
   if (!gps.value && !gpsBusy.value) gps.value = await locate(5000);
-  const body = { lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null, cond: cond.value, note: fieldNote.value };
+  const body = {
+    lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null, cond: cond.value, note: fieldNote.value,
+    container: receiveContainer.value, amountText: receiveAmount.value,
+    preservation: receivePreservation.value, anomaly: receiveAnomaly.value,
+  };
   const op: QueuedOp = {
     key: newKey(), kind: 'receive', label: `接样 ${sample.value.code}`, at: new Date().toISOString(),
     sampleId: sample.value.id, body,
@@ -801,7 +813,10 @@ const statusText: Record<string, string> = {
   sampled: '待接样', received: '已接样', stored: '在库', outbound: '已出库', completed: '已完成',
   cancelled: '已取消', destroyed: '已销毁',
 };
-const condText: Record<string, string> = { normal: '常温', cold: '冷藏', frozen: '冷冻' };
+const condText: Record<string, string> = {
+  normal: '正常/常温', cold: '冷藏', frozen: '冷冻', damaged: '包装破损',
+  leak: '泄漏', insufficient: '样品量不足', label_missing: '标签缺失',
+};
 const taskStatus: Record<string, string> = { pending: '待录入', entered: '待校核', crossed: '待审核', reviewed: '待批准', approved: '已批准' };
 // 审计动作翻成人话：现场看着 "task.result" 不知道发生了啥
 const actionText: Record<string, string> = {
@@ -1296,7 +1311,14 @@ const actionText: Record<string, string> = {
         <div><span>接样</span><b>{{ fmt(sample.receivedAt) }}</b></div>
         <div><span>接样人</span><b>{{ sample.receivedBy ?? '—' }}</b></div>
         <div><span>接样定位</span><b>{{ sample.receivedLat && sample.receivedLng ? `${sample.receivedLat}, ${sample.receivedLng}` : '未记录' }}</b></div>
-        <div><span>保存条件</span><b>{{ condText[sample.cond ?? ''] ?? '—' }}</b></div>
+        <div><span>外观状态</span><b>{{ condText[sample.cond ?? ''] ?? '—' }}</b></div>
+      </div>
+
+      <div v-if="sample.container || sample.amountText || sample.preservation || sample.location || sample.anomaly" class="lm-extra">
+        <p v-if="sample.container || sample.amountText"><span>包装数量</span>{{ [sample.container, sample.amountText].filter(Boolean).join(' / ') }}</p>
+        <p v-if="sample.preservation"><span>保存条件</span>{{ sample.preservation }}</p>
+        <p v-if="sample.location"><span>库位</span>{{ sample.location }}</p>
+        <p v-if="sample.anomaly" class="is-bad"><span>异常</span>{{ sample.anomaly }}</p>
       </div>
 
       <div class="lm-photos">
@@ -1329,10 +1351,30 @@ const actionText: Record<string, string> = {
       </div>
 
       <template v-if="sample.status === 'sampled'">
-        <label class="lm-field"><span>保存条件</span>
+        <label class="lm-field"><span>运输/外观状态</span>
           <select v-model="cond" class="lm-input">
-            <option value="normal">常温</option><option value="cold">冷藏</option><option value="frozen">冷冻</option>
+            <option value="normal">包装完好、状态正常</option>
+            <option value="cold">冷链运输（冷藏）</option>
+            <option value="frozen">冷冻运输</option>
+            <option value="damaged">包装破损</option>
+            <option value="leak">样品泄漏</option>
+            <option value="insufficient">样品量不足</option>
+            <option value="label_missing">标签缺失/不清</option>
           </select>
+        </label>
+        <div class="lm-field-row">
+          <label class="lm-field"><span>容器/包装</span>
+            <input v-model="receiveContainer" class="lm-input" placeholder="如：500mL棕色瓶" />
+          </label>
+          <label class="lm-field"><span>数量/规格</span>
+            <input v-model="receiveAmount" class="lm-input" placeholder="如：2×500mL" />
+          </label>
+        </div>
+        <label class="lm-field"><span>保存条件</span>
+          <input v-model="receivePreservation" class="lm-input" placeholder="如：2–8℃冷藏避光，24h内分析" />
+        </label>
+        <label class="lm-field"><span>异常说明（可空）</span>
+          <input v-model="receiveAnomaly" class="lm-input" placeholder="温度记录缺失、破损、缺量等" />
         </label>
         <label class="lm-field"><span>接样备注（可空）</span><input v-model="fieldNote" class="lm-input" placeholder="如：冰袋运输，到样 4℃" /></label>
         <p class="lm-tip">定位：{{ geoText(gps) }}（{{ gps ? '已取到' : '未取到，坐标留空' }}）</p>
@@ -1535,7 +1577,11 @@ const actionText: Record<string, string> = {
 .lm-field { display: block; margin-top: 10px; }
 .lm-field > span { display: block; font-size: 12px; color: var(--ink2); margin-bottom: 5px; }
 .lm-field-row { display: flex; gap: 10px; }
-.lm-field-row .lm-field { flex: 1; }
+.lm-field-row .lm-field { flex: 1; min-width: 0; }
+.lm-extra { margin-top: 9px; padding: 9px 11px; border-radius: 10px; background: #f8fafc; display: flex; flex-direction: column; gap: 6px; }
+.lm-extra p { margin: 0; font-size: 12.5px; line-height: 1.5; color: #334155; }
+.lm-extra span { display: inline-block; min-width: 58px; color: #94a3b8; }
+.lm-extra p.is-bad, .lm-extra p.is-bad span { color: #b3261e; }
 .lm-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .lm-choice { border: 1px solid #d7dee9; background: #fff; border-radius: 8px; padding: 6px 9px; font-size: 12.5px; color: var(--ink2); }
 .lm-choice em { font-style: normal; color: var(--ink3); margin-left: 4px; font-size: 11px; }

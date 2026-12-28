@@ -40,6 +40,8 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/hr\/snapshots\/rebuild$/, 'hr:snapshot:rebuild'],
   // 检测实验室：读按域，写按动作；签名的步骤权限在 service 里按 step 再判一次
   ['GET', /^\/api\/admin\/lims\/(dashboard|deployment|samples|board)$/, 'lims:entrust'],
+  ['GET', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:entrust'],
+  ['PATCH', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:sample:move'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
   // 移动端：接样/采样是样品流转动作，扫码和聚合首页属于实验室域日常读
   ['GET', /^\/api\/admin\/lims\/mobile\/home$/, 'lims:task'],

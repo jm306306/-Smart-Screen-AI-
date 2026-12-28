@@ -54,9 +54,19 @@ export class LimsController {
     return this.lims.listSamples({ status: q.status, keyword: q.keyword, limit: q.limit });
   }
 
+  @Get('samples/:id')
+  sampleDetail(@Param('id') id: string) {
+    return this.lims.sampleDetail(id);
+  }
+
   @Post('samples/:id/status')
   sampleStatus(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.updateSampleStatus(id, body, this.who(req));
+  }
+
+  @Patch('samples/:id')
+  updateSample(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateSampleInfo(id, body, this.who(req));
   }
 
   // ── 移动端（现场采样 / 接样）───────────────────────────────

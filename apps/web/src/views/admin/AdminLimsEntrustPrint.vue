@@ -141,7 +141,9 @@
               <div class="label-meta">
                 <span>名称：{{ s.name }}</span>
                 <span>委托单：{{ e.no }}</span>
-                <span>保存条件：{{ e.preservation || '常温/按规范' }}</span>
+                <span>包装：{{ [s.container, s.amountText].filter(Boolean).join(' / ') || '按样品规范' }}</span>
+                <span>保存条件：{{ s.preservation || e.preservation || '常温/按规范' }}</span>
+                <span v-if="s.location">库位：{{ s.location }}</span>
                 <span>接样：{{ s.receivedBy || '待接样' }} {{ fmtDate(s.receivedAt) }}</span>
               </div>
             </div>
@@ -171,7 +173,9 @@
             <tbody>
               <tr v-for="(s, i) in d.samples" :key="s.id">
                 <td>{{ i + 1 }}</td><td class="mono">{{ s.code }}</td><td>{{ s.name }}</td>
-                <td>{{ sampleStatusText(s.status) }}</td><td>　</td><td>{{ condText(s.cond) }}</td>
+                <td>{{ sampleStatusText(s.status) }}</td>
+                <td>{{ [s.container, s.amountText].filter(Boolean).join(' / ') || '　' }}</td>
+                <td>{{ s.anomaly || condText(s.cond) }}</td>
                 <td>{{ s.receivedBy || '　' }}</td><td class="sign-cell" />
               </tr>
               <tr v-for="n in Math.max(0, 6 - d.samples.length)" :key="`blank-${n}`" class="blank-row">
@@ -292,7 +296,10 @@ function sampleStatusText(s: string) {
 }
 function condText(v?: string | null) {
   if (!v) return '　';
-  return ({ normal: '包装完好、状态正常', abnormal: '状态异常', damaged: '包装破损', cold: '冷链正常' } as Record<string, string>)[v] || v;
+  return ({
+    normal: '包装完好、状态正常', abnormal: '状态异常', damaged: '包装破损', cold: '冷链正常',
+    frozen: '冷冻正常', leak: '包装泄漏', insufficient: '样品量不足', label_missing: '标签缺失',
+  } as Record<string, string>)[v] || v;
 }
 function doPrint() { window.print(); }
 function back() { router.push('/admin/lims/entrusts'); }
