@@ -971,7 +971,7 @@ export class LimsService implements OnModuleInit {
     };
   }
 
-  listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string }, viewer?: { id?: string }) {
+  listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string; offset?: string }, viewer?: { id?: string }) {
     const where = ['t.tenant_id = ?'];
     const params: unknown[] = [TENANT];
     if (q.status) { where.push('t.status = ?'); params.push(q.status); }
@@ -982,6 +982,13 @@ export class LimsService implements OnModuleInit {
       const k = `%${q.keyword}%`; params.push(k, k, k, k, k);
     }
     const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const offset = Math.max(0, Number((q as any).offset) || 0);
+    const total = Number(this.db.get<any>(
+      `SELECT COUNT(*) AS n FROM lims_task t
+         JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_entrust e ON e.id = t.entrust_id
+         JOIN lims_item i ON i.id = t.item_id
+        WHERE ${where.join(' AND ')}`, ...params)?.n ?? 0);
     const rows = this.db.all<any>(
       `SELECT t.*, s.code AS sampleCode, s.name AS sampleName, s.kind AS sampleKind,
               e.no AS entrustNo, e.client, e.due_at AS dueAt,
@@ -997,9 +1004,10 @@ export class LimsService implements OnModuleInit {
         WHERE ${where.join(' AND ')}
         ORDER BY CASE t.status WHEN 'pending' THEN 0 WHEN 'entered' THEN 1 WHEN 'crossed' THEN 2 WHEN 'reviewed' THEN 3 ELSE 4 END,
                  e.due_at, s.code, i.sort
-        LIMIT ${limit}`, ...params,
+        LIMIT ${limit} OFFSET ${offset}`, ...params,
     );
     return {
+      total, limit, offset, hasMore: offset + rows.length < total,
       rows: rows.map((t) => ({
         id: t.id, entrustId: t.entrust_id, entrustNo: t.entrustNo, client: t.client, dueAt: t.dueAt,
         sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,

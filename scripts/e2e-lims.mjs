@@ -284,6 +284,19 @@ async function main() {
   check('实验室账号能看自己的待录入', m4.status < 300 && Number(m4.data?.total) >= 0,
     `status=${m4.status} total=${m4.data?.total ?? '-'}`);
 
+  // ── 15. 桌面任务列表分页（不再静默截断 200 条）──────────
+  head('15. 桌面任务列表分页');
+  const t1 = await get('/admin/lims/tasks?limit=10&offset=0', admin.token);
+  const td1 = t1.data ?? {};
+  check('桌面任务列表返回总数', t1.status < 300 && Number(td1.total) >= (td1.rows ?? []).length && td1.limit === 10,
+    `total=${td1.total} rows=${(td1.rows ?? []).length}`);
+  const t2 = await get('/admin/lims/tasks?limit=10&offset=10', admin.token);
+  const ids1 = new Set((td1.rows ?? []).map((r) => r.id));
+  const overlap = (t2.data?.rows ?? []).filter((r) => ids1.has(r.id)).length;
+  check('翻页不重复', overlap === 0, `overlap=${overlap}`);
+  check('hasMore 与 total 自洽', td1.hasMore === (Number(td1.total) > (td1.rows ?? []).length),
+    `hasMore=${td1.hasMore} total=${td1.total}`);
+
   // ── 汇总 ────────────────────────────────────────────────
   const fail = results.filter((r) => !r.ok);
   console.log(`\n${'='.repeat(60)}`);

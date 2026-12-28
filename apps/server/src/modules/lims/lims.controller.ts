@@ -116,7 +116,7 @@ export class LimsController {
   @Get('tasks')
   tasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
     return this.lims.listTasks(
-      { status: q.status, entrustId: q.entrustId, mine: q.mine, keyword: q.keyword, limit: q.limit },
+      { status: q.status, entrustId: q.entrustId, mine: q.mine, keyword: q.keyword, limit: q.limit, offset: q.offset },
       { id: req?.user?.sub },
     );
   }

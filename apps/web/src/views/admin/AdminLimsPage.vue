@@ -40,6 +40,9 @@ const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
 const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
+const taskTotal = ref(0);
+const taskHasMore = ref(false);
+const taskLoadingMore = ref(false);
 const reports = ref<ReportRow[]>([]);
 const samples = ref<import('./lims-api').SampleRow[]>([]);
 const dashboard = ref<import('./lims-api').LimsDashboard | null>(null);
@@ -86,7 +89,10 @@ async function load() {
     } else if (tab.value === 'samples') {
       samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
-      tasks.value = (await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined })).rows;
+      const res = await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
+      tasks.value = res.rows;
+      taskTotal.value = res.total ?? res.rows.length;
+      taskHasMore.value = Boolean(res.hasMore);
       // 已录入的行把库里存的值回填到编辑框，否则用户只看到 placeholder，误以为没存上
       for (const t of tasks.value) if (t.status === 'entered' && !draft[t.id]) draft[t.id] = t.result || '';
       await loadQcMap();
@@ -124,6 +130,29 @@ function say(msg: string) {
  *  - 任务行上直接显示"质控 2/2 通过"或"1 条未通过"，不用点开才知道
  *  - 报告页在生成前就把未通过的批次标红并禁用，别等提交了才 400
  */
+/** 任务列表一页 200 条，翻页时把后面的接在末尾（不整页替换，免得已填的草稿丢焦点） */
+async function loadMoreTasks() {
+  if (taskLoadingMore.value || !taskHasMore.value) return;
+  taskLoadingMore.value = true;
+  try {
+    const res = await limsApi.tasks({
+      status: statusFilter.value || undefined,
+      keyword: keyword.value.trim() || undefined,
+      offset: tasks.value.length,
+    });
+    const seen = new Set(tasks.value.map((t) => t.id));
+    for (const t of res.rows) if (!seen.has(t.id)) tasks.value.push(t);
+    taskTotal.value = res.total ?? tasks.value.length;
+    taskHasMore.value = Boolean(res.hasMore);
+    for (const t of tasks.value) if (t.status === 'entered' && !draft[t.id]) draft[t.id] = t.result || '';
+    await loadQcMap();
+  } catch (e: any) {
+    say(e?.message ?? '加载更多失败');
+  } finally {
+    taskLoadingMore.value = false;
+  }
+}
+
 const qcMap = ref<Record<string, { total: number; pass: number; fail: number }>>({});
 const qcByEntrust = ref<Record<string, { total: number; pass: number; fail: number }>>({});
 const qcFailTotal = computed(() => Object.values(qcByEntrust.value).reduce((n, x) => n + x.fail, 0));
@@ -898,7 +927,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
         <span class="grow" />
         <button v-if="draftIds.length" class="btn mini primary" @click="saveMany">保存本页 {{ draftIds.length }} 条</button>
-        <span class="muted">共 {{ tasks.length }} 条<span v-if="draftIds.length"> · 回车逐条存，可粘贴整列</span></span>
+        <span class="muted">共 {{ taskTotal }} 条<span v-if="tasks.length !== taskTotal"> · 已显示 {{ tasks.length }}</span><span v-if="draftIds.length"> · 回车逐条存，可粘贴整列</span></span>
       </div>
       <div class="tbl-wrap">
         <table class="tbl">
@@ -958,6 +987,11 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             <tr v-if="!tasks.length && !loading"><td colspan="8" class="empty">这个筛选下没有任务</td></tr>
           </tbody>
         </table>
+      </div>
+      <div v-if="taskHasMore" class="more-row">
+        <button class="btn mini" :disabled="taskLoadingMore" @click="loadMoreTasks">
+          {{ taskLoadingMore ? '加载中…' : `加载更多（还有 ${taskTotal - tasks.length} 条）` }}
+        </button>
       </div>
     </template>
 
@@ -1553,6 +1587,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .recent-card { margin-top: 10px; }.recent-row { display: grid; grid-template-columns: 145px 145px 1fr; gap: 12px; padding: 8px 14px; border-bottom: 1px solid rgba(48, 88, 120, .25); color: #9ec3da; font-size: 11px; }.recent-row b { color: #d9efff; font-weight: 500; }
 
 .filters { display: flex; align-items: center; gap: 6px; }
+.more-row { display: flex; justify-content: center; padding: 10px 0 4px; }
 .chip { height: 26px; padding: 0 10px; border-radius: 999px; font-size: 11px; cursor: pointer; background: rgba(14, 34, 50, .8); border: 1px solid rgba(55, 95, 128, .5); color: #9ec3da; }
 .chip.on { background: rgba(30, 140, 190, .3); border-color: #38b3e0; color: #e8f8ff; }
 .chip em { font-style: normal; color: #6f93ab; margin-left: 4px; }

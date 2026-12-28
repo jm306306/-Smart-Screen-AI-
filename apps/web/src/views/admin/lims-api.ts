@@ -168,10 +168,10 @@ export const limsApi = {
     req<{ id: string; no: string; sampleCount: number; taskCount: number }>('/api/admin/lims/entrusts', {
       method: 'POST', body: JSON.stringify(body),
     }),
-  tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string } = {}) => {
+  tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
-    Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
-    return req<{ rows: TaskRow[]; labels: Record<string, string>; steps: LimsSignStep[] }>(
+    Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
+    return req<{ rows: TaskRow[]; total: number; limit: number; offset: number; hasMore: boolean; labels: Record<string, string>; steps: LimsSignStep[] }>(
       `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
     );
   },
