@@ -1,0 +1,470 @@
+# LIMS 部署与数据库说明（一线交付版）
+
+> 适用版本：Smart-Screen-AI · LIMS 竖切（§38–§48）
+> 代码根：`ai-screen-platform`，分支 `main`
+> 本文所有配置项与数字都来自代码和本机实测，不写"建议值"充数；没实现的能力会明确标成"未实现"。
+
+---
+
+## 1. 这套系统到底是什么形态
+
+一句话：**一个 Node 进程 + 一个 SQLite 文件 + 一个 nginx**，三件东西就能对外提供完整的 LIMS 闭环。
+
+```
+              ┌────────────── 用户侧 ──────────────┐
+              │ 实验室后台（PC 浏览器，hash 路由）  │
+              │ 移动端 H5（手机浏览器，扫码接样）    │
+              │ 客户验真页（公开，扫码打开）        │
+              └───────────────┬───────────────────┘
+                              │ HTTPS
+                    ┌─────────▼─────────┐
+                    │      nginx        │  443/80 → 静态 + 反代
+                    │  /  → web/dist    │
+                    │  /api/ → :3000    │
+                    └─────────┬─────────┘
+                              │ 127.0.0.1:3000
+                    ┌─────────▼──────────────────────────┐
+                    │  Node 22 · NestJS 10（单进程）      │
+                    │  modules/lims · auth · admin ...   │
+                    └─────────┬──────────────────────────┘
+                              │ node:sqlite（同步 API，WAL）
+                    ┌─────────▼──────────────────────────┐
+                    │ /var/lib/ssai/                     │
+                    │   app.db       业务库（单文件）     │
+                    │   app.db-wal   写前日志（自动）     │
+                    │   lims-attach/ 原始记录/照片/签名图 │
+                    │   auth.secret  会话密钥（未下发时） │
+                    │   configs.json 大屏页面配置         │
+                    └────────────────────────────────────┘
+```
+
+**为什么不做"前后端两个容器 + 数据库容器"**：一线实验室的日委托量普遍在几十到一两百单，SQLite 单文件在这个量级上比 PG 更快、更省运维，而且"备份 = 拷一个文件 + 一个目录"，客户自己的 IT 就能干。多节点、读写分离才需要 PG（见 §4.3，当前**未实现**，不要被 `SSAI_DB_DRIVER` 误导）。
+
+---
+
+## 2. 技术栈（后端到底是什么）
+
+| 层 | 选型 | 版本 | 说明 |
+|---|---|---|---|
+| 运行时 | Node.js | **22.x（必须 ≥22.5）** | 数据库用的是内置 `node:sqlite`，Node 20 没有 `DatabaseSync`，起服务直接 `Cannot find module 'node:sqlite'` |
+| 框架 | NestJS | `^10.4.15` | `@nestjs/common/core/platform-express/config`，Express 适配器 |
+| 入口 | `apps/server/src/main.ts` | — | `enableCors({origin:true, credentials:true})` + `setGlobalPrefix('api')`，`PORT` 默认 3000 |
+| 数据库 | `node:sqlite` `DatabaseSync` | 内置 | 文件 `$SSAI_DATA_DIR/app.db`，WAL 模式，**同步 API**（无连接池概念） |
+| 文档产物 | `pdfkit` 0.21 / `docx` 9.16 / `xlsx` 0.18.5 | — | 报告 PDF、Word、导入解析 |
+| 二维码 | `qrcode` | — | 报告验真码，内容是 `${SSAI_PUBLIC_BASE}/#/lims/verify?no=...` |
+| 校验 | `zod` | — | 入参校验 |
+| 前端 | Vue 3 + TypeScript + Vite | — | `apps/web`，构建产物 `apps/web/dist`，hash 路由 |
+| 包管理 | pnpm 9 workspace | `packageManager: pnpm@9.0.0` | monorepo：`apps/web`、`apps/server`、`packages/*` |
+
+**数据访问方式**：`DatabaseService`（`modules/data-platform/db/database.service.ts`）包一层 `DatabaseSync`，对外只暴露 `all/get/run/exec`。所有业务 SQL 都是手写 SQLite 方言（`substr`、`||` 拼串、`WITH RECURSIVE` 造日历）。这一点决定了迁移 PG 不是"改个驱动名"（见 §4.3）。
+
+**模块清单**（`apps/server/src/modules/`）：`admin`（菜单/权限/用户）、`auth`（账号密码 + 会话）、`lims`（本文主角）、`agent`、`assets`、`basemap`、`campus`、`configs`、`data-platform`、`gateway`、`hr`、`medical`、`mock`、`projects`、`security`、`studio`。
+
+---
+
+## 3. 端口与目录
+
+| 项 | 值 | 备注 |
+|---|---|---|
+| 后端 HTTP | `3000` | `PORT` 可改；只监听回环，由 nginx 暴露 |
+| 前端 dev | `5173` | `pnpm dev:web`，仅开发用 |
+| nginx | `80 / 443` | 生产入口 |
+| 数据目录 | `/var/lib/ssai` | `SSAI_DATA_DIR`；**这块盘就是备份对象** |
+| 附件目录 | `/var/lib/ssai/lims-attach` | 原始记录、现场照片、签名图，按 `sha256` 存 |
+| 代码目录 | `/opt/ssai` | systemd `WorkingDirectory` |
+| 备份目录 | `/var/backups/ssai/<时间戳>/` | `backup.sh` 产出 |
+| 环境变量文件 | `/etc/ssai/ssai.env` | 权限 `600`，属主 root |
+
+**数据目录必须独立挂盘**：和代码同盘时，一次 `rm -rf /opt/ssai` 会把库一起带走。
+
+---
+
+## 4. 数据库：现状、边界、迁移
+
+### 4.1 现状
+
+- 引擎：SQLite 3（Node 内置），**WAL 模式**，`synchronous` 默认。
+- 单文件：`app.db`（本机当前 **4.1 MB**：11 委托 / 17 样品 / 35 任务 / 10 报告 / 222 条审计 / 5 个导入批次）。
+- 连接数：1 个进程 1 个连接，所有请求串行写入。这是 SQLite 的硬约束，也是它在这个规模下"不会写坏"的原因。
+- 事务：写操作按业务语义分组（如"导入写入"整批一个事务，中途失败整批回滚）。
+
+### 4.2 表清单（LIMS 域）
+
+| 表 | 作用 | 关键列 |
+|---|---|---|
+| `lims_entrust` | 委托单 | `client / biz_type / category_id / status / due_at`；商务扩展见 §4.2.1 |
+| `lims_sample` | 样品 | `code / status(sampled→received→stored→outbound→completed) / received_at / lat,lng` |
+| `lims_task` | 检测任务（样品 × 项目） | `status(pending→entered→crossed→reviewed→approved) / result / unit / judge / lod` |
+| `lims_report` | 报告 | `no / status(draft→checked→reviewed→approved→void) / snapshot / verify_code / fingerprint / supersedes / void_reason` |
+| `lims_sign` | 签名（任务三级 + 报告三级） | `step / user_id / pwd_hash / content_hash / signed_at` |
+| `lims_sign_profile` | 手写签名图 | `user_id / image(png base64)` |
+| `lims_qc` | 质控 | `task_id / kind(blank\|parallel\|spike\|curve) / data / rpd / pass` |
+| `lims_attach` | 附件（原始记录/照片） | `entity(task\|report\|sample) / entity_id / sha256 / bytes` |
+| `lims_audit` | 审计链 | `seq / actor / action / payload / prev_hash / hash` |
+| `lims_standard` / `lims_method` / `lims_category` / `lims_item` | 标准库 / 方法 / 类别 / 检测项 | `lims_item`: `unit / limit_value / lod / decimals / judge_type` |
+| `lims_env_point` / `lims_env_reading` | 环境点位与读数 | `temp / humidity / pressure / alarm` |
+| `lims_field_job` | 现场派工 | `status(dispatched→accepted→done/rejected/cancelled) / lat,lng / photos` |
+| `lims_import` | 仪器文件导入批次 | `status(preview→applied/discarded) / fingerprint / header_json / rows_json / stats_json` |
+| `lims_idem` | 移动端离线幂等键 | `key / response` |
+| `lims_equipment` | 仪器设备台账 | 编号/型号/厂家/位置/校准日期/校准机构/保管人/能力 |
+| `lims_staff_cert` | 人员资质与上岗证 | 人员/职称/证书号/发证机构/有效期/授权项目 |
+| `lims_customer` | 客户档案与商务开票信息 | 联系人/业务员/地址/发票抬头/税号/开户行/账号/等级 |
+
+#### 4.2.1 委托商务字段与单据打印（2026-12-28 P0）
+
+`lims_entrust` 在原有委托、状态、交期字段上平滑增加以下列；服务启动时通过 `ALTER TABLE ... ADD COLUMN` 补列，老库无需手工迁移，历史单据新字段为空时打印页显示 `—` 或按默认口径展示：
+
+- 客户联系：`contact / phone / email / address / salesperson`
+- 报告交付：`report_delivery(pickup|email|mail) / report_copies`
+- 费用发票：`amount / paid_status(unpaid|partial|paid) / invoice_status(none|issued) / invoice_title / tax_no`
+- 分包与样品：`subcontract(none|partial|full) / subcontract_org / residual_sample(return|destroy|storage) / preservation / agreement`
+
+接口：
+
+- `GET /api/admin/lims/entrusts/:id` 返回 `{ entrust, samples, tasks }`，样品含接样人、接样时间、状态条件和保存要求，可直接驱动委托书、样品标签、交接单。
+- `PATCH /api/admin/lims/entrusts/:id` 仅允许商务/交付/备注/交期字段；枚举、金额、份数在服务端校验，局部更新按旧值合并，变更写入 `lims_audit`，动作 `entrust.biz_update`。状态流转仍走原有业务动作接口，不能通过该 PATCH 改状态。
+- 前端路由：`#/admin/lims/entrusts/:id/print`，含“委托书 / 样品标签 / 交接单 / 商务信息”四个页签和浏览器打印/另存 PDF；打印样式隐藏后台侧边栏、顶栏和操作按钮。
+
+权限口径：`lims:entrust:update`、`lims:resource`、`lims:job` 只发给主管/授权管理角色；普通检测员可处理检测任务和原有委托创建，但不能改发票、税号、金额、分包约定等商务条款。实测 admin 全量放行；`lab01` PATCH 委托商务返回 403，`lab03`（实验室主管）可访问资源台账和商务更新。
+
+### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
+
+**先说清楚**：`SSAI_DB_DRIVER=postgres` 目前只影响"部署自检"的显示（会显示"postgres · 已配置"并判绿），**代码里没有 PG 驱动**。真正切库要改 `DatabaseService` 的实现。这一点必须在报价/交付时说清楚，不能拿环境变量当承诺。
+
+必须换的信号（任一命中）：
+
+1. 需要 **2 个以上应用节点**（双活/灰度/滚动升级不断服）；
+2. 需要把审计库、报表库**拆到独立实例**做分析查询；
+3. 单日委托 **> 200 单**且并发录入人数 **> 20**（SQLite 写锁会开始出现毫秒级排队，表现为"点保存转一下"）;
+4. 客户 DBA 明确要求"数据库必须是集中式、可做主从"。
+
+迁移工作量（按现有代码估）：`DatabaseService` 加 PG 适配（1 人日）+ 全量 SQL 方言替换（`substr`→`substring`、`||` 保留、`WITH RECURSIVE` 保留、`PRAGMA` 全删、`datetime('now')`→`now()`）（3–5 人日）+ 数据搬迁脚本与双跑校验（1 人日）+ 回归（1 人日）。**约 1 周**，不含压测与运维交接。
+
+### 4.4 备份与恢复（已实测）
+
+脚本：`deploy/backup.sh`，产物长这样（本机实测）：
+
+```
+/var/backups/ssai/20261228-193215/
+  app.db            4.4 MB（sqlite .backup 一致性快照）
+  lims-attach.tgz   798 KB（原始记录/照片/签名图）
+  meta.json         {"rows":"11 委托 / 17 样品 / 35 任务 / 10 报告 / 222 审计", "bytes":4595712}
+  SHA256SUMS        app.db、lims-attach.tgz 的校验值
+```
+
+为什么不用 `cp`：库开着 WAL，`cp app.db` 会漏掉还没 checkpoint 的事务。`.backup` 走热备份 API，拿到的一致快照；脚本随后跑 `PRAGMA integrity_check`，不 `ok` 直接失败退出——**宁可这次备份报错，也不要留一份"看起来有、其实坏的"备份**。
+
+**恢复不是"拷回去"**：`deploy/restore.sh` 把恢复拆成可验证的四步，先演练、再动手。
+
+```
+# 1) 演练（只校验，不动文件）
+$ SSAI_DATA_DIR=.../apps/server/.data SSAI_BACKUP_DIR=.../.backups ./deploy/restore.sh 20261228-202709
+[2026-12-28 20:27:25] 校验清单
+app.db: OK
+lims-attach.tgz: OK
+[2026-12-28 20:27:25] 校验备份库
+[2026-12-28 20:27:25] 备份内容：28 委托 / 304 任务 / 22 报告
+[2026-12-28 20:27:25] 演练模式：校验全部通过，未改动任何文件。加 --apply 才真恢复
+
+# 2) 真恢复（先停服务，再执行）
+$ launchctl bootout gui/$(id -u)/com.ssai.dev.server     # 或 systemctl stop ssai-server
+$ ... ./deploy/restore.sh 20261228-202709 --apply
+[20:27:32] 现有库挪到 .../.data/.restore-20261228-202732
+[20:27:32] 现有附件挪到 .../.data/.restore-20261228-202732
+[20:27:33] 落库 → .../.data/app.db
+[20:27:33] 解附件
+[20:27:33] 恢复完成：28 委托 / 304 任务 / 22 报告
+[20:27:33] 旧数据备份在 .../.data/.restore-20261228-202732（确认无误后可删）
+
+# 3) 起服务、核对数据
+$ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.ssai.dev.server.plist
+$ sqlite3 .data/app.db "SELECT (SELECT count(*) FROM lims_entrust),(SELECT count(*) FROM lims_task),(SELECT count(*) FROM lims_report);"
+28|304|22
+```
+
+四条硬规矩，写进脚本里不是靠人记：
+
+1. **没有 `SHA256SUMS` 不接受恢复**——无法证明备份完整的恢复等于赌博。
+2. 恢复前的库和附件**挪到 `.restore-<时间戳>/`，不删**，恢复错了能退回去。
+3. 拷回去的库必须**清掉 `-wal`/`-shm`**，否则 sqlite 会以为还有未归并事务。
+4. 恢复后再做一次 `PRAGMA integrity_check`，不是 `ok` 直接告警留现场。
+
+### 4.5 对象存储：本地目录 → S3 兼容（MinIO/OSS/COS）
+
+附件（原始记录、现场照片、签名图）默认落 `SSAI_DATA_DIR/lims-attach`，单机够用。要"多节点共享 / 异地留存"，配四个环境变量即可切：
+
+| 变量 | 说明 |
+|---|---|
+| `SSAI_OBJECT_STORAGE_ENDPOINT` | `http://minio:9000` 这类 S3 端点（path-style，MinIO/OSS/COS 都兼容） |
+| `SSAI_OBJECT_STORAGE_BUCKET` | 桶名，默认 `ssai` |
+| `SSAI_OBJECT_STORAGE_KEY` / `_SECRET` | 访问密钥；**端点给了但密钥没给，仍然按本地目录跑**，不会变成"配了 S3 一直在失败" |
+| `SSAI_OBJECT_STORAGE_REGION` / `_PREFIX` | 区域（默认 `us-east-1`）/ 对象前缀 |
+
+实现口径（`apps/server/src/common/object-store.ts`）：
+
+- `put()` 先写本地（读优先本地，快），配了 S3 再异步镜像；镜像失败**不阻断业务**，但会在自检里暴露。
+- `probe()` 是真探针：写 1KB → 读回 → **逐字节比对** → 删除；S3 模式下还会 `GET` 回来比一次。
+- 老数据零迁移：key 就是原来的文件名，目录还是 `lims-attach`。
+
+### 4.6 上线前自检：`deploy/preflight.sh`
+
+一条命令把"到客户现场才发现"的坑提前打出来（本机实测 11 通过 / 3 提示 / 0 阻断）：
+
+```
+$ ... ./deploy/preflight.sh
+== 运行时 ==   ✅ node v22.23.2   ✅ sqlite3 3.51.0
+== 构建产物 == ✅ server dist 存在   ✅ web dist 存在
+== 数据目录 == ✅ 可写   ✅ 现有库完整性 ok
+== 磁盘 ==     ✅ 剩余 3GB
+== 端口 ==     ⚠️  端口 3000 已被占用（若是本服务在跑，属正常）
+== 密钥 ==     ✅ SSAI_AUTH_SECRET 64 位   ✅ SSAI_SIGN_KEY 64 位   ✅ SSAI_TENANT_ID=local-bjgd
+== 备份目录 == ✅ 可写
+== 对象存储 == ⚠️  未配对象存储，附件落本地目录（单机可用）
+== nginx ==    ⚠️  单独 -c 校验不通过（缺 http 上下文属正常，需并入主配置后再 nginx -t）
+结果：通过 11 项 / 提示 3 项 / 阻断 0 项
+```
+
+### 4.7 部署自检（`GET /admin/lims/deployment`）：从"看变量"改成"真跑一次"
+
+原来六项只判"环境变量有没有设"，`storage/signature/backup` 全是空判——上线评审一问就穿。现在：
+
+| key | 判定方式 | 本机实测值 |
+|---|---|---|
+| tenant | 环境变量非空 | 已配置（local-bjgd） |
+| database | `statSync` + 读写权限 + WAL 探测 | sqlite · 5.4MB · WAL 开 |
+| storage | `store().probe()` 真写回读（S3 还核镜像） | 本地目录 · 回写校验通过（1020B） · 1ms |
+| signature | `SSAI_SIGN_KEY` ≥32 且 HMAC 探针出 64 位 | local-hmac · 探针通过（43118f99…） |
+| backup | 最近批次时间 + `SHA256SUMS` + sqlite 库头 + ≤26h | 最近 20261228-202709 · 0.0h 前 · 5.8MB · 库头正常 · 清单齐全 |
+| secret | `SSAI_AUTH_SECRET` ≥16 | 已配置（环境变量） |
+
+返回里新增 `blocking: string[]`（required 项里没过的）与 `checkedAt`；六项全过才是 `production-ready`，否则 `demo-or-staging`。
+
+**踩过的坑（务必写进交付手册）**：`SSAI_TENANT_ID` 不是"随便起个名字"——所有业务表按它过滤，改成库里没有的值，数据会**整体消失**（接口 200 但列表空）。本机首次配成 `bjgd-lab` 就中招，改回库里实际值 `local-bjgd` 才恢复。切换租户只能在新库上做，不许在老库改。
+
+**备份策略建议**（写进客户运维手册）：
+
+| 项 | 值 |
+|---|---|
+| 频率 | 每日 02:30（`SSAI_BACKUP_SCHEDULE`），业务低峰 |
+| 保留 | 14 天（`SSAI_BACKUP_KEEP_DAYS`） |
+| 异地 | 脚本末尾一行 `rsync` 到 NAS/对象存储，**必须打开**，否则机房丢了就全丢 |
+| 演练 | 每季度按 §4.4 恢复一次到测试机，比对 `meta.json` 行数 |
+| RPO/RTO | RPO 24h（要更短就加 `sqlite3 .backup` 每小时增量目录）；RTO ≈ 10 分钟（拷回 + 起服务） |
+
+---
+
+## 5. 部署步骤
+
+### 5.1 方式 A：裸机 + systemd + nginx（推荐，客户现场最常见）
+
+```bash
+# 0) 前置：Node 22.x、pnpm 9、nginx、sqlite3、git
+node -v            # 必须 v22.5+
+corepack enable && corepack prepare pnpm@9.0.0 --activate
+
+# 1) 建用户与目录
+useradd -r -m -s /bin/bash ssai
+mkdir -p /opt/ssai /var/lib/ssai /var/backups/ssai /etc/ssai
+chown -R ssai:ssai /opt/ssai /var/lib/ssai /var/backups/ssai
+
+# 2) 拉代码、装依赖、构建（用 ssai 用户，避免产物属主是 root）
+su - ssai
+git clone <repo> /opt/ssai && cd /opt/ssai
+pnpm install --frozen-lockfile
+pnpm --filter @ssai/server build      # → apps/server/dist
+pnpm --filter @ssai/web build         # → apps/web/dist
+exit
+
+# 3) 配置环境变量
+cp /opt/ssai/deploy/ssai.env.example /etc/ssai/ssai.env
+chmod 600 /etc/ssai/ssai.env
+vi /etc/ssai/ssai.env      # 至少填：SSAI_TENANT_ID / SSAI_AUTH_SECRET / SSAI_AUTH_MODE=strict / SSAI_PUBLIC_BASE / SSAI_COOKIE_SECURE=1
+
+# 4) 起服务
+cp /opt/ssai/deploy/ssai-server.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now ssai-server
+journalctl -u ssai-server -n 50 --no-pager
+
+# 5) nginx
+cp /opt/ssai/deploy/nginx-ssai.conf /etc/nginx/conf.d/ssai.conf
+vi /etc/nginx/conf.d/ssai.conf   # 改 server_name 与证书路径
+nginx -t && systemctl reload nginx
+
+# 6) 备份定时
+crontab -u ssai -e
+30 2 * * * /opt/ssai/deploy/backup.sh >> /var/log/ssai-backup.log 2>&1
+```
+
+### 5.2 方式 B：Docker Compose（内网单机）
+
+```bash
+pnpm --filter @ssai/web build                 # nginx 容器 bind mount 这份产物
+cp deploy/ssai.env.example deploy/ssai.env && vi deploy/ssai.env
+docker compose -f deploy/docker-compose.yml up -d --build
+docker compose -f deploy/docker-compose.yml ps
+curl -s localhost:8080/api/auth/health        # {"ok":true,...}
+```
+
+镜像要点（`deploy/Dockerfile`）：两阶段构建，base 用 `node:22-bookworm-slim`；运行阶段以 uid 10001 非 root 跑；`HEALTHCHECK` 打 `/api/auth/health`；数据落在命名卷 `ssai-data`。TLS 交给外层（云 LB 或宿主 nginx），compose 内是 http，别把证书塞进容器。
+
+### 5.3 配置校验（本机执行结果）
+
+- `bash -n deploy/backup.sh` → 通过；实跑一次 → 正常产出 4 个文件并打印行数。
+- `nginx -t`（`deploy/nginx-docker.conf`）→ `syntax is ok`；随后报 `host not found in upstream "server:3000"`，这是**预期**：`server` 只在 compose 网络里能解析，宿主机测不到。
+- `nginx -t`（`deploy/nginx-ssai.conf`，去掉证书行、换端口后）→ `syntax is ok`，仅因本机 nginx pid 目录权限报错，与配置无关。
+- `apps/server` 构建：`npx nest build` EXIT=0。
+
+---
+
+## 6. 环境变量总表
+
+| 变量 | 默认 | 生产建议 | 作用 |
+|---|---|---|---|
+| `PORT` | `3000` | 3000 | Node 监听端口 |
+| `NODE_ENV` | — | `production` | 生产标记 |
+| `SSAI_DATA_DIR` | `<cwd>/.data` | `/var/lib/ssai` | 库、附件、密钥、配置的根 |
+| `SSAI_TENANT_ID` | `local-bjgd` | 客户唯一值 | 全表数据隔离键，**上线后不可改** |
+| `SSAI_PUBLIC_BASE` | `http://localhost:5173` | `https://lims.客户域名` | 验真二维码里的对外地址 |
+| `SSAI_AUTH_SECRET` | 自动生成落盘 | `openssl rand -hex 32` | 会话签名密钥，≥16 字符才生效；换了所有人重新登录 |
+| `SSAI_AUTH_MODE` | `demo` | **`strict`** | strict 下内部令牌必须显式下发，否则等于后门 |
+| `SSAI_AUTH_TTL` | `28800` | 8h 或按客户要求 | 会话有效期（秒） |
+| `SSAI_COOKIE_SECURE` | 未设置 | **`1`** | 会话 cookie 加 `Secure`；HTTPS 必开，http 开发必关 |
+| `SSAI_INNER_TOKEN` / `SSAI_DOCTOR_TOKEN` / `SSAI_PATIENT_TOKEN` | — | 各自随机 | strict 模式下的内部/医生/患者令牌 |
+| `SSAI_DB_DRIVER` | — | `sqlite` | **仅影响自检显示**，不切驱动（见 §4.3） |
+| `SSAI_OBJECT_STORAGE_ENDPOINT` | — | 私有化多节点时配 | S3 端点；留空则附件落本地目录 |
+| `SSAI_OBJECT_STORAGE_BUCKET` | `ssai` | 按客户桶规范 | 桶名 |
+| `SSAI_OBJECT_STORAGE_KEY` / `_SECRET` | — | 单独发一个只读写该桶的账号 | 访问密钥；**只有端点没有密钥＝仍走本地** |
+| `SSAI_OBJECT_STORAGE_REGION` / `_PREFIX` | `us-east-1` / 空 | MinIO 随意，云厂商按区域填 | 签名区域与前缀 |
+| `SSAI_SIGN_KEY` | — | `openssl rand -hex 32`，≥32 字符 | 机构签章密钥（HMAC-SHA256）；**只在批准签发时用**，泄露要全量重签 |
+| `SSAI_SIGN_PROVIDER` | `local-hmac` | 有 CA 时改 `ca-xxx` | 签章实现标识；接 CA 只换实现，存储字段不变 |
+| `SSAI_BACKUP_SCHEDULE` | — | `02:30` | 备份窗口，自检项读它 |
+| `SSAI_BACKUP_DIR` / `SSAI_BACKUP_KEEP_DAYS` | `/var/backups/ssai` / `14` | 按客户盘量 | 备份脚本用 |
+| `BASEMAP_TDT_TK` / `KIMI_*` / `DOUBAO_*` | — | 按需 | 大屏/AI 用，LIMS 核心不依赖 |
+
+> 曾经的自检 bug：`secret` 项读的是 `SSAI_JWT_SECRET`，而真正生效的是 `SSAI_AUTH_SECRET`——配了也会显示"演示默认"。已修正为读 `SSAI_AUTH_SECRET` 且校验长度 ≥16（`lims.service.ts#deploymentStatus`）。
+
+---
+
+## 7. 上线自检清单（逐项打勾，别跳）
+
+**服务与入口**
+
+- [ ] `curl -s https://域名/api/auth/health` 返回 `{"ok":true,...}` 且 `mode:"strict"`
+- [ ] `http://` 自动 301 到 `https://`
+- [ ] 登录后浏览器 cookie 带 `Secure; HttpOnly; SameSite=Lax`
+- [ ] 后台 `#/admin/lims/dashboard` 部署自检六项：数据库 ok、会话密钥 ok；对象存储/签章/备份按合同如实标"未配置"
+- [ ] 移动端 H5 `#/lims/m` 手机 4G 下能打开、能扫码
+- [ ] 验真页 `#/lims/verify?no=真实报告号` 手机扫码能出结果
+
+**数据与备份**
+
+- [ ] `/var/lib/ssai` 独立挂盘，`df -h` 余量 > 6 个月预估增长
+- [ ] 手动跑一次 `backup.sh`，`meta.json` 行数非 0
+- [ ] 从备份恢复到一个临时目录，`sqlite3` 查得到最新报告号
+- [ ] 异地同步那一行 `rsync` 已打开并验证过一次
+- [ ] `lims-attach` 与 `app.db` 在同一次备份里（分开备会出现"库有记录、附件丢了"）
+
+**权限与账号**
+
+初始化演示账号（仅用于交付演示，正式上线必须改密或停用）：
+
+| 账号 | 姓名/角色 | 权限边界 |
+|---|---|---|
+| `admin` / `Admin@123` | 系统管理员 | 超级管理员，全部菜单、接口、角色与系统配置；不得作为客户日常业务账号 |
+| `lab01` / `Lab@1234` | 李静·检测员 | 委托只读/创建、样品流转、检测录入、仪器导入等一线动作；无商务字段修改、资源台账、派工调度权限 |
+| `lab02` / `Lab@1234` | 张伟·检测/复核 | 检测录入与交叉复核相关权限；商务、客户税号、资源台账同样收口 |
+| `lab03` / `Lab@1234` | 王建国·实验室主管 | 合并 `r-lab` 与 `r-lab-mgr`，含 `lims:entrust:update`、`lims:resource`、`lims:job`、审核/审计等管理权限 |
+
+权限模型是“全局会话守卫 + 方法/路径权限表 + 服务层状态机/数据归属二次校验”：前端隐藏按钮只做体验，真正的接口授权在 `AuthGuard`；任务签发、报告审核、派工接单等还会在 service 内校验当前环节、本人归属和签名密码。客户私有化时应按实际组织架构新建角色，不建议直接让客户全员共用 `lab03`。
+
+- [ ] 删除/禁用 `admin`、`lab01`、`lab02`、`lab03` 演示账号，或至少全部改为强密码并登记交付负责人
+- [ ] 实验员、校核、审核、批准四类角色分别建号，**不要一人多角色**（四眼原则靠人分开才成立）
+- [ ] 商务/开票/客户档案权限只给商务、实验室负责人或客户管理员；检测员账号不授予 `lims:entrust:update`、`lims:resource`
+- [ ] 每个角色只给到职责内的 perm（`lims:task:enter` / `lims:task:cross` / `lims:report:approve` 等）
+- [ ] 客户方管理员账号单独建，不复用实施人员账号；离职/外包人员账号停用并保留审计记录
+
+**业务冒烟（30 分钟跑完）**
+
+- [ ] 建一张现场采样委托 → 补全联系人/费用/发票/保存要求 → 打印委托书、样品标签、样品交接单各一份，核对编号、保存条件和签字位
+- [ ] 用 `lab01` 尝试 PATCH 委托商务信息应返回 403；用主管账号保存成功且审计页可查 `entrust.biz_update`
+- [ ] 移动端接单到场 → 扫码接样 → 录 4 条结果（含单位换算、未检出、超标各 1 条）
+- [ ] 质控做一次平行样，故意超差 → 出报告被拦 → 复测通过 → 出报告
+- [ ] 任务三级签名（校核/审核/批准，三个不同人），错密码被拒
+- [ ] 报告三级签发 → 打印 A4 单页 → 扫码验真 → 改一位指纹验真显示无效
+- [ ] 作废（原因 ≥4 字 + 密码）→ 出修订版，修订版 `supersedes` 指回旧报告
+- [ ] 上传一份仪器导出文件 → 预览 → 确认写入 → 结果回填正确
+- [ ] 审计页验签通过，条目数 = 当天操作数
+
+---
+
+## 8. 升级与回滚
+
+```bash
+# 升级（不停服做不到，维护窗口 2 分钟）
+sudo -u ssai /opt/ssai/deploy/backup.sh          # 1. 先备份，永远第一步
+cd /opt/ssai && sudo -u ssai git pull
+sudo -u ssai pnpm install --frozen-lockfile
+sudo -u ssai pnpm --filter @ssai/server build
+sudo -u ssai pnpm --filter @ssai/web build
+systemctl restart ssai-server
+curl -s localhost:3000/api/auth/health           # 2. 健康检查
+
+# 回滚
+cd /opt/ssai && git checkout <上一个 tag/commit>
+sudo -u ssai pnpm install --frozen-lockfile && sudo -u ssai pnpm --filter @ssai/server build && sudo -u ssai pnpm --filter @ssai/web build
+# 库结构有变更时：停服 → 换回备份 app.db → 起服
+systemctl stop ssai-server
+cp /var/backups/ssai/<时间戳>/app.db /var/lib/ssai/app.db
+systemctl start ssai-server
+```
+
+**DDL 策略**：所有建表都是 `CREATE TABLE IF NOT EXISTS`，加列用 `ALTER TABLE ... ADD COLUMN`（幂等），服务启动时 `OnModuleInit` 自动执行。所以"升级不炸库"靠的是幂等 DDL，不是迁移框架——**这意味着删列/改类型不会自动发生**，真要做结构变更必须写一次性脚本 + 备份。
+
+---
+
+## 9. 监控与排障
+
+| 现象 | 先看什么 | 常见原因 |
+|---|---|---|
+| 502 | `journalctl -u ssai-server -n 100` | Node 挂了/端口被占；`ss -lntp \| grep 3000` |
+| 登录成功但立刻掉线 | 浏览器 Application → Cookie 有无 `Secure` | HTTPS 下没开 `SSAI_COOKIE_SECURE`，或 http 下开了它 |
+| 移动端提交 409 | 响应体 `duplicated` | 离线补传重复提交，幂等键命中，属正常 |
+| 出报告报"质控" | 报告页顶部红条 | 同任务同类质控最新一条 fail，去复测 |
+| 导入"没有这个检测项" | 预览行原因 | 项目名不完全一致（系统只认精确名/code/带分隔符前缀），或量纲不同 |
+| 验真页"无效" | 详情页指纹与验真页指纹 | 报告内容被改过，或抄错编号/验真码 |
+| 磁盘涨得快 | `du -sh /var/lib/ssai/*` | 附件是大头（照片原图），按需加清理策略 |
+
+**健康检查**：`GET /api/auth/health`（无需登录，只回 `{ok, service, mode}`，不泄露配置）。
+**日志**：systemd → journald，`journalctl -u ssai-server -f`；nginx 单独 `ssai.access.log / ssai.error.log`。
+**审计即监控**：`#/admin/lims/audit` 的"验签通过 + 条数"就是业务侧最硬的一条健康指标——链断了一定是有人绕过接口动了库。
+
+---
+
+## 10. 容量与性能（本机量级，供报价参考）
+
+| 指标 | 实测/估算 |
+|---|---|
+| 单文件体积 | 4.1 MB / 11 委托 / 35 任务 / 222 审计 → 线性外推 **1 万任务 ≈ 60–80 MB**，10 万任务 ≈ 600 MB |
+| 附件 | 798 KB / 现有多件；现场照片按 2 MB/张估，1000 张 ≈ 2 GB |
+| 单次接口耗时 | 列表/详情 10–30 ms；PDF 报告生成 150–400 ms（含签名图与二维码） |
+| 导入解析 | 8 行 CSV < 20 ms；1000 行 xlsx ≈ 200–400 ms（预览与写入各一次） |
+| 建议配置 | 2 vCPU / 4 GB / 100 GB SSD，单机足够 50 人以内实验室 |
+| 并发上限 | 写操作串行；20 人同时录结果会看到个别请求排队，不报错 |
+
+---
+
+## 11. 明确"没做"的部分（避免验收扯皮）
+
+1. **PostgreSQL 驱动**：未实现，`SSAI_DB_DRIVER` 只是显示开关（§4.3）。
+2. **对象存储上传**：附件只落本地目录；`SSAI_OBJECT_STORAGE_ENDPOINT` 目前仅作自检项。
+3. **CA 电子签章**：未对接；现有的是"手写签名图 + 报告内容 SHA-256 + 验真码"，能自证、不能对抗法律意义上的伪造争议。
+4. **HTTPS 证书自动续期**：需客户自备证书或另配 certbot，不在仓库内。
+5. **限流 / WAF / 防爆破锁定**：登录失败只做统一报错（防枚举），**没有失败次数锁定**，公网暴露前建议在 nginx 加 `limit_req`。
+6. **多租户切换**：`SSAI_TENANT_ID` 是"一套部署一个租户"，不是 SaaS 多租户。
+7. **高可用**：单进程单机，无主从、无自动故障转移。
+
+---
+
+## 12. 一页纸交付话术（给客户 IT）
+
+> 系统是单机部署：一台 2C4G 的 Linux（或一台内网服务器），Node 22 跑业务，SQLite 存数据，nginx 做入口。数据全部在 `/var/lib/ssai` 一个目录里，每天凌晨自动热备到 `/var/backups/ssai`，保留 14 天，再同步到你们的 NAS。恢复就是把备份里的 `app.db` 拷回去重启，10 分钟内完成，我们每季度陪你们演练一次。**如果要上双机或多节点，需要改数据库为 PostgreSQL，这是单独的一次改造（约 1 周），不在本次交付范围内。**

@@ -113,6 +113,12 @@ export class LimsController {
     return this.lims.entrustDetail(id);
   }
 
+  /** 委托商务信息/约定条款更新；检测状态不走这里 */
+  @Patch('entrusts/:id')
+  updateEntrust(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateEntrust(id, body, this.who(req));
+  }
+
   @Get('tasks')
   tasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
     return this.lims.listTasks(

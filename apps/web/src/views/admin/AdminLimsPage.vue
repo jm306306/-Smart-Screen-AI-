@@ -899,6 +899,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             <span class="grow" />
             <span class="muted">{{ e.contractNo || '无合同号' }}</span>
             <span class="muted">交期 {{ e.dueAt || '—' }}</span>
+            <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${e.id}/print`" target="_blank" rel="noopener">委托书/标签</a>
           </div>
           <div class="bar">
             <i :style="{ width: e.taskCount ? `${(e.approvedCount / e.taskCount) * 100}%` : '0%' }" />

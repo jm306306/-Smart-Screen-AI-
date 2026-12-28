@@ -199,6 +199,24 @@ CREATE TABLE IF NOT EXISTS lims_entrust (
   status TEXT NOT NULL DEFAULT 'received',
   due_at TEXT,
   note TEXT,
+  -- 商务/交付信息：对标一线 LIMS 的合同委托、开票、报告传递、分包与余样处置
+  contact TEXT,
+  phone TEXT,
+  email TEXT,
+  address TEXT,
+  salesperson TEXT,
+  report_delivery TEXT DEFAULT 'pickup', -- pickup=自取 / email=电子 / mail=邮寄
+  report_copies INTEGER DEFAULT 1,
+  invoice_title TEXT,
+  tax_no TEXT,
+  amount REAL DEFAULT 0,
+  paid_status TEXT DEFAULT 'unpaid',      -- unpaid / partial / paid
+  invoice_status TEXT DEFAULT 'none',    -- none / issued
+  subcontract TEXT DEFAULT 'none',      -- none / partial / full
+  subcontract_org TEXT,
+  residual_sample TEXT DEFAULT 'destroy', -- return / destroy / storage
+  preservation TEXT,
+  agreement TEXT,
   created_by TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -581,6 +599,18 @@ export class LimsService implements OnModuleInit {
     ];
     for (const [name, ddl] of sampleAdd) if (!sampleCols.has(name)) this.db.exec(`ALTER TABLE lims_sample ADD COLUMN ${name} ${ddl}`);
 
+    // 委托商务字段：老库平滑加列，默认值保证历史委托单可打印、可流转
+    const entrustCols = has('lims_entrust');
+    const entrustAdd: Array<[string, string]> = [
+      ['contact', 'TEXT'], ['phone', 'TEXT'], ['email', 'TEXT'], ['address', 'TEXT'], ['salesperson', 'TEXT'],
+      ['report_delivery', "TEXT DEFAULT 'pickup'"], ['report_copies', 'INTEGER DEFAULT 1'],
+      ['invoice_title', 'TEXT'], ['tax_no', 'TEXT'],
+      ['amount', 'REAL DEFAULT 0'], ['paid_status', "TEXT DEFAULT 'unpaid'"], ['invoice_status', "TEXT DEFAULT 'none'"],
+      ['subcontract', "TEXT DEFAULT 'none'"], ['subcontract_org', 'TEXT'],
+      ['residual_sample', "TEXT DEFAULT 'destroy'"], ['preservation', 'TEXT'], ['agreement', 'TEXT'],
+    ];
+    for (const [name, ddl] of entrustAdd) if (!entrustCols.has(name)) this.db.exec(`ALTER TABLE lims_entrust ADD COLUMN ${name} ${ddl}`);
+
     // 派工完成时的位置与例外说明：接单有坐标，报完成也要有——"人到底在不在现场交的单"
     const jobCols = has('lims_field_job');
     const jobAdd: Array<[string, string]> = [
@@ -772,8 +802,8 @@ export class LimsService implements OnModuleInit {
     // 这样"能看全所派工"和"只能接自己的单"是两套权限，不是靠前端藏按钮。
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
-    // 资源台账含客户发票/税号等敏感商务信息，只发给主管/授权角色，普通检测员账号不放
-    const mgrPerms = [...perms, 'lims:job', 'lims:resource'];
+    // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1134,14 +1164,102 @@ export class LimsService implements OnModuleInit {
         WHERE t.entrust_id = ? ORDER BY t.created_at, i.sort`, id,
     );
     return {
-      entrust: { id: e.id, no: e.no, client: e.client, contractNo: e.contract_no, bizType: e.biz_type, status: e.status, dueAt: e.due_at, note: e.note },
-      samples: samples.map((s) => ({ id: s.id, code: s.code, name: s.name, kind: s.kind, categoryName: s.categoryName, status: s.status })),
+      entrust: this.mapEntrustRow(e),
+      samples: samples.map((s) => ({
+        id: s.id, code: s.code, name: s.name, kind: s.kind, categoryName: s.categoryName, status: s.status,
+        receivedAt: s.received_at ?? null, receivedBy: s.received_by ?? null, cond: s.cond ?? null,
+        preservation: s.preservation ?? null, fieldNote: s.field_note ?? null,
+      })),
       tasks: tasks.map((t) => ({
         id: t.id, sampleId: t.sample_id, itemCode: t.itemCode, itemName: t.itemName,
         unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
         result: t.result, judge: t.judge, status: t.status, analyst: t.analyst,
       })),
     };
+  }
+
+  private mapEntrustRow(e: any) {
+    return {
+      id: e.id, no: e.no, client: e.client, contractNo: e.contract_no, bizType: e.biz_type,
+      status: e.status, dueAt: e.due_at, note: e.note, createdAt: e.created_at, createdBy: e.created_by ?? null,
+      contact: e.contact ?? '', phone: e.phone ?? '', email: e.email ?? '', address: e.address ?? '',
+      salesperson: e.salesperson ?? '', reportDelivery: e.report_delivery ?? 'pickup',
+      reportCopies: Number(e.report_copies ?? 1), invoiceTitle: e.invoice_title ?? '', taxNo: e.tax_no ?? '',
+      amount: Number(e.amount ?? 0), paidStatus: e.paid_status ?? 'unpaid', invoiceStatus: e.invoice_status ?? 'none',
+      subcontract: e.subcontract ?? 'none', subcontractOrg: e.subcontract_org ?? '',
+      residualSample: e.residual_sample ?? 'destroy', preservation: e.preservation ?? '', agreement: e.agreement ?? '',
+    };
+  }
+
+  /** 委托商务信息局部更新：只开放白名单字段，状态流转仍走原有业务接口，避免 PATCH 绕过流程 */
+  updateEntrust(id: string, body: any, actor: { account?: string; name?: string }) {
+    const existing = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!existing) throw new NotFoundException('任务单不存在');
+
+    const textFields: Array<[string, string]> = [
+      ['contact', 'contact'], ['phone', 'phone'], ['email', 'email'], ['address', 'address'],
+      ['salesperson', 'salesperson'], ['invoiceTitle', 'invoice_title'], ['taxNo', 'tax_no'],
+      ['subcontractOrg', 'subcontract_org'], ['preservation', 'preservation'], ['agreement', 'agreement'], ['note', 'note'],
+    ];
+    const enumFields: Record<string, { col: string; values: string[] }> = {
+      reportDelivery: { col: 'report_delivery', values: ['pickup', 'email', 'mail'] },
+      paidStatus: { col: 'paid_status', values: ['unpaid', 'partial', 'paid'] },
+      invoiceStatus: { col: 'invoice_status', values: ['none', 'issued'] },
+      subcontract: { col: 'subcontract', values: ['none', 'partial', 'full'] },
+      residualSample: { col: 'residual_sample', values: ['return', 'destroy', 'storage'] },
+    };
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    const changes: Record<string, { from: unknown; to: unknown }> = {};
+
+    for (const [camel, col] of textFields) {
+      if (body?.[camel] === undefined) continue;
+      const value = String(body[camel] ?? '').trim() || null;
+      if ((existing[col] ?? null) !== value) {
+        sets.push(`${col} = ?`); params.push(value);
+        changes[camel] = { from: existing[col] ?? null, to: value };
+      }
+    }
+    for (const [camel, conf] of Object.entries(enumFields)) {
+      if (body?.[camel] === undefined) continue;
+      const value = String(body[camel]);
+      if (!conf.values.includes(value)) throw new BadRequestException(`${camel} 取值不合法`);
+      if (existing[conf.col] !== value) {
+        sets.push(`${conf.col} = ?`); params.push(value);
+        changes[camel] = { from: existing[conf.col], to: value };
+      }
+    }
+    if (body?.amount !== undefined) {
+      const amount = Number(body.amount);
+      if (!Number.isFinite(amount) || amount < 0) throw new BadRequestException('合同金额必须是非负数字');
+      if (Number(existing.amount ?? 0) !== amount) {
+        sets.push('amount = ?'); params.push(amount);
+        changes.amount = { from: Number(existing.amount ?? 0), to: amount };
+      }
+    }
+    if (body?.reportCopies !== undefined) {
+      const copies = Math.floor(Number(body.reportCopies));
+      if (!Number.isInteger(copies) || copies < 1 || copies > 99) throw new BadRequestException('报告份数需为 1–99 的整数');
+      if (Number(existing.report_copies ?? 1) !== copies) {
+        sets.push('report_copies = ?'); params.push(copies);
+        changes.reportCopies = { from: Number(existing.report_copies ?? 1), to: copies };
+      }
+    }
+    if (body?.dueAt !== undefined) {
+      const dueAt = String(body.dueAt ?? '').trim() || null;
+      if (dueAt && Number.isNaN(Date.parse(dueAt))) throw new BadRequestException('交期格式不正确');
+      if ((existing.due_at ?? null) !== dueAt) {
+        sets.push('due_at = ?'); params.push(dueAt);
+        changes.dueAt = { from: existing.due_at ?? null, to: dueAt };
+      }
+    }
+
+    if (!sets.length) return { ok: true, id, changed: 0 };
+    sets.push('updated_at = ?'); params.push(now());
+    params.push(TENANT, id);
+    this.db.run(`UPDATE lims_entrust SET ${sets.join(', ')} WHERE tenant_id = ? AND id = ?`, ...params);
+    this.audit('entrust', id, 'entrust.biz_update', { no: existing.no, changes }, actor?.account ?? '-');
+    return { ok: true, id, changed: Object.keys(changes).length };
   }
 
   listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string; offset?: string }, viewer?: { id?: string }) {

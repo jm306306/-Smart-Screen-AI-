@@ -62,10 +62,30 @@ export interface SampleRow {
 
 export interface EntrustRow {
   id: string; no: string; client: string; contractNo: string | null; bizType: string;
-  status: string; dueAt: string | null; note: string | null; createdAt: string;
+  status: string; dueAt: string | null; note: string | null; createdAt: string; createdBy?: string | null;
   sampleCount: number; taskCount: number; approvedCount: number; failCount: number;
   /** 已存在有效报告时回填单号，前端据此禁掉"再出一份" */
   reportNo?: string | null; reportStatus?: string | null;
+  contact?: string; phone?: string; email?: string; address?: string; salesperson?: string;
+  reportDelivery?: 'pickup' | 'email' | 'mail'; reportCopies?: number;
+  invoiceTitle?: string; taxNo?: string; amount?: number;
+  paidStatus?: 'unpaid' | 'partial' | 'paid'; invoiceStatus?: 'none' | 'issued';
+  subcontract?: 'none' | 'partial' | 'full'; subcontractOrg?: string;
+  residualSample?: 'return' | 'destroy' | 'storage'; preservation?: string; agreement?: string;
+}
+
+export interface EntrustDetail {
+  entrust: EntrustRow;
+  samples: Array<{
+    id: string; code: string; name: string; kind: string; categoryName: string | null; status: string;
+    receivedAt?: string | null; receivedBy?: string | null; cond?: string | null;
+    preservation?: string | null; fieldNote?: string | null;
+  }>;
+  tasks: Array<{
+    id: string; sampleId: string; itemCode: string; itemName: string; unit: string | null;
+    limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null;
+    status: string; analyst: string | null;
+  }>;
 }
 
 export interface TaskRow {
@@ -169,6 +189,11 @@ export const limsApi = {
   createEntrust: (body: Record<string, unknown>) =>
     req<{ id: string; no: string; sampleCount: number; taskCount: number }>('/api/admin/lims/entrusts', {
       method: 'POST', body: JSON.stringify(body),
+    }),
+  entrustDetail: (id: string) => req<EntrustDetail>(`/api/admin/lims/entrusts/${id}`),
+  updateEntrust: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string; changed: number }>(`/api/admin/lims/entrusts/${id}`, {
+      method: 'PATCH', body: JSON.stringify(body),
     }),
   tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
