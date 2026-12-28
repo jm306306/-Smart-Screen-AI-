@@ -264,6 +264,26 @@ async function main() {
   check('部署自检项可枚举', Array.isArray(depItems) && depItems.length >= 5,
     Array.isArray(depItems) ? depItems.map((x) => `${x.label}=${x.ok ? 'ok' : 'no'}`).join(' ') : JSON.stringify(dep.data).slice(0, 120));
 
+  // ── 14. 移动端待录入列表（分页 / 搜索 / 门禁）────────────
+  head('14. 移动端待录入列表');
+  const m1 = await get('/admin/lims/mobile/tasks?status=pending&limit=3', admin.token);
+  const md = m1.data ?? {};
+  check('移动端列表可分页', m1.status < 300 && (md.rows ?? []).length <= 3 && md.total >= (md.rows ?? []).length,
+    `total=${md.total} rows=${(md.rows ?? []).length} hasMore=${md.hasMore}`);
+  check('行上带限值与可选单位', Boolean(md.rows?.[0]?.limitOp) && (md.rows?.[0]?.unitOptions ?? []).includes(md.rows?.[0]?.unit),
+    `${md.rows?.[0]?.limitOp} ${md.rows?.[0]?.limitValue} ${md.rows?.[0]?.unit} · ${(md.rows?.[0]?.unitOptions ?? []).join('/')}`);
+  check('hasMore 与 total 自洽', md.hasMore === (md.total > (md.rows ?? []).length), `hasMore=${md.hasMore} total=${md.total}`);
+  const m2 = await get(`/admin/lims/mobile/tasks?status=pending&keyword=${encodeURIComponent('YP')}&limit=50`, admin.token);
+  const md2 = m2.data ?? {};
+  check('关键词过滤生效', m2.status < 300 && (md2.rows ?? []).length > 0
+    && (md2.rows ?? []).every((r) => String(r.sampleCode).includes('YP')),
+    `total=${md2.total}`);
+  const m3 = await get('/admin/lims/mobile/tasks?status=bogus', admin.token);
+  check('非法状态被拒', m3.status === 400, `status=${m3.status}`);
+  const m4 = await get('/admin/lims/mobile/tasks?status=pending&limit=1', lab1.token);
+  check('实验室账号能看自己的待录入', m4.status < 300 && Number(m4.data?.total) >= 0,
+    `status=${m4.status} total=${m4.data?.total ?? '-'}`);
+
   // ── 汇总 ────────────────────────────────────────────────
   const fail = results.filter((r) => !r.ok);
   console.log(`\n${'='.repeat(60)}`);

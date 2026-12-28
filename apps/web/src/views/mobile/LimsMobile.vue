@@ -10,7 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router';
 import {
   limsApi, limsJobApi, limsMobileApi, limsQualityApi,
-  type EnvPoint, type FieldJob, type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
+  type EnvPoint, type FieldJob, type LimsMeta, type MobileHome, type MobileSample, type MobileTaskRow, type MobileTodoRow, type SampleRow,
 } from '../admin/lims-api';
 import { flushQueue, geoText, loadQueue, locate, newKey, saveQueue, type Geo, type QueuedOp } from './lims-offline';
 
@@ -191,6 +191,46 @@ function loadEnvQueue(): EnvPending[] { try { return JSON.parse(localStorage.get
 const envQueue = ref<EnvPending[]>(loadEnvQueue());
 function saveEnvQueue() { try { localStorage.setItem(ENV_Q, JSON.stringify(envQueue.value)); } catch { /* 隐私模式忽略 */ } }
 const calc = ref<{ taskId: string; label: string; display: string; judge: string; steps: string[] } | null>(null);
+
+/* ── 待录入列表（分页 + 搜索 + 单位）──────────────────────────
+ * 首页 todos 每组成 20 条是有意的（一屏看全），但录入页不能只给 20 条还不说还有多少：
+ * 检测员干完这 20 条会以为活干完了。这里单独拉 mobile/tasks，给总数、翻页和搜索。 */
+const mTasks = ref<MobileTaskRow[]>([]);
+const mTotal = ref(0);
+const mKeyword = ref('');
+const mLoading = ref(false);
+const mHasMore = ref(false);
+const mOffset = ref(0);
+const unitPick = ref<Record<string, string>>({});
+function ensureUnit(t: MobileTaskRow) { if (!unitPick.value[t.id]) unitPick.value[t.id] = t.unit; }
+async function loadMobileTasks(reset = false) {
+  if (mLoading.value) return;
+  mLoading.value = true;
+  try {
+    const offset = reset ? 0 : mOffset.value;
+    const r = await limsMobileApi.tasks({ status: 'pending', keyword: mKeyword.value.trim() || undefined, limit: 20, offset });
+    mTasks.value = reset ? r.rows : [...mTasks.value, ...r.rows];
+    mTotal.value = r.total;
+    mOffset.value = offset + r.rows.length;
+    mHasMore.value = r.hasMore;
+    for (const t of r.rows) {
+      if (drafts.value[t.id] === undefined) drafts.value[t.id] = t.result ? String(t.result) : '';
+      if (!unitPick.value[t.id]) unitPick.value[t.id] = t.unit;
+    }
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '待录入加载失败', 'bad');
+  } finally { mLoading.value = false; }
+}
+function loadMoreTasks() { void loadMobileTasks(false); }
+/** 存完把焦点交给下一条：手上是试管不是鼠标，少点一次就少一次 */
+async function focusNextTask(id: string) {
+  await nextTick();
+  const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-mtid]'));
+  if (!inputs.length) return;
+  const still = inputs.findIndex((el) => el.dataset.mtid === id);
+  const at = Math.min(still >= 0 ? still : 0, inputs.length - 1);
+  inputs[at]?.focus();
+}
 
 const auditRows = ref<Array<{ id?: string; action: string; actor: string; createdAt: string; detail?: unknown }>>([]);
 const drawer = ref(false);
@@ -551,19 +591,28 @@ function openTask(t: MobileTodoRow) {
   calc.value = null;
   if (drafts.value[t.id] === undefined) drafts.value[t.id] = t.result ? String(t.result) : '';
 }
-async function saveResult(t: MobileTodoRow) {
+async function saveResult(t: MobileTodoRow, unitIn?: string) {
   const raw = String(drafts.value[t.id] ?? '').trim();
   if (!raw) return showToast('先填结果值', 'warn');
   if (!/^-?\d+(\.\d+)?$/.test(raw)) return showToast('结果只能是数字，检出限以下请填数值（系统会标注未检出）', 'warn');
+  const unit = unitIn || t.unit;
   const key = newKey();
   savingId.value = t.id;
-  const body = { result: raw, unit: t.unit, clientReqId: key };
+  const body = { result: raw, unit, clientReqId: key };
   try {
     if (!navigator.onLine) throw new Error('offline');
-    const r = await limsApi.enterResult(t.id, raw, t.unit, key);
-    calc.value = { taskId: t.id, label: `${t.sampleCode} · ${t.itemName}`, display: r.calc.display, judge: r.judge, steps: r.calc.steps };
+    const r = await limsApi.enterResult(t.id, raw, unit, key);
+    calc.value = { taskId: t.id, label: `${t.sampleCode} · ${t.itemName}（${unit}）`, display: r.calc.display, judge: r.judge, steps: r.calc.steps };
     if (task.value?.id === t.id) task.value = { ...t, status: r.status, result: r.calc.display, judge: r.judge };
+    // 已录入的不再是"待录入"，从手机列表里摘掉；总数同步减一，不留在页面上装样子
+    if (mTasks.value.some((x) => x.id === t.id)) {
+      mTasks.value = mTasks.value.filter((x) => x.id !== t.id);
+      mTotal.value = Math.max(0, mTotal.value - 1);
+      mOffset.value = Math.max(0, mOffset.value - 1);
+      mHasMore.value = mTasks.value.length < mTotal.value;
+    }
     showToast(`已保存 ${r.calc.display} · ${r.judge === 'pass' ? '合格' : r.judge === 'fail' ? '不合格' : '—'}`);
+    void focusNextTask(t.id);
     await loadHome(true);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
@@ -669,6 +718,7 @@ onMounted(() => {
   watch(tab, (t) => {
     if (t === 'reg') { void loadSampled(); void loadMeta(); }
     if (t === 'more') { void loadAudit(); void loadSampled(); void loadEnvPoints(); }
+    if (t === 'test') void loadMobileTasks(true);
     if (t === 'test' || t === 'todo') void loadHome(true);
     if (t === 'todo' || t === 'home') void loadJobs();
   }, { immediate: true });
@@ -953,26 +1003,41 @@ const actionText: Record<string, string> = {
       <!-- 检测录入 -->
       <section v-else-if="tab === 'test'" class="lm-sec">
         <div class="lm-card">
-          <div class="lm-card__hd"><h3>待录入结果</h3><span class="lm-muted">{{ testRows.length }} 项</span></div>
-          <p class="lm-tip">只填数值，单位和修约、检出限、判定由服务端算；断网会先存本地。</p>
+          <div class="lm-card__hd">
+            <h3>待录入结果</h3>
+            <span class="lm-muted">{{ mTotal }} 条<template v-if="mTasks.length < mTotal"> · 已显示 {{ mTasks.length }}</template></span>
+          </div>
+          <div class="lm-search">
+            <input v-model="mKeyword" class="lm-input" placeholder="搜样品编号 / 单号 / 客户 / 项目" enterkeyhint="search" @keyup.enter="loadMobileTasks(true)" />
+            <button class="lm-link" type="button" @click="loadMobileTasks(true)">搜</button>
+          </div>
+          <p class="lm-tip">只填数值，修约、检出限、判定由服务端算；单位选错会被拦（量纲不会硬转）。断网先存本地。</p>
           <div v-if="calc" class="lm-calc lm-calc--top">
             <strong>{{ calc.label }} → {{ calc.display }} · {{ calc.judge === 'pass' ? '合格' : calc.judge === 'fail' ? '不合格' : '不判定' }}</strong>
             <p v-for="(s, i) in calc.steps" :key="i">{{ i + 1 }}. {{ s }}</p>
           </div>
-          <div v-for="t in testRows" :key="t.id" class="lm-test">
+          <div v-for="(t, i) in mTasks" :key="t.id" class="lm-test">
             <div class="lm-test__hd">
               <strong>{{ t.sampleCode }} · {{ t.itemName }}</strong>
-              <span class="lm-chip">{{ t.unit }}</span>
+              <span class="lm-chip">{{ t.limitOp }} {{ t.limitValue }} {{ t.unit }}</span>
             </div>
             <p class="lm-task__sub">{{ t.entrustNo }} · {{ t.client }}<template v-if="t.dueAt"> · 交期 {{ fmt(t.dueAt) }}</template></p>
             <div class="lm-input-row">
-              <input v-model="drafts[t.id]" class="lm-input lm-input--num" inputmode="decimal" placeholder="填结果值" />
-              <button class="lm-btn" type="button" :disabled="savingId === t.id" @click="saveResult(t)">
+              <input v-model="drafts[t.id]" :data-mtid="t.id" class="lm-input lm-input--num" inputmode="decimal"
+                :placeholder="`填结果值（${unitPick[t.id] || t.unit}）`" @focus="ensureUnit(t)" />
+              <select v-if="t.unitOptions && t.unitOptions.length > 1" v-model="unitPick[t.id]" class="lm-unit" @focus="ensureUnit(t)">
+                <option v-for="u in t.unitOptions" :key="u" :value="u">{{ u }}</option>
+              </select>
+              <button class="lm-btn" type="button" :disabled="savingId === t.id" @click="saveResult(t, unitPick[t.id])">
                 {{ savingId === t.id ? '保存中' : '保存' }}
               </button>
             </div>
+            <p v-if="i === 0 && mTasks.length > 1" class="lm-tip lm-tip--mini">存完自动跳到下一条，接着敲就行</p>
           </div>
-          <p v-if="!testRows.length" class="lm-empty">没有待录入任务（样品要先接样）</p>
+          <button v-if="mHasMore" class="lm-btn lm-btn--block lm-btn--ghost" type="button" :disabled="mLoading" @click="loadMoreTasks">
+            {{ mLoading ? '加载中…' : `加载更多（还有 ${mTotal - mTasks.length} 条）` }}
+          </button>
+          <p v-if="!mTasks.length" class="lm-empty">{{ mKeyword ? '这个关键词没搜到待录入任务' : '没有待录入任务（样品要先接样）' }}</p>
         </div>
         <div v-if="queue.length" class="lm-card">
           <div class="lm-card__hd"><h3>待补传</h3><span class="lm-muted">{{ queue.length }} 条</span></div>
@@ -1321,6 +1386,13 @@ const actionText: Record<string, string> = {
 .lm-scan__btn:active { background: #e0edff; }
 .lm-scan__hint { margin: 8px 0 10px; font-size: 11.5px; color: var(--ink3); text-align: center; }
 .lm-input-row { display: flex; gap: 8px; }
+/* 搜索行：输入框吃满，右边一个小"搜"，别做成两个等宽控件 */
+.lm-search { display: flex; align-items: center; gap: 8px; margin: 8px 0 2px; }
+.lm-search .lm-input { flex: 1; }
+/* 单位选择：只在该项目能换算时才出现（mg/L → μg/L 这类），没有就只显示限值里的单位 */
+/* 单位下拉固定在输入框右侧：手机上默认宽度会窄到看不见"mg/L"，必须给死宽度 */
+.lm-unit { flex: none; width: 86px; height: 42px; border: 1px solid #d7dee9; border-radius: 10px; padding: 0 4px; font-size: 12.5px; background: #f8fafc; color: var(--ink2); }
+.lm-tip--mini { margin-top: 4px; font-size: 11.5px; opacity: .8; }
 .lm-input { width: 100%; box-sizing: border-box; border: 1px solid #d7dee9; border-radius: 10px; padding: 10px 11px; font-size: 14px; color: var(--ink); background: #fff; }
 .lm-input:focus { outline: none; border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
 .lm-input--num { font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 600; letter-spacing: .02em; }

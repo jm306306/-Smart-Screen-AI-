@@ -2034,6 +2034,65 @@ export class LimsService implements OnModuleInit {
     return { kpi, lifecycle, todos, reports, serverTime: now() };
   }
 
+  /**
+   * 移动端"我的待录入/待校核…"列表（分页 + 搜索 + 单位选项）。
+   *
+   * 为什么不复用 mobileHome 里的 todos：首页是"一眼看全"，每组建 20 条是有意的，
+   * 但录入页只给 20 条且不说"还有 51 条"，检测员干完这 20 条会以为活干完了。
+   * 所以录入列表单独给：总数、翻页、按样品/单号/客户/项目搜，并且按权限门禁。
+   */
+  mobileTasks(q: { status?: string; keyword?: string; limit?: string; offset?: string }, perms: string[] = []) {
+    const can = (p: string) => perms.includes('*') || perms.includes(p);
+    const status = q.status || 'pending';
+    const gate: Record<string, string> = {
+      pending: 'lims:task:enter', entered: 'lims:task:cross',
+      crossed: 'lims:task:review', reviewed: 'lims:task:approve',
+    };
+    const perm = gate[status];
+    if (!perm) throw new BadRequestException('这个状态没有移动端列表');
+    if (!can(perm)) throw new ForbiddenException('你的角色没有这一步的权限');
+
+    const where = ['t.tenant_id = ?', 't.status = ?'];
+    const params: unknown[] = [TENANT, status];
+    // 与首页同一口径：待录入必须样品已接样，没接样的样品不该出现在手机上"能填"的列表里
+    if (status === 'pending') where.push('s.received_at IS NOT NULL');
+    if (q.keyword) {
+      where.push('(s.code LIKE ? OR e.no LIKE ? OR e.client LIKE ? OR i.name LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k, k);
+    }
+
+    const from = `FROM lims_task t
+      JOIN lims_sample s ON s.id = t.sample_id
+      JOIN lims_entrust e ON e.id = t.entrust_id
+      JOIN lims_item i ON i.id = t.item_id
+     WHERE ${where.join(' AND ')}`;
+    const total = Number(this.db.get<any>(`SELECT COUNT(*) AS c ${from}`, ...params)?.c ?? 0);
+    const limit = Math.min(50, Math.max(1, Number(q.limit) || 20));
+    const offset = Math.max(0, Number(q.offset) || 0);
+    const rows = this.db.all<any>(
+      `SELECT t.id, t.status, t.result, t.judge, t.updated_at AS updatedAt,
+              s.id AS sampleId, s.code AS sampleCode, s.name AS sampleName, s.received_at AS sampleReceivedAt,
+              e.no AS entrustNo, e.client, e.due_at AS dueAt,
+              i.name AS itemName, i.code AS itemCode, i.unit,
+              i.limit_op AS limitOp, i.limit_value AS limitValue, i.decimals
+         ${from}
+       ORDER BY COALESCE(e.due_at, '9999') ASC, s.code, i.sort
+       LIMIT ${limit} OFFSET ${offset}`, ...params,
+    ).map((r: any) => ({
+      ...r,
+      // 手机上不让人记"μ"和"u"的区别：能换算到项目单位的都列出来，选错量纲服务端会拦
+      unitOptions: this.unitOptionsFor(r.unit),
+    }));
+    return { rows, total, limit, offset, status, hasMore: offset + rows.length < total };
+  }
+
+  /** 项目单位 → 可接受的输入单位（含自身），来自 UNIT_CONVERSIONS 白名单 */
+  private unitOptionsFor(unit: string): string[] {
+    if (!unit) return [];
+    const from = UNIT_CONVERSIONS.filter((c) => c.to === unit).map((c) => c.from);
+    return [unit, ...from.filter((u) => u !== unit)];
+  }
+
   /** 样品卡片：扫码/点开都走它，字段和移动端一屏对得上 */
   private sampleCard(sampleId: string) {
     const s = this.db.get<any>(

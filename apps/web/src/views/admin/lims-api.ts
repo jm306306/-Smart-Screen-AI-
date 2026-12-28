@@ -319,6 +319,12 @@ export interface MobileTodoRow {
 }
 export interface MobileTodoGroup { key: string; label: string; status: string; count: number; rows: MobileTodoRow[] }
 
+/** 移动端录入列表的行：比首页待办多两个字段——限值（手机上也要能看判没判超）和可选单位 */
+export interface MobileTaskRow extends MobileTodoRow {
+  limitOp: string; limitValue: number | null; decimals: number | null; unitOptions: string[];
+}
+export interface MobileTaskList { rows: MobileTaskRow[]; total: number; limit: number; offset: number; status: string; hasMore: boolean }
+
 export interface MobileHome {
   kpi: {
     inLab: number; pendingReceive: number; pendingEnter: number; pendingCross: number;
@@ -353,6 +359,15 @@ export type ScanResult =
 
 export const limsMobileApi = {
   home: () => req<MobileHome>('/api/admin/lims/mobile/home'),
+  /** 录入列表：分页 + 搜索。limit 最大 50，offset 从 0 起 */
+  tasks: (q: { status?: string; keyword?: string; limit?: number; offset?: number }) => {
+    const p = new URLSearchParams();
+    if (q.status) p.set('status', q.status);
+    if (q.keyword) p.set('keyword', q.keyword);
+    if (q.limit) p.set('limit', String(q.limit));
+    if (q.offset) p.set('offset', String(q.offset));
+    return req<MobileTaskList>(`/api/admin/lims/mobile/tasks?${p.toString()}`);
+  },
   scan: (code: string) => req<ScanResult>('/api/admin/lims/scan', { method: 'POST', body: JSON.stringify({ code }) }),
   collect: (id: string, body: { lat?: number | null; lng?: number | null; addr?: string; note?: string; takenAt?: string }) =>
     req<MobileSample>(`/api/admin/lims/samples/${id}/collect`, { method: 'POST', body: JSON.stringify(body) }),

@@ -68,6 +68,15 @@ export class LimsController {
     return this.lims.mobileHome(req?.user?.perms ?? []);
   }
 
+  /** 移动端待办列表：分页 + 搜索 + 每行可输入单位（录入页用，避免"只给 20 条"的错觉） */
+  @Get('mobile/tasks')
+  mobileTasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    return this.lims.mobileTasks(
+      { status: q.status, keyword: q.keyword, limit: q.limit, offset: q.offset },
+      req?.user?.perms ?? [],
+    );
+  }
+
   @Post('scan')
   scan(@Body() body: any) {
     return this.lims.scan(body?.code);
