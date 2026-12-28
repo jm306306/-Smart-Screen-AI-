@@ -185,6 +185,8 @@ export interface PlanImportBatch {
   }>;
 }
 
+export type EmpImportMode = 'upsert' | 'update-only';
+
 export interface EmpImportChange { field: string; label: string; before: unknown; after: unknown }
 export interface EmpImportItem {
   line: number; action: 'create' | 'update' | 'noop' | 'error';
@@ -300,12 +302,13 @@ export const hrApi = {
     req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
 
   /** 员工导入：试算（只读）与落库是同一套判定，预览说几行、导入就几行 */
-  previewEmpImport: (rows: Array<Record<string, unknown>>) =>
+  /** mode：upsert=匹配不到就新建（首次交接）；update-only=只维护老员工，不给人凭空造人 */
+  previewEmpImport: (rows: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert') =>
     req<EmpImportPreview>('/api/admin/hr/employees/import/preview',
-      { method: 'POST', body: JSON.stringify({ rows }) }),
-  importEmployees: (rows: Array<Record<string, unknown>>, fileName: string) =>
+      { method: 'POST', body: JSON.stringify({ rows, mode }) }),
+  importEmployees: (rows: Array<Record<string, unknown>>, fileName: string, mode: EmpImportMode = 'upsert') =>
     req<{ batchId: string; summary: EmpImportPreview['summary'] }>('/api/admin/hr/employees/import',
-      { method: 'POST', body: JSON.stringify({ rows, fileName }) }),
+      { method: 'POST', body: JSON.stringify({ rows, fileName, mode }) }),
   empImportBatches: (limit = 20) =>
     req<{ rows: EmpImportBatch[] }>(`/api/admin/hr/employee-imports?limit=${limit}`),
   revertEmpImport: (id: string) =>

@@ -88,6 +88,8 @@ interface Parsed {
   present: Record<string, boolean>;
 }
 
+export type EmpImportMode = 'upsert' | 'update-only';
+
 export interface EmpImportPreviewRow {
   line: number;
   action: 'create' | 'update' | 'noop' | 'error';
@@ -316,7 +318,11 @@ export class HrEmpImportService {
 
   /* ============================ 试算 ============================ */
 
-  preview(raw: Array<Record<string, unknown>>): {
+  /**
+   * mode=upsert：匹配不到就新建（默认，适合首次交接花名册）
+   * mode=update-only：匹配不到直接报错，不新建（适合"以我的表为准维护，但别给我造人"）
+   */
+  preview(raw: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert'): {
     rows: EmpImportPreviewRow[];
     summary: { create: number; update: number; noop: number; error: number; total: number };
   } {
@@ -326,7 +332,11 @@ export class HrEmpImportService {
       const { emp, ambiguous } = this.match(p);
       const errors = [...p.errors];
       // 写了部门但对不上，上面已经报「部门不存在」，这里不再叠一条"没填部门"让人误会
-      if (!emp && !p.deptId && !p.deptName) errors.push('新增员工必须填部门（按工号改老员工可留空）');
+      if (!emp && mode === 'update-only') {
+        errors.push('仅更新模式：没匹配到在职员工（要新建一个人请切回「允许新增」）');
+      } else if (!emp && !p.deptId && !p.deptName) {
+        errors.push('新增员工必须填部门（按工号改老员工可留空）');
+      }
       if (ambiguous) errors.push(`「${p.name}」在${p.deptName}有 ${ambiguous} 条在职记录，请补工号再导`);
       let action: EmpImportPreviewRow['action'] = 'error';
       let changes: EmpImportPreviewRow['changes'] = [];
@@ -361,12 +371,12 @@ export class HrEmpImportService {
 
   /* ============================ 应用 ============================ */
 
-  apply(raw: Array<Record<string, unknown>>, fileName: string, actor: string, ip: string): {
+  apply(raw: Array<Record<string, unknown>>, fileName: string, actor: string, ip: string, mode: EmpImportMode = 'upsert'): {
     batchId: string;
     summary: { create: number; update: number; noop: number; error: number; total: number };
   } {
     this.ensure();
-    const preview = this.preview(raw);
+    const preview = this.preview(raw, mode);
     if (!preview.rows.length) throw new BadRequestException('没有可导入的行');
     if (preview.summary.error) {
       throw new BadRequestException(`还有 ${preview.summary.error} 行校验不通过，先把错误改完再导入（试算里能看到具体行号）`);

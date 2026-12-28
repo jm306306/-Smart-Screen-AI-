@@ -13,7 +13,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow,
-  type EmpImportBatch, type EmpImportPreview } from './hr-api';
+  type EmpImportBatch, type EmpImportMode, type EmpImportPreview } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
 import { empTemplateCsv, parseEmpFile, type EmpImportRowInput } from './emp-import';
 import { configApi, getBootstrap } from './admin-api';
@@ -253,6 +253,8 @@ async function commitImport() {
  */
 const empImp = reactive({
   open: false,
+  /** 首次交接用 upsert；日常维护用 update-only，谁没在表里就报错，不悄无声息建人 */
+  mode: 'upsert' as EmpImportMode,
   fileName: '',
   fields: [] as string[],
   rows: [] as EmpImportRowInput[],
@@ -288,7 +290,10 @@ async function onPickEmpFile(e: Event) {
     if (!parsed.ok) throw new Error(parsed.message ?? '文件解析失败');
     empImp.fields = parsed.fields;
     empImp.rows = parsed.rows;
-    empImp.preview = await hrApi.previewEmpImport(parsed.rows as unknown as Array<Record<string, unknown>>);
+    empImp.preview = await hrApi.previewEmpImport(
+      parsed.rows as unknown as Array<Record<string, unknown>>,
+      empImp.mode,
+    );
   } catch (err: any) {
     empImp.error = err?.message ?? '解析失败';
     empImp.rows = [];
@@ -307,6 +312,7 @@ async function commitEmpImport() {
     const res = await hrApi.importEmployees(
       empImp.rows as unknown as Array<Record<string, unknown>>,
       empImp.fileName || '员工台账',
+      empImp.mode,
     );
     const s = res.summary;
     toast.value = `导入完成：新增 ${s.create} 人、更新 ${s.update} 人（批次 ${res.batchId}，可在「导入记录」整批退回）`;
@@ -320,6 +326,51 @@ async function commitEmpImport() {
   } finally {
     empImp.importing = false;
   }
+}
+
+/** 切模式要重算：同一个文件在 upsert 下是"新增 1 人"，在 update-only 下可能是"1 行错误"，不能沿用旧试算 */
+async function switchEmpMode(mode: EmpImportMode) {
+  if (empImp.mode === mode) return;
+  empImp.mode = mode;
+  if (!empImp.rows.length) return;
+  empImp.error = '';
+  try {
+    empImp.preview = await hrApi.previewEmpImport(
+      empImp.rows as unknown as Array<Record<string, unknown>>,
+      mode,
+    );
+  } catch (err: any) {
+    empImp.error = err?.message ?? '重新试算失败';
+  }
+}
+
+/** 把这次试算导出成 CSV：几百行没人会逐行滚，客户要的是能拿去签字的差异表 */
+function exportEmpDiff() {
+  if (!empImp.preview) return;
+  const esc = (v: unknown) => {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const head = ['行号', '动作', '工号', '姓名', '部门', '改动', '问题'];
+  const body = empImp.preview.rows.map((r) => [
+    r.line,
+    EMP_TEXT[r.action] ?? r.action,
+    r.empNo,
+    r.name,
+    r.deptName,
+    r.changes.map((c) => `${c.label} ${c.before ?? ''}→${c.after ?? ''}`).join('；'),
+    r.errors.join('；'),
+  ]);
+  const summ = empImp.preview.summary;
+  const meta = [`# 文件：${empImp.fileName || '未命名'}`, `# 模式：${empImp.mode === 'upsert' ? '允许新增' : '仅更新'}`, `# 新增 ${summ.create} / 更新 ${summ.update} / 无变化 ${summ.noop} / 错误 ${summ.error}`];
+  // 注释行、表头、数据行各自是"一行"，别把字符串当数组去 map
+  const lines = [...meta.map((m) => esc(m)), head.map((h) => esc(h)).join(','), ...body.map((r) => r.map((c) => esc(c)).join(','))];
+  const csv = `\uFEFF${lines.join('\r\n')}\r\n`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.download = `员工导入差异-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 async function openEmpBatches() {
@@ -1805,6 +1856,22 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <span class="imp-file">{{ empImp.fileName || '未选择文件' }}</span>
             <span v-if="empImp.fields.length" class="muted">已识别：{{ empImp.fields.length }} 列</span>
           </div>
+          <div class="imp-mode">
+            <span class="dim">导入模式</span>
+            <button
+              class="btn mini"
+              :class="empImp.mode === 'upsert' ? 'primary' : 'ghost'"
+              @click="switchEmpMode('upsert')"
+            >允许新增（首次交接）</button>
+            <button
+              class="btn mini"
+              :class="empImp.mode === 'update-only' ? 'primary' : 'ghost'"
+              @click="switchEmpMode('update-only')"
+            >仅更新（不建人）</button>
+            <span class="muted">
+              {{ empImp.mode === 'upsert' ? '匹配不到的人会新建；适合第一次把花名册导进来' : '匹配不到直接报错；适合日常维护，防止表里多出几个人' }}
+            </span>
+          </div>
           <p class="imp-hint">
             <b>有工号按工号认人，没工号按「姓名 + 部门」唯一匹配</b>；<b>空单元格 = 不改</b>（新建时空着用默认值）。
             同一个人出现两次、部门不存在、新增缺部门、工号对不上都会在试算里标红，整批导入会被拒绝，不会导一半。
@@ -1817,6 +1884,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               <span class="badge st-idle">无变化 {{ empImp.preview.summary.noop }}</span>
               <span class="badge st-alarm" v-if="empImp.preview.summary.error">错误 {{ empImp.preview.summary.error }}</span>
               <span class="muted">共 {{ empImp.preview.summary.total }} 行</span>
+              <button class="btn mini ghost imp-export" @click="exportEmpDiff">导出差异 CSV</button>
             </div>
             <div class="imp-tbl-wrap">
               <table class="tbl imp-tbl">
@@ -1827,9 +1895,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
                   <tr v-for="it in empImp.preview.rows" :key="it.line" :class="`imp-row-${it.action}`">
                     <td class="mono dim">{{ it.line }}</td>
                     <td><span class="badge" :class="EMP_CLASS[it.action]">{{ EMP_TEXT[it.action] }}</span></td>
-                    <td class="mono">{{ it.empNo || '（新）' }}</td>
-                    <td>{{ it.name || '—' }}</td>
-                    <td>{{ it.deptName || '—' }}</td>
+                    <td class="mono nowrap">{{ it.empNo || '（新）' }}</td>
+                    <td class="nowrap">{{ it.name || '—' }}</td>
+                    <td class="nowrap">{{ it.deptName || '—' }}</td>
                     <td class="emp-diff">
                       <template v-if="it.changes.length">
                         <span v-for="c in it.changes" :key="c.field" class="emp-chg">
@@ -2205,6 +2273,14 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 </template>
 
 <style scoped>
+/* 员工导入：模式切换与差异导出贴在试算上方，避免用户不知道"这批会不会建人" */
+.imp-mode {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  margin: 10px 0 6px; font-size: 12px;
+}
+.imp-export { margin-left: auto; }
+.imp-mode .muted { flex-basis: 100%; line-height: 1.5; }
+
 /* 员工导入：一行里常有多列变化，允许换行，别把表格撑成横向滚动 */
 .emp-diff { min-width: 320px; }
 .emp-chg {
