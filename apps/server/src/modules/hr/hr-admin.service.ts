@@ -475,7 +475,14 @@ export class HrAdminService {
       throw new ConflictException(`部门已存在：${name}`);
     }
     const kind = body.kind === undefined ? cur.kind : this.oneOf(body.kind, DEPT_KINDS, '部门类型');
-    const plan = body.headcountPlan === undefined ? Number(cur.headcount_plan) : this.num(body.headcountPlan, '编制人数', 0, 9999);
+    // 编制不许在这里直接改：审批流的价值就在于"改数必须有人批"，
+    // 留一个编辑弹窗能改编制，等于这条规则只在界面上成立。
+    if (body.headcountPlan !== undefined && Number(body.headcountPlan) !== Number(cur.headcount_plan)) {
+      throw new BadRequestException(
+        '编制变更需走审批：请在组织编制页提交编制变更申请（变更审批），通过后才会写入版本',
+      );
+    }
+    const plan = Number(cur.headcount_plan);
     const city = body.city === undefined ? (cur.city ?? '北京') : (this.text(body.city, '城市', 0, 16, false) || '北京');
     this.db.run(
       'UPDATE hr_department SET name=?, kind=?, city=?, headcount_plan=? WHERE id = ?',
@@ -500,7 +507,10 @@ export class HrAdminService {
     return { ok: true, id };
   }
 
-  /** 手工补录一条编制版本（导入客户历史 / 纠正录错的生效日） */
+  /**
+   * 直接写一条编制版本的老接口（§26 起停止对外服务）。
+   * 保留方法体是给导入/初始化这类系统内部用例，HTTP 层已经拦掉，避免绕过审批。
+   */
   createPlanVersion(body: Record<string, unknown>, req?: any) {
     const deptId = this.text(body.deptId, '部门', 1, 40);
     const plan = this.num(body.plan, '编制人数', 0, 9999);

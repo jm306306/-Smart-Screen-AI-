@@ -110,6 +110,40 @@ export interface PlanImportPreview {
   };
 }
 
+export interface PlanRequestSummary {
+  pending: number;
+  approved: number;
+  rejected: number;
+  /** 我提交过的单量 */
+  mine: number;
+}
+
+/** 一张变更单据：调编制或退导入，都要有人提、有人批，通过了才生效 */
+export interface PlanRequest {
+  id: string;
+  kind: 'adjust' | 'revert';
+  title: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  submitBy: string;
+  submitAt: string;
+  reviewBy: string | null;
+  reviewAt: string | null;
+  reviewNote: string | null;
+  appliedAt: string | null;
+  result: Record<string, unknown> | null;
+  batchId: string | null;
+  picks: Array<{ deptId: string; effectiveDay: string }> | null;
+  /** 当前会话能否审批（提交人不能自审） */
+  canReview?: boolean;
+  isMine?: boolean;
+  items: Array<{
+    deptId: string; deptName: string; effectiveDay: string;
+    action: 'insert' | 'update' | 'delete';
+    oldPlan: number | null; newPlan: number | null; note: string;
+  }>;
+}
+
 /** 一次导入 = 一个批次，可整批回退 */
 export interface PlanImportBatch {
   id: string;
@@ -193,6 +227,42 @@ export const hrApi = {
       `/api/admin/hr/plan-imports/${encodeURIComponent(id)}/revert`,
       { method: 'POST', body: JSON.stringify(picks && picks.length ? { items: picks } : {}) },
     ),
+
+  /* ---------- 编制变更审批（提报 — 审核 — 生效） ---------- */
+
+  /** 变更单据概要：待审数量给按钮角标用 */
+  planRequestSummary: () =>
+    req<{ pending: number; approved: number; rejected: number; mine: number }>('/api/admin/hr/plan-requests/summary'),
+
+  /** 单据列表；status 为空时给最近的（待审的排前面由后端按时间倒序保证） */
+  planRequests: (status?: string, limit = 30) =>
+    req<{ rows: PlanRequest[]; summary: PlanRequestSummary }>(
+      `/api/admin/hr/plan-requests?${status ? `status=${encodeURIComponent(status)}&` : ''}limit=${limit}`,
+    ),
+
+  /** 提交变更申请：kind=adjust 给 items，kind=revert 给 batchId(+picks) */
+  submitPlanRequest: (body: {
+    kind: 'adjust' | 'revert';
+    reason: string;
+    title?: string;
+    items?: Array<{ deptId: string; effectiveDay: string; plan: number; note?: string }>;
+    batchId?: string;
+    picks?: Array<{ deptId: string; effectiveDay: string }>;
+  }) => req<PlanRequest>('/api/admin/hr/plan-requests', { method: 'POST', body: JSON.stringify(body) }),
+
+  /** 通过并生效（只有这一步会真正写版本表 / 执行回退） */
+  approvePlanRequest: (id: string, note = '') =>
+    req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/approve`,
+      { method: 'POST', body: JSON.stringify({ note }) }),
+
+  /** 驳回：必须写原因，后端同样校验 */
+  rejectPlanRequest: (id: string, note: string) =>
+    req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/reject`,
+      { method: 'POST', body: JSON.stringify({ note }) }),
+
+  /** 撤销：只能撤自己提的、仍在待审的单 */
+  cancelPlanRequest: (id: string) =>
+    req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
 
   jobs: (params: Record<string, string | undefined> = {}) => {
     const q = new URLSearchParams();

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { HrAdminService } from './hr-admin.service';
 import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
@@ -105,7 +105,10 @@ export class HrAdminController {
   /** 补录/调整一条编制版本；生效日 ≤ 今天，落库后同步部门当前编制并重算当日快照 */
   @Post('plan-versions')
   createPlanVersion(@Body() body: Record<string, unknown>, @Req() req?: any) {
-    return this.hr.createPlanVersion(body, req);
+    // 历史遗留的直写口：§26 起编制只能"提申请 → 审批 → 生效"，或走批量导入（本身带批次与回退）
+    throw new BadRequestException(
+      '编制版本不再支持直接写入：请提交编制变更申请（/api/admin/hr/plan-requests），历史数据请走批量导入',
+    );
   }
 
   /**

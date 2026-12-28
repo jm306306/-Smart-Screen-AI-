@@ -1,0 +1,83 @@
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { HrPlanRequestService, PlanRequestKind } from './hr-plan-request.service';
+
+/**
+ * 编制变更审批（/api/admin/hr/plan-requests）
+ *
+ * 分工很清楚：
+ *  - 提交：业务侧（HR 专员、客户经理）提"我要把某部门某天的编制改成多少"，或"把某个导入批次退掉"；
+ *  - 审批：管理侧（HR 负责人）看明细、看原因，决定通过还是驳回；
+ *  - 生效：只有 approve 会真正写版本表并重算快照。
+ *
+ * 主体一律取会话（req.user），不接受请求体里的操作人——否则审计里那句"某人改过"就不可信了。
+ */
+@Controller('admin/hr/plan-requests')
+export class HrPlanRequestController {
+  constructor(private readonly svc: HrPlanRequestService) {}
+
+  private actorOf(req?: any): string {
+    return req?.user?.name ?? req?.user?.sub ?? req?.user?.account ?? 'unknown';
+  }
+
+  /** 待审数量角标 + 我提过的单量 */
+  @Get('summary')
+  summary(@Req() req?: any) {
+    return this.svc.summary(this.actorOf(req));
+  }
+
+  /** 单据列表：可按状态过滤（pending/approved/rejected/cancelled） */
+  @Get()
+  list(@Query() q: Record<string, string>, @Req() req?: any) {
+    const operator = this.actorOf(req);
+    const rows = this.svc.list(q.status, Number(q.limit ?? 30)).map((r) => ({
+      ...r,
+      // 前端据此把"通过/驳回"置灰：自己不批自己的单，不用等后端报错才知道
+      canReview: r.status === 'pending' && r.submitBy !== operator,
+      isMine: r.submitBy === operator,
+    }));
+    return { rows, summary: this.svc.summary(operator) };
+  }
+
+  @Get(':id')
+  detail(@Param('id') id: string) {
+    const row = this.svc.get(id);
+    return row ?? { id, notFound: true };
+  }
+
+  /**
+   * 提交变更申请。
+   *  - kind=adjust：items=[{deptId, effectiveDay, plan, note}]
+   *  - kind=revert：batchId + 可选 picks=[{deptId, effectiveDay}]
+   */
+  @Post()
+  submit(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    const kind = String(body.kind ?? '') as PlanRequestKind;
+    return this.svc.submit({
+      kind,
+      reason: String(body.reason ?? ''),
+      title: body.title === undefined ? undefined : String(body.title),
+      operator: this.actorOf(req),
+      items: Array.isArray(body.items) ? (body.items as any[]) : undefined,
+      batchId: body.batchId === undefined ? undefined : String(body.batchId),
+      picks: Array.isArray(body.picks) ? (body.picks as any[]) : null,
+    });
+  }
+
+  /** 通过并生效：写版本 / 执行回退，然后按最早生效日重算快照 */
+  @Post(':id/approve')
+  approve(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.svc.approve(id, this.actorOf(req), body.note === undefined ? '' : String(body.note));
+  }
+
+  /** 驳回：必须写原因 */
+  @Post(':id/reject')
+  reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.svc.reject(id, this.actorOf(req), String(body.note ?? ''));
+  }
+
+  /** 撤销：只能撤自己的、且仍在待审的单 */
+  @Post(':id/cancel')
+  cancel(@Param('id') id: string, @Req() req?: any) {
+    return this.svc.cancel(id, this.actorOf(req));
+  }
+}

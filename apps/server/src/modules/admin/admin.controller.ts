@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { AdminService } from './admin.service';
 
 /** 管理端统一契约：响应直接给数据体（前端 fetch 后取 json） */
@@ -7,8 +7,8 @@ export class AdminController {
   constructor(private readonly admin: AdminService) {}
 
   @Get('bootstrap')
-  bootstrap(@Query('role') role?: string) {
-    return this.admin.bootstrap(role || 'admin');
+  bootstrap(@Query('role') role?: string, @Req() req?: any) {
+    return this.admin.bootstrap(role || 'admin', req?.user);
   }
 
   @Get('alarms')

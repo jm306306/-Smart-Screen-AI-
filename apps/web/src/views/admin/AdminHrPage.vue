@@ -12,7 +12,7 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
@@ -75,6 +75,8 @@ const planDlg = reactive({
   plan: 0,
   day: '',
   note: '',
+  /** 变更原因：审批人据此判断该不该批，比"备注"重要，所以单列一个必填项 */
+  reason: '',
   saving: false,
   error: '',
   today: (() => {
@@ -90,9 +92,31 @@ async function openPlanHistory(r: DepartmentRow) {
   planDlg.plan = r.headcountPlan;
   planDlg.day = planDlg.today;
   planDlg.note = '';
+  planDlg.reason = '';
   planDlg.error = '';
   planDlg.rows = [];
   await loadPlanHistory();
+}
+
+/**
+ * 部门编辑里的"编制人数"只读：从这儿跳到变更申请，把部门与当前值带上。
+ * 编辑弹窗本来可以直接改编制（updateDepartment），那等于给审批流留了个后门。
+ */
+function requestPlanFromEdit() {
+  const id = modal.id;
+  const name = String(form.value.name ?? '');
+  const plan = Number(form.value.headcountPlan ?? 0);
+  modal.open = false;
+  planDlg.open = true;
+  planDlg.deptId = id;
+  planDlg.deptName = name;
+  planDlg.plan = plan;
+  planDlg.day = planDlg.today;
+  planDlg.note = '';
+  planDlg.reason = '';
+  planDlg.error = '';
+  planDlg.rows = [];
+  loadPlanHistory();
 }
 
 async function loadPlanHistory() {
@@ -302,69 +326,223 @@ function fmtBatchItem(i: PlanImportBatch['items'][number]): string {
     : `${i.deptName} ${i.effectiveDay} 新增 ${i.newPlan}`;
 }
 
-async function doRevert(b: PlanImportBatch) {  if (batches.confirming !== b.id) {
-    batches.confirming = b.id;
-    setTimeout(() => { if (batches.confirming === b.id) batches.confirming = ''; }, 8000);
+/**
+ * 回退也要审批。
+ *
+ * 回退改的是历史版本表——客户现场"导错了退一下"看起来是小操作，
+ * 但它会动到已经在用的大屏数字，所以和调编制一样：提申请，由别人批。
+ * 弹窗里同时给出影响行清单和原因输入，省掉"点两次确认"这种糊弄式二次确认。
+ */
+const rv = reactive({
+  open: false,
+  batchId: '',
+  fileName: '',
+  mode: 'all' as 'all' | 'selected',
+  rows: [] as PlanImportBatch['items'],
+  reason: '',
+  error: '',
+  busy: false,
+});
+
+function openRevert(b: PlanImportBatch, mode: 'all' | 'selected') {
+  const rows = mode === 'selected' ? pickedItems(b) : b.items.filter((it) => !it.reverted);
+  if (!rows.length) return;
+  rv.open = true;
+  rv.batchId = b.id;
+  rv.fileName = b.fileName;
+  rv.mode = mode;
+  rv.rows = rows;
+  rv.reason = '';
+  rv.error = '';
+}
+
+async function submitRevert() {
+  rv.error = '';
+  if (rv.reason.trim().length < 4) {
+    rv.error = '请填写回退原因（至少 4 个字），审批人要据此判断该不该退';
     return;
   }
-  batches.busy = b.id;
-  batches.error = '';
+  rv.busy = true;
   try {
-    const r = await hrApi.revertPlanImport(b.id);
-    const left = r.remaining > 0 ? `；这批还剩 ${r.remaining} 行仍生效` : '';
-    toast.value = `已回退：删除 ${r.deleted} 行、还原 ${r.restored} 行${r.skipped.length ? `，跳过 ${r.skipped.length} 行（已被后续修改）` : ''}${left}`;
+    const picks = rv.mode === 'selected'
+      ? rv.rows.map((it) => ({ deptId: it.deptId, effectiveDay: it.effectiveDay }))
+      : undefined;
+    const r = await hrApi.submitPlanRequest({
+      kind: 'revert',
+      batchId: rv.batchId,
+      reason: rv.reason.trim(),
+      picks,
+    });
+    toast.value = `已提交回退申请 ${r.id}：${rv.mode === 'selected' ? `退回选中 ${rv.rows.length} 行` : `退回整批 ${rv.rows.length} 行`}，待审批后生效`;
     setTimeout(() => { toast.value = ''; }, 5200);
-    batches.confirming = '';
-    await Promise.all([loadBatches(), loadMeta(), load()]);
+    rv.open = false;
+    batches.open = false;
+    await loadRequests();
   } catch (e: any) {
-    batches.error = e?.message ?? '回退失败';
+    rv.error = e?.message ?? '提交回退申请失败';
   } finally {
-    batches.busy = '';
+    rv.busy = false;
   }
 }
 
-/** 只退勾选的行：同一批里往往只有几行错，整批退会把对的也退掉 */
-async function doRevertPicked(b: PlanImportBatch) {
-  const picks = pickedItems(b);
-  if (!picks.length) return;
-  const key = `sel:${b.id}`;
-  if (batches.confirmingSel !== key) {
-    batches.confirmingSel = key;
-    setTimeout(() => { if (batches.confirmingSel === key) batches.confirmingSel = ''; }, 8000);
+/* ---------------- 审批中心 ---------------- */
+
+const appr = reactive({
+  open: false,
+  loading: false,
+  error: '',
+  rows: [] as PlanRequest[],
+  summary: { pending: 0, approved: 0, rejected: 0, mine: 0 } as PlanRequestSummary,
+  filter: 'pending' as 'pending' | 'approved' | 'rejected' | 'cancelled' | 'all',
+  busy: '',
+  /** 正在填驳回原因的单据 id；空串表示没在填 */
+  rejecting: '',
+  rejectNote: '',
+});
+
+async function loadRequests() {
+  appr.error = '';
+  try {
+    const res = await hrApi.planRequests(appr.filter === 'all' ? undefined : appr.filter, 40);
+    appr.rows = res.rows;
+    appr.summary = res.summary;
+  } catch (e: any) {
+    appr.error = e?.message ?? '单据加载失败';
+  }
+}
+
+async function openApprovals() {
+  appr.open = true;
+  appr.loading = true;
+  try {
+    await loadRequests();
+  } finally {
+    appr.loading = false;
+  }
+}
+
+async function switchFilter(f: typeof appr.filter) {
+  appr.filter = f;
+  appr.rejecting = '';
+  appr.loading = true;
+  try {
+    await loadRequests();
+  } finally {
+    appr.loading = false;
+  }
+}
+
+async function refreshAfterApply() {
+  await Promise.all([loadMeta(), load(), loadRequests()]);
+  if (batches.open) await loadBatches();
+  if (planDlg.open) await loadPlanHistory();
+}
+
+async function doApprove(r: PlanRequest) {
+  appr.busy = r.id;
+  appr.error = '';
+  try {
+    const out = await hrApi.approvePlanRequest(r.id, '');
+    const res = out.result ?? {};
+    toast.value = r.kind === 'revert'
+      ? `已通过 ${r.id}：删除 ${res.deleted ?? 0} 行、还原 ${res.restored ?? 0} 行${Array.isArray(res.skipped) && res.skipped.length ? `，跳过 ${(res.skipped as string[]).length} 行` : ''}`
+      : `已通过 ${r.id}：${r.items.length} 行编制变更已生效`;
+    setTimeout(() => { toast.value = ''; }, 5600);
+    await refreshAfterApply();
+  } catch (e: any) {
+    appr.error = e?.message ?? '审批失败';
+  } finally {
+    appr.busy = '';
+  }
+}
+
+async function doReject(r: PlanRequest) {
+  if (appr.rejecting !== r.id) {
+    appr.rejecting = r.id;
+    appr.rejectNote = '';
     return;
   }
-  batches.busy = b.id;
-  batches.error = '';
-  try {
-    const r = await hrApi.revertPlanImport(b.id, picks.map((it) => ({ deptId: it.deptId, effectiveDay: it.effectiveDay })));
-    const left = r.remaining > 0 ? `；这批还剩 ${r.remaining} 行仍生效（状态：${r.status === 'partial' ? '部分回退' : '已回退'}）` : '；这批已全部退回';
-    toast.value = `已回退选中 ${picks.length} 行：删除 ${r.deleted} 行、还原 ${r.restored} 行${r.skipped.length ? `，跳过 ${r.skipped.length} 行（已被后续修改）` : ''}${left}`;
-    setTimeout(() => { toast.value = ''; }, 5600);
-    batches.confirmingSel = '';
-    await Promise.all([loadBatches(), loadMeta(), load()]);
-  } catch (e: any) {
-    batches.error = e?.message ?? '回退失败';
-  } finally {
-    batches.busy = '';
+  if (appr.rejectNote.trim().length < 4) {
+    appr.error = '驳回必须写明原因（至少 4 个字）';
+    return;
   }
+  appr.busy = r.id;
+  appr.error = '';
+  try {
+    await hrApi.rejectPlanRequest(r.id, appr.rejectNote.trim());
+    toast.value = `已驳回 ${r.id}，编制未发生变化`;
+    setTimeout(() => { toast.value = ''; }, 4200);
+    appr.rejecting = '';
+    await loadRequests();
+  } catch (e: any) {
+    appr.error = e?.message ?? '驳回失败';
+  } finally {
+    appr.busy = '';
+  }
+}
+
+async function doCancel(r: PlanRequest) {
+  appr.busy = r.id;
+  appr.error = '';
+  try {
+    await hrApi.cancelPlanRequest(r.id);
+    toast.value = `已撤销 ${r.id}`;
+    setTimeout(() => { toast.value = ''; }, 3600);
+    await loadRequests();
+  } catch (e: any) {
+    appr.error = e?.message ?? '撤销失败';
+  } finally {
+    appr.busy = '';
+  }
+}
+
+const REQ_STATUS: Record<PlanRequest['status'], string> = {
+  pending: '待审批', approved: '已通过', rejected: '已驳回', cancelled: '已撤销',
+};
+const REQ_BADGE: Record<PlanRequest['status'], string> = {
+  pending: 'st-warn', approved: 'st-ok', rejected: 'st-offline', cancelled: 'st-offline',
+};
+function reqKind(r: PlanRequest): string {
+  return r.kind === 'adjust' ? '编制调整' : '回退导入';
+}
+/**
+ * 单据明细的展示口径：说"编制从多少变成多少"，而不是说版本表插了几行。
+ * action 记的是版本行是新增还是覆盖（那天原本没有显式行就是 insert），
+ * 但审批人关心的是 26→28；只要那天有生效值就按"变化"写，只有从未设过编制才叫"新增"。
+ */
+function fmtReqItem(it: PlanRequest['items'][number]): string {
+  if (it.action === 'delete') return `${it.deptName} ${it.effectiveDay} 删除 ${it.oldPlan ?? '—'}`;
+  if (it.oldPlan !== null && it.oldPlan !== undefined) {
+    return `${it.deptName} ${it.effectiveDay} ${it.oldPlan}→${it.newPlan}`;
+  }
+  return `${it.deptName} ${it.effectiveDay} 新增 ${it.newPlan}`;
 }
 
 async function submitPlan() {
   planDlg.error = '';
+  if (planDlg.reason.trim().length < 4) {
+    planDlg.error = '请填写变更原因（至少 4 个字），审批人要据此判断该不该批';
+    return;
+  }
   planDlg.saving = true;
   try {
-    const res = await hrApi.createPlanVersion({
-      deptId: planDlg.deptId,
-      plan: Number(planDlg.plan),
-      effectiveDay: planDlg.day,
-      note: planDlg.note,
+    const r = await hrApi.submitPlanRequest({
+      kind: 'adjust',
+      reason: planDlg.reason.trim(),
+      title: `${planDlg.deptName} 编制调整`,
+      items: [{
+        deptId: planDlg.deptId,
+        effectiveDay: planDlg.day,
+        plan: Number(planDlg.plan),
+        note: planDlg.note,
+      }],
     });
-    toast.value = `${planDlg.deptName} 编制自 ${res.row.effectiveDay} 起为 ${res.row.plan} 人`;
-    setTimeout(() => { toast.value = ''; }, 3200);
-    await Promise.all([loadMeta(), load()]);
-    await loadPlanHistory();
+    toast.value = `已提交变更申请 ${r.id}（${planDlg.deptName} ${planDlg.day} → ${planDlg.plan} 人），待审批后生效`;
+    setTimeout(() => { toast.value = ''; }, 5200);
+    planDlg.reason = '';
+    await loadRequests();
   } catch (e: any) {
-    planDlg.error = e?.message ?? '保存失败';
+    planDlg.error = e?.message ?? '提交失败';
   } finally {
     planDlg.saving = false;
   }
@@ -583,6 +761,8 @@ async function loadMeta() {
 onMounted(async () => {
   await loadMeta();
   await load();
+  // 待审角标：进页面就让他知道有多少单在等着批
+  await loadRequests();
 });
 
 watch(resource, () => {
@@ -684,6 +864,8 @@ async function save() {
       delete f.passRatePct;
     }
     if (resource.value === 'employees' && !f.empNo) delete f.empNo;
+    // 部门编辑不提交编制：编制走 /plan-requests 审批，后端也会拒绝直改
+    if (resource.value === 'departments' && modal.mode === 'edit') delete f.headcountPlan;
     if (resource.value === 'employees' && f.status !== 'resigned') delete f.leaveDate;
     let msg = '';
     if (modal.mode === 'create') {
@@ -819,6 +1001,10 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button v-if="keyword" class="clear" title="清空" @click="keyword = ''; applyFilter()">×</button>
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
+        <button class="btn ghost appr-btn" @click="openApprovals">
+          变更审批
+          <span v-if="appr.summary.pending" class="appr-dot">{{ appr.summary.pending }}</span>
+        </button>
         <button v-if="resource === 'departments'" class="btn ghost" @click="openBatches">
           导入记录
         </button>
@@ -1087,6 +1273,11 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               <select v-if="f.type === 'select'" v-model="form[f.key]" class="inp wide">
                 <option v-for="o in f.options ?? []" :key="o.value" :value="o.value">{{ o.label }}</option>
               </select>
+              <!-- 编制不是部门的一个属性，是会变的历史事实：编辑态只能看，要改得提申请 -->
+              <div v-else-if="resource === 'departments' && f.key === 'headcountPlan' && modal.mode === 'edit'" class="plan-ro">
+                <b>{{ form.headcountPlan }}</b><span>人</span>
+                <button class="btn ghost sm" @click="requestPlanFromEdit">申请调整编制</button>
+              </div>
               <input
                 v-else
                 v-model="form[f.key]"
@@ -1230,21 +1421,15 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
                   <button
                     v-if="pickedItems(b).length"
                     class="btn ghost imp-revert"
-                    :class="{ danger: batches.confirmingSel === `sel:${b.id}` }"
                     :disabled="batches.busy === b.id"
-                    @click="doRevertPicked(b)"
-                  >
-                    {{ batches.busy === b.id ? '回退中…' : batches.confirmingSel === `sel:${b.id}` ? `确认回退选中 ${pickedItems(b).length} 行？` : `回退选中 ${pickedItems(b).length} 行` }}
-                  </button>
+                    @click="openRevert(b, 'selected')"
+                  >申请回退选中 {{ pickedItems(b).length }} 行</button>
                   <button
                     v-if="b.status !== 'reverted' && b.written > 0"
                     class="btn ghost imp-revert"
-                    :class="{ danger: batches.confirming === b.id }"
                     :disabled="batches.busy === b.id"
-                    @click="doRevert(b)"
-                  >
-                    {{ batches.busy === b.id ? '回退中…' : batches.confirming === b.id ? '确认回退整批？' : b.status === 'partial' ? `回退剩余 ${b.total - b.reverted} 行` : '回退整批' }}
-                  </button>
+                    @click="openRevert(b, 'all')"
+                  >{{ b.status === 'partial' ? `申请回退剩余 ${b.total - b.reverted} 行` : '申请整批回退' }}</button>
                 </div>
               </header>
 
@@ -1334,9 +1519,15 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <label class="field"><span>备注</span>
               <input v-model="planDlg.note" class="inp" placeholder="例：Q1 预算批准，扩编 4 人" />
             </label>
-            <button class="btn primary" :disabled="planDlg.saving" @click="submitPlan">
-              {{ planDlg.saving ? '保存中…' : '记一条' }}
-            </button>
+            <label class="field plan-why"><span>变更原因<em class="req">*</em><i class="field-note">审批人看的就是这句：为什么要改、依据是什么</i></span>
+              <textarea v-model="planDlg.reason" class="inp" rows="2" placeholder="例：Q1 预算批准，运维班组由 26 人扩到 28 人"></textarea>
+            </label>
+            <div class="plan-act">
+              <span class="dlg-note">提交后不直接生效：由另一位有权限的账号在「变更审批」里通过，才会写入版本并重算快照。</span>
+              <button class="btn primary" :disabled="planDlg.saving" @click="submitPlan">
+                {{ planDlg.saving ? '提交中…' : '提交变更申请' }}
+              </button>
+            </div>
           </div>
           <table class="tbl plan-tbl">
             <thead><tr><th>生效日</th><th>编制</th><th>备注</th><th>操作人</th></tr></thead>
@@ -1352,8 +1543,133 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           </table>
         </div>
         <div class="dlg-f">
-          <span class="dlg-note">同一天重复提交按修正处理，历史那天不会多出一行。</span>
+          <span class="dlg-note">变更史按生效日留版本；提交后可在「变更审批」里看进度。</span>
           <button class="btn ghost" @click="planDlg.open = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 回退申请：回退也要走审批 -->
+    <div v-if="rv.open" class="dlg-mask" @click.self="rv.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>{{ rv.mode === 'selected' ? '申请回退选中行' : '申请整批回退' }}</b>
+            <small>回退不直接生效：审批通过后按行还原版本并重算快照</small>
+          </div>
+          <button class="dlg-close" @click="rv.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="rv.error" class="form-err">{{ rv.error }}</div>
+          <p class="appr-lead">
+            批次 <code>{{ rv.batchId }}</code> · {{ rv.fileName }}
+            <span class="dim">（{{ rv.rows.length }} 行）</span>
+          </p>
+          <table class="tbl">
+            <thead><tr><th>部门</th><th>生效日</th><th>影响</th></tr></thead>
+            <tbody>
+              <tr v-for="it in rv.rows" :key="`${it.deptId}@${it.effectiveDay}`">
+                <td>{{ it.deptName || it.deptId }}</td>
+                <td class="mono">{{ it.effectiveDay }}</td>
+                <td class="num">
+                  <template v-if="it.action === 'update'">
+                    <span class="imp-old">{{ it.newPlan }}</span><span class="imp-arrow">→</span><b>{{ it.oldPlan ?? '—' }}</b>
+                  </template>
+                  <template v-else>
+                    <span class="imp-old">删除本次新增</span><span class="imp-arrow">→</span><b>{{ it.newPlan }}</b>
+                  </template>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <label class="field field-wide"><span>回退原因<em class="req">*</em></span>
+            <textarea v-model="rv.reason" class="inp" rows="2" placeholder="例：客户提供的表是旧模板，多出的 3 行部门已合并，需退回后重导"></textarea>
+          </label>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">提交后可在「变更审批」里看进度；只有通过才动数。</span>
+          <button class="btn ghost" @click="rv.open = false">取消</button>
+          <button class="btn primary" :disabled="rv.busy" @click="submitRevert">
+            {{ rv.busy ? '提交中…' : '提交回退申请' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 审批中心 -->
+    <div v-if="appr.open" class="dlg-mask" @click.self="appr.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>编制变更审批</b>
+            <small>提交人不能审批自己的单据：同一账号既提又批，等于没有审批</small>
+          </div>
+          <button class="dlg-close" @click="appr.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="appr.error" class="form-err">{{ appr.error }}</div>
+          <div class="appr-tabs">
+            <button
+              v-for="f in ([['pending','待审批'],['approved','已通过'],['rejected','已驳回'],['cancelled','已撤销'],['all','全部']] as const)"
+              :key="f[0]"
+              class="appr-tab"
+              :class="{ on: appr.filter === f[0] }"
+              @click="switchFilter(f[0])"
+            >
+              {{ f[1] }}<span v-if="f[0] === 'pending' && appr.summary.pending" class="appr-tab-n">{{ appr.summary.pending }}</span>
+            </button>
+          </div>
+          <div v-if="appr.loading" class="imp-empty">加载中…</div>
+          <div v-else-if="!appr.rows.length" class="imp-empty">这一类没有单据。</div>
+          <section v-for="r in appr.rows" :key="r.id" class="appr-card">
+            <header class="appr-h">
+              <div class="appr-t">
+                <span class="badge" :class="REQ_BADGE[r.status]">{{ REQ_STATUS[r.status] }}</span>
+                <b>{{ reqKind(r) }}</b>
+                <code class="appr-id">#{{ r.id }}</code>
+              </div>
+              <div class="appr-a">
+                <button
+                  v-if="r.status === 'pending' && r.canReview"
+                  class="btn ghost"
+                  :disabled="appr.busy === r.id"
+                  @click="doReject(r)"
+                >{{ appr.rejecting === r.id ? '确认驳回' : '驳回' }}</button>
+                <button
+                  v-if="r.status === 'pending' && r.canReview"
+                  class="btn primary"
+                  :disabled="appr.busy === r.id"
+                  @click="doApprove(r)"
+                >{{ appr.busy === r.id ? '处理中…' : '通过并生效' }}</button>
+                <button
+                  v-if="r.status === 'pending' && r.isMine"
+                  class="btn ghost"
+                  :disabled="appr.busy === r.id"
+                  @click="doCancel(r)"
+                >撤销</button>
+              </div>
+            </header>
+            <div class="appr-meta">
+              <span class="mono dim">{{ (r.submitAt || '').slice(0, 16).replace('T', ' ') }}</span>
+              <span class="dim">{{ r.submitBy }} 提交</span>
+              <span class="dim">{{ r.items.length }} 行</span>
+              <span v-if="r.batchId" class="bat-link">批次 <code>#{{ r.batchId }}</code></span>
+              <span v-if="r.reviewBy" class="dim">{{ r.reviewBy }} {{ (r.reviewAt || '').slice(0, 16).replace('T', ' ') }} · {{ REQ_STATUS[r.status] }}</span>
+            </div>
+            <p class="appr-reason"><span class="appr-k">原因</span>{{ r.reason }}</p>
+            <p v-if="r.reviewNote" class="appr-reason appr-review"><span class="appr-k">审批意见</span>{{ r.reviewNote }}</p>
+            <p v-if="r.status === 'pending' && !r.canReview" class="appr-self">这是你自己提的单：换一位账号审批，或等负责人处理。</p>
+            <div v-if="appr.rejecting === r.id" class="appr-reject">
+              <input v-model="appr.rejectNote" class="inp" placeholder="驳回原因（必填，至少 4 个字）" />
+            </div>
+            <div class="appr-items">
+              <span v-for="it in r.items" :key="`${it.deptId}@${it.effectiveDay}`" class="appr-chip">{{ fmtReqItem(it) }}</span>
+            </div>
+          </section>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">通过后写审计（hr.plan.request.approve）；单据与明细都在库里，事后可查谁提的、谁批的、依据什么。</span>
+          <button class="btn ghost" @click="appr.open = false">关闭</button>
         </div>
       </div>
     </div>
@@ -1379,6 +1695,60 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 </template>
 
 <style scoped>
+
+/* ---- 编制只读块 ---- */
+.plan-ro { display: flex; align-items: center; gap: 6px; }
+.plan-ro b { font-size: 18px; color: #cfe6ff; }
+.plan-ro span { color: #8fb6dd; font-size: 12px; }
+.plan-ro .btn { margin-left: auto; }
+.btn.sm { padding: 2px 8px; font-size: 12px; }
+
+/* ---- 审批 ---- */
+.appr-btn { position: relative; }
+.appr-dot {
+  display: inline-block; min-width: 16px; height: 16px; padding: 0 4px; margin-left: 4px;
+  border-radius: 8px; font-size: 11px; line-height: 16px; text-align: center;
+  background: #d9751f; color: #0b1424; font-weight: 700;
+}
+.req { color: #d9751f; font-style: normal; margin-left: 2px; }
+.appr-tabs { display: flex; gap: 6px; margin-bottom: 12px; flex-wrap: wrap; }
+.appr-tab {
+  padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(120,180,255,.22);
+  background: rgba(14,32,56,.6); color: #9fb6d4; font-size: 12px; cursor: pointer;
+}
+.appr-tab.on { color: #cfe6ff; border-color: rgba(120,180,255,.6); background: rgba(30,70,120,.55); }
+.appr-tab-n {
+  display: inline-block; min-width: 15px; height: 15px; margin-left: 4px; border-radius: 8px;
+  background: #d9751f; color: #0b1424; font-size: 10px; line-height: 15px; text-align: center;
+}
+.appr-card {
+  border: 1px solid rgba(120,180,255,.14); border-radius: 8px; padding: 10px 12px;
+  margin-bottom: 10px; background: rgba(10,24,42,.55);
+}
+.appr-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.appr-t { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.appr-a { display: flex; gap: 6px; flex-shrink: 0; }
+.appr-id { color: #7fa6cc; font-size: 11px; }
+.appr-meta { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11px; margin: 6px 0; }
+.appr-reason { font-size: 12px; color: #cfe0f5; margin: 4px 0; }
+.appr-k {
+  display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 3px;
+  background: rgba(120,180,255,.14); color: #8fb6dd; font-size: 11px;
+}
+.appr-review .appr-k { background: rgba(217,117,31,.18); color: #e0a76a; }
+.appr-self { font-size: 11px; color: #d9a441; margin: 4px 0; }
+.appr-reject { margin: 8px 0 4px; display: flex; align-items: center; gap: 8px; }
+.appr-reject .inp { flex: 1; min-width: 0; }
+.appr-reject::before { content: '驳回原因'; flex: 0 0 auto; font-size: 11px; color: #e0a76a; }
+.appr-items { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.appr-chip {
+  padding: 2px 8px; border-radius: 4px; font-size: 11px;
+  background: rgba(120,180,255,.1); color: #b9d0e8; border: 1px solid rgba(120,180,255,.12);
+}
+.appr-lead { font-size: 12px; color: #b9d0e8; margin: 0 0 8px; }
+.field-wide { display: block; margin-top: 10px; }
+.field-wide textarea { width: 100%; }
+
 .page { display: flex; flex-direction: column; gap: 12px; color: #cfe3fa; }
 .head { display: flex; align-items: flex-end; gap: 16px; }
 .head-copy { min-width: 0; }
@@ -1448,7 +1818,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .dlg-h small { display: block; margin-top: 4px; font-size: 10.5px; color: #7d9dc4; }
 .dlg-close { width: 24px; height: 24px; border: 0; background: transparent; color: #7d9dc4; font-size: 18px; cursor: pointer; line-height: 1; }
 .dlg-close:hover { color: #eaf7ff; }
-.dlg-body { padding: 16px 18px; overflow: auto; }
+.dlg-body { padding: 16px 18px; overflow: auto; min-height: 0; }
 .form-err { margin-bottom: 12px; padding: 7px 10px; border: 1px solid rgba(255, 90, 110, 0.48); background: rgba(255, 90, 110, 0.09); color: #ff9aa7; font-size: 11.5px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -1473,7 +1843,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 /* 编制变更史弹窗 */
 .plan-form {
   display: grid;
-  grid-template-columns: 150px 120px minmax(260px, 1fr) auto;
+  grid-template-columns: 150px 120px minmax(260px, 1fr);
   align-items: end;
   gap: 10px 12px;
   margin-bottom: 14px;
@@ -1481,6 +1851,13 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
   border: 1px solid rgba(80, 130, 200, 0.22);
   background: rgba(11, 30, 50, 0.5);
 }
+.plan-form .plan-why { grid-column: 1 / -1; }
+.plan-form .plan-act {
+  grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+}
+.plan-form .plan-act .dlg-note { margin-right: auto; font-size: 11px; color: #7fa6cc; }
+/* 原因整行后按钮自己一行，视觉上要跟上面的字段隔开一点 */
+.plan-form textarea.inp { width: 100%; resize: vertical; }
 .plan-form .span2 { grid-column: span 2; }
 .plan-form .btn { height: 30px; }
 .plan-tbl { max-height: 320px; }

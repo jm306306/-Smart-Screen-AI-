@@ -137,6 +137,24 @@ export class AdminService implements OnModuleInit {
         this.db.run('UPDATE admin_user SET password_hash = ? WHERE id = ?', hashPassword(password), id);
       }
     }
+    this.ensureApprovalUser();
+  }
+
+  /**
+   * 审批流的演示账号：HR 专员。
+   *
+   * 不是多余的账号——"提交人不能审批自己的单据"是审批的底线，
+   * 如果系统里只有一个管理员，这条规则会让所有编制变更卡在待审。
+   * 老库也要补：seedAdmin 只在用户表为空时执行，新账号得单独 ensure。
+   */
+  private ensureApprovalUser(): void {
+    const exists = this.db.get<{ id: string }>("SELECT id FROM admin_user WHERE id = 'u-hr01'");
+    if (exists) return;
+    this.db.run(
+      `INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      'u-hr01', 'hr01', '王敏', '人力资源部', '13800000005', 'r-admin', 'enabled', hashPassword('Hr@1234'), nowDb(),
+    );
   }
 
   /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
@@ -306,7 +324,12 @@ export class AdminService implements OnModuleInit {
     );
   }
 
-  bootstrap(roleCode = 'admin') {
+  /**
+   * 后台首屏数据。
+   * 登录人取自会话：多账号演示时右上角写死"系统管理员"会让"提交人不能审自己"
+   * 这条规则在界面上看不出所以然。
+   */
+  bootstrap(roleCode = 'admin', viewer?: { sub?: string; name?: string }) {
     const role = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE code = ?', roleCode);
     const perms = new Set<string>(role ? (JSON.parse(role.perms) as string[]) : allPerms());
     const menus = allMenus().filter((m) => perms.has(m.perm));
@@ -316,7 +339,12 @@ export class AdminService implements OnModuleInit {
     for (const d of DOMAINS) for (const dict of d.dictionaries) dicts[dict.key] = dict.items;
     return {
       productName: 'Smart-Screen-AI 工业可视化中台',
-      user: { id: 'u-admin', name: '系统管理员', role: roleCode, perms: [...perms] },
+      user: {
+        id: viewer?.sub ?? 'u-admin',
+        name: viewer?.name ?? '系统管理员',
+        role: roleCode,
+        perms: [...perms],
+      },
       menuTree,
       domains: DOMAINS,
       dicts,
