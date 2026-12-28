@@ -121,6 +121,34 @@ export const adminApi = {
   help: () => req<Array<{ key: string; name: string; status: string; summary: string; sections: Array<{ title: string; steps: string[] }>; fields: FieldDef[]; workflow: any[]; notify?: any; sources: any[] }>>('/api/admin/help'),
 };
 
+export interface NoticeRow {
+  id: string; title: string; body: string; link: string | null;
+  refType: string | null; refId: string | null;
+  readAt: string | null; createdAt: string;
+}
+
+/** 站内通知：顶栏铃铛用，只认会话身份，不能按 query 看别人的消息 */
+export const noticeApi = {
+  list: (unread = false, limit = 20) =>
+    req<{ rows: NoticeRow[]; summary: { unread: number; total: number } }>(
+      `/api/admin/notices?${unread ? 'unread=1&' : ''}limit=${limit}`,
+    ),
+  read: (id: string) => req<{ ok: boolean }>(`/api/admin/notices/${encodeURIComponent(id)}/read`, { method: 'POST' }),
+  readAll: () => req<{ ok: boolean; count: number }>('/api/admin/notices/read-all', { method: 'POST' }),
+};
+
+/** 系统配置读写：审批阈值、报警超时这些都走这张表，改完立刻生效不重启 */
+export const configApi = {
+  list: (grp?: string) => req<Array<{ key: string; value: string; label: string; grp: string; updatedAt: string }>>(
+    `/api/admin/configs${grp ? `?grp=${encodeURIComponent(grp)}` : ''}`,
+  ),
+  set: (key: string, value: string) =>
+    req<{ ok: boolean }>(`/api/admin/configs/${encodeURIComponent(key)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ value }),
+    }),
+};
+
 export function dictOf(boot: Bootstrap | null, type: string): DictItem[] {
   return boot?.dicts?.[type] ?? [];
 }

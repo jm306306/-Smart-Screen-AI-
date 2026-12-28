@@ -14,7 +14,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
-import { getBootstrap } from './admin-api';
+import { configApi, getBootstrap } from './admin-api';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
 type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
@@ -405,6 +405,24 @@ async function submitRevert() {
 
 /* ---------------- 审批中心 ---------------- */
 
+/** 当前生效的审批阈值：弹窗说明、按钮文案都按配置来说，不能写死 3/5 */
+const thresholds = reactive({ single: 3, total: 5, revert: 5 });
+
+async function loadThresholds() {
+  try {
+    const rows = await configApi.list('hr');
+    const get = (k: string, d: number) => Number(rows.find((r) => r.key === k)?.value ?? d);
+    thresholds.single = get('hr.plan.approve.singleDelta', 3);
+    thresholds.total = get('hr.plan.approve.totalDelta', 5);
+    thresholds.revert = get('hr.plan.approve.revertRows', 5);
+  } catch {
+    // 没配置权限的账号（如 hr 专员、部门主管）读不到：保持默认值，他们只看单据
+  }
+}
+
+/** 从站内通知带进来的单据号：审批中心里把这一单高亮出来 */
+const focusReq = ref('');
+
 const appr = reactive({
   open: false,
   loading: false,
@@ -431,6 +449,63 @@ async function loadRequests() {
   }
 }
 
+/* ---------------- 审批规则（阈值配置） ---------------- */
+
+const rule = reactive({
+  open: false,
+  loading: false,
+  saving: false,
+  error: '',
+  single: 3,
+  total: 5,
+  revert: 5,
+  updatedAt: '',
+});
+
+async function openRules() {
+  rule.open = true;
+  rule.loading = true;
+  rule.error = '';
+  try {
+    const rows = await configApi.list('hr');
+    const get = (k: string) => rows.find((r) => r.key === k);
+    rule.single = Number(get('hr.plan.approve.singleDelta')?.value ?? 3);
+    rule.total = Number(get('hr.plan.approve.totalDelta')?.value ?? 5);
+    rule.revert = Number(get('hr.plan.approve.revertRows')?.value ?? 5);
+    rule.updatedAt = get('hr.plan.approve.singleDelta')?.updatedAt ?? '';
+  } catch (e: any) {
+    rule.error = e?.message ?? '审批规则加载失败';
+  } finally {
+    rule.loading = false;
+  }
+}
+
+async function saveRules() {
+  rule.error = '';
+  // 阈值必须都是正整数：0 会让所有单据都走两级，负数和空值直接把分级判废
+  const nums: Array<[string, number, string]> = [
+    ['hr.plan.approve.singleDelta', rule.single, '单部门阈值'],
+    ['hr.plan.approve.totalDelta', rule.total, '单量阈值'],
+    ['hr.plan.approve.revertRows', rule.revert, '回退行数阈值'],
+  ];
+  for (const [, v, label] of nums) {
+    if (!Number.isInteger(v) || v < 1) {
+      rule.error = `${label}必须是 ≥1 的整数`;
+      return;
+    }
+  }
+  rule.saving = true;
+  try {
+    for (const [k, v] of nums) await configApi.set(k, String(v));
+    rule.open = false;
+    toast.value = `审批规则已保存：单部门 ≥${rule.single} 人、合计 ≥${rule.total} 人、回退 ≥${rule.revert} 行加签二级（下一单生效）`;
+  } catch (e: any) {
+    rule.error = e?.message ?? '保存失败';
+  } finally {
+    rule.saving = false;
+  }
+}
+
 async function openApprovals() {
   appr.open = true;
   appr.loading = true;
@@ -439,6 +514,20 @@ async function openApprovals() {
   } finally {
     appr.loading = false;
   }
+}
+
+/**
+ * 通知点进来的深链：页面已经挂着时路由参数变化不会触发 onMounted，
+ * 所以统一收敛到一个函数，挂载和 watch 各调一次。
+ */
+async function openFromQuery() {
+  const reqId = String(route.query.req ?? '');
+  if (!reqId) return;
+  focusReq.value = reqId;
+  appr.filter = 'all';
+  appr.open = true;
+  appr.loading = true;
+  try { await loadRequests(); } finally { appr.loading = false; }
 }
 
 async function switchFilter(f: typeof appr.filter) {
@@ -824,7 +913,12 @@ onMounted(async () => {
   await load();
   // 待审角标：进页面就让他知道有多少单在等着批
   await loadRequests();
+  await loadThresholds();
+  // 从站内通知点进来（#/admin/hr/departments?req=PR...）：直接开审批中心，别让人再找一遍
+  await openFromQuery();
 });
+
+watch(() => route.query.req, () => { void openFromQuery(); });
 
 watch(resource, () => {
   // 切 tab 必须把弹窗关掉：否则员工表单会套进部门字段，看着像数据错乱
@@ -1072,6 +1166,10 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </button>
         <button v-if="resource === 'departments' && can('hr:plan:history')" class="btn ghost" @click="openBatches">
           导入记录
+        </button>
+        <!-- 阈值是产品口径，不是代码常量：给管理员一个界面改，改完下一单就按新规则判级 -->
+        <button v-if="resource === 'departments' && can('system:config:update')" class="btn ghost" @click="openRules">
+          审批规则
         </button>
         <button v-if="resource === 'departments' && can('hr:plan:import')" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
           批量导入编制
@@ -1664,13 +1762,60 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </div>
     </div>
 
+    <!-- 审批规则：两级审批的阈值在这里改，改完写 sys_config，不重启服务 -->
+    <div v-if="rule.open" class="dlg-mask" @click.self="rule.open = false">
+      <div class="dlg">
+        <div class="dlg-h">
+          <div>
+            <b>编制审批规则</b>
+            <small>决定哪些单要总经理加签；改完对「之后提交的单」生效，在途单据按提交时的规则走完</small>
+          </div>
+          <button class="dlg-close" @click="rule.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="rule.error" class="form-err">{{ rule.error }}</div>
+          <div v-if="rule.loading" class="imp-empty">加载中…</div>
+          <div v-else class="rule-form">
+            <label class="field">
+              <span>单部门一次变动达<em class="req">*</em></span>
+              <input v-model.number="rule.single" class="inp" type="number" min="1" />
+              <i class="field-note">人。同一部门一张单里最大增减达到这个数 → 加签总经理</i>
+            </label>
+            <label class="field">
+              <span>一张单合计变动达<em class="req">*</em></span>
+              <input v-model.number="rule.total" class="inp" type="number" min="1" />
+              <i class="field-note">人。多部门合计达到这个数 → 加签总经理</i>
+            </label>
+            <label class="field">
+              <span>回退导入达<em class="req">*</em></span>
+              <input v-model.number="rule.revert" class="inp" type="number" min="1" />
+              <i class="field-note">行。回退属于"往回改数"，门槛单独设，默认与合计一致</i>
+            </label>
+            <p class="rule-tip">
+              当前口径：单部门 ≥{{ rule.single }} 人或合计 ≥{{ rule.total }} 人、回退 ≥{{ rule.revert }} 行，需要
+              <b>HR 负责人 + 总经理</b>两级签字；其余的 HR 负责人一级即生效。<br />
+              提交人不能自审、同一人不能连审两级，这两条是硬约束，不随配置变化。
+              <span v-if="rule.updatedAt">最近修改：{{ rule.updatedAt }}</span>
+            </p>
+          </div>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">保存写入系统配置（group=hr），并留下 config 审计。</span>
+          <button class="btn ghost" @click="rule.open = false">取消</button>
+          <button class="btn primary" :disabled="rule.loading || rule.saving" @click="saveRules">
+            {{ rule.saving ? '保存中…' : '保存规则' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- 审批中心 -->
     <div v-if="appr.open" class="dlg-mask" @click.self="appr.open = false">
       <div class="dlg dlg-wide">
         <div class="dlg-h">
           <div>
             <b>编制变更审批</b>
-            <small>两级审批：一级 hr:plan:approve（HR 负责人），变更 ≥3 人或合计 ≥5 人时加签二级 hr:plan:approve:final（总经理）；提交人不能自审，同一人不能连审两级</small>
+            <small>两级审批：一级 hr:plan:approve（HR 负责人），单部门 ≥{{ thresholds.single }} 人或合计 ≥{{ thresholds.total }} 人时加签二级 hr:plan:approve:final（总经理）；提交人不能自审，同一人不能连审两级</small>
           </div>
           <button class="dlg-close" @click="appr.open = false">×</button>
         </div>
@@ -1689,7 +1834,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           </div>
           <div v-if="appr.loading" class="imp-empty">加载中…</div>
           <div v-else-if="!appr.rows.length" class="imp-empty">这一类没有单据。</div>
-          <section v-for="r in appr.rows" :key="r.id" class="appr-card">
+          <section v-for="r in appr.rows" :key="r.id" class="appr-card" :class="{ focus: focusReq && r.id === focusReq }">
             <header class="appr-h">
               <div class="appr-t">
                 <span class="badge" :class="REQ_BADGE[r.status]">{{ REQ_STATUS[r.status] }}</span>
@@ -1708,7 +1853,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
                   class="btn primary"
                   :disabled="appr.busy === r.id"
                   @click="doApprove(r)"
-                >{{ appr.busy === r.id ? '处理中…' : '通过并生效' }}</button>
+                >  {{ appr.busy === r.id ? '处理中…' : (r.currentStep && r.currentStep.level < r.steps.length ? '通过 · 转下一级' : '通过并生效') }}
+                </button>
                 <button
                   v-if="r.status === 'pending' && r.isMine"
                   class="btn ghost"
@@ -1819,6 +1965,26 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
   border: 1px solid rgba(120,180,255,.14); border-radius: 8px; padding: 10px 12px;
   margin-bottom: 10px; background: rgba(10,24,42,.55);
 }
+/* 从通知深链点进来的那一单：左侧亮一条竖线 + 轻底色，一眼找到自己为什么被叫来 */
+.appr-card.focus {
+  border-color: rgba(111, 227, 255, .55);
+  background: rgba(111, 227, 255, .06);
+  box-shadow: inset 3px 0 0 #6fe3ff;
+}
+
+/* 审批规则表单：三个数字一行排不下就换行，说明放在输入框下面 */
+.rule-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 14px; }
+.rule-form .field { display: flex; flex-direction: column; gap: 4px; }
+.rule-form .field > span { font-size: 12px; color: #b9cfe6; }
+.rule-form .field-note { font-size: 11px; color: #7f95ae; line-height: 1.6; font-style: normal; }
+.rule-tip {
+  grid-column: 1 / -1; margin: 2px 0 0; padding: 9px 11px; border-radius: 6px; font-size: 11.5px;
+  line-height: 1.8; color: #9fb6cf; background: rgba(80, 130, 200, .1);
+  border: 1px solid rgba(80, 130, 200, .25);
+}
+.rule-tip b { color: #cfe3fa; }
+.rule-tip span { color: #6f8aa6; }
+
 .appr-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .appr-t { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .appr-a { display: flex; gap: 6px; flex-shrink: 0; }

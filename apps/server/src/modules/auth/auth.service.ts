@@ -16,6 +16,8 @@ export type Role = 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator' | 'inner' | 'd
 
 export interface SessionUser {
   sub: string;
+  /** 登录账号：通知、审计要按账号找人，老 token 没有这个字段，读取时按 sub 回查 */
+  account?: string;
   name: string;
   role: Role;
   perms: string[];
@@ -69,7 +71,7 @@ export class AuthService {
   login(account: string, password: string): LoginResult | null {
     const u = this.admin.verifyCredentials(account, password);
     if (!u) return null;
-    const token = this.sign({ sub: u.id, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName });
+    const token = this.sign({ sub: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName });
     return {
       token,
       user: { id: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName },

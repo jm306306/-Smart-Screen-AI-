@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
-import { getBootstrap, type Bootstrap } from './admin-api';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import { getBootstrap, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
 import { getProject } from './studio-api';
 
 const boot = ref<Bootstrap | null>(null);
@@ -9,6 +9,78 @@ const error = ref('');
 /** 站点角色（operator）打后台：整页换成提示，别让 RouterView 一格格吃 403 横幅 */
 const noAccess = ref(false);
 const route = useRoute();
+const router = useRouter();
+
+/* ---------- 站内通知：铃铛 + 抽屉 ---------- */
+const bell = reactive({
+  open: false,
+  loading: false,
+  rows: [] as NoticeRow[],
+  unread: 0,
+  total: 0,
+  error: '',
+});
+let bellTimer: ReturnType<typeof setInterval> | null = null;
+
+async function loadNotices(silent = false) {
+  if (noAccess.value) return;
+  if (!silent) bell.loading = true;
+  try {
+    const res = await noticeApi.list(false, 20);
+    bell.rows = res.rows;
+    bell.unread = res.summary.unread;
+    bell.total = res.summary.total;
+    bell.error = '';
+  } catch (e: any) {
+    // 通知拿不到不该把后台整个搞崩：角落里提示一下就够了
+    bell.error = e?.message ?? '通知加载失败';
+  } finally {
+    bell.loading = false;
+  }
+}
+
+async function toggleBell() {
+  bell.open = !bell.open;
+  if (bell.open) await loadNotices();
+}
+
+/** 点消息：先标已读，再按 link 跳过去（链到哪一页由后端按业务决定） */
+async function openNotice(n: NoticeRow) {
+  if (!n.readAt) {
+    try {
+      await noticeApi.read(n.id);
+      n.readAt = new Date().toISOString();
+      bell.unread = Math.max(0, bell.unread - 1);
+    } catch { /* 标已读失败也让他跳，别卡住 */ }
+  }
+  bell.open = false;
+  if (!n.link) return;
+  const [path, qs] = n.link.replace(/^#/, '').split('?');
+  const query: Record<string, string> = {};
+  new URLSearchParams(qs ?? '').forEach((v, k) => { query[k] = v; });
+  router.push({ path, query });
+}
+
+async function readAllNotices() {
+  try {
+    await noticeApi.readAll();
+    bell.rows.forEach((r) => { r.readAt = r.readAt ?? new Date().toISOString(); });
+    bell.unread = 0;
+  } catch (e: any) {
+    bell.error = e?.message ?? '全部已读失败';
+  }
+}
+
+function fmtAt(s: string) {
+  // 后端存的是 'YYYY-MM-DD HH:mm:ss'（UTC+8 本地），这里只做"今天/HH:mm"的粗显示
+  if (!s) return '';
+  const d = new Date(s.replace(' ', 'T'));
+  if (Number.isNaN(d.getTime())) return s;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear() && d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  return sameDay ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 const projectId = computed(() => String(route.query.projectId ?? ''));
 const projectName = ref('');
 const projectPages = ref<Array<{ pageId: string; title: string; menuKey: string }>>([]);
@@ -22,6 +94,11 @@ onMounted(async () => {
     noAccess.value = /无权访问|没有权限|403/.test(msg);
     error.value = noAccess.value ? '当前账号没有后台权限，请回到大屏使用' : msg;
   }
+  // 有权限就拉一次未读，之后每 60s 轮询：站内信不是实时协议，够用且省连接
+  if (!noAccess.value) {
+    await loadNotices(true);
+    bellTimer = setInterval(() => { void loadNotices(true); }, 60000);
+  }
   if (projectId.value) {
     try {
       const p = await getProject(projectId.value, String(route.query.tenantId ?? 'local-bjgd'));
@@ -30,6 +107,8 @@ onMounted(async () => {
     } catch { /* 项目上下文失效时保持平台菜单 */ }
   }
 });
+
+onBeforeUnmount(() => { if (bellTimer) clearInterval(bellTimer); });
 
 const visibleGroups = computed(() => {
   const groups = boot.value?.menuTree ?? [];
@@ -112,6 +191,38 @@ const returnTo = computed(() => {
           <span>管理后台</span><em>/</em><b>{{ title }}</b>
         </div>
         <div class="top-right">
+          <!-- 站内通知：待办、审批结果都从这里进；没权限的账号（operator）根本看不到后台，也不会请求 -->
+          <div v-if="!noAccess" class="bell-wrap">
+            <button class="bell" :class="{ on: bell.open }" :title="`未读 ${bell.unread} 条`" @click="toggleBell">
+              <span class="bell-ico" />
+              <i v-if="bell.unread" class="bell-dot">{{ bell.unread > 99 ? '99+' : bell.unread }}</i>
+            </button>
+            <div v-if="bell.open" class="bell-mask" @click="bell.open = false" />
+            <div v-if="bell.open" class="bell-panel">
+              <div class="bell-h">
+                <b>通知</b>
+                <span class="bell-sub">{{ bell.unread }} 未读 / 共 {{ bell.total }}</span>
+                <button class="bell-all" :disabled="!bell.unread" @click="readAllNotices">全部已读</button>
+              </div>
+              <div v-if="bell.error" class="bell-err">{{ bell.error }}</div>
+              <div v-if="bell.loading" class="bell-empty">加载中…</div>
+              <div v-else-if="!bell.rows.length" class="bell-empty">暂时没有通知</div>
+              <button
+                v-for="n in bell.rows"
+                :key="n.id"
+                class="bell-item"
+                :class="{ unread: !n.readAt }"
+                @click="openNotice(n)"
+              >
+                <i class="dot" />
+                <div class="bell-txt">
+                  <b>{{ n.title }}</b>
+                  <p>{{ n.body }}</p>
+                </div>
+                <span class="bell-time">{{ fmtAt(n.createdAt) }}</span>
+              </button>
+            </div>
+          </div>
           <span v-if="counts && !projectId" class="pill warn">未确认 {{ counts.alarm.active }}</span>
           <span v-if="counts && !projectId" class="pill">L1 {{ counts.alarm.l1 }}</span>
           <span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
@@ -180,6 +291,62 @@ const returnTo = computed(() => {
 .pill { padding: 2px 8px; border: 1px solid rgba(80, 130, 200, 0.35); border-radius: 2px; }
 .pill.warn { color: #ffc94d; border-color: rgba(255, 176, 32, 0.45); background: rgba(255, 176, 32, 0.08); }
 .user { margin-left: 6px; color: #cfe3fa; }
+
+/* 通知铃铛：位置固定在顶栏右侧，面板向下展开，不挤布局 */
+.bell-wrap { position: relative; display: flex; align-items: center; }
+.bell {
+  position: relative; width: 26px; height: 22px; display: grid; place-items: center;
+  border: 1px solid rgba(80, 130, 200, 0.35); border-radius: 3px; background: rgba(18, 42, 72, 0.5);
+  cursor: pointer; color: #9dbcdd;
+}
+.bell:hover, .bell.on { border-color: rgba(111, 227, 255, 0.6); color: #6fe3ff; background: rgba(111, 227, 255, 0.1); }
+.bell-ico {
+  width: 11px; height: 12px; border: 1.4px solid currentColor; border-bottom: 0;
+  border-radius: 6px 6px 2px 2px; position: relative;
+}
+.bell-ico::after {
+  content: ''; position: absolute; left: 50%; bottom: -4px; width: 4px; height: 2px;
+  border-radius: 0 0 3px 3px; background: currentColor; transform: translateX(-50%);
+}
+.bell-dot {
+  position: absolute; top: -5px; right: -6px; min-width: 14px; height: 14px; padding: 0 3px;
+  border-radius: 7px; background: #ff6b6b; color: #fff; font-size: 9px; font-style: normal;
+  line-height: 14px; text-align: center; font-weight: 700;
+}
+.bell-mask { position: fixed; inset: 0; z-index: 40; }
+.bell-panel {
+  position: absolute; top: 30px; right: 0; width: 340px; max-height: 420px; overflow: auto; z-index: 41;
+  background: #0b1a2c; border: 1px solid rgba(80, 130, 200, 0.45); border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); padding: 4px 0;
+}
+.bell-h {
+  display: flex; align-items: center; gap: 8px; padding: 8px 12px 8px; font-size: 12px;
+  border-bottom: 1px solid rgba(80, 130, 200, 0.22);
+}
+.bell-h b { color: #e6f2ff; }
+.bell-sub { color: #7f95ae; font-size: 10.5px; }
+.bell-all {
+  margin-left: auto; background: none; border: 0; color: #6fe3ff; font-size: 10.5px; cursor: pointer;
+}
+.bell-all:disabled { color: #4d637a; cursor: default; }
+.bell-empty, .bell-err { padding: 14px 12px; font-size: 11px; color: #7f95ae; }
+.bell-err { color: #ff8f9c; }
+.bell-item {
+  width: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left;
+  padding: 9px 12px; background: none; border: 0; border-bottom: 1px solid rgba(80, 130, 200, 0.12);
+  cursor: pointer; color: #c7dcf2;
+}
+.bell-item:hover { background: rgba(111, 227, 255, 0.07); }
+.bell-item .dot { width: 5px; height: 5px; margin-top: 5px; border-radius: 50%; background: #3d5873; flex: none; }
+.bell-item.unread .dot { background: #ff6b6b; }
+.bell-txt { flex: 1; min-width: 0; }
+.bell-txt b { display: block; font-size: 11.5px; color: #dbe9f8; font-weight: 600; }
+.bell-item.unread .bell-txt b { color: #fff; }
+.bell-txt p {
+  margin: 3px 0 0; font-size: 10.5px; line-height: 1.55; color: #8fa9c4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.bell-time { flex: none; font-size: 10px; color: #5f748c; }
 .ad-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px 24px; }
 .side-err { color: #ff8f9c; font-size: 11px; padding: 10px; line-height: 1.7; }
 .side-err-back { display: inline-block; margin-top: 6px; color: #6fe3ff; text-decoration: none; }

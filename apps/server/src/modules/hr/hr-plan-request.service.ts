@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
+import { AdminNoticeService } from '../admin/admin-notice.service';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 import { HrPlanService, PlanImportPick } from './hr-plan.service';
@@ -143,7 +144,16 @@ export class HrPlanRequestService {
     private readonly admin: AdminService,
     private readonly planSvc: HrPlanService,
     private readonly snap: HrSnapshotService,
+    private readonly notice: AdminNoticeService,
   ) {}
+
+  /** 阈值读 sys_config：客户在后台改数字即可，不用发版；读不到就用默认值 */
+  private cfgInt(key: string, fallback: number): number {
+    const v = Number(this.db.get<{ config_value: string }>(
+      'SELECT config_value FROM sys_config WHERE config_key = ?', key,
+    )?.config_value);
+    return Number.isFinite(v) && v >= 0 ? v : fallback;
+  }
 
   private today(): string {
     const d = new Date();
@@ -181,7 +191,7 @@ export class HrPlanRequestService {
       items,
       steps,
       currentStep: current,
-      chainNote: this.chainNoteOf(steps, items),
+      chainNote: this.chainNoteOf(steps, items, (r.kind ?? 'adjust') as PlanRequestKind),
     };
   }
 
@@ -223,8 +233,11 @@ export class HrPlanRequestService {
     const maxDelta = deltas.length ? Math.max(...deltas) : 0;
     const totalDelta = deltas.reduce((a, b) => a + b, 0);
     const revertRows = picks && picks.length ? picks.length : items.length;
+    const single = this.cfgInt('hr.plan.approve.singleDelta', 3);
+    const total = this.cfgInt('hr.plan.approve.totalDelta', 5);
+    const revert = this.cfgInt('hr.plan.approve.revertRows', 5);
     const needFinal =
-      maxDelta >= 3 || totalDelta >= 5 || (kind === 'revert' && revertRows >= 5);
+      maxDelta >= single || totalDelta >= total || (kind === 'revert' && revertRows >= revert);
     const chain: Array<{ level: number; perm: string; roleLabel: string }> = [
       { level: 1, perm: 'hr:plan:approve', roleLabel: 'HR 负责人' },
     ];
@@ -232,17 +245,23 @@ export class HrPlanRequestService {
     return chain;
   }
 
-  private chainNoteOf(steps: PlanRequestStepRow[], items: PlanRequestItemRow[]): string {
+  private chainNoteOf(steps: PlanRequestStepRow[], items: PlanRequestItemRow[], kind?: PlanRequestKind): string {
     if (!steps.length) return '';
     const deltas = items.map((i) =>
       i.oldPlan === null || i.newPlan === null ? 0 : Math.abs(Number(i.newPlan) - Number(i.oldPlan)),
     );
     const maxDelta = deltas.length ? Math.max(...deltas) : 0;
     const totalDelta = deltas.reduce((a, b) => a + b, 0);
+    // 阈值是可配置的，说明文案必须跟着配置走：写死 3/5 会在客户改阈值后自相矛盾
+    const single = this.cfgInt('hr.plan.approve.singleDelta', 3);
+    const total = this.cfgInt('hr.plan.approve.totalDelta', 5);
+    const revert = this.cfgInt('hr.plan.approve.revertRows', 5);
+    const head = `本次变动合计 ${totalDelta} 人（单部门最大 ${maxDelta} 人）`;
+    const tail = kind === 'revert' ? `；回退 ${items.length} 行（≥${revert} 行加签二级）` : '';
     if (steps.length >= 2) {
-      return `本次变动合计 ${totalDelta} 人（单部门最大 ${maxDelta} 人），超过一级审批阈值，需 HR 负责人 + 总经理两级签字`;
+      return `${head}${tail}，已达两级阈值（单部门 ≥${single} 或合计 ≥${total}），需 HR 负责人 + 总经理两级签字`;
     }
-    return `本次变动合计 ${totalDelta} 人（单部门最大 ${maxDelta} 人），未超阈（单部门 ≥3 或合计 ≥5），一级审批即可生效`;
+    return `${head}${tail}，未达两级阈值（单部门 ≥${single} 或合计 ≥${total}），一级审批即可生效`;
   }
 
   private writeSteps(requestId: string, chain: Array<{ level: number; perm: string; roleLabel: string }>): void {
@@ -385,6 +404,7 @@ export class HrPlanRequestService {
       kind: 'adjust', reason, rows: items.length,
       items: items.map((i) => `${i.deptName} ${i.effectiveDay} ${i.oldPlan ?? '—'}→${i.newPlan}`),
     });
+    this.notifyStep(id, operator, reason);
     return this.get(id)!;
   }
 
@@ -444,6 +464,7 @@ export class HrPlanRequestService {
     this.audit(operator, 'hr.plan.request.submit', id, {
       kind: 'revert', reason, batchId, rows: target.length, picks: picks ?? 'all',
     });
+    this.notifyStep(id, operator, reason);
     return this.get(id)!;
   }
 
@@ -536,6 +557,8 @@ export class HrPlanRequestService {
         level: cur.level, perm: cur.perm, reviewer, note: reviewNote,
         nextLevel: cur.level + 1,
       });
+      // 一级签完，立刻把待办推给二级：单据不该靠人自己去翻
+      this.notifyStep(id, reviewer, req.reason);
       return this.get(id)!;
     }
     let result: Record<string, unknown> = {};
@@ -606,6 +629,9 @@ export class HrPlanRequestService {
         WHERE request_id = ? AND level = ? AND status = 'pending'`,
       reviewer, reviewNote, ts, id, cur.level,
     );
+    // 单据已经终审：其它人（含二级候选）手上的待办一并收口，再给提交人发结果
+    this.notice.dismissByRef(id);
+    this.notifySubmitter(req, reviewer, 'passed', reviewNote);
     this.audit(reviewer, 'hr.plan.request.approve', id, {
       force: force === true,
       submitBy: req.submitBy, kind: req.kind, rows: req.items.length, note: reviewNote, result,
@@ -641,6 +667,8 @@ export class HrPlanRequestService {
         WHERE id = ? AND tenant_id = ? AND status = 'pending'`,
       reviewer, ts, reviewNote.slice(0, 200), id, TENANT,
     );
+    this.notice.dismissByRef(id);
+    this.notifySubmitter(req, reviewer, 'rejected', reviewNote);
     this.audit(reviewer, 'hr.plan.request.reject', id, { submitBy: req.submitBy, note: reviewNote });
     return this.get(id)!;
   }
@@ -657,8 +685,52 @@ export class HrPlanRequestService {
       `UPDATE hr_plan_request SET status = 'cancelled', review_at = ? WHERE id = ? AND tenant_id = ? AND status = 'pending'`,
       ts, id, TENANT,
     );
+    // 撤销后还挂着"待你审批"的通知就是误导：直接收口
+    this.notice.dismissByRef(id);
     this.audit(operator, 'hr.plan.request.cancel', id, { kind: req.kind });
     return this.get(id)!;
+  }
+
+  /** 待办通知：发给"当前这一步权限"的所有持有者，谁先签都行 */
+  private notifyStep(id: string, actor: string, reason: string): void {
+    try {
+      const row = this.get(id);
+      const cur = row?.currentStep;
+      if (!row || !cur) return;
+      const accounts = this.notice.accountsByPerm(cur.perm)
+        .filter((a) => a !== this.accountOf(actor));
+      this.notice.pushMany(accounts, {
+        title: `编制变更待你审批（第 ${cur.level} 级 · ${cur.roleLabel}）`,
+        body: `${row.submitBy} 提交：${reason.slice(0, 80)}｜单号 ${row.id}`,
+        link: `#/admin/hr/departments?req=${row.id}`,
+        refType: 'hr_plan_request',
+        refId: row.id,
+      });
+    } catch (e) {
+      // 通知失败不能让审批流程失败：单据已经落库，消息只是提醒
+      this.log.warn(`待办通知发送失败：${(e as Error).message}`);
+    }
+  }
+
+  /** 结果通知：告诉提交人这一单过了还是被驳回、意见是什么 */
+  private notifySubmitter(req: PlanRequestRow, reviewer: string, kind: 'passed' | 'rejected', note: string): void {
+    try {
+      const accounts = this.notice.accountsByName(req.submitBy);
+      this.notice.pushMany(accounts, {
+        title: kind === 'passed' ? '你的编制变更已生效' : '你的编制变更被驳回',
+        body: `${reviewer} 已处理：${note || '（无意见）'}｜单号 ${req.id}`,
+        link: `#/admin/hr/departments?req=${req.id}`,
+        refType: 'hr_plan_request',
+        refId: req.id,
+      });
+    } catch (e) {
+      this.log.warn(`结果通知发送失败：${(e as Error).message}`);
+    }
+  }
+
+  /** 审批人传进来的是"姓名"，通知里要按账号去重 */
+  private accountOf(name: string): string {
+    return this.notice.accountsByName(name)[0] ?? name;
   }
 
   private hasPerm(perm: string, ctx?: { role?: string; perms?: string[] }): boolean {

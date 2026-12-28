@@ -62,6 +62,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/hr\/snapshots$/, 'hr:snapshot'],
   ['GET', /^\/api\/admin\/hr\/plan-versions$/, 'hr:plan:history'],
   ['GET', /^\/api\/admin\/hr\/plan-imports$/, 'hr:plan:history'],
+  // 站内通知：能进后台的人都能看自己的消息
+  ['GET', /^\/api\/admin\/notices$/, 'admin:console'],
+  ['POST', /^\/api\/admin\/notices\/read-all$/, 'admin:console'],
+  ['POST', /^\/api\/admin\/notices\/[^/]+\/read$/, 'admin:console'],
   // 看单据列表/详情：能提、能审一级、能审二级的人都得看得到（否则审批人打开审批中心是空的）
   ['GET', /^\/api\/admin\/hr\/plan-requests(\/[^/]+)?$/, 'hr:plan:submit|hr:plan:approve|hr:plan:approve:final'],
   ['POST', /^\/api\/admin\/alarms\/[^/]+\/action$/, 'alarm:handle'],

@@ -1,10 +1,43 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { AdminService } from './admin.service';
+import { AdminNoticeService } from './admin-notice.service';
 
 /** 管理端统一契约：响应直接给数据体（前端 fetch 后取 json） */
 @Controller('admin')
 export class AdminController {
-  constructor(private readonly admin: AdminService) {}
+  constructor(
+    private readonly admin: AdminService,
+    private readonly notice: AdminNoticeService,
+  ) {}
+
+  /* ---------------- 站内通知 ---------------- */
+
+  /** 我的消息：顶栏红点就靠这个 unread */
+  /** 当前登录账号：新 token 直接带 account，老 token 用 sub 回查 */
+  private me(req: any): string {
+    return req.user?.account || this.notice.accountById(req.user?.sub ?? '');
+  }
+
+  @Get('notices')
+  notices(@Query() q: Record<string, string>, @Req() req: any) {
+    const account = this.me(req);
+    return {
+      rows: this.notice.list(account, q.unread === '1', Number(q.limit ?? 20)),
+      summary: this.notice.summary(account),
+    };
+  }
+
+  @Post('notices/:id/read')
+  @HttpCode(200)
+  readNotice(@Param('id') id: string, @Req() req: any) {
+    return this.notice.markRead(this.me(req), id);
+  }
+
+  @Post('notices/read-all')
+  @HttpCode(200)
+  readAllNotices(@Req() req: any) {
+    return this.notice.markAllRead(this.me(req));
+  }
 
   @Get('bootstrap')
   bootstrap(@Query('role') role?: string, @Req() req?: any) {

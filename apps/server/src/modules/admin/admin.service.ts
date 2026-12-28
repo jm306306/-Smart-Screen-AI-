@@ -144,6 +144,7 @@ export class AdminService implements OnModuleInit {
     this.ensureHrRole();
     this.ensureDeptManager();
     this.ensureGm();
+    this.ensureHrApprovalConfig();
     this.ensureStationRoles();
     // 新增权限项后，管理员角色要跟着长：否则"角色管理"里看不到 hr:plan:approve 这类新权限
     this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-admin'", JSON.stringify(allPerms()));
@@ -198,6 +199,26 @@ export class AdminService implements OnModuleInit {
   }
 
   /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
+  /**
+   * 审批加签阈值的默认值。
+   *
+   * 放 sys_config 而不是写死在代码里：客户验收时一定会问"这个 3 人能不能改"，
+   * 后台改一个数字就生效，不用发版。老库也要补：INSERT OR IGNORE 不会覆盖客户改过的值。
+   */
+  private ensureHrApprovalConfig(): void {
+    const rows: Array<[string, string, string]> = [
+      ['hr.plan.approve.singleDelta', '3', '单部门一次变动达此值加签二级（人）'],
+      ['hr.plan.approve.totalDelta', '5', '一单合计变动达此值加签二级（人）'],
+      ['hr.plan.approve.revertRows', '5', '回退导入达此值加签二级（行）'],
+    ];
+    for (const [k, v, label] of rows) {
+      this.db.run(
+        'INSERT OR IGNORE INTO sys_config (config_key, config_value, label, grp, updated_at) VALUES (?,?,?,?,?)',
+        k, v, label, 'hr', nowDb(),
+      );
+    }
+  }
+
   /**
    * 总经理：两级审批里的第二级签字人。
    *
