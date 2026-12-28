@@ -4,7 +4,7 @@ import { useScreenStore } from '@/stores/screen';
 
 /** 后台所有请求统一带 token：裸 fetch 不带头会被鉴权层当匿名/内网角色拒掉 */
 export function authHeaders(extra?: HeadersInit): Record<string, string> {
-  const token = useScreenStore().token;
+  const token = location.hash.startsWith('#/admin/lims') ? '' : useScreenStore().token;
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -45,7 +45,7 @@ let cache: Bootstrap | null = null;
 
 export async function getBootstrap(force = false): Promise<Bootstrap> {
   if (cache && !force) return cache;
-  const token = useScreenStore().token;
+  const token = location.hash.startsWith('#/admin/lims') ? '' : useScreenStore().token;
   const res = await fetch('/api/admin/bootstrap', {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });

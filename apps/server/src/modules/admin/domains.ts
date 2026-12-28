@@ -584,6 +584,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['hr:training:delete', '删除培训项目'],
   ['lims:entrust', '委托任务单（查看）'],
   ['lims:entrust:create', '新建委托任务单'],
+  ['lims:sample:move', '样品入库、领用与归还'],
   ['lims:task', '检测任务（查看）'],
   ['lims:task:enter', '录入检测结果'],
   ['lims:task:cross', '校核签名'],

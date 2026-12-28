@@ -27,6 +27,9 @@ export class LimsController {
     return this.lims.dashboard();
   }
 
+  @Get('board')
+  board() { return this.lims.board(); }
+
   @Get('samples')
   samples(@Query() q: Record<string, string | undefined>) {
     return this.lims.listSamples({ status: q.status, keyword: q.keyword, limit: q.limit });

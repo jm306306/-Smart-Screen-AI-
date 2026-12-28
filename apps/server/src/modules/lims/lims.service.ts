@@ -317,7 +317,7 @@ export class LimsService implements OnModuleInit {
   private ensureLabOrg(): void {
     const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-lab'");
     // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit'];
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit'];
     if (!role) {
       this.db.run(
         'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
@@ -426,8 +426,8 @@ export class LimsService implements OnModuleInit {
         (SELECT COUNT(*) FROM lims_entrust WHERE tenant_id = ?) AS entrusts,
         (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ?) AS samples,
         (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ? AND status = 'received') AS receivedSamples,
-        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('pending','entered')) AS testingTasks,
-        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('crossed','reviewed')) AS signingTasks,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status = 'pending') AS testingTasks,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('entered','crossed','reviewed')) AS signingTasks,
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status <> 'void') AS reports,
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS approvedReports,
         (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND judge = 'fail') AS failedTasks`,
@@ -451,6 +451,24 @@ export class LimsService implements OnModuleInit {
         { key: 'report', label: '报告签发', description: '编制、校核、审核、批准和归档' },
       ],
     };
+  }
+
+  // 展示端只读聚合数据，不返回姓名、客户、检测值或签字明细。
+  board() {
+    const counts = (source: 'lims_task' | 'lims_sample' | 'lims_report') =>
+      Object.fromEntries(this.db.all<{ status: string; n: number }>(
+        `SELECT status, count(*) AS n FROM ${source} WHERE tenant_id=? GROUP BY status`, TENANT,
+      ).map(row => [row.status, row.n]));
+    const trend = this.db.all<{ date: string; n: number }>(
+      `WITH RECURSIVE days(d) AS (SELECT date(?, '-6 days') UNION ALL
+       SELECT date(d,'+1 day') FROM days WHERE d < ?)
+       SELECT d AS date, count(e.id) AS n FROM days LEFT JOIN lims_entrust e
+       ON e.tenant_id=? AND substr(e.created_at,1,10)=d GROUP BY d ORDER BY d`, day(), day(), TENANT);
+    const summary = this.db.get<any>(
+      `SELECT count(*) AS total, count(CASE WHEN due_at < ? AND length(due_at)>=10 AND NOT EXISTS
+       (SELECT 1 FROM lims_report r WHERE r.tenant_id=e.tenant_id AND r.entrust_id=e.id AND r.status='approved')
+       THEN 1 END) AS overdue FROM lims_entrust e WHERE tenant_id=?`, day(), TENANT);
+    return { asOf: now(), ...summary, trend, tasks: counts('lims_task'), samples: counts('lims_sample'), reports: counts('lims_report') };
   }
 
   listSamples(q: { status?: string; keyword?: string; limit?: string }) {
@@ -570,8 +588,8 @@ export class LimsService implements OnModuleInit {
               i.code AS itemCode, i.name AS itemName, i.unit AS itemUnit,
               i.limit_op AS limitOp, i.limit_value AS limitValue,
               (SELECT COUNT(*) FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id) AS signCount,
-              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC LIMIT 1) AS lastSigner,
-              (SELECT g.step FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC LIMIT 1) AS lastStep
+              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastSigner,
+              (SELECT g.step FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastStep
          FROM lims_task t
          JOIN lims_sample s ON s.id = t.sample_id
          JOIN lims_entrust e ON e.id = t.entrust_id
@@ -598,7 +616,7 @@ export class LimsService implements OnModuleInit {
 
   signs(targetId: string, targetType = 'task') {
     const rows = this.db.all<any>(
-      `SELECT * FROM lims_sign WHERE tenant_id = ? AND target_type = ? AND target_id = ? ORDER BY signed_at`, TENANT, targetType, targetId,
+      `SELECT * FROM lims_sign WHERE tenant_id = ? AND target_type = ? AND target_id = ? ORDER BY signed_at, rowid`, TENANT, targetType, targetId,
     );
     let prev = '';
     let ok = true;
@@ -752,7 +770,7 @@ export class LimsService implements OnModuleInit {
       throw new ForbiddenException('录入人不能自己校核（四眼原则）');
     }
     const last = this.db.get<any>(
-      "SELECT * FROM lims_sign WHERE target_type = 'task' AND target_id = ? ORDER BY signed_at DESC LIMIT 1", taskId,
+      "SELECT * FROM lims_sign WHERE target_type = 'task' AND target_id = ? ORDER BY signed_at DESC, rowid DESC LIMIT 1", taskId,
     );
     if (last && actor?.id && last.signer_id === actor.id) {
       const lastLabel = SIGN_STEPS.find((x) => x.step === last.step)?.label ?? last.step;
@@ -841,7 +859,7 @@ export class LimsService implements OnModuleInit {
     const fail = tasks.filter((t) => t.judge === 'fail').length;
     const na = tasks.length - pass - fail;
     const conclusion = `共检 ${tasks.length} 项：合格 ${pass} 项${fail ? `，超标 ${fail} 项` : ''}${na ? `，未判定 ${na} 项` : ''}。`
-      + (fail ? '超标项见结果表，建议按合同约定启动复检或整改。' : '所检项目均符合所依据标准的限值要求。');
+      + (fail ? '超标项见结果表，建议按合同约定启动复检或整改。' : na ? '存在未判定项目，详见结果表。' : '所检项目均符合所依据标准的限值要求。');
     const snapshot = {
       entrustNo: entrust.no,
       client: entrust.client,
@@ -878,7 +896,7 @@ export class LimsService implements OnModuleInit {
     const rows = this.db.all<any>(
       `SELECT r.*, e.no AS entrustNo,
               (SELECT COUNT(*) FROM lims_sign g WHERE g.target_type = 'report' AND g.target_id = r.id) AS signCount,
-              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'report' AND g.target_id = r.id ORDER BY g.signed_at DESC LIMIT 1) AS lastSigner
+              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'report' AND g.target_id = r.id ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastSigner
          FROM lims_report r LEFT JOIN lims_entrust e ON e.id = r.entrust_id
         WHERE ${where.join(' AND ')}
         ORDER BY r.created_at DESC LIMIT ${limit}`, ...params,
@@ -930,7 +948,7 @@ export class LimsService implements OnModuleInit {
       throw new BadRequestException(`当前状态是「${REPORT_STATUS_LABEL[r.status as ReportStatus]}」，${rule.label}要求先到「${REPORT_STATUS_LABEL[rule.from]}」`);
     }
     const last = this.db.get<any>(
-      "SELECT * FROM lims_sign WHERE target_type = 'report' AND target_id = ? ORDER BY signed_at DESC LIMIT 1", id,
+      "SELECT * FROM lims_sign WHERE target_type = 'report' AND target_id = ? ORDER BY signed_at DESC, rowid DESC LIMIT 1", id,
     );
     if (last && actor?.id && last.signer_id === actor.id) {
       const lastLabel = REPORT_STEPS.find((x) => x.step === last.step)?.label ?? last.step;

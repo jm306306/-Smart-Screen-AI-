@@ -23,6 +23,7 @@ document.documentElement.classList.add('dark');
  */
 async function ensureSession(): Promise<void> {
   const hash = location.hash || '';
+  if (hash.startsWith('#/lims') || hash.startsWith('#/admin/lims')) return;
   const q = new URLSearchParams(location.search);
   const post = (url: string, body: Record<string, unknown> = {}) =>
     fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

@@ -110,8 +110,14 @@ onMounted(async () => {
 
 onBeforeUnmount(() => { if (bellTimer) clearInterval(bellTimer); });
 
+const lab = computed(() => route.path.startsWith('/admin/lims/'));
+async function exitLab() {
+  const res = await fetch('/api/auth/logout', { method: 'POST' });
+  if (res.ok) location.replace(location.pathname + '#/lims/login');
+}
 const visibleGroups = computed(() => {
   const groups = boot.value?.menuTree ?? [];
+  if (lab.value) return groups.filter(g => g.group === '检测实验室');
   // 项目上下文里隐藏平台级的化工报警/视频中心，避免和项目业务页面混在一起
   return projectId.value ? groups.filter((g) => !['报警中心', '视频中心'].includes(g.group)) : groups;
 });
@@ -129,17 +135,17 @@ const returnTo = computed(() => {
 </script>
 
 <template>
-  <div class="admin-shell">
+  <div class="admin-shell" :class="{ laboratory: lab }">
     <aside class="ad-side">
       <div class="brand">
         <span class="brand-mark" />
         <div>
-          <b>SSAI 管理中台</b>
-          <small>工业可视化后台</small>
+          <b>{{ lab ? '屏智 LIMS' : 'SSAI 管理中台' }}</b>
+          <small>{{ lab ? '实验室信息管理系统' : '工业可视化后台' }}</small>
         </div>
       </div>
 
-      <RouterLink to="/admin" class="side-item home" :class="{ on: route.path === '/admin' }">
+      <RouterLink v-if="!lab || boot?.user.role === 'admin'" to="/admin" class="side-item home" :class="{ on: route.path === '/admin' }">
         <i class="ico" />总览
       </RouterLink>
 
@@ -171,8 +177,9 @@ const returnTo = computed(() => {
       </div>
 
       <div class="side-foot">
-        <RouterLink :to="projectId ? { path: '/help', query: { projectId, tenantId: route.query.tenantId } } : '/help'" class="side-item"><i class="ico" />帮助中心</RouterLink>
-        <RouterLink :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
+        <RouterLink v-if="!lab" :to="projectId ? { path: '/help', query: { projectId, tenantId: route.query.tenantId } } : '/help'" class="side-item"><i class="ico" />帮助中心</RouterLink>
+        <RouterLink v-if="lab" to="/lims/board" class="side-item">运营大屏 ↗</RouterLink>
+        <RouterLink v-else :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
       </div>
     </aside>
 
@@ -223,9 +230,9 @@ const returnTo = computed(() => {
               </button>
             </div>
           </div>
-          <span v-if="counts && !projectId" class="pill warn">未确认 {{ counts.alarm.active }}</span>
-          <span v-if="counts && !projectId" class="pill">L1 {{ counts.alarm.l1 }}</span>
-          <span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
+          <span v-if="counts && !projectId && !lab" class="pill warn">未确认 {{ counts.alarm.active }}</span>
+          <span v-if="counts && !projectId && !lab" class="pill">L1 {{ counts.alarm.l1 }}</span>
+          <button v-if="lab" class="pill" style="cursor:pointer" @click="exitLab">退出登录</button><span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
         </div>
       </header>
       <div class="ad-body">
@@ -236,6 +243,7 @@ const returnTo = computed(() => {
 </template>
 
 <style scoped>
+.laboratory .ad-main {background:#f2f6fa;color:#163854}.laboratory .ad-top{background:white;border-bottom:1px solid #d7e4ee}.laboratory .ad-top :is(.crumb,.user,.pill,.bell){color:#174368}.laboratory .brand b{font-size:17px}.laboratory .side-item{height:42px;font-size:14px}.laboratory .ad-body{padding:24px}
 .ad-denied { display: flex; align-items: center; justify-content: center; }
 .denied-card {
   max-width: 460px; padding: 28px 30px; border-radius: 12px; line-height: 1.9;

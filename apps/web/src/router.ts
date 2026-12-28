@@ -4,6 +4,9 @@ import ScreenPage from './views/screen/ScreenPage.vue';
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    { path: '/lims', redirect: '/admin/lims/dashboard' },
+    { path: '/lims/login', component: () => import('./views/admin/LabLogin.vue') },
+    { path: '/lims/board', component: () => import('./views/admin/LabBoard.vue') },
     { path: '/', name: 'screen', component: ScreenPage, meta: { title: '大屏预览', requiresAuth: true } },
     {
       path: '/assemble',
@@ -103,7 +106,14 @@ function getAuthedToken(): string {
   return '';
 }
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
+  if (to.path.startsWith('/admin/lims/') || to.path === '/lims/board') {
+    try {
+      const res = await fetch('/api/auth/me');
+      if (res.ok && (await res.json()).data?.user) return true;
+    } catch { /* 登录页提供重新连接入口 */ }
+    return { path: '/lims/login', query: { next: to.path } };
+  }
   if (to.meta.requiresAuth) {
     const token = getAuthedToken();
     if (!token) {

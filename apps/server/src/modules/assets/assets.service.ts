@@ -50,9 +50,10 @@ export class AssetsService {
    */
   private async loadLocalAssets(): Promise<void> {
     try {
-      const { registerBjgdAssets } = await import('./bjgd-assets.seed');
+      const modulePath = './bjgd-assets.seed';
+      const { registerBjgdAssets } = await import(modulePath);
       const before = this.store.size;
-      registerBjgdAssets((id, asset) => this.store.set(id, asset));
+      registerBjgdAssets((id: string, asset: Asset) => this.store.set(id, asset));
       this.logger.log(`local business assets loaded: +${this.store.size - before} (bjgd)`);
     } catch (err) {
       this.logger.warn(`local business assets skipped: ${(err as Error).message}`);
