@@ -51,6 +51,7 @@ const router = createRouter({
         { path: 'lims/import', name: 'admin-lims-import', component: () => import('./views/admin/AdminLimsImport.vue'), meta: { title: '数据导入' } },
         { path: 'lims/quality', name: 'admin-lims-quality', component: () => import('./views/admin/AdminLimsQuality.vue'), meta: { title: '质量与环境' } },
         { path: 'lims/audit', name: 'admin-lims-audit', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '审计与签名' } },
+        { path: 'lims/resources', name: 'admin-lims-resources', component: () => import('./views/admin/AdminLimsResources.vue'), meta: { title: '资源台账' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },
         { path: 'system/users', name: 'admin-users', component: () => import('./views/admin/AdminSystemPage.vue'), meta: { title: '用户管理' } },

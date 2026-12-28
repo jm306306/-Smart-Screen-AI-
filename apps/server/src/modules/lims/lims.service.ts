@@ -405,6 +405,74 @@ CREATE TABLE IF NOT EXISTS lims_field_job (
 
 CREATE INDEX IF NOT EXISTS idx_lims_field_job ON lims_field_job(tenant_id, status, assignee);
 
+-- 资源管理：CMA 评审"人、机、料"里的人和机，外加客户档案。
+-- 不做复杂库存，但评审必查的校准有效期、上岗证有效期、授权项目必须有地方落。
+CREATE TABLE IF NOT EXISTS lims_equipment (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,                       -- 资产编号 YQ-008-01
+  name TEXT NOT NULL,                       -- 设备名称
+  model TEXT,                               -- 规格型号
+  category TEXT,                            -- 采样设备 / 分析仪器 / 辅助设备
+  status TEXT NOT NULL DEFAULT '在用',       -- 在用 / 维修 / 停用 / 报废
+  manufacturer TEXT,                        -- 品牌/厂家
+  serial_no TEXT,                           -- 出厂编号
+  location TEXT,                            -- 放置位置
+  purchase_date TEXT,                       -- 购置日期
+  calibrate_date TEXT,                      -- 上次校准/检定日期
+  calibrate_due TEXT,                       -- 校准有效期至
+  calibrate_org TEXT,                       -- 校准机构
+  verify_due TEXT,                          -- 期间核查到期
+  keeper TEXT,                              -- 保管人
+  capability TEXT,                          -- 用途/可测项目
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_staff_cert (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,                       -- 姓名
+  account TEXT,                             -- 关联登录账号（可空，历史人员可能无账号）
+  title TEXT,                               -- 岗位/职称
+  cert_no TEXT,                             -- 上岗证编号
+  issued_by TEXT,                           -- 发证/授权机构
+  issued_date TEXT,                         -- 授权日期
+  expire_date TEXT,                         -- 有效期至（空=长期）
+  items TEXT,                               -- 授权检测项目/标准（多行文本）
+  status TEXT NOT NULL DEFAULT '有效',       -- 有效 / 过期 / 停用
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_customer (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,                       -- 客户/委托单位全称
+  short_name TEXT,                          -- 简称
+  industry TEXT,                            -- 行业类型
+  level TEXT,                               -- 客户等级 A/B/C
+  salesperson TEXT,                         -- 业务员
+  contact TEXT,                             -- 联系人
+  phone TEXT,
+  email TEXT,
+  address TEXT,
+  invoice_title TEXT,                       -- 发票抬头
+  tax_no TEXT,                              -- 税号
+  bank_name TEXT,                           -- 开户行
+  bank_account TEXT,                        -- 账号
+  status TEXT NOT NULL DEFAULT '合作中',     -- 合作中 / 停用
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_equipment_due ON lims_equipment(tenant_id, calibrate_due);
+CREATE INDEX IF NOT EXISTS idx_lims_cert_expire ON lims_staff_cert(tenant_id, expire_date);
+CREATE INDEX IF NOT EXISTS idx_lims_customer_name ON lims_customer(tenant_id, name);
+
 -- 仪器数据导入：仪器导出的 CSV/Excel 不能直接进报告，必须先"解析成预览、人工核对、再确认写入"
 -- 所以一张表存两态：preview（解析完等人看）→ applied（已写入结果）/ discarded（放弃）
 CREATE TABLE IF NOT EXISTS lims_import (
@@ -473,6 +541,7 @@ export class LimsService implements OnModuleInit {
     this.migrate();
     this.seedStatic();
     this.ensureLabOrg();
+    this.ensureResources();
     this.seedDemo();
   }
 
@@ -511,6 +580,14 @@ export class LimsService implements OnModuleInit {
       ['cond', 'TEXT'], ['field_note', 'TEXT'],
     ];
     for (const [name, ddl] of sampleAdd) if (!sampleCols.has(name)) this.db.exec(`ALTER TABLE lims_sample ADD COLUMN ${name} ${ddl}`);
+
+    // 派工完成时的位置与例外说明：接单有坐标，报完成也要有——"人到底在不在现场交的单"
+    const jobCols = has('lims_field_job');
+    const jobAdd: Array<[string, string]> = [
+      ['done_lat', 'REAL'], ['done_lng', 'REAL'], ['done_addr', 'TEXT'],
+      ['photo_exception', 'TEXT'],
+    ];
+    for (const [name, ddl] of jobAdd) if (!jobCols.has(name)) this.db.exec(`ALTER TABLE lims_field_job ADD COLUMN ${name} ${ddl}`);
     // 老样品没有接样人，统一记成"历史导入"：否则新加的接样门禁会把已有数据全卡住
     this.db.exec("UPDATE lims_sample SET received_by = '历史导入' WHERE received_by IS NULL AND status <> 'sampled'");
 
@@ -695,7 +772,8 @@ export class LimsService implements OnModuleInit {
     // 这样"能看全所派工"和"只能接自己的单"是两套权限，不是靠前端藏按钮。
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
-    const mgrPerms = [...perms, 'lims:job'];
+    // 资源台账含客户发票/税号等敏感商务信息，只发给主管/授权角色，普通检测员账号不放
+    const mgrPerms = [...perms, 'lims:job', 'lims:resource'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1651,12 +1729,15 @@ export class LimsService implements OnModuleInit {
   createAttach(input: { entity?: string; entityId?: string; name?: string; mime?: string; note?: string; buf: Buffer },
     actor: { id?: string; account?: string; name?: string }) {
     const entity = String(input.entity ?? 'task').trim();
-    if (!['task', 'report', 'sample'].includes(entity)) throw new BadRequestException('附件只能挂在检测任务、样品或报告上');
+    if (!['task', 'report', 'sample', 'job'].includes(entity)) throw new BadRequestException('附件只能挂在检测任务、样品、派工单或报告上');
     const entityId = String(input.entityId ?? '').trim();
     if (!entityId) throw new BadRequestException('要指定附件挂在哪个对象上');
-    const table = entity === 'task' ? 'lims_task' : entity === 'report' ? 'lims_report' : 'lims_sample';
+    const table = entity === 'task' ? 'lims_task' : entity === 'report' ? 'lims_report' : entity === 'job' ? 'lims_field_job' : 'lims_sample';
     const target = this.db.get<any>(`SELECT id FROM ${table} WHERE tenant_id = ? AND id = ?`, TENANT, entityId);
-    if (!target) throw new BadRequestException(entity === 'task' ? '检测任务不存在' : entity === 'report' ? '报告不存在' : '样品不存在');
+    if (!target) {
+      const label = entity === 'task' ? '检测任务不存在' : entity === 'report' ? '报告不存在' : entity === 'job' ? '派工单不存在' : '样品不存在';
+      throw new BadRequestException(label);
+    }
     const name = String(input.name ?? '').trim();
     if (!name) throw new BadRequestException('文件要有名字');
     const buf = input.buf;
@@ -2503,6 +2584,170 @@ export class LimsService implements OnModuleInit {
     this.db.run('UPDATE lims_standard SET status = ?, change_log = ? WHERE tenant_id = ? AND id = ?', next, JSON.stringify(log), TENANT, id);
     this.audit('standard', id, 'standard.toggle', { code: s.code, status: next }, actor?.account ?? '-');
     return { ok: true, status: next };
+  }
+
+  // ── 资源台账：仪器设备 / 人员上岗证 / 客户档案 ───────────────
+  // 三类都是"评审必查 + 演示要显得有家底"的主数据。统一走字段白名单 CRUD，
+  // 前端不能通过 body 改 tenant_id / id / created_at，列名也不接受拼接。
+  private readonly RESOURCE_CONF: Record<string, {
+    table: string; label: string; idPrefix: string; defaultStatus: string;
+    fields: Array<[string, string]>; search: string[]; dueCol?: string;
+  }> = {
+    equipment: {
+      table: 'lims_equipment', label: '仪器设备', idPrefix: 'eq', defaultStatus: '在用', dueCol: 'calibrate_due',
+      search: ['code', 'name', 'model', 'keeper'],
+      fields: [
+        ['code', 'code'], ['name', 'name'], ['model', 'model'], ['category', 'category'], ['status', 'status'],
+        ['manufacturer', 'manufacturer'], ['serialNo', 'serial_no'], ['location', 'location'],
+        ['purchaseDate', 'purchase_date'], ['calibrateDate', 'calibrate_date'], ['calibrateDue', 'calibrate_due'],
+        ['calibrateOrg', 'calibrate_org'], ['verifyDue', 'verify_due'], ['keeper', 'keeper'],
+        ['capability', 'capability'], ['note', 'note'],
+      ],
+    },
+    certs: {
+      table: 'lims_staff_cert', label: '人员资质', idPrefix: 'cert', defaultStatus: '有效', dueCol: 'expire_date',
+      search: ['name', 'account', 'certNo', 'items'],
+      fields: [
+        ['name', 'name'], ['account', 'account'], ['title', 'title'], ['certNo', 'cert_no'],
+        ['issuedBy', 'issued_by'], ['issuedDate', 'issued_date'], ['expireDate', 'expire_date'],
+        ['items', 'items'], ['status', 'status'], ['note', 'note'],
+      ],
+    },
+    customers: {
+      table: 'lims_customer', label: '客户档案', idPrefix: 'cus', defaultStatus: '合作中',
+      search: ['name', 'shortName', 'contact', 'phone', 'salesperson'],
+      fields: [
+        ['name', 'name'], ['shortName', 'short_name'], ['industry', 'industry'], ['level', 'level'],
+        ['salesperson', 'salesperson'], ['contact', 'contact'], ['phone', 'phone'], ['email', 'email'],
+        ['address', 'address'], ['invoiceTitle', 'invoice_title'], ['taxNo', 'tax_no'],
+        ['bankName', 'bank_name'], ['bankAccount', 'bank_account'], ['status', 'status'], ['note', 'note'],
+      ],
+    },
+  };
+
+  private mapResourceRow(kind: string, r: any) {
+    const conf = this.RESOURCE_CONF[kind];
+    const out: Record<string, unknown> = { id: r.id };
+    for (const [camel, snake] of conf.fields) out[camel] = r[snake] ?? null;
+    if (conf.dueCol) {
+      const due = r[conf.dueCol] ? String(r[conf.dueCol]).slice(0, 10) : null;
+      const today = day();
+      const limit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      out.dueDate = due;
+      out.expiryState = !due ? 'none' : due < today ? 'expired' : due <= limit ? 'soon' : 'ok';
+    }
+    out.createdAt = r.created_at;
+    out.updatedAt = r.updated_at;
+    return out;
+  }
+
+  listResources(kind: string, keyword?: string) {
+    const conf = this.RESOURCE_CONF[kind];
+    if (!conf) throw new BadRequestException('资源类型不存在');
+    const where = ['tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    const kw = String(keyword ?? '').trim();
+    if (kw) {
+      where.push(`(${conf.search.map((c) => `${c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)} LIKE ?`).join(' OR ')})`);
+      for (let i = 0; i < conf.search.length; i++) params.push(`%${kw}%`);
+    }
+    const rows = this.db.all<any>(
+      `SELECT * FROM ${conf.table} WHERE ${where.join(' AND ')} ORDER BY updated_at DESC`, ...params,
+    ).map((r) => this.mapResourceRow(kind, r));
+    const summary: Record<string, number> = { total: rows.length };
+    if (conf.dueCol) {
+      summary.expired = rows.filter((r) => r.expiryState === 'expired').length;
+      summary.soon = rows.filter((r) => r.expiryState === 'soon').length;
+    }
+    return { kind, label: conf.label, rows, summary };
+  }
+
+  upsertResource(kind: string, id: string | null, body: any, actor: { account?: string; name?: string }) {
+    const conf = this.RESOURCE_CONF[kind];
+    if (!conf) throw new BadRequestException('资源类型不存在');
+
+    const existing = id
+      ? this.db.get<any>(`SELECT * FROM ${conf.table} WHERE tenant_id = ? AND id = ?`, TENANT, id)
+      : null;
+    if (id && !existing) throw new NotFoundException(`${conf.label}记录不存在`);
+
+    // PATCH 是局部更新：undefined 表示“不改”，空串表示“清空可空字段”；
+    // 前端抽屉每次提交全量字段，因此清空备注/日期必须能落 NULL，不能被旧值吞掉。
+    const merged: Record<string, string | null> = {};
+    for (const [camel, snake] of conf.fields) {
+      if (body && Object.prototype.hasOwnProperty.call(body, camel) && body[camel] !== undefined) {
+        const s = String(body[camel] ?? '').trim();
+        merged[camel] = s || (snake === 'status' ? (existing?.[snake] ?? conf.defaultStatus) : null);
+      } else if (existing) {
+        merged[camel] = existing[snake] != null ? String(existing[snake]) : null;
+      } else {
+        merged[camel] = snake === 'status' ? conf.defaultStatus : null;
+      }
+    }
+
+    if (!merged.name) throw new BadRequestException('名称必填');
+    if (kind === 'equipment' && !merged.code) throw new BadRequestException('资产编号必填');
+
+    const values = conf.fields.map(([camel]) => merged[camel] ?? null);
+    const t = now();
+
+    if (existing) {
+      const sets = conf.fields.map(([, snake]) => `${snake} = ?`).join(', ');
+      this.db.run(
+        `UPDATE ${conf.table} SET ${sets}, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+        ...values, t, TENANT, id,
+      );
+      this.audit(kind, id!, 'resource.update', { name: merged.name }, actor?.account ?? '-');
+      return { ok: true, id };
+    }
+    const newId = `${conf.idPrefix}-${randomUUID().slice(0, 8)}`;
+    const cols = ['id', 'tenant_id', ...conf.fields.map(([, s]) => s), 'created_at', 'updated_at'];
+    const marks = cols.map(() => '?').join(', ');
+    this.db.run(
+      `INSERT INTO ${conf.table} (${cols.join(', ')}) VALUES (${marks})`,
+      newId, TENANT, ...values, t, t,
+    );
+    this.audit(kind, newId, 'resource.create', { name: merged.name, code: merged.code ?? null }, actor?.account ?? '-');
+    return { ok: true, id: newId };
+  }
+
+  /** 演示台账：对标第三方环境实验室常见设备/人员/客户，空库才灌，不覆盖客户改过的数据 */
+  private ensureResources(): void {
+    const t = now();
+    const seed = (kind: string, rows: Array<Record<string, string>>) => {
+      const conf = this.RESOURCE_CONF[kind];
+      const c = this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM ${conf.table} WHERE tenant_id = ?`, TENANT);
+      if (c && c.c > 0) return;
+      for (const r of rows) {
+        const id = `${conf.idPrefix}-seed-${randomUUID().slice(0, 8)}`;
+        const cols = ['id', 'tenant_id', ...conf.fields.map(([, s]) => s), 'created_at', 'updated_at'];
+        const vals = conf.fields.map(([camel]) => r[camel] ?? null);
+        this.db.run(
+          `INSERT INTO ${conf.table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          id, TENANT, ...vals, t, t,
+        );
+      }
+    };
+    seed('equipment', [
+      { code: 'YQ-008-01', name: '多功能声级计', model: 'AWA6228+', category: '采样设备', status: '在用', manufacturer: '爱华', serialNo: 'AWA2281903', location: '采样设备间 A-02', calibrateDate: '2026-06-18', calibrateDue: '2027-06-17', calibrateOrg: '中国计量科学研究院', verifyDue: '2027-01-15', keeper: '李静', capability: '噪声/环境噪声现场测量', note: '配声校准器，每次使用前后声压校准' },
+      { code: 'YQ-016-01', name: '大流量低浓度烟尘/气测试仪', model: '崂应3012H-D', category: '采样设备', status: '在用', manufacturer: '崂应', serialNo: 'LY3012D-7721', location: '采样设备间 A-05', calibrateDate: '2026-05-09', calibrateDue: '2027-05-08', calibrateOrg: '北京市计量检测科学研究院', verifyDue: '2027-01-05', keeper: '王建国', capability: '固定污染源颗粒物/烟气采样' },
+      { code: 'YQ-029-04', name: '可见分光光度计', model: '723N', category: '分析仪器', status: '在用', manufacturer: '上海精科', serialNo: 'JK723N-4410', location: '理化分析室 B-12', calibrateDate: '2026-03-22', calibrateDue: '2026-12-31', calibrateOrg: '北京市计量检测科学研究院', verifyDue: '2026-12-20', keeper: '张伟', capability: '氨氮、总磷、六价铬等比色分析', note: '校准即将到期，已约现场检定' },
+      { code: 'YQ-035-01', name: '紫外可见分光光度计', model: 'UV-1800', category: '分析仪器', status: '在用', manufacturer: '岛津', serialNo: 'UV1800-CN-2298', location: '理化分析室 B-11', calibrateDate: '2026-01-15', calibrateDue: '2027-01-14', calibrateOrg: '中国计量科学研究院', verifyDue: '2027-02-01', keeper: '张伟', capability: 'COD、总氮、硝酸盐氮等紫外法' },
+      { code: 'YQ-045-1', name: '便携式pH计', model: 'PHS-3C', category: '采样设备', status: '维修', manufacturer: '雷磁', serialNo: 'PHS3C-991', location: '送修中', calibrateDate: '2025-11-02', calibrateDue: '2026-11-01', calibrateOrg: '上海市计量测试技术研究院', keeper: '李静', capability: '现场 pH/水温', note: '电极漂移，更换电极后重新检定' },
+      { code: 'YQ-094', name: '便携式气相色谱仪', model: 'GC-430', category: '分析仪器', status: '停用', manufacturer: 'VICI', serialNo: 'GC430-018', location: '仪器库 C-03', calibrateDate: '2025-04-10', calibrateDue: '2026-04-09', keeper: '王建国', capability: 'VOCs 现场分析', note: '待报废评估，停用期间不得出数' },
+    ]);
+    seed('certs', [
+      { name: '李静', account: 'lab01', title: '检测员/采样组长', certNo: 'SXJY-2024-013', issuedBy: '技术负责人授权', issuedDate: '2024-03-01', expireDate: '2027-02-28', items: '水质：COD、氨氮、总磷、pH；废气：颗粒物、噪声；现场采样与样品交接', status: '有效' },
+      { name: '张伟', account: 'lab02', title: '检测员/校核人', certNo: 'SXJY-2023-007', issuedBy: '技术负责人授权', issuedDate: '2023-06-15', expireDate: '2026-12-31', items: '水质：COD、氨氮、总氮、硝酸盐氮；分光光度法、滴定法', status: '有效', note: '授权即将到期，需完成年度考核与盲样验证后续期' },
+      { name: '王建国', account: 'lab03', title: '技术负责人/授权签字人', certNo: 'SXJY-2021-002', issuedBy: '最高管理者任命', issuedDate: '2021-09-01', expireDate: '', items: '全部水和废水、废气项目；报告批准签发；质控判定与异常数据裁决', status: '有效' },
+      { name: '陈晓敏', account: '', title: '采样员', certNo: 'SXJY-2025-021', issuedBy: '技术负责人授权', issuedDate: '2025-05-20', expireDate: '2028-05-19', items: '现场采样、样品保存与交接、GPS 与采样记录填写（在李静监督下）', status: '有效' },
+    ]);
+    seed('customers', [
+      { name: '北京京诚环保科技有限公司', shortName: '京诚环保', industry: '环保技术服务', level: 'A', salesperson: '尚云', contact: '李工', phone: '13800000031', email: 'li@jingcheng-demo.cn', address: '北京市朝阳区建国路 88 号', invoiceTitle: '北京京诚环保科技有限公司', taxNo: '91110105MA00JC001X', bankName: '中国建设银行北京朝阳支行', bankAccount: '1100 1000 0000 0001', status: '合作中' },
+      { name: '北京清源水务集团有限公司', shortName: '清源水务', industry: '水务/污水处理', level: 'A', salesperson: '尚云', contact: '王科长', phone: '13900000042', email: 'wang@qingyuan-water.cn', address: '北京市海淀区云水北路 12 号', invoiceTitle: '北京清源水务集团有限公司', taxNo: '91110108MA00QY002Y', bankName: '中国工商银行北京海淀支行', bankAccount: '0200 0000 0000 0002', status: '合作中' },
+      { name: '华能北京热电有限责任公司', shortName: '华能热电', industry: '电力/热力', level: 'B', salesperson: '周敏', contact: '赵工', phone: '13700000077', address: '北京市朝阳区王四营路 1 号', invoiceTitle: '华能北京热电有限责任公司', taxNo: '91110000MA00HN003Z', status: '合作中' },
+      { name: '北京国贸物业管理有限公司', shortName: '国贸物业', industry: '商业物业', level: 'C', salesperson: '周敏', contact: '孙经理', phone: '13600000088', address: '北京市朝阳区建国门外大街 1 号', status: '合作中' },
+    ]);
   }
 
   // ── 现场派工 ────────────────────────────────────────────────

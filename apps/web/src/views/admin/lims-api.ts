@@ -559,3 +559,21 @@ export const limsImportApi = {
   discard: (id: string, reason = '') =>
     req<{ id: string; status: string }>(`/api/admin/lims/imports/${id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };
+
+// ── 资源台账：仪器 / 人员资质 / 客户 ─────────────────────────
+export type ResourceKind = 'equipment' | 'certs' | 'customers';
+export type ResourceRow = { id: string; dueDate?: string | null; expiryState?: 'ok' | 'soon' | 'expired' | 'none' } & Record<string, string | null | undefined>;
+export interface ResourceList { kind: ResourceKind; label: string; rows: ResourceRow[]; summary: Record<string, number> }
+
+export const limsResourceApi = {
+  list: (kind: ResourceKind, keyword = '') => {
+    const p = new URLSearchParams();
+    if (keyword.trim()) p.set('keyword', keyword.trim());
+    const qs = p.toString();
+    return req<ResourceList>(`/api/admin/lims/resources/${kind}${qs ? `?${qs}` : ''}`);
+  },
+  create: (kind: ResourceKind, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>(`/api/admin/lims/resources/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
+  update: (kind: ResourceKind, id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>(`/api/admin/lims/resources/${kind}/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+};

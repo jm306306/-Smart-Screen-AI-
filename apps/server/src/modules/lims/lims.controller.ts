@@ -335,6 +335,23 @@ export class LimsController {
     return this.lims.toggleStandard(id, this.who(req));
   }
 
+  // ── 资源台账：仪器 / 人员资质 / 客户 ────────────────────────
+  // 写操作同样只认会话主体，service 内按字段白名单落库并写审计。
+  @Get('resources/:kind')
+  listResources(@Param('kind') kind: string, @Query('keyword') keyword?: string) {
+    return this.lims.listResources(kind, keyword);
+  }
+
+  @Post('resources/:kind')
+  createResource(@Param('kind') kind: string, @Body() body: any, @Req() req: any) {
+    return this.lims.upsertResource(kind, null, body, this.who(req));
+  }
+
+  @Patch('resources/:kind/:id')
+  updateResource(@Param('kind') kind: string, @Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.upsertResource(kind, id, body, this.who(req));
+  }
+
   /** 原始字节上传：Content-Type 用 application/octet-stream，文件名/挂在谁身上走 query */
   @Post('attachments')
   async uploadAttach(@Query() q: Record<string, string | undefined>, @Req() req: any) {

@@ -117,7 +117,8 @@ async function exitLab() {
 }
 const visibleGroups = computed(() => {
   const groups = boot.value?.menuTree ?? [];
-  if (lab.value) return groups.filter(g => g.group === '检测实验室');
+  // LIMS 后台保留“检测实验室”业务链和“资源管理”人机料台账分组；其它平台域不混进来
+  if (lab.value) return groups.filter(g => ['检测实验室', '资源管理'].includes(g.group));
   // 项目上下文里隐藏平台级的化工报警/视频中心，避免和项目业务页面混在一起
   return projectId.value ? groups.filter((g) => !['报警中心', '视频中心'].includes(g.group)) : groups;
 });

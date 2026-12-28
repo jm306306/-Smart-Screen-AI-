@@ -77,6 +77,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/standards$/, 'lims:standard'],
   ['PATCH', /^\/api\/admin\/lims\/standards\/[^/]+$/, 'lims:standard'],
   ['POST', /^\/api\/admin\/lims\/standards\/[^/]+\/toggle$/, 'lims:standard'],
+  // 资源台账（仪器/人员资质/客户）：查看与维护都要求 lims:resource，普通检测员不开放客户发票信息
+  ['GET', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],
+  ['PATCH', /^\/api\/admin\/lims\/resources\/[^/]+\/[^/]+$/, 'lims:resource'],
   // 现场派工：调度派单要 lims:job；接单/拒单/报完成只看自己的单（数据边界在 service 里按 assignee 收口）
   ['GET', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job|lims:job:accept'],
   ['POST', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job'],

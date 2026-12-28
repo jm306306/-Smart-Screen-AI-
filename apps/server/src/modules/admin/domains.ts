@@ -603,6 +603,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:job', '现场派工（派单 / 撤回）'],
   ['lims:job:accept', '现场接单（接单 / 拒单 / 报完成）'],
   ['lims:import', '仪器数据导入（上传解析 / 确认写入 / 放弃）'],
+  ['lims:resource', '资源台账（仪器设备 / 人员资质 / 客户档案）'],
   ['project:create', '一键创建项目'],
   ['project:binding:update', '修改页面数据源'],
   ['project:publish', '发布项目'],
@@ -629,6 +630,7 @@ export const LIMS_DOMAIN: DomainDef = {
     { key: 'lims-import', title: '数据导入', path: '/admin/lims/import', icon: 'file', perm: 'lims:import', group: '检测实验室' },
     { key: 'lims-quality', title: '质量与环境', path: '/admin/lims/quality', icon: 'shield', perm: 'lims:env', group: '检测实验室' },
     { key: 'lims-audit', title: '审计与签名', path: '/admin/lims/audit', icon: 'shield', perm: 'lims:audit', group: '检测实验室' },
+    { key: 'lims-resources', title: '资源台账', path: '/admin/lims/resources', icon: 'database', perm: 'lims:resource', group: '资源管理' },
   ],
   fields: [],
   dictionaries: [
