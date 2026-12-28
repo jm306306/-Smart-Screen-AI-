@@ -41,6 +41,11 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   // 检测实验室：读按域，写按动作；签名的步骤权限在 service 里按 step 再判一次
   ['GET', /^\/api\/admin\/lims\/(dashboard|deployment|samples|board)$/, 'lims:entrust'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
+  // 移动端：接样/采样是样品流转动作，扫码和聚合首页属于实验室域日常读
+  ['GET', /^\/api\/admin\/lims\/mobile\/home$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/scan$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/(collect|receive)$/, 'lims:sample:move'],
+  ['GET', /^\/api\/admin\/lims\/samples\/[^/]+\/qr$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/meta$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/entrusts(\/[^/]+)?$/, 'lims:entrust'],
   ['POST', /^\/api\/admin\/lims\/entrusts$/, 'lims:entrust:create'],

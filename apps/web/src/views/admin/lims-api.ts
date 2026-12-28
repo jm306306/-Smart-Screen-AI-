@@ -168,9 +168,9 @@ export const limsApi = {
     req<CalcResult>(`/api/admin/lims/tasks/${id}/calc`, {
       method: 'POST', body: JSON.stringify({ value, unit }),
     }),
-  enterResult: (id: string, result: string, unit?: string) =>
-    req<{ result: string; judge: string; status: string; calc: CalcResult }>(`/api/admin/lims/tasks/${id}/result`, {
-      method: 'PATCH', body: JSON.stringify({ result, unit }),
+  enterResult: (id: string, result: string, unit?: string, clientReqId?: string) =>
+    req<{ result: string; judge: string; status: string; calc: CalcResult; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
+      method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId }),
     }),
   sign: (id: string, step: string, password: string, reason: string) =>
     req<{ step: string; status: string; hash: string }>(`/api/admin/lims/tasks/${id}/sign`, {
@@ -293,3 +293,59 @@ export async function verifyPublicReport(no: string, d?: string): Promise<Verify
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return (await res.json()) as VerifyResult;
 }
+
+/* ── 移动端（现场采样 / 扫码接样）─────────────────────────────
+ * 手机端只认三个动作：看今天要干什么、扫一下、录一个值。
+ * 每个写请求都由调用方带 clientReqId，断网补传重号时服务端按幂等处理，
+ * 不会把同一条结果录成两条、也不会用旧值覆盖新值。
+ */
+
+export interface MobileTodoRow {
+  id: string; status: string; result: string | null; judge: string | null; updatedAt: string;
+  sampleId: string; sampleCode: string; sampleName: string; sampleReceivedAt: string | null;
+  entrustNo: string; client: string; dueAt: string | null;
+  itemName: string; itemCode: string; unit: string;
+}
+export interface MobileTodoGroup { key: string; label: string; status: string; count: number; rows: MobileTodoRow[] }
+
+export interface MobileHome {
+  kpi: {
+    inLab: number; pendingReceive: number; pendingEnter: number; pendingCross: number;
+    pendingReview: number; pendingApprove: number; fail: number; qcFail: number;
+    reportsPending: number; reportsToday: number;
+  };
+  lifecycle: Array<{ key: string; label: string; count: number }>;
+  todos: MobileTodoGroup[];
+  reports: Array<{ id: string; no: string; status: string; conclusion: string | null; issuedAt: string | null; client: string }>;
+  serverTime: string;
+}
+
+export interface MobileSampleTask {
+  id: string; status: string; result: string | null; judge: string | null; updatedAt: string;
+  itemCode: string; itemName: string; unit: string; limitOp: string; limitValue: number;
+}
+export interface MobileSample {
+  id: string; code: string; name: string; status: string; kind: string; cond: string | null;
+  createdAt: string; receivedAt: string | null; receivedBy: string | null;
+  receivedLat: number | null; receivedLng: number | null;
+  collectedAt: string | null; collectedBy: string | null;
+  collectedLat: number | null; collectedLng: number | null; collectedAddr: string | null;
+  fieldNote: string | null; categoryName: string | null;
+  entrust: { id: string; no: string; client: string; bizType: string };
+  tasks: MobileSampleTask[];
+}
+export type ScanResult =
+  | { kind: 'sample'; sample: MobileSample }
+  | { kind: 'entrust'; entrust: { id: string; no: string }; samples: MobileSample[] }
+  | { kind: 'report'; report: { id: string; no: string } }
+  | { kind: 'none'; hint: string };
+
+export const limsMobileApi = {
+  home: () => req<MobileHome>('/api/admin/lims/mobile/home'),
+  scan: (code: string) => req<ScanResult>('/api/admin/lims/scan', { method: 'POST', body: JSON.stringify({ code }) }),
+  collect: (id: string, body: { lat?: number | null; lng?: number | null; addr?: string; note?: string; takenAt?: string }) =>
+    req<MobileSample>(`/api/admin/lims/samples/${id}/collect`, { method: 'POST', body: JSON.stringify(body) }),
+  receive: (id: string, body: { lat?: number | null; lng?: number | null; cond?: string; note?: string }) =>
+    req<MobileSample>(`/api/admin/lims/samples/${id}/receive`, { method: 'POST', body: JSON.stringify(body) }),
+  qr: (id: string) => req<{ code: string; svg: string }>(`/api/admin/lims/samples/${id}/qr`),
+};

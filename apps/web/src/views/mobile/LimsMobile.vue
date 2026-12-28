@@ -1,0 +1,1048 @@
+<script setup lang="ts">
+/**
+ * LIMS 移动端（H5）—— 现场采样员 / 接样员的手机界面
+ *
+ * 为什么单独一页而不是把后台压窄：现场只做三件事——看今天要干什么、扫一下、录一个值。
+ * 后台那一套表格在手机上既点不准也加载不动，所以这里按"任务卡 + 扫码 + 单个输入框"重排。
+ * 离线是硬需求：写操作先落本地队列，联网按序补传，服务端用 clientReqId 幂等，重复补传不会重录。
+ */
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
+import {
+  limsApi, limsMobileApi,
+  type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
+} from '../admin/lims-api';
+import { flushQueue, geoText, loadQueue, locate, newKey, saveQueue, type Geo, type QueuedOp } from './lims-offline';
+
+type Tab = 'home' | 'todo' | 'reg' | 'test' | 'more';
+
+const route = useRoute();
+const router = useRouter();
+
+const TABS: Array<{ key: Tab; label: string; d: string }> = [
+  { key: 'home', label: '总览', d: 'M3 10.5 12 3l9 7.5M5.5 9.5V20h13V9.5' },
+  { key: 'todo', label: '待办', d: 'M4 7h9M4 12h9M4 17h6M16 15l2 2 3-4' },
+  { key: 'reg', label: '登记', d: 'M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16' },
+  { key: 'test', label: '检测', d: 'M9 3h6M10 3v6l-5 8.6A2 2 0 0 0 6.7 21h10.6a2 2 0 0 0 1.7-3.4L14 9V3M7.6 15h8.8' },
+  { key: 'more', label: '更多', d: 'M5 12h.01M12 12h.01M19 12h.01' },
+];
+
+const tab = ref<Tab>((route.query.tab as Tab) || 'home');
+const home = ref<MobileHome | null>(null);
+const meta = ref<LimsMeta | null>(null);
+const me = ref<{ name?: string; account?: string } | null>(null);
+const loading = ref(false);
+const errMsg = ref('');
+const online = ref(navigator.onLine);
+const cachedAt = ref<string | null>(null);
+const toast = ref<{ msg: string; kind: 'ok' | 'warn' | 'bad' } | null>(null);
+let toastTimer: number | undefined;
+
+const gps = ref<Geo | null>(null);
+const gpsBusy = ref(false);
+
+const queue = ref<QueuedOp[]>(loadQueue());
+const flushing = ref(false);
+
+const sampled = ref<SampleRow[]>([]);
+const recent = ref<SampleRow[]>([]);
+const sample = ref<MobileSample | null>(null);
+const sheet = ref(false);
+const busy = ref(false);
+const cond = ref('normal');
+const fieldNote = ref('');
+const qrSvg = ref('');
+const qrCode = ref('');
+const qrTarget = ref('');
+
+const task = ref<MobileTodoRow | null>(null);
+const drafts = ref<Record<string, string>>({});
+const savingId = ref('');
+const calc = ref<{ taskId: string; label: string; display: string; judge: string; steps: string[] } | null>(null);
+
+const auditRows = ref<Array<{ id?: string; action: string; actor: string; createdAt: string; detail?: unknown }>>([]);
+const drawer = ref(false);
+
+const form = ref({ client: '', contractNo: '', categoryId: '', itemIds: [] as string[], count: 1, note: '' });
+const creating = ref(false);
+const manualCode = ref('');
+const scanning = ref(false);
+const cameraErr = ref('');
+const videoEl = ref<HTMLVideoElement | null>(null);
+let stream: MediaStream | null = null;
+let detector: any = null;
+let scanTimer: number | undefined;
+
+const itemsOfCat = computed(() => (form.value.categoryId ? (meta.value?.items ?? []).filter((i) => i.categoryId === form.value.categoryId) : []));
+const testRows = computed(() => home.value?.todos.find((g) => g.key === 'enter')?.rows ?? []);
+const kpi = computed(() => home.value?.kpi);
+const cachedText = computed(() => (cachedAt.value ? `离线缓存 · ${cachedAt.value}` : ''));
+
+function fmt(t?: string | null): string {
+  if (!t) return '—';
+  const s = String(t);
+  return s.length >= 16 ? s.slice(5, 16) : s;
+}
+function showToast(msg: string, kind: 'ok' | 'warn' | 'bad' = 'ok') {
+  toast.value = { msg, kind };
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { toast.value = null; }, 3200);
+}
+
+/* ── 首页数据：先吃缓存再刷新，现场断网也不会白屏 ───────────── */
+const HOME_CACHE = 'lims.m.home.v1';
+function readCache() {
+  try {
+    const raw = localStorage.getItem(HOME_CACHE);
+    if (!raw) return;
+    const o = JSON.parse(raw) as { at: string; data: MobileHome };
+    home.value = o.data;
+    cachedAt.value = o.at.slice(5, 16);
+  } catch { /* 缓存坏了就当没有 */ }
+}
+function writeCache(d: MobileHome) {
+  try {
+    localStorage.setItem(HOME_CACHE, JSON.stringify({ at: new Date().toISOString().replace('T', ' ').slice(0, 19), data: d }));
+  } catch { /* 忽略配额错误 */ }
+}
+async function loadHome(silent = false) {
+  if (!silent) loading.value = true;
+  errMsg.value = '';
+  try {
+    const d = await limsMobileApi.home();
+    home.value = d;
+    cachedAt.value = null;
+    writeCache(d);
+    for (const t of testRows.value) if (drafts.value[t.id] === undefined && t.result) drafts.value[t.id] = String(t.result);
+  } catch (e) {
+    errMsg.value = e instanceof Error ? e.message : '加载失败';
+    if (home.value) cachedAt.value = cachedAt.value ?? '刚才';
+  } finally {
+    loading.value = false;
+  }
+}
+async function loadSampled() {
+  try {
+    const [a, b] = await Promise.all([limsApi.samples({ status: 'sampled' }), limsApi.samples({})]);
+    sampled.value = a.rows;
+    recent.value = b.rows.slice(0, 8);
+  } catch { /* 离线时保留旧列表 */ }
+}
+async function loadMeta() {
+  if (meta.value) return;
+  try { meta.value = await limsApi.meta(); } catch { /* 表单可用默认空列表 */ }
+}
+async function loadAudit() {
+  try {
+    const r = await limsApi.audit({ limit: 20 });
+    auditRows.value = r.rows as unknown as typeof auditRows.value;
+  } catch { /* 离线留空 */ }
+}
+async function loadMe() {
+  try {
+    const res = await fetch('/api/auth/me');
+    if (res.ok) me.value = (await res.json()).data?.user ?? null;
+  } catch { /* ignore */ }
+}
+
+/* ── 定位 ─────────────────────────────────────────────────── */
+async function refreshGps() {
+  gpsBusy.value = true;
+  gps.value = await locate();
+  gpsBusy.value = false;
+  if (!gps.value) showToast('没取到定位（可能没授权或没信号），可以继续，坐标会留空', 'warn');
+}
+
+/* ── 扫码 ─────────────────────────────────────────────────── */
+async function startScan() {
+  cameraErr.value = '';
+  if (!navigator.mediaDevices?.getUserMedia) {
+    cameraErr.value = '当前环境不支持摄像头（需要用手机浏览器打开 https）';
+    return;
+  }
+  const BD = (window as any).BarcodeDetector;
+  if (!BD) {
+    cameraErr.value = '这个浏览器不支持网页扫码，用下面的手动输入更快';
+    return;
+  }
+  try {
+    detector = new BD({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13'] });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+    scanning.value = true;
+    await nextTick();
+    if (videoEl.value) {
+      videoEl.value.srcObject = stream;
+      await videoEl.value.play().catch(() => undefined);
+    }
+    loopScan();
+  } catch (e) {
+    cameraErr.value = e instanceof Error ? e.message : '摄像头打不开';
+    scanning.value = false;
+  }
+}
+function loopScan() {
+  window.clearTimeout(scanTimer);
+  scanTimer = window.setTimeout(async () => {
+    if (!scanning.value || !detector || !videoEl.value) return;
+    try {
+      const codes = await detector.detect(videoEl.value);
+      const raw = codes?.[0]?.rawValue;
+      if (raw) {
+        stopScan();
+        manualCode.value = String(raw);
+        await doScan(String(raw));
+        return;
+      }
+    } catch { /* 单帧失败继续下一帧 */ }
+    loopScan();
+  }, 320);
+}
+function stopScan() {
+  scanning.value = false;
+  window.clearTimeout(scanTimer);
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null;
+  if (videoEl.value) videoEl.value.srcObject = null;
+}
+
+async function doScan(raw?: string) {
+  const code = String(raw ?? manualCode.value ?? '').trim();
+  if (!code) return showToast('先扫一下或输入样品码', 'warn');
+  busy.value = true;
+  try {
+    const r = await limsMobileApi.scan(code);
+    if (r.kind === 'sample') {
+      openCard(r.sample);
+    } else if (r.kind === 'entrust') {
+      if (!r.samples.length) showToast(`${r.entrust.no} 下面还没有样品`, 'warn');
+      else { openCard(r.samples[0]); showToast(`${r.entrust.no} 共 ${r.samples.length} 个样品，可左右切换`); }
+    } else if (r.kind === 'report') {
+      showToast(`扫到报告 ${r.report.no}，手机上只能看样品，报告请在电脑上打开`, 'warn');
+    } else {
+      showToast(r.hint, 'bad');
+    }
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '扫码失败', 'bad');
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function openCard(s: MobileSample) {
+  sample.value = s;
+  sheet.value = true;
+  cond.value = s.cond ?? 'normal';
+  fieldNote.value = s.fieldNote ?? '';
+  qrSvg.value = '';
+  qrCode.value = '';
+}
+async function refreshCard(id: string) {
+  const r = await limsMobileApi.scan(id);
+  if (r.kind === 'sample') sample.value = r.sample;
+}
+
+/* ── 接样 / 采样：在线直接发，离线入队 ───────────────────── */
+async function doReceive() {
+  if (!sample.value) return;
+  busy.value = true;
+  if (!gps.value && !gpsBusy.value) gps.value = await locate(5000);
+  const body = { lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null, cond: cond.value, note: fieldNote.value };
+  const op: QueuedOp = {
+    key: newKey(), kind: 'receive', label: `接样 ${sample.value.code}`, at: new Date().toISOString(),
+    sampleId: sample.value.id, body,
+  };
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    sample.value = await limsMobileApi.receive(sample.value.id, body);
+    showToast(`${sample.value.code} 已接样入库`);
+    await Promise.all([loadHome(true), loadSampled()]);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg === 'offline' || !navigator.onLine || msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+      queue.value = [...queue.value, op];
+      saveQueue(queue.value);
+      showToast('没网，已存本地，联网后自动补传', 'warn');
+      sheet.value = false;
+    } else {
+      showToast(msg, 'bad');
+    }
+  } finally { busy.value = false; }
+}
+async function doCollect() {
+  if (!sample.value) return;
+  busy.value = true;
+  if (!gps.value && !gpsBusy.value) gps.value = await locate(6000);
+  const body = {
+    lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null,
+    addr: fieldNote.value ? '' : '', note: fieldNote.value || undefined,
+    takenAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+  };
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    sample.value = await limsMobileApi.collect(sample.value.id, body);
+    showToast('采样留痕已写入（含定位）');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg === 'offline' || !navigator.onLine || msg.includes('Failed to fetch')) {
+      queue.value = [...queue.value, { key: newKey(), kind: 'collect', label: `采样 ${sample.value.code}`, at: new Date().toISOString(), sampleId: sample.value.id, body }];
+      saveQueue(queue.value);
+      showToast('没网，采样留痕已存本地', 'warn');
+      sheet.value = false;
+    } else showToast(msg, 'bad');
+  } finally { busy.value = false; }
+}
+async function qrFor(id: string) {
+  if (!id) return;
+  try {
+    const r = await limsMobileApi.qr(id);
+    qrSvg.value = r.svg;
+    qrCode.value = r.code;
+  } catch (e) { showToast(e instanceof Error ? e.message : '取码失败', 'bad'); }
+}
+function openDesktop() { window.open('/#/admin/lims/dashboard', '_blank'); }
+async function showQr() {
+  if (!sample.value) return;
+  try {
+    const r = await limsMobileApi.qr(sample.value.id);
+    qrSvg.value = r.svg;
+    qrCode.value = r.code;
+  } catch (e) { showToast(e instanceof Error ? e.message : '取码失败', 'bad'); }
+}
+
+/* ── 录结果：一个输入框 + 一个按钮，剩下交给服务端算 ───────── */
+function openTask(t: MobileTodoRow) {
+  task.value = t;
+  calc.value = null;
+  if (drafts.value[t.id] === undefined) drafts.value[t.id] = t.result ? String(t.result) : '';
+}
+async function saveResult(t: MobileTodoRow) {
+  const raw = String(drafts.value[t.id] ?? '').trim();
+  if (!raw) return showToast('先填结果值', 'warn');
+  if (!/^-?\d+(\.\d+)?$/.test(raw)) return showToast('结果只能是数字，检出限以下请填数值（系统会标注未检出）', 'warn');
+  const key = newKey();
+  savingId.value = t.id;
+  const body = { result: raw, unit: t.unit, clientReqId: key };
+  try {
+    if (!navigator.onLine) throw new Error('offline');
+    const r = await limsApi.enterResult(t.id, raw, t.unit, key);
+    calc.value = { taskId: t.id, label: `${t.sampleCode} · ${t.itemName}`, display: r.calc.display, judge: r.judge, steps: r.calc.steps };
+    if (task.value?.id === t.id) task.value = { ...t, status: r.status, result: r.calc.display, judge: r.judge };
+    showToast(`已保存 ${r.calc.display} · ${r.judge === 'pass' ? '合格' : r.judge === 'fail' ? '不合格' : '—'}`);
+    await loadHome(true);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (msg === 'offline' || !navigator.onLine || msg.includes('Failed to fetch')) {
+      queue.value = [...queue.value, { key, kind: 'result', label: `${t.sampleCode} ${t.itemName} = ${raw}`, at: new Date().toISOString(), taskId: t.id, unit: t.unit, body }];
+      saveQueue(queue.value);
+      showToast('没网，结果已存本地，联网后自动补传', 'warn');
+      draftClear(t.id);
+    } else showToast(msg, 'bad');
+  } finally { savingId.value = ''; }
+}
+function draftClear(id: string) { delete drafts.value[id]; }
+
+/* ── 离线队列 ─────────────────────────────────────────────── */
+async function doFlush(silent = false) {
+  if (!queue.value.length) { if (!silent) showToast('队列是空的'); return undefined; }
+  if (!navigator.onLine) { if (!silent) showToast('现在还是没网，等有信号再补', 'warn'); return undefined; }
+  flushing.value = true;
+  try {
+    const r = await flushQueue((list) => { queue.value = list; });
+    if (!silent) {
+      if (r.conflict) showToast(`补传 ${r.sent} 条，${r.conflict} 条内容和第一次不一致，需人工核对`, 'bad');
+      else if (r.left) showToast(`补传 ${r.sent} 条，还剩 ${r.left} 条没传上去`, 'warn');
+      else showToast(`补传完成，共 ${r.sent} 条`);
+    }
+    if (r.sent) await loadHome(true);
+    return r;
+  } finally { flushing.value = false; }
+}
+function dropOp(op: QueuedOp) {
+  if (!window.confirm(`丢弃「${op.label}」？丢弃后这条记录不会再上传。`)) return;
+  queue.value = queue.value.filter((x) => x.key !== op.key);
+  saveQueue(queue.value);
+}
+
+/* ── 现场委托（采样登记）─────────────────────────────────── */
+async function createFieldEntrust() {
+  if (!form.value.client.trim()) return showToast('客户名称必填', 'warn');
+  if (!form.value.categoryId) return showToast('先选样品类别', 'warn');
+  if (!form.value.itemIds.length) return showToast('至少选一个检测项目', 'warn');
+  creating.value = true;
+  try {
+    if (!gps.value) gps.value = await locate(6000);
+    const r = await limsApi.createEntrust({
+      client: form.value.client.trim(),
+      contractNo: form.value.contractNo.trim() || undefined,
+      bizType: 'sampling',
+      categoryId: form.value.categoryId,
+      sampleCount: Number(form.value.count) || 1,
+      itemIds: form.value.itemIds,
+      fieldSampling: true,
+      lat: gps.value?.lat ?? null,
+      lng: gps.value?.lng ?? null,
+      addr: form.value.note.trim() || undefined,
+    });
+    showToast(`${r.no} 已建单，${r.sampleCount} 个样品待接样`);
+    form.value.client = '';
+    form.value.contractNo = '';
+    form.value.itemIds = [];
+    form.value.count = 1;
+    form.value.note = '';
+    await Promise.all([loadSampled(), loadHome(true)]);
+    tab.value = 'reg';
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '建单失败', 'bad');
+  } finally { creating.value = false; }
+}
+
+/* ── 生命周期 ─────────────────────────────────────────────── */
+async function onOnline() {
+  online.value = true;
+  const pending = queue.value.length;
+  if (!pending) { showToast('网络已恢复'); return; }
+  showToast('网络恢复，开始补传');
+  const r = await doFlush(true);
+  if (r?.sent) showToast(`网络恢复，已补传 ${r.sent} 条${r.left ? `，还剩 ${r.left} 条` : ''}`);
+}
+function onOffline() { online.value = false; showToast('已断网，写操作会先存本地', 'warn'); }
+
+onMounted(() => {
+  readCache();
+  void loadHome();
+  void loadSampled();
+  void loadMe();
+  void refreshGps();
+  window.addEventListener('online', onOnline);
+  window.addEventListener('offline', onOffline);
+  if (navigator.onLine && queue.value.length) void doFlush(true);
+  watch(tab, (t) => {
+    if (t === 'reg') { void loadSampled(); void loadMeta(); }
+    if (t === 'more') { void loadAudit(); void loadSampled(); }
+    if (t === 'test' || t === 'todo') void loadHome(true);
+  }, { immediate: true });
+  watch(testRows, (rows) => {
+    for (const r of rows) if (drafts.value[r.id] === undefined) drafts.value[r.id] = r.result ? String(r.result) : '';
+  }, { immediate: true });
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('online', onOnline);
+  window.removeEventListener('offline', onOffline);
+  stopScan();
+  window.clearTimeout(toastTimer);
+});
+
+async function logout() {
+  try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* 仍然跳登录 */ }
+  router.push({ path: '/lims/login', query: { next: '/lims/m' } });
+}
+
+const statusText: Record<string, string> = {
+  sampled: '待接样', received: '已接样', stored: '在库', outbound: '已出库', completed: '已完成',
+  cancelled: '已取消', destroyed: '已销毁',
+};
+const condText: Record<string, string> = { normal: '常温', cold: '冷藏', frozen: '冷冻' };
+const taskStatus: Record<string, string> = { pending: '待录入', entered: '待校核', crossed: '待审核', reviewed: '待批准', approved: '已批准' };
+// 审计动作翻成人话：现场看着 "task.result" 不知道发生了啥
+const actionText: Record<string, string> = {
+  'entrust.create': '新建委托', 'sample.collect': '采样留痕', 'sample.receive': '接样入库',
+  'sample.status': '样品流转', 'task.result': '录入结果', 'task.sign': '任务签名',
+  'report.create': '生成报告', 'report.sign': '报告签发', 'report.void': '报告作废',
+  'qc.create': '质控录入', 'attach.create': '上传原始记录', 'attach.verify': '原始记录复核',
+  'sign.profile.save': '保存签名档案', 'sign.profile.delete': '删除签名档案', 'audit.verify': '审计校验',
+};
+</script>
+
+<template>
+  <div class="lm">
+    <!-- 顶栏：现场第一眼要知道"我在哪个实验室、定位有没有" -->
+    <header class="lm-hd">
+      <button class="lm-hd__menu" type="button" aria-label="菜单" @click="drawer = true">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+      </button>
+      <div class="lm-hd__title">
+        <span class="lm-hd__kicker">LIMS · 现场端</span>
+        <strong>{{ ['总览', '待办', '样品登记', '检测录入', '更多'][TABS.findIndex(t => t.key === tab)] }}</strong>
+      </div>
+      <button class="lm-hd__gps" type="button" :class="{ 'is-bad': !gps }" @click="refreshGps">
+        <span class="dot" />{{ gpsBusy ? '定位中' : gps ? `${gps.acc ? gps.acc + 'm' : 'GPS'}` : '无定位' }}
+      </button>
+    </header>
+
+    <div v-if="!online || cachedAt" class="lm-net">
+      <span>{{ online ? '在线' : '离线' }}</span>
+      <span v-if="cachedText">{{ cachedText }}</span>
+      <span v-if="queue.length">待补传 {{ queue.length }} 条</span>
+    </div>
+
+    <main class="lm-main">
+      <!-- 总览 -->
+      <section v-if="tab === 'home'" class="lm-sec">
+        <div class="lm-cockpit">
+          <div class="lm-cockpit__hd">
+            <div>
+              <p class="lm-cockpit__eyebrow">质量驾驶舱</p>
+              <h2>{{ kpi ? (kpi.pendingReceive + kpi.pendingEnter + kpi.pendingCross + kpi.pendingReview + kpi.pendingApprove) : 0 }} 项待你动手</h2>
+            </div>
+            <button class="lm-mini" type="button" :disabled="loading" @click="loadHome()">{{ loading ? '刷新中' : '刷新' }}</button>
+          </div>
+          <div class="lm-grid">
+            <button class="lm-tile" type="button" @click="tab = 'reg'">
+              <span class="lm-tile__n">{{ kpi?.pendingReceive ?? 0 }}</span>
+              <span class="lm-tile__l">待接样</span>
+              <span class="lm-tile__h">现场采的样品还没进实验室</span>
+            </button>
+            <button class="lm-tile" type="button" @click="tab = 'test'">
+              <span class="lm-tile__n">{{ kpi?.pendingEnter ?? 0 }}</span>
+              <span class="lm-tile__l">待录入</span>
+              <span class="lm-tile__h">已接样，等填结果</span>
+            </button>
+            <button class="lm-tile" type="button" @click="tab = 'todo'">
+              <span class="lm-tile__n">{{ (kpi?.pendingCross ?? 0) + (kpi?.pendingReview ?? 0) + (kpi?.pendingApprove ?? 0) }}</span>
+              <span class="lm-tile__l">待签字</span>
+              <span class="lm-tile__h">校核 / 审核 / 批准</span>
+            </button>
+            <button class="lm-tile" type="button" @click="tab = 'more'">
+              <span class="lm-tile__n" :class="{ 'is-bad': (kpi?.qcFail ?? 0) > 0 }">{{ kpi?.qcFail ?? 0 }}</span>
+              <span class="lm-tile__l">质控异常</span>
+              <span class="lm-tile__h">异常需复测，报告会被拦</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd">
+            <h3>样品生命线</h3>
+            <span class="lm-muted">从采样到出结果</span>
+          </div>
+          <div class="lm-life">
+            <div v-for="(s, i) in home?.lifecycle ?? []" :key="s.key" class="lm-life__cell">
+              <span class="lm-life__n">{{ s.count }}</span>
+              <span class="lm-life__l">{{ s.label }}</span>
+              <i v-if="i < (home?.lifecycle?.length ?? 0) - 1" class="lm-life__bar" />
+            </div>
+          </div>
+          <p class="lm-tip">待接样 = 现场已取但实验室未确认；不接样就录不了结果，这是链路的第一道门。</p>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd">
+            <h3>我的待办</h3>
+            <button class="lm-link" type="button" @click="tab = 'todo'">全部</button>
+          </div>
+          <div v-for="g in home?.todos ?? []" :key="g.key" class="lm-row" @click="tab = 'todo'">
+            <span class="lm-badge">{{ g.label }}</span>
+            <strong class="lm-row__main">{{ g.count }} 条</strong>
+            <span class="lm-row__meta">{{ g.rows[0]?.itemName ?? '—' }}<template v-if="g.rows[0]"> · {{ g.rows[0].sampleCode }}</template></span>
+            <svg class="lm-chev" viewBox="0 0 24 24" width="16" height="16"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+          </div>
+          <p v-if="!(home?.todos?.length)" class="lm-empty">没有派给你的待办（或账号没有对应权限）</p>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>最近报告</h3><span class="lm-muted">今日出 {{ kpi?.reportsToday ?? 0 }} 份</span></div>
+          <div v-for="r in home?.reports ?? []" :key="r.id" class="lm-report">
+            <div>
+              <strong>{{ r.no }}</strong>
+              <p class="lm-muted">{{ r.client }}</p>
+            </div>
+            <span class="lm-chip" :class="r.status">{{ r.status === 'approved' ? '已签发' : '流转中' }}</span>
+          </div>
+        </div>
+
+        <p v-if="errMsg" class="lm-err">{{ errMsg }}</p>
+      </section>
+
+      <!-- 待办 -->
+      <section v-else-if="tab === 'todo'" class="lm-sec">
+        <div v-for="g in home?.todos ?? []" :key="g.key" class="lm-card">
+          <div class="lm-card__hd"><h3>{{ g.label }}</h3><span class="lm-muted">{{ g.count }} 条</span></div>
+          <div v-for="t in g.rows" :key="t.id" class="lm-task" @click="openTask(t)">
+            <div class="lm-task__top">
+              <strong>{{ t.sampleCode }} · {{ t.itemName }}</strong>
+              <span class="lm-chip" :class="t.status">{{ taskStatus[t.status] ?? t.status }}</span>
+            </div>
+            <p class="lm-task__sub">{{ t.entrustNo }} · {{ t.client }}</p>
+            <p class="lm-task__sub">
+              结果 <b>{{ t.result ?? '—' }}</b> {{ t.unit }}
+              <template v-if="t.judge"> · <span :class="t.judge === 'pass' ? 'ok' : 'bad'">{{ t.judge === 'pass' ? '合格' : '不合格' }}</span></template>
+              <template v-if="t.dueAt"> · 交期 {{ fmt(t.dueAt) }}</template>
+            </p>
+          </div>
+          <p v-if="!g.rows.length" class="lm-empty">没有待{{ g.label.slice(1) }}的任务</p>
+        </div>
+        <p v-if="!(home?.todos?.length)" class="lm-empty">当前账号没有可操作的待办</p>
+      </section>
+
+      <!-- 登记 -->
+      <section v-else-if="tab === 'reg'" class="lm-sec">
+        <div class="lm-scan">
+          <button class="lm-scan__btn" type="button" @click="startScan">
+            <svg viewBox="0 0 24 24" width="34" height="34"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M4 12h16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
+            <span>扫样品码接样</span>
+          </button>
+          <p class="lm-scan__hint">扫的是样品标签上的二维码（YP 开头），扫完直接进接样页</p>
+          <div class="lm-input-row">
+            <input v-model="manualCode" class="lm-input" placeholder="或手输样品码 / 委托单号" @keyup.enter="doScan()" />
+            <button class="lm-btn" type="button" :disabled="busy" @click="doScan()">查询</button>
+          </div>
+          <p v-if="cameraErr" class="lm-err">{{ cameraErr }}</p>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>待接样</h3><span class="lm-muted">{{ sampled.length }} 件</span></div>
+          <div v-for="s in sampled" :key="s.id" class="lm-row" @click="doScan(s.code)">
+            <span class="lm-badge warn">待接</span>
+            <strong class="lm-row__main">{{ s.code }}</strong>
+            <span class="lm-row__meta">{{ s.client }} · {{ s.taskCount }} 项</span>
+            <svg class="lm-chev" viewBox="0 0 24 24" width="16" height="16"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" /></svg>
+          </div>
+          <p v-if="!sampled.length" class="lm-empty">没有待接样样品</p>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>现场采样登记</h3><span class="lm-muted">建单即带 GPS</span></div>
+          <label class="lm-field"><span>客户 / 点位</span><input v-model="form.client" class="lm-input" placeholder="如：北京城市排水集团 来广营排放口" /></label>
+          <label class="lm-field"><span>合同号（可空）</span><input v-model="form.contractNo" class="lm-input" placeholder="HT-2026-xxxx" /></label>
+          <label class="lm-field"><span>样品类别</span>
+            <select v-model="form.categoryId" class="lm-input">
+              <option value="">请选择</option>
+              <option v-for="c in meta?.categories ?? []" :key="c.id" :value="c.id">{{ c.name }}</option>
+            </select>
+          </label>
+          <div class="lm-field">
+            <span>检测项目</span>
+            <div class="lm-choices">
+              <button v-for="i in itemsOfCat" :key="i.id" type="button" class="lm-choice"
+                :class="{ 'is-on': form.itemIds.includes(i.id) }"
+                @click="form.itemIds = form.itemIds.includes(i.id) ? form.itemIds.filter(x => x !== i.id) : [...form.itemIds, i.id]">
+                {{ i.name }}<em>{{ i.unit }}</em>
+              </button>
+              <p v-if="!itemsOfCat.length" class="lm-muted">先选样品类别</p>
+            </div>
+          </div>
+          <div class="lm-field-row">
+            <label class="lm-field"><span>样品数</span><input v-model.number="form.count" type="number" min="1" max="20" class="lm-input" /></label>
+            <label class="lm-field"><span>采样地点备注</span><input v-model="form.note" class="lm-input" placeholder="排放口 / 池号" /></label>
+          </div>
+          <p class="lm-tip">当前定位：{{ geoText(gps) }}</p>
+          <button class="lm-btn lm-btn--block" type="button" :disabled="creating" @click="createFieldEntrust">
+            {{ creating ? '提交中…' : '建单并登记采样（待接样）' }}
+          </button>
+        </div>
+      </section>
+
+      <!-- 检测录入 -->
+      <section v-else-if="tab === 'test'" class="lm-sec">
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>待录入结果</h3><span class="lm-muted">{{ testRows.length }} 项</span></div>
+          <p class="lm-tip">只填数值，单位和修约、检出限、判定由服务端算；断网会先存本地。</p>
+          <div v-if="calc" class="lm-calc lm-calc--top">
+            <strong>{{ calc.label }} → {{ calc.display }} · {{ calc.judge === 'pass' ? '合格' : calc.judge === 'fail' ? '不合格' : '不判定' }}</strong>
+            <p v-for="(s, i) in calc.steps" :key="i">{{ i + 1 }}. {{ s }}</p>
+          </div>
+          <div v-for="t in testRows" :key="t.id" class="lm-test">
+            <div class="lm-test__hd">
+              <strong>{{ t.sampleCode }} · {{ t.itemName }}</strong>
+              <span class="lm-chip">{{ t.unit }}</span>
+            </div>
+            <p class="lm-task__sub">{{ t.entrustNo }} · {{ t.client }}<template v-if="t.dueAt"> · 交期 {{ fmt(t.dueAt) }}</template></p>
+            <div class="lm-input-row">
+              <input v-model="drafts[t.id]" class="lm-input lm-input--num" inputmode="decimal" placeholder="填结果值" />
+              <button class="lm-btn" type="button" :disabled="savingId === t.id" @click="saveResult(t)">
+                {{ savingId === t.id ? '保存中' : '保存' }}
+              </button>
+            </div>
+          </div>
+          <p v-if="!testRows.length" class="lm-empty">没有待录入任务（样品要先接样）</p>
+        </div>
+        <div v-if="queue.length" class="lm-card">
+          <div class="lm-card__hd"><h3>待补传</h3><span class="lm-muted">{{ queue.length }} 条</span></div>
+          <div v-for="op in queue" :key="op.key" class="lm-row">
+            <span class="lm-badge warn">{{ op.kind === 'result' ? '结果' : op.kind === 'receive' ? '接样' : '采样' }}</span>
+            <strong class="lm-row__main">{{ op.label }}</strong>
+            <span class="lm-row__meta">{{ fmt(op.at) }}</span>
+          </div>
+          <button class="lm-btn lm-btn--block" type="button" :disabled="flushing" @click="doFlush()">{{ flushing ? '补传中…' : '立即补传' }}</button>
+        </div>
+      </section>
+
+      <!-- 更多 -->
+      <section v-else class="lm-sec">
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>样品二维码</h3><span class="lm-muted">打印贴标签</span></div>
+          <select v-model="qrTarget" class="lm-input">
+            <option value="">选一个样品</option>
+            <option v-for="s in recent" :key="s.id" :value="s.id">{{ s.code }} · {{ s.client }}</option>
+          </select>
+          <button class="lm-btn lm-btn--block" type="button" :disabled="!qrTarget" @click="qrFor(qrTarget)">生成二维码</button>
+          <div v-if="qrSvg" class="lm-qr">
+            <div class="lm-qr__img" v-html="qrSvg" />
+            <strong>{{ qrCode }}</strong>
+            <p class="lm-muted">用手机相机扫这个码，等于在系统里输入样品编号</p>
+          </div>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>离线队列</h3><span class="lm-muted">{{ queue.length }} 条待传</span></div>
+          <div v-for="op in queue" :key="op.key" class="lm-row">
+            <span class="lm-badge warn">{{ op.kind }}</span>
+            <strong class="lm-row__main">{{ op.label }}</strong>
+            <button class="lm-link danger" type="button" @click="dropOp(op)">丢弃</button>
+          </div>
+          <p v-if="!queue.length" class="lm-empty">队列是空的，说明现场数据都已落库</p>
+          <button class="lm-btn lm-btn--block" type="button" :disabled="flushing" @click="doFlush()">{{ flushing ? '补传中…' : '立即补传' }}</button>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>操作留痕</h3><span class="lm-muted">最近 20 条</span></div>
+          <div v-for="(a, i) in auditRows" :key="a.id ?? i" class="lm-audit">
+            <span class="lm-audit__a">{{ actionText[a.action] ?? a.action }}</span>
+            <span class="lm-audit__who">{{ a.actor }}</span>
+            <span class="lm-audit__t">{{ fmt(a.createdAt) }}</span>
+          </div>
+          <p v-if="!auditRows.length" class="lm-empty">暂无（离线时不加载）</p>
+        </div>
+
+        <div class="lm-card">
+          <div class="lm-card__hd"><h3>账号</h3></div>
+          <div class="lm-row"><strong class="lm-row__main">{{ me?.name ?? '—' }}</strong><span class="lm-row__meta">{{ me?.account ?? '' }}</span></div>
+          <p class="lm-tip">手机端只做采样、接样、录结果。报告签发、质控、审计校验请在电脑后台完成。</p>
+          <div class="lm-actions">
+            <button class="lm-btn lm-btn--ghost" type="button" @click="openDesktop">打开电脑后台</button>
+            <button class="lm-btn lm-btn--ghost danger" type="button" @click="logout">退出登录</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部 tab -->
+    <nav class="lm-tabs">
+      <button v-for="t in TABS" :key="t.key" type="button" class="lm-tab" :class="{ 'is-on': tab === t.key }" @click="tab = t.key">
+        <svg viewBox="0 0 24 24" width="22" height="22"><path :d="t.d" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" :stroke-linejoin="t.key === 'more' ? 'round' : undefined" /></svg>
+        <span>{{ t.label }}</span>
+        <i v-if="t.key === 'test' && queue.length" class="lm-tab__dot" />
+      </button>
+    </nav>
+
+    <!-- 侧边抽屉：已开通的能点，规划中的标灰不装作有 -->
+    <div v-if="drawer" class="lm-mask" @click="drawer = false" />
+    <aside class="lm-drawer" :class="{ 'is-open': drawer }">
+      <div class="lm-drawer__hd">
+        <p class="lm-muted">检测实验室</p>
+        <strong>{{ me?.name ?? '实验室账号' }}</strong>
+        <span class="lm-muted">北京 · 水质检测中心</span>
+      </div>
+      <div class="lm-drawer__group">
+        <p class="lm-drawer__label">现场作业</p>
+        <button type="button" @click="tab = 'home'; drawer = false">总览</button>
+        <button type="button" @click="tab = 'todo'; drawer = false">我的待办</button>
+        <button type="button" @click="tab = 'reg'; drawer = false">扫码接样 / 采样登记</button>
+        <button type="button" @click="tab = 'test'; drawer = false">检测录入</button>
+      </div>
+      <div class="lm-drawer__group">
+        <p class="lm-drawer__label">质量与数据</p>
+        <button type="button" @click="openDesktop()">报告与签发</button>
+        <button type="button" @click="openDesktop()">质控与审计</button>
+        <button type="button" class="is-soon">仪器数据导入 <em>规划中</em></button>
+      </div>
+      <div class="lm-drawer__group">
+        <p class="lm-drawer__label">资源</p>
+        <button type="button" class="is-soon">人员管理 <em>规划中</em></button>
+        <button type="button" class="is-soon">试剂耗材 <em>规划中</em></button>
+        <button type="button" class="is-soon">设备与校准 <em>规划中</em></button>
+        <button type="button" class="is-soon">安全管理 <em>规划中</em></button>
+      </div>
+    </aside>
+
+    <!-- 样品卡 / 接样 -->
+    <div v-if="sheet" class="lm-mask" @click="sheet = false" />
+    <div v-if="sheet && sample" class="lm-sheet">
+      <div class="lm-sheet__bar" />
+      <div class="lm-sheet__hd">
+        <div>
+          <strong>{{ sample.code }}</strong>
+          <p class="lm-muted">{{ sample.name }} · {{ sample.categoryName ?? '—' }}</p>
+        </div>
+        <span class="lm-chip" :class="sample.status">{{ statusText[sample.status] ?? sample.status }}</span>
+      </div>
+
+      <p class="lm-sheet__sub">{{ sample.entrust.no }} · {{ sample.entrust.client }}</p>
+
+      <div class="lm-kv">
+        <div><span>采样</span><b>{{ fmt(sample.collectedAt) }}</b></div>
+        <div><span>采样人</span><b>{{ sample.collectedBy ?? '—' }}</b></div>
+        <div><span>采样定位</span><b>{{ sample.collectedLat && sample.collectedLng ? `${sample.collectedLat}, ${sample.collectedLng}` : '未记录' }}</b></div>
+        <div><span>采样地点</span><b>{{ sample.collectedAddr ?? '—' }}</b></div>
+        <div><span>接样</span><b>{{ fmt(sample.receivedAt) }}</b></div>
+        <div><span>接样人</span><b>{{ sample.receivedBy ?? '—' }}</b></div>
+        <div><span>接样定位</span><b>{{ sample.receivedLat && sample.receivedLng ? `${sample.receivedLat}, ${sample.receivedLng}` : '未记录' }}</b></div>
+        <div><span>保存条件</span><b>{{ condText[sample.cond ?? ''] ?? '—' }}</b></div>
+      </div>
+
+      <div class="lm-tasks">
+        <p class="lm-tasks__hd">检测项目 {{ sample.tasks.length }} 项</p>
+        <div v-for="t in sample.tasks" :key="t.id" class="lm-tasks__row">
+          <span>{{ t.itemName }}</span>
+          <span class="lm-muted">{{ t.result ?? '—' }} {{ t.unit }}</span>
+          <span class="lm-chip sm" :class="t.status">{{ taskStatus[t.status] ?? t.status }}</span>
+        </div>
+      </div>
+
+      <template v-if="sample.status === 'sampled'">
+        <label class="lm-field"><span>保存条件</span>
+          <select v-model="cond" class="lm-input">
+            <option value="normal">常温</option><option value="cold">冷藏</option><option value="frozen">冷冻</option>
+          </select>
+        </label>
+        <label class="lm-field"><span>接样备注（可空）</span><input v-model="fieldNote" class="lm-input" placeholder="如：冰袋运输，到样 4℃" /></label>
+        <p class="lm-tip">定位：{{ geoText(gps) }}（{{ gps ? '已取到' : '未取到，坐标留空' }}）</p>
+        <div class="lm-actions">
+          <button class="lm-btn lm-btn--ghost" type="button" :disabled="busy" @click="doCollect">只补采样留痕</button>
+          <button class="lm-btn" type="button" :disabled="busy" @click="doReceive">{{ busy ? '提交中…' : '确认接样入库' }}</button>
+        </div>
+      </template>
+
+      <div class="lm-actions">
+        <button class="lm-btn lm-btn--ghost" type="button" @click="showQr">看样品码</button>
+        <button class="lm-btn lm-btn--ghost" type="button" @click="sheet = false">关闭</button>
+      </div>
+      <div v-if="qrSvg" class="lm-qr">
+        <div class="lm-qr__img" v-html="qrSvg" />
+        <strong>{{ qrCode }}</strong>
+      </div>
+    </div>
+
+    <!-- 摄像头 -->
+    <div v-if="scanning" class="lm-cam">
+      <video ref="videoEl" class="lm-cam__video" muted playsinline />
+      <div class="lm-cam__frame" />
+      <p class="lm-cam__tip">把样品标签上的二维码放进框里</p>
+      <button class="lm-btn lm-btn--ghost" type="button" @click="stopScan">取消</button>
+    </div>
+
+    <!-- 任务详情（待办里点开） -->
+    <div v-if="task" class="lm-mask" @click="task = null" />
+    <div v-if="task" class="lm-sheet">
+      <div class="lm-sheet__bar" />
+      <div class="lm-sheet__hd">
+        <div>
+          <strong>{{ task.sampleCode }} · {{ task.itemName }}</strong>
+          <p class="lm-muted">{{ task.entrustNo }} · {{ task.client }}</p>
+        </div>
+        <span class="lm-chip" :class="task.status">{{ taskStatus[task.status] ?? task.status }}</span>
+      </div>
+      <p class="lm-sheet__sub">当前结果 {{ task.result ?? '—' }} {{ task.unit }} · 更新于 {{ fmt(task.updatedAt) }}</p>
+      <div class="lm-input-row">
+        <input v-model="drafts[task.id]" class="lm-input lm-input--num" inputmode="decimal" placeholder="填结果值" />
+        <button class="lm-btn" type="button" :disabled="savingId === task.id" @click="saveResult(task)">{{ savingId === task.id ? '保存中' : '保存' }}</button>
+      </div>
+      <div v-if="calc" class="lm-calc">
+        <strong>{{ calc.display }} · {{ calc.judge === 'pass' ? '合格' : calc.judge === 'fail' ? '不合格' : '不判定' }}</strong>
+        <p v-for="(s, i) in calc.steps" :key="i">{{ i + 1 }}. {{ s }}</p>
+      </div>
+      <div class="lm-actions">
+        <button class="lm-btn lm-btn--ghost" type="button" @click="task = null">关闭</button>
+      </div>
+    </div>
+
+    <transition name="lm-toast">
+      <div v-if="toast" class="lm-toast" :class="toast.kind">{{ toast.msg }}</div>
+    </transition>
+  </div>
+</template>
+
+<style scoped>
+/* 变量集中在这里，改色只改一处 */
+.lm {
+  --ink: #0f172a; --ink2: #475569; --ink3: #94a3b8;
+  --line: #e6ebf2; --bg: #f2f5f9; --card: #fff;
+  --brand: #0d6efd; --brand2: #28c7c7; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
+  min-height: 100dvh; background: var(--bg); color: var(--ink);
+  font: 15px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  padding-bottom: calc(74px + env(safe-area-inset-bottom));
+  -webkit-tap-highlight-color: transparent;
+}
+.lm-hd {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; align-items: center; gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 12px;
+  background: linear-gradient(135deg, #0b2545 0%, #123b6b 60%, #0d6efd 140%);
+  color: #fff;
+}
+.lm-hd__menu, .lm-hd__gps { flex: none; border: 0; background: rgba(255,255,255,.14); color: #fff; border-radius: 999px; }
+.lm-hd__menu { width: 34px; height: 34px; display: grid; place-items: center; }
+.lm-hd__title { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.2; }
+.lm-hd__kicker { font-size: 11px; letter-spacing: .08em; opacity: .7; }
+.lm-hd__title strong { font-size: 17px; font-weight: 600; }
+.lm-hd__gps { display: inline-flex; align-items: center; gap: 5px; padding: 6px 10px; font-size: 11px; }
+.lm-hd__gps .dot { width: 6px; height: 6px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.25); }
+.lm-hd__gps.is-bad .dot { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251,191,36,.25); }
+.lm-net {
+  display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+  padding: 6px 14px; font-size: 11px; color: #92400e; background: #fef3c7; border-bottom: 1px solid #fde68a;
+}
+.lm-main { padding: 12px 12px 8px; max-width: 560px; margin: 0 auto; }
+.lm-sec { display: flex; flex-direction: column; gap: 12px; }
+
+.lm-cockpit { background: linear-gradient(160deg, #0b2545, #17457c); border-radius: 16px; padding: 16px; color: #fff; box-shadow: 0 10px 24px rgba(11,37,69,.18); }
+.lm-cockpit__hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.lm-cockpit__eyebrow { margin: 0 0 2px; font-size: 11px; letter-spacing: .12em; opacity: .66; }
+.lm-cockpit h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: .01em; }
+.lm-mini { border: 1px solid rgba(255,255,255,.28); background: rgba(255,255,255,.1); color: #fff; border-radius: 8px; padding: 5px 10px; font-size: 12px; }
+.lm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 14px; }
+.lm-tile { text-align: left; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.07); border-radius: 12px; padding: 10px 12px; color: #fff; display: flex; flex-direction: column; gap: 1px; }
+.lm-tile:active { background: rgba(255,255,255,.14); }
+.lm-tile__n { font-size: 26px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.lm-tile__n.is-bad { color: #fca5a5; }
+.lm-tile__l { font-size: 13px; font-weight: 600; }
+.lm-tile__h { font-size: 10.5px; opacity: .62; line-height: 1.35; }
+
+.lm-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.lm-card__hd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.lm-card__hd h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.lm-muted { color: var(--ink3); font-size: 12px; }
+.lm-tip { margin: 8px 0 0; font-size: 12px; color: var(--ink2); background: #f8fafc; border-left: 3px solid #cbd5e1; border-radius: 4px; padding: 7px 9px; }
+.lm-empty { margin: 8px 0 0; font-size: 12.5px; color: var(--ink3); text-align: center; padding: 10px 0; }
+.lm-err { margin: 8px 0 0; font-size: 12px; color: var(--bad); }
+
+.lm-life { display: flex; align-items: stretch; gap: 0; }
+.lm-life__cell { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; padding: 6px 0; }
+.lm-life__n { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lm-life__l { font-size: 11px; color: var(--ink2); }
+.lm-life__bar { position: absolute; right: -6px; top: 16px; width: 12px; height: 1px; background: #cbd5e1; }
+
+.lm-row { display: flex; align-items: center; gap: 8px; padding: 11px 2px; border-top: 1px solid var(--line); }
+.lm-card > .lm-row:first-of-type { border-top: 0; }
+.lm-row__main { font-size: 14px; font-weight: 600; }
+.lm-row__meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink3); font-size: 12px; }
+.lm-chev { color: #cbd5e1; flex: none; }
+.lm-badge { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: #eef2f7; color: var(--ink2); }
+.lm-badge.warn { background: #fff7ed; color: #b45309; }
+.lm-link { border: 0; background: none; color: var(--brand); font-size: 12.5px; padding: 2px; }
+.lm-link.danger { color: var(--bad); }
+.lm-report { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border-top: 1px solid var(--line); }
+.lm-report:first-of-type { border-top: 0; }
+.lm-report strong { font-size: 13.5px; }
+.lm-report p { margin: 0; }
+.lm-chip { font-size: 11px; padding: 3px 8px; border-radius: 999px; background: #eef2f7; color: var(--ink2); white-space: nowrap; }
+.lm-chip.sm { font-size: 10.5px; padding: 2px 6px; }
+.lm-chip.approved { background: #ecfdf5; color: #047857; }
+.lm-chip.pending { background: #fff7ed; color: #b45309; }
+.lm-chip.entered, .lm-chip.crossed, .lm-chip.reviewed { background: #eff6ff; color: #1d4ed8; }
+.lm-chip.sampled { background: #fff7ed; color: #b45309; }
+.lm-chip.received { background: #ecfdf5; color: #047857; }
+
+.lm-task { padding: 11px 0; border-top: 1px solid var(--line); }
+.lm-card > .lm-task:first-of-type { border-top: 0; }
+.lm-task__top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lm-task__top strong { font-size: 14px; }
+.lm-task__sub { margin: 3px 0 0; font-size: 12px; color: var(--ink2); }
+.lm-task__sub .ok { color: var(--ok); font-weight: 600; }
+.lm-task__sub .bad { color: var(--bad); font-weight: 600; }
+
+.lm-scan { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.lm-scan__btn { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 20px 0; border: 1px dashed #bfdbfe; border-radius: 12px; background: linear-gradient(180deg, #eff6ff, #fff); color: #1d4ed8; font-size: 15px; font-weight: 600; }
+.lm-scan__btn:active { background: #e0edff; }
+.lm-scan__hint { margin: 8px 0 10px; font-size: 11.5px; color: var(--ink3); text-align: center; }
+.lm-input-row { display: flex; gap: 8px; }
+.lm-input { width: 100%; box-sizing: border-box; border: 1px solid #d7dee9; border-radius: 10px; padding: 10px 11px; font-size: 14px; color: var(--ink); background: #fff; }
+.lm-input:focus { outline: none; border-color: #93c5fd; box-shadow: 0 0 0 3px rgba(59,130,246,.12); }
+.lm-input--num { font-variant-numeric: tabular-nums; font-size: 17px; font-weight: 600; letter-spacing: .02em; }
+.lm-btn { border: 0; border-radius: 10px; padding: 10px 15px; font-size: 14px; font-weight: 600; background: var(--brand); color: #fff; white-space: nowrap; }
+.lm-btn:disabled { opacity: .55; }
+.lm-btn--block { width: 100%; margin-top: 10px; }
+.lm-btn--ghost { background: #f1f5f9; color: #334155; }
+.lm-btn--ghost.danger { color: var(--bad); background: #fef2f2; }
+.lm-actions { display: flex; gap: 8px; margin-top: 10px; }
+.lm-actions .lm-btn { flex: 1; }
+.lm-field { display: block; margin-top: 10px; }
+.lm-field > span { display: block; font-size: 12px; color: var(--ink2); margin-bottom: 5px; }
+.lm-field-row { display: flex; gap: 10px; }
+.lm-field-row .lm-field { flex: 1; }
+.lm-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.lm-choice { border: 1px solid #d7dee9; background: #fff; border-radius: 8px; padding: 6px 9px; font-size: 12.5px; color: var(--ink2); }
+.lm-choice em { font-style: normal; color: var(--ink3); margin-left: 4px; font-size: 11px; }
+.lm-choice.is-on { border-color: #93c5fd; background: #eff6ff; color: #1d4ed8; font-weight: 600; }
+
+.lm-test { padding: 12px 0; border-top: 1px solid var(--line); }
+.lm-card > .lm-test:first-of-type { border-top: 0; }
+.lm-test__hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lm-test__hd strong { font-size: 14px; }
+.lm-calc--top { margin-top: 10px; }
+.lm-calc { margin-top: 9px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 9px 11px; }
+.lm-calc strong { font-size: 13.5px; color: #166534; }
+.lm-calc p { margin: 3px 0 0; font-size: 11.5px; color: #3f6212; }
+
+.lm-qr { text-align: center; padding-top: 10px; }
+.lm-qr__img { width: 200px; margin: 0 auto 6px; background: #fff; padding: 8px; border-radius: 10px; border: 1px solid var(--line); }
+.lm-qr__img :deep(svg) { width: 100%; height: auto; display: block; }
+.lm-qr strong { font-size: 14px; letter-spacing: .04em; }
+
+.lm-audit { display: flex; gap: 8px; align-items: baseline; padding: 7px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.lm-card > .lm-audit:first-of-type { border-top: 0; }
+.lm-audit__a { color: #1d4ed8; font-weight: 600; }
+.lm-audit__who { color: var(--ink2); }
+.lm-audit__t { margin-left: auto; color: var(--ink3); font-variant-numeric: tabular-nums; }
+
+.lm-tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+  display: grid; grid-template-columns: repeat(5, 1fr);
+  background: rgba(255,255,255,.96); backdrop-filter: blur(12px);
+  border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+}
+.lm-tab { position: relative; border: 0; background: none; padding: 8px 0 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #94a3b8; font-size: 10.5px; }
+.lm-tab.is-on { color: var(--brand); }
+.lm-tab__dot { position: absolute; top: 7px; right: calc(50% - 15px); width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+
+.lm-mask { position: fixed; inset: 0; z-index: 40; background: rgba(15,23,42,.42); }
+.lm-drawer {
+  position: fixed; top: 0; bottom: 0; left: 0; z-index: 45; width: 76%; max-width: 320px;
+  background: #fff; transform: translateX(-102%); transition: transform .22s ease;
+  padding: calc(18px + env(safe-area-inset-top)) 18px 24px; overflow-y: auto;
+  box-shadow: 12px 0 30px rgba(15,23,42,.14);
+}
+.lm-drawer.is-open { transform: translateX(0); }
+.lm-drawer__hd { display: flex; flex-direction: column; gap: 2px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.lm-drawer__hd strong { font-size: 16px; }
+.lm-drawer__group { margin-top: 16px; }
+.lm-drawer__label { margin: 0 0 6px; font-size: 11px; color: var(--ink3); letter-spacing: .08em; }
+.lm-drawer__group button { display: flex; align-items: center; justify-content: space-between; width: 100%; border: 0; background: none; padding: 10px 4px; font-size: 14px; color: var(--ink); border-bottom: 1px solid #f1f5f9; text-align: left; }
+.lm-drawer__group button.is-soon { color: #b0b9c6; }
+.lm-drawer__group button em { font-style: normal; font-size: 10.5px; background: #f1f5f9; color: #94a3b8; padding: 1px 6px; border-radius: 999px; }
+
+.lm-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 50; max-height: 88dvh; overflow-y: auto;
+  background: #fff; border-radius: 18px 18px 0 0; padding: 8px 16px calc(20px + env(safe-area-inset-bottom));
+  box-shadow: 0 -10px 30px rgba(15,23,42,.18);
+}
+.lm-sheet__bar { width: 40px; height: 4px; border-radius: 999px; background: #e2e8f0; margin: 2px auto 10px; }
+.lm-sheet__hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.lm-sheet__hd strong { font-size: 17px; }
+.lm-sheet__hd p { margin: 2px 0 0; }
+.lm-sheet__sub { margin: 6px 0 10px; font-size: 12.5px; color: var(--ink2); }
+.lm-kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; background: #f8fafc; border-radius: 10px; padding: 10px 12px; }
+.lm-kv div { display: flex; flex-direction: column; gap: 1px; }
+.lm-kv span { font-size: 10.5px; color: var(--ink3); }
+.lm-kv b { font-size: 12px; font-weight: 600; word-break: break-all; }
+.lm-tasks { margin-top: 12px; }
+.lm-tasks__hd { margin: 0 0 4px; font-size: 12px; color: var(--ink3); }
+.lm-tasks__row { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.lm-tasks__row > span:nth-child(2) { margin-left: auto; }
+
+.lm-cam { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.lm-cam__video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.lm-cam__frame { position: relative; width: 66vw; aspect-ratio: 1; border: 2px solid rgba(255,255,255,.85); border-radius: 16px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
+.lm-cam__tip { position: relative; color: #fff; font-size: 13px; margin: 0; }
+.lm-cam .lm-btn { position: relative; }
+
+.lm-toast {
+  position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  z-index: 70; max-width: 86vw; padding: 10px 14px; border-radius: 10px; font-size: 13px;
+  background: rgba(15,23,42,.92); color: #fff; text-align: center;
+}
+.lm-toast.warn { background: rgba(146,64,14,.94); }
+.lm-toast.bad { background: rgba(153,27,27,.95); }
+.lm-toast-enter-from, .lm-toast-leave-to { opacity: 0; transform: translate(-50%, 6px); }
+.lm-toast-enter-active, .lm-toast-leave-active { transition: all .18s ease; }
+</style>

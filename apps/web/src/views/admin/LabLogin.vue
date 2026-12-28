@@ -52,6 +52,7 @@ async function login() {
       <label>登录密码<input v-model="password" required type="password" autocomplete="current-password" placeholder="请输入密码"></label>
       <button :disabled="busy">{{ busy ? '正在验证…' : '登录' }}</button>
       <div role="alert">{{ error }}</div>
+      <p class="m-entry">现场采样 / 接样：手机上打开 <a href="#/lims/m">/lims/m</a></p>
     </form>
   </main>
 </template>
@@ -60,5 +61,7 @@ main{min-height:100vh;display:flex;align-items:center;justify-content:center;gap
 section{width:36vw}.brand{color:#7ee1db;font-weight:700;letter-spacing:3px}h1{font-size:clamp(25px,3vw,52px);margin:16px 0}p{color:#aecde6}svg{margin-top:48px;width:100%}
 form{background:white;color:#142e49;padding:38px;border-radius:18px;width:min(310px,72vw)}h2{margin:0 0 28px}label{display:block;font-size:14px;margin:18px 0}
 input,button{display:block;box-sizing:border-box;width:100%;padding:13px;margin-top:8px;border:1px solid #cad7e5;border-radius:7px;color:#112f46;background:white;font-size:15px}button{background:#086ba7;color:white;cursor:pointer;margin-top:30px;border:none}div[role]{font-size:13px;color:#ad3838;margin-top:10px}
+.m-entry{font-size:12px;color:#6b8299;margin:16px 0 0;text-align:center}
+.m-entry a{color:#086ba7}
 @media(max-width:760px){main{flex-direction:column}section{width:85vw}svg,p{display:none}}
 </style>

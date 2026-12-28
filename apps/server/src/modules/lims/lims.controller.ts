@@ -57,6 +57,36 @@ export class LimsController {
     return this.lims.updateSampleStatus(id, body, this.who(req));
   }
 
+  // ── 移动端（现场采样 / 接样）───────────────────────────────
+  // 这几个口只服务手机：聚合首页、扫码解析、采样留痕、接样确认、样品码。
+  // 现场网络差，接口做得越少越好：一次拿全，断了本地兜。
+
+  @Get('mobile/home')
+  mobileHome(@Req() req: any) {
+    return this.lims.mobileHome(req?.user?.perms ?? []);
+  }
+
+  @Post('scan')
+  scan(@Body() body: any) {
+    return this.lims.scan(body?.code);
+  }
+
+  @Post('samples/:id/collect')
+  collectSample(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.collectSample(id, body, this.who(req));
+  }
+
+  @Post('samples/:id/receive')
+  receiveSample(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.receiveSample(id, body, this.who(req));
+  }
+
+  /** 样品二维码：返回 SVG 字符串，前端直接内联渲染或打印标签 */
+  @Get('samples/:id/qr')
+  sampleQr(@Param('id') id: string) {
+    return this.lims.sampleQrSvg(id);
+  }
+
   @Get('entrusts')
   entrusts(@Query() q: Record<string, string | undefined>) {
     return this.lims.listEntrusts({ status: q.status, keyword: q.keyword, limit: q.limit });

@@ -9,6 +9,8 @@ const router = createRouter({
     // 报告验真页：客户扫码打开，不需要登录，所以放在 /admin/lims 之外
     { path: '/lims/verify', component: () => import('./views/admin/LimsVerify.vue') },
     { path: '/lims/board', component: () => import('./views/admin/LabBoard.vue') },
+    // 移动端：现场采样员 / 接样员用手机打开，独立 H5，不与后台同布局
+    { path: '/lims/m', component: () => import('./views/mobile/LimsMobile.vue') },
     { path: '/', name: 'screen', component: ScreenPage, meta: { title: '大屏预览', requiresAuth: true } },
     {
       path: '/assemble',
@@ -109,7 +111,7 @@ function getAuthedToken(): string {
 }
 
 router.beforeEach(async (to) => {
-  if (to.path.startsWith('/admin/lims/') || to.path === '/lims/board') {
+  if (to.path.startsWith('/admin/lims/') || to.path === '/lims/board' || to.path === '/lims/m') {
     try {
       const res = await fetch('/api/auth/me');
       if (res.ok && (await res.json()).data?.user) return true;

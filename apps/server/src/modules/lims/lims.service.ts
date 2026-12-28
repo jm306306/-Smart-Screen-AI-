@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -25,7 +25,10 @@ const PUBLIC_BASE = (process.env.SSAI_PUBLIC_BASE?.trim() || 'http://localhost:5
 
 // qrcode 没有自带类型声明，按 CommonJS 取，只用来把验真链接画成二维码
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const QRCode = require('qrcode') as { toDataURL(text: string, opts?: Record<string, unknown>): Promise<string> };
+const QRCode = require('qrcode') as {
+  toDataURL(text: string, opts?: Record<string, unknown>): Promise<string>;
+  toString(text: string, opts?: Record<string, unknown>): Promise<string>;
+};
 
 /**
  * 单位换算白名单：只做"同一量纲内"的换算，跨量纲（如 mg/L → mg/kg）一律拒绝。
@@ -393,6 +396,27 @@ export class LimsService implements OnModuleInit {
     // 方法检出限：空白样判定要用（空白测定值应低于检出限），客户没维护就退化为限值的 1/10
     const itemCols = has('lims_item');
     if (!itemCols.has('lod')) this.db.exec('ALTER TABLE lims_item ADD COLUMN lod REAL');
+
+    // 采样 / 接样留痕：现场到底在哪采的、谁接的、样品什么状态，这些是"链路上唯一空着的一段"
+    const sampleCols = has('lims_sample');
+    const sampleAdd: Array<[string, string]> = [
+      ['collected_at', 'TEXT'], ['collected_by', 'TEXT'], ['collected_lat', 'REAL'], ['collected_lng', 'REAL'],
+      ['collected_addr', 'TEXT'], ['received_by', 'TEXT'], ['received_lat', 'REAL'], ['received_lng', 'REAL'],
+      ['cond', 'TEXT'], ['field_note', 'TEXT'],
+    ];
+    for (const [name, ddl] of sampleAdd) if (!sampleCols.has(name)) this.db.exec(`ALTER TABLE lims_sample ADD COLUMN ${name} ${ddl}`);
+    // 老样品没有接样人，统一记成"历史导入"：否则新加的接样门禁会把已有数据全卡住
+    this.db.exec("UPDATE lims_sample SET received_by = '历史导入' WHERE received_by IS NULL AND status <> 'sampled'");
+
+    // 离线补传幂等：手机断网时先存本地，恢复后重放；同一个 clientReqId 只落一次
+    this.db.exec(`CREATE TABLE IF NOT EXISTS lims_idem (
+      key TEXT PRIMARY KEY,
+      actor TEXT,
+      action TEXT,
+      payload TEXT,
+      response TEXT,
+      created_at TEXT NOT NULL
+    )`);
   }
 
   // ── 基础数据 ────────────────────────────────────────────────
@@ -880,6 +904,8 @@ export class LimsService implements OnModuleInit {
     );
     if (itemRows.length !== itemIds.length) throw new BadRequestException('检测项目里有已下线的项');
     const sampleCount = Math.min(50, Math.max(1, Number(body?.sampleCount) || 1));
+    // 现场采样：样品先落成"待接样"，回到实验室扫码接样后才允许录结果
+    const fieldSampling = body?.fieldSampling === true;
     const t = now();
     const no = this.nextNo('WT');
     const id = `ent-${randomUUID().slice(0, 8)}`;
@@ -895,8 +921,19 @@ export class LimsService implements OnModuleInit {
         const sampleId = `sam-${randomUUID().slice(0, 8)}`;
         const code = this.nextNo('YP');
         this.db.run(
-          'INSERT INTO lims_sample (id, tenant_id, entrust_id, code, name, category_id, kind, status, received_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-          sampleId, TENANT, id, code, `${cat.name}-${i}`, cat.id, 'normal', 'received', t, t,
+          `INSERT INTO lims_sample (id, tenant_id, entrust_id, code, name, category_id, kind, status, received_at, received_by,
+                                    collected_at, collected_by, collected_lat, collected_lng, collected_addr, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          sampleId, TENANT, id, code, `${cat.name}-${i}`, cat.id, 'normal',
+          fieldSampling ? 'sampled' : 'received',
+          fieldSampling ? null : t,
+          fieldSampling ? null : (actor?.name ?? '-'),
+          fieldSampling ? (body?.collectedAt ? String(body.collectedAt) : t) : null,
+          fieldSampling ? (actor?.name ?? '-') : null,
+          fieldSampling ? (body?.lat === undefined ? null : Number(body.lat)) : null,
+          fieldSampling ? (body?.lng === undefined ? null : Number(body.lng)) : null,
+          fieldSampling ? (String(body?.addr ?? '').trim() || null) : null,
+          t,
         );
         for (const item of itemRows) {
           this.db.run(
@@ -986,12 +1023,31 @@ export class LimsService implements OnModuleInit {
    * 判定按限值自动算，算不出来（比如"未检出"这种文字结果）记 na，不硬判。
    */
   enterResult(taskId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    // 离线补传：手机可能把同一条重放好几次（网络抖、切后台、用户手点两下），
+    // 同一个 clientReqId 只落一次；内容不一样就明确拒绝，而不是悄悄覆盖
+    const clientReqId = String(body?.clientReqId ?? '').trim();
+    const payloadHash = sha1(JSON.stringify({ taskId, result: String(body?.result ?? ''), unit: body?.unit ?? null }));
+    const idemKey = clientReqId ? `${actor?.account ?? '-'}:task.result:${clientReqId}` : '';
+    if (idemKey) {
+      const hit = this.db.get<any>('SELECT payload, response FROM lims_idem WHERE key = ?', idemKey);
+      if (hit) {
+        if (hit.payload !== payloadHash) throw new ConflictException('同一个补传号的内容和第一次不一致，拒绝覆盖');
+        return { ...JSON.parse(hit.response), replay: true };
+      }
+    }
+
     const task = this.db.get<any>(
-      `SELECT t.*, i.limit_op AS limitOp, i.limit_value AS limitValue, i.unit AS itemUnit
+      `SELECT t.*, i.limit_op AS limitOp, i.limit_value AS limitValue, i.unit AS itemUnit,
+              s.received_at AS sampleReceivedAt, s.status AS sampleStatus, s.code AS sampleCode
          FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+         JOIN lims_sample s ON s.id = t.sample_id
         WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
     );
     if (!task) throw new NotFoundException('检测任务不存在');
+    // 接样门禁：现场采回来的样品没做接样确认，不许直接录结果（否则"样品到没到实验室"永远说不清）
+    if (!task.sampleReceivedAt) {
+      throw new BadRequestException(`样品 ${task.sampleCode} 还没接样确认，先在移动端扫码接样`);
+    }
     if (task.status !== 'pending' && task.status !== 'entered') {
       throw new ForbiddenException(`当前已到「${TASK_STATUS_LABEL[task.status as TaskStatus]}」，结果已锁定；如需改数请提交变更申请`);
     }
@@ -1007,8 +1063,15 @@ export class LimsService implements OnModuleInit {
       "UPDATE lims_task SET result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
       stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
     );
-    this.audit('task', taskId, 'task.result', { result: stored, judge, calc: calc.steps }, actor?.account ?? '-');
-    return { id: taskId, result: stored, judge, status: 'entered', calc };
+    this.audit('task', taskId, 'task.result', { result: stored, judge, calc: calc.steps, clientReqId: clientReqId || null }, actor?.account ?? '-');
+    const out = { id: taskId, result: stored, judge, status: 'entered', calc };
+    if (idemKey) {
+      this.db.run(
+        'INSERT OR REPLACE INTO lims_idem (key, actor, action, payload, response, created_at) VALUES (?,?,?,?,?,?)',
+        idemKey, actor?.account ?? '-', 'task.result', payloadHash, JSON.stringify(out), now(),
+      );
+    }
+    return out;
   }
 
   /**
@@ -1636,6 +1699,192 @@ export class LimsService implements OnModuleInit {
     );
     this.audit('report', id, 'report.void', { no: r.no, reason, issuedAt: r.issued_at, by: actor.name }, actor?.account ?? '-');
     return { id, status: 'void', no: r.no, voidedAt: t, voidedBy: actor.name ?? '-', reason };
+  }
+
+  // ── 移动端：总览 / 扫码 / 采样 / 接样 ──────────────────────
+
+  /**
+   * 移动端首页：驾驶舱 + 样品生命线 + 我的待办，一次给齐。
+   * 现场网络差，能少一次往返就少一次；离线时前端直接吃本地缓存。
+   */
+  mobileHome(perms: string[] = []) {
+    const can = (p: string) => perms.includes('*') || perms.includes(p);
+    const one = (sql: string) => Number(this.db.get<any>(sql, TENANT)?.c ?? 0);
+
+    const kpi = {
+      inLab: one("SELECT COUNT(*) AS c FROM lims_sample WHERE tenant_id = ? AND status IN ('received','stored','outbound')"),
+      pendingReceive: one("SELECT COUNT(*) AS c FROM lims_sample WHERE tenant_id = ? AND status = 'sampled'"),
+      pendingEnter: one(`SELECT COUNT(*) AS c FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
+                          WHERE t.tenant_id = ? AND t.status = 'pending' AND s.received_at IS NOT NULL`),
+      pendingCross: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND status = 'entered'"),
+      pendingReview: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND status = 'crossed'"),
+      pendingApprove: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND status = 'reviewed'"),
+      fail: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND judge = 'fail'"),
+      qcFail: one("SELECT COUNT(*) AS c FROM lims_qc WHERE tenant_id = ? AND verdict = 'fail'"),
+      reportsPending: one("SELECT COUNT(*) AS c FROM lims_report WHERE tenant_id = ? AND status IN ('draft','checked','reviewed')"),
+      reportsToday: one("SELECT COUNT(*) AS c FROM lims_report WHERE tenant_id = ? AND status = 'approved' AND substr(issued_at,1,10) = substr(datetime('now','localtime'),1,10)"),
+    };
+
+    // 样品生命线：现场采了没送、送了没接、接了没检、检完没出报告——四段一目了然
+    const lifecycle = [
+      { key: 'sampled', label: '待接样', count: kpi.pendingReceive },
+      {
+        key: 'testing',
+        label: '待检测',
+        count: one(`SELECT COUNT(DISTINCT s.id) AS c FROM lims_sample s
+                      WHERE s.tenant_id = ? AND s.received_at IS NOT NULL AND s.status <> 'cancelled'
+                        AND EXISTS (SELECT 1 FROM lims_task t WHERE t.sample_id = s.id AND t.status = 'pending')`),
+      },
+      {
+        key: 'running',
+        label: '检测中',
+        count: one(`SELECT COUNT(DISTINCT s.id) AS c FROM lims_sample s
+                      WHERE s.tenant_id = ? AND EXISTS (SELECT 1 FROM lims_task t WHERE t.sample_id = s.id
+                        AND t.status IN ('entered','crossed','reviewed'))`),
+      },
+      {
+        key: 'done',
+        label: '已出结果',
+        count: one(`SELECT COUNT(DISTINCT s.id) AS c FROM lims_sample s
+                      WHERE s.tenant_id = ? AND EXISTS (SELECT 1 FROM lims_task t WHERE t.sample_id = s.id)
+                        AND NOT EXISTS (SELECT 1 FROM lims_task t WHERE t.sample_id = s.id AND t.status <> 'approved')`),
+      },
+    ];
+
+    // 待办按"我能不能做"给，不是把全库任务铺出来——手机上只该看到自己要动手的那几条
+    const groups: Array<{ key: string; label: string; perm: string; status: string }> = [
+      { key: 'enter', label: '待录入', perm: 'lims:task:enter', status: 'pending' },
+      { key: 'cross', label: '待校核', perm: 'lims:task:cross', status: 'entered' },
+      { key: 'review', label: '待审核', perm: 'lims:task:review', status: 'crossed' },
+      { key: 'approve', label: '待批准', perm: 'lims:task:approve', status: 'reviewed' },
+    ];
+    const todos = groups
+      .filter((g) => can(g.perm))
+      .map((g) => {
+        const rows = this.db.all<any>(
+          `SELECT t.id, t.status, t.result, t.judge, t.updated_at AS updatedAt,
+                  s.code AS sampleCode, s.name AS sampleName, s.received_at AS sampleReceivedAt,
+                  e.no AS entrustNo, e.client, e.due_at AS dueAt,
+                  i.name AS itemName, i.code AS itemCode, i.unit,
+                  t.sample_id AS sampleId
+             FROM lims_task t
+             JOIN lims_sample s ON s.id = t.sample_id
+             JOIN lims_entrust e ON e.id = t.entrust_id
+             JOIN lims_item i ON i.id = t.item_id
+            WHERE t.tenant_id = ? AND t.status = ?
+              AND (? <> 'pending' OR s.received_at IS NOT NULL)
+            ORDER BY COALESCE(e.due_at, '9999') ASC, t.updated_at ASC LIMIT 20`,
+          TENANT, g.status, g.status,
+        );
+        return {
+          key: g.key, label: g.label, status: g.status,
+          count: Number(this.db.get<any>(
+            `SELECT COUNT(*) AS c FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
+              WHERE t.tenant_id = ? AND t.status = ? AND (? <> 'pending' OR s.received_at IS NOT NULL)`,
+            TENANT, g.status, g.status,
+          )?.c ?? 0),
+          rows,
+        };
+      });
+
+    const reports = this.db.all<any>(
+      `SELECT r.id, r.no, r.status, r.conclusion, r.issued_at AS issuedAt, e.client
+         FROM lims_report r JOIN lims_entrust e ON e.id = r.entrust_id
+        WHERE r.tenant_id = ? AND r.status <> 'void' ORDER BY r.created_at DESC LIMIT 3`, TENANT,
+    );
+    return { kpi, lifecycle, todos, reports, serverTime: now() };
+  }
+
+  /** 样品卡片：扫码/点开都走它，字段和移动端一屏对得上 */
+  private sampleCard(sampleId: string) {
+    const s = this.db.get<any>(
+      `SELECT s.*, e.no AS entrustNo, e.client, e.biz_type AS bizType, c.name AS categoryName
+         FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id
+         LEFT JOIN lims_category c ON c.id = s.category_id
+        WHERE s.tenant_id = ? AND s.id = ?`, TENANT, sampleId,
+    );
+    if (!s) throw new NotFoundException('样品不存在');
+    const tasks = this.db.all<any>(
+      `SELECT t.id, t.status, t.result, t.judge, t.updated_at AS updatedAt,
+              i.code AS itemCode, i.name AS itemName, i.unit, i.limit_op AS limitOp, i.limit_value AS limitValue
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+        WHERE t.sample_id = ? ORDER BY i.sort, i.code`, sampleId,
+    );
+    return {
+      id: s.id, code: s.code, name: s.name, status: s.status, kind: s.kind, cond: s.cond,
+      createdAt: s.created_at, receivedAt: s.received_at, receivedBy: s.received_by,
+      receivedLat: s.received_lat, receivedLng: s.received_lng,
+      collectedAt: s.collected_at, collectedBy: s.collected_by,
+      collectedLat: s.collected_lat, collectedLng: s.collected_lng, collectedAddr: s.collected_addr,
+      fieldNote: s.field_note,
+      categoryName: s.categoryName,
+      entrust: { id: s.entrust_id, no: s.entrustNo, client: s.client, bizType: s.bizType },
+      tasks,
+    };
+  }
+
+  /**
+   * 扫码解析：样品码 / 委托单号 都能认。
+   * 现场贴的就是样品码，扫到只回一张卡，不做"猜你要干嘛"。
+   */
+  scan(code: string) {
+    const raw = String(code ?? '').trim().toUpperCase().replace(/\s+/g, '');
+    if (!raw) throw new BadRequestException('扫码内容为空');
+    const s = this.db.get<any>('SELECT id FROM lims_sample WHERE tenant_id = ? AND UPPER(code) = ?', TENANT, raw);
+    if (s) return { kind: 'sample', sample: this.sampleCard(s.id) };
+    const e = this.db.get<any>('SELECT id FROM lims_entrust WHERE tenant_id = ? AND UPPER(no) = ?', TENANT, raw);
+    if (e) {
+      const samples = this.db.all<any>('SELECT id FROM lims_sample WHERE entrust_id = ? ORDER BY code', e.id)
+        .map((x) => this.sampleCard(x.id));
+      return { kind: 'entrust', entrust: { id: e.id, no: raw }, samples };
+    }
+    const r = this.db.get<any>("SELECT id FROM lims_report WHERE tenant_id = ? AND UPPER(no) = ? AND status <> 'void'", TENANT, raw);
+    if (r) return { kind: 'report', report: { id: r.id, no: raw } };
+    return { kind: 'none', hint: `没找到「${raw}」：确认贴的是样品码（YP 开头）或委托单号（WT 开头）` };
+  }
+
+  /** 现场采样留痕：GPS 是"确实到过现场"的最低成本证据，采不到就明确记 null，不编坐标 */
+  collectSample(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const card = this.sampleCard(sampleId);
+    if (card.status !== 'sampled') throw new BadRequestException(`样品当前是「${card.status}」，只有待接样的样品能补采采样信息`);
+    const lat = body?.lat === undefined || body?.lat === null ? null : Number(body.lat);
+    const lng = body?.lng === undefined || body?.lng === null ? null : Number(body.lng);
+    const t = body?.takenAt ? String(body.takenAt) : now();
+    this.db.run(
+      `UPDATE lims_sample SET collected_at = ?, collected_by = ?, collected_lat = ?, collected_lng = ?,
+              collected_addr = ?, field_note = ? WHERE tenant_id = ? AND id = ?`,
+      t, actor?.name ?? '-', lat, lng, String(body?.addr ?? '').trim() || null, String(body?.note ?? '').trim() || null, TENANT, sampleId,
+    );
+    this.audit('sample', sampleId, 'sample.collect', { at: t, lat, lng, addr: body?.addr ?? null, by: actor?.name }, actor?.account ?? '-');
+    return this.sampleCard(sampleId);
+  }
+
+  /**
+   * 接样确认：现场采的样品到了实验室，扫一下就入库。
+   * 它是"样品到底进没进实验室"的唯一凭证，也是录结果的前置条件。
+   */
+  receiveSample(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const card = this.sampleCard(sampleId);
+    if (card.status !== 'sampled') throw new BadRequestException(`样品当前是「${card.status}」，不需要重复接样`);
+    const lat = body?.lat === undefined || body?.lat === null ? null : Number(body.lat);
+    const lng = body?.lng === undefined || body?.lng === null ? null : Number(body.lng);
+    const cond = String(body?.cond ?? 'normal').trim();
+    if (!['normal', 'cold', 'frozen'].includes(cond)) throw new BadRequestException('保存条件只能是 常温/冷藏/冷冻');
+    const t = now();
+    this.db.run(
+      `UPDATE lims_sample SET status = 'received', received_at = ?, received_by = ?, received_lat = ?, received_lng = ?,
+              cond = ? WHERE tenant_id = ? AND id = ?`,
+      t, actor?.name ?? '-', lat, lng, cond, TENANT, sampleId,
+    );
+    this.audit('sample', sampleId, 'sample.receive', { at: t, lat, lng, cond, by: actor?.name, collectedAt: card.collectedAt }, actor?.account ?? '-');
+    return this.sampleCard(sampleId);
+  }
+
+  /** 样品二维码：贴标签用，扫出来就是样品码本身（不是链接，换域名也不失效） */
+  async sampleQrSvg(sampleId: string) {
+    const card = this.sampleCard(sampleId);
+    const svg = await QRCode.toString(card.code, { type: 'svg', margin: 1, width: 240, errorCorrectionLevel: 'M' });
+    return { code: card.code, svg };
   }
 
   // ── 内部工具 ────────────────────────────────────────────────
