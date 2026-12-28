@@ -10,6 +10,11 @@ export class ProjectStudioController {
     return { items: this.studio.templates() };
   }
 
+  @Get('market-recommendations')
+  marketRecommendations(@Query('input') input?: string) {
+    return this.studio.marketRecommendations(input || '');
+  }
+
   @Get('projects')
   list(@Query('tenantId') tenantId?: string) {
     return this.studio.list(tenantId || 'local-bjgd');

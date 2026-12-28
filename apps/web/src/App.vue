@@ -60,7 +60,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="app-shell">
     <nav v-if="!standalone" class="app-nav">
-      <span class="app-brand">AI 装配中台</span>
+        <span class="app-brand">屏智中枢 · 大屏装配中台</span>
       <button
         v-for="t in tabs"
         :key="t.path"

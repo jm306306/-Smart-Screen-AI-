@@ -15,6 +15,7 @@ import {
   buildChemPages,
 } from './chem-template';
 import { INDUSTRY_TEMPLATES, type IndustryTemplate } from '../agent/templates/industry-templates';
+import { marketPageFamilies, recommendMarketPages } from './market-pages';
 import {
   buildGasBusinessCollections,
   buildGasDatasets,
@@ -436,7 +437,11 @@ export class ProjectStudioService implements OnModuleInit {
       source: 'industry' as const,
     }));
     // 老手工模板不再出现在列表里（行业目录已全覆盖），但仍保留构建器以兼容历史项目
-    return industry;
+    return industry.map((item) => ({ ...item, marketPages: marketPageFamilies().filter((page) => page.priority !== '可选').map((page) => page.key) }));
+  }
+
+  marketRecommendations(input = '') {
+    return { input, items: recommendMarketPages(input), source: 'platform-market-catalog' };
   }
 
   list(tenantId = DEFAULT_TENANT) {

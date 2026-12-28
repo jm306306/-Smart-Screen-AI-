@@ -14,6 +14,7 @@ import { ConfigsService } from '../configs/configs.service';
 import { AssetsService } from '../assets/assets.service';
 import { PAGE_TEMPLATES, matchTemplate } from './templates/page-templates';
 import { matchIndustryTemplate } from './templates/industry-templates';
+import { recommendMarketPages } from '../studio/market-pages';
 
 export interface AgentChatParams {
   tenantId: string;
@@ -162,12 +163,14 @@ export class AgentService {
         this.logger.warn(`[page-context] 加载已有页面失败: ${(e as Error).message}`);
       }
     }
+    const marketPages = recommendMarketPages(input);
+    const marketContext = `\n[市场页面建议] 平台根据行业和业务关键词推荐：${marketPages.map((p) => `${p.title}（${p.purpose}）`).join('、')}。请结合用户需求选择页面，不要机械生成固定五页；中心区域必须保留 GIS/场景地图。`;
     const systemPrompt =
       `你是"大屏装配 Agent"，负责把自然语言需求组装成可运行的大屏项目配置。\n` +
       `当前项目：${projectId ?? '(未指定)'}，租户：${tenantId}\n` +
       `记忆：${memories.map((m) => m.content).join('；') || '(无)'}\n` +
       this.skills.buildSystemPrompt(input) +
-      editContext;
+      editContext + marketContext;
 
     const messages: ChatMessage[] = [
       { role: 'system', content: systemPrompt },

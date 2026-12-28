@@ -117,7 +117,15 @@ async function send() {
   if (!raw || sending.value) return;
   const layout = LAYOUT_OPTIONS.find((l) => l.key === layoutKey.value) ?? LAYOUT_OPTIONS[0];
   // 布局要求附带到需求文本，AI 据此选择页面布局模板
-  const text = `${raw}\n（本次采用布局「${layout.label}」${layout.key}：${layout.desc}；页面配置的 layout 字段请设为 ${layout.key}）`;
+    let marketHint = '';
+    try {
+      const r = await fetch(`/api/studio/market-recommendations?input=${encodeURIComponent(raw)}`);
+      if (r.ok) {
+        const data = await r.json();
+        marketHint = `\n（平台市场建议：${(data.items ?? []).map((x: { title?: string }) => x.title).join('、')}。请按业务需求取舍，不要固定生成无关页面；中心区域保留 GIS 地图。）`;
+      }
+    } catch { /* 推荐接口不可用时不阻断 AI 装配 */ }
+    const text = `${raw}\n（本次采用布局「${layout.label}」${layout.key}：${layout.desc}；页面配置的 layout 字段请设为 ${layout.key}）${marketHint}`;
   messages.value.push({ role: 'user', content: raw, time: now() });
   input.value = '';
   sending.value = true;
@@ -191,7 +199,7 @@ function onKey(e: KeyboardEvent) {
   <div class="chat-panel">
     <div class="chat-head">
       <span class="dot" :class="{ live: sending }"></span>
-      AI 装配 Agent
+      屏智中枢
       <span class="sub">｜用自然语言组装大屏</span>
     </div>
 

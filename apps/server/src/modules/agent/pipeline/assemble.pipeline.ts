@@ -23,6 +23,16 @@ function extractJson(text: string): Record<string, unknown> | undefined {
   }
 }
 
+/** 生成页面的中心区域必须是可交互 GIS 或行业场景，避免模型漏掉大屏主视觉。 */
+function ensureCenterGis(page: Record<string, unknown>) {
+  const regions = Array.isArray(page.regions) ? [...page.regions] as Array<Record<string, unknown>> : [];
+  const center = regions.find((region) => region.zone === 'center');
+  if (center && /(map|scene|gis)/i.test(String(center.component ?? ''))) return page;
+  const fallback = { id: 'center-gis', zone: 'center', component: 'FreeMap', title: '业务 GIS 一张图', options: { center: [116.4, 39.9], zoom: 7 } };
+  const next = center ? regions.map((region) => region === center ? { ...fallback, id: String(region.id ?? 'center-gis'), title: String(region.title ?? fallback.title) } : region) : [...regions, fallback];
+  return { ...page, regions: next };
+}
+
 /**
  * 装配流水线节点。
  *
@@ -110,8 +120,8 @@ export class AssemblePipeline {
       '生成一个大屏首页配置，只输出 JSON，不要解释。',
       '结构：{"id","title","menuKey":"home","layout":"screen-main","theme":"tech-blue","regions":[...]}',
       'regions 每个：{"id","title","zone":"left-top|left-middle|left-bottom|center|right-top|right-middle|right-bottom|bottom","component","options"}',
-      'component 取值：FreeStatCard / FreeChart / FreeTable / FreeText；FreeChart 的 options 形如 {"chartType":"line|bar|pie","series":[{"name","data":[...]}]}。',
-      '左右各 3 个、底部 1~2 个、center 1 个场景卡片。数据用内联 mock，数值用 number。',
+      'component 取值：FreeStatCard / FreeChart / FreeTable / FreeText / FreeMap / IndustryScene；FreeChart 的 options 形如 {"chartType":"line|bar|pie","series":[{"name","data":[...]}]}。',
+      '左右各 3 个、底部 1~2 个、center 必须是 FreeMap 或 IndustryScene，且地图要有 center 和 zoom。数据用内联 mock，数值用 number。',
       `需求：${run.input}`,
     ].join('\n'));
 
@@ -120,7 +130,7 @@ export class AssemblePipeline {
       run.lastError = 'LLM 未能产出合法 JSON（可重试或改用行业模板）';
       return { next: 'END', status: 'failed', message: run.lastError };
     }
-    run.pages[0].page = { ...page, id: run.pages[0].id, menuKey: 'home' };
+    run.pages[0].page = ensureCenterGis({ ...page, id: run.pages[0].id, menuKey: 'home' });
     return { next: 'validate', message: 'LLM 已生成首页骨架' };
   }
 
@@ -139,7 +149,7 @@ export class AssemblePipeline {
         p.audit = undefined;
         continue;
       }
-      p.page = v.data as Record<string, unknown>;
+      p.page = ensureCenterGis(v.data as Record<string, unknown>);
       p.ok = true;
       p.errors = undefined;
       try {
