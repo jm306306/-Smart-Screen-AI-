@@ -203,12 +203,68 @@ const mHasMore = ref(false);
 const mOffset = ref(0);
 const unitPick = ref<Record<string, string>>({});
 function ensureUnit(t: MobileTaskRow) { if (!unitPick.value[t.id]) unitPick.value[t.id] = t.unit; }
+
+/* ── 手机上的校核 / 审核 / 批准 ─────────────────────────────
+ * 签名要本人登录密码，所以不能做成"点一下就过"：点开确认页 → 看清样品/项目/结果/判定 →
+ * 输密码 → 才签。四眼原则由服务端判（同一个人连着签会被拦），前端只负责把拦的原因显示出来。 */
+type TaskStatusKey = 'pending' | 'entered' | 'crossed' | 'reviewed';
+const STATUS_STEPS: Array<{ key: TaskStatusKey; label: string; perm: string; step: string; action: string }> = [
+  { key: 'pending', label: '待录入', perm: 'lims:task:enter', step: 'enter', action: '保存' },
+  { key: 'entered', label: '待校核', perm: 'lims:task:cross', step: 'cross', action: '校核' },
+  { key: 'crossed', label: '待审核', perm: 'lims:task:review', step: 'review', action: '审核' },
+  { key: 'reviewed', label: '待批准', perm: 'lims:task:approve', step: 'approve', action: '批准' },
+];
+function canPerm(p: string) {
+  const list = home.value?.perms ?? [];
+  return list.includes('*') || list.includes(p);
+}
+const mStatus = ref<TaskStatusKey>('pending');
+const statusTabs = computed(() => STATUS_STEPS.filter((x) => canPerm(x.perm)));
+const activeStep = computed(() => STATUS_STEPS.find((x) => x.key === mStatus.value) ?? STATUS_STEPS[0]);
+/** 换 tab 时如果当前状态没权限（比如 lab 账号只有录入），自动回到自己能做的那一段 */
+function normalizeStatus() {
+  if (!statusTabs.value.some((x) => x.key === mStatus.value)) mStatus.value = statusTabs.value[0]?.key ?? 'pending';
+}
+
+const signBox = ref<{ open: boolean; task: MobileTaskRow | null; step: string; title: string; pwd: string; err: string; busy: boolean }>({
+  open: false, task: null, step: '', title: '', pwd: '', err: '', busy: false,
+});
+function openMobileSign(t: MobileTaskRow) {
+  const meta = STATUS_STEPS.find((x) => x.key === t.status);
+  if (!meta) return;
+  signBox.value = { open: true, task: t, step: meta.step, title: meta.action, pwd: '', err: '', busy: false };
+}
+function closeMobileSign() { signBox.value = { ...signBox.value, open: false, pwd: '', err: '', task: null }; }
+const STEP_LABEL: Record<string, string> = { enter: '录入', cross: '校核', review: '审核', approve: '批准' };
+function stepLabel(step?: string | null) { return step ? (STEP_LABEL[step] ?? step) : '—'; }
+function actionOf(t: MobileTaskRow) { return STATUS_STEPS.find((x) => x.key === t.status)?.action ?? '签名'; }
+async function confirmMobileSign() {
+  const box = signBox.value;
+  if (!box.task) return;
+  if (!box.pwd.trim()) { signBox.value = { ...box, err: '请输入本人登录密码' }; return; }
+  signBox.value = { ...box, busy: true, err: '' };
+  try {
+    const r = await limsApi.sign(box.task.id, box.step, box.pwd, '');
+    const t = box.task;
+    if (mTasks.value.some((x) => x.id === t.id)) {
+      mTasks.value = mTasks.value.filter((x) => x.id !== t.id);
+      mTotal.value = Math.max(0, mTotal.value - 1);
+      mOffset.value = Math.max(0, mOffset.value - 1);
+      mHasMore.value = mTasks.value.length < mTotal.value;
+    }
+    closeMobileSign();
+    showToast(`${box.title}已签名 · ${String(r.hash).slice(0, 8)}`);
+    void loadHome(true);
+  } catch (e) {
+    signBox.value = { ...box, busy: false, err: e instanceof Error ? e.message : '签名失败' };
+  }
+}
 async function loadMobileTasks(reset = false) {
   if (mLoading.value) return;
   mLoading.value = true;
   try {
     const offset = reset ? 0 : mOffset.value;
-    const r = await limsMobileApi.tasks({ status: 'pending', keyword: mKeyword.value.trim() || undefined, limit: 20, offset });
+    const r = await limsMobileApi.tasks({ status: mStatus.value, keyword: mKeyword.value.trim() || undefined, limit: 20, offset });
     mTasks.value = reset ? r.rows : [...mTasks.value, ...r.rows];
     mTotal.value = r.total;
     mOffset.value = offset + r.rows.length;
@@ -218,7 +274,7 @@ async function loadMobileTasks(reset = false) {
       if (!unitPick.value[t.id]) unitPick.value[t.id] = t.unit;
     }
   } catch (e) {
-    showToast(e instanceof Error ? e.message : '待录入加载失败', 'bad');
+    showToast(e instanceof Error ? e.message : '任务加载失败', 'bad');
   } finally { mLoading.value = false; }
 }
 function loadMoreTasks() { void loadMobileTasks(false); }
@@ -718,7 +774,7 @@ onMounted(() => {
   watch(tab, (t) => {
     if (t === 'reg') { void loadSampled(); void loadMeta(); }
     if (t === 'more') { void loadAudit(); void loadSampled(); void loadEnvPoints(); }
-    if (t === 'test') void loadMobileTasks(true);
+    if (t === 'test') { normalizeStatus(); void loadMobileTasks(true); }
     if (t === 'test' || t === 'todo') void loadHome(true);
     if (t === 'todo' || t === 'home') void loadJobs();
   }, { immediate: true });
@@ -1004,14 +1060,19 @@ const actionText: Record<string, string> = {
       <section v-else-if="tab === 'test'" class="lm-sec">
         <div class="lm-card">
           <div class="lm-card__hd">
-            <h3>待录入结果</h3>
+            <h3>{{ mStatus === 'pending' ? '待录入结果' : `${activeStep.label}任务` }}</h3>
             <span class="lm-muted">{{ mTotal }} 条<template v-if="mTasks.length < mTotal"> · 已显示 {{ mTasks.length }}</template></span>
+          </div>
+          <div v-if="statusTabs.length > 1" class="lm-status-row">
+            <button v-for="s in statusTabs" :key="s.key" type="button" class="lm-status-chip" :class="{ on: mStatus === s.key }"
+              @click="mStatus = s.key; loadMobileTasks(true)">{{ s.label }}</button>
           </div>
           <div class="lm-search">
             <input v-model="mKeyword" class="lm-input" placeholder="搜样品编号 / 单号 / 客户 / 项目" enterkeyhint="search" @keyup.enter="loadMobileTasks(true)" />
             <button class="lm-link" type="button" @click="loadMobileTasks(true)">搜</button>
           </div>
-          <p class="lm-tip">只填数值，修约、检出限、判定由服务端算；单位选错会被拦（量纲不会硬转）。断网先存本地。</p>
+          <p v-if="mStatus === 'pending'" class="lm-tip">只填数值，修约、检出限、判定由服务端算；单位选错会被拦（量纲不会硬转）。断网先存本地。</p>
+          <p v-else class="lm-tip">{{ activeStep.label }}要输本人登录密码，签完这一步就把结果锁住（同一个人不能连签两步）。</p>
           <div v-if="calc" class="lm-calc lm-calc--top">
             <strong>{{ calc.label }} → {{ calc.display }} · {{ calc.judge === 'pass' ? '合格' : calc.judge === 'fail' ? '不合格' : '不判定' }}</strong>
             <p v-for="(s, i) in calc.steps" :key="i">{{ i + 1 }}. {{ s }}</p>
@@ -1022,7 +1083,7 @@ const actionText: Record<string, string> = {
               <span class="lm-chip">{{ t.limitOp }} {{ t.limitValue }} {{ t.unit }}</span>
             </div>
             <p class="lm-task__sub">{{ t.entrustNo }} · {{ t.client }}<template v-if="t.dueAt"> · 交期 {{ fmt(t.dueAt) }}</template></p>
-            <div class="lm-input-row">
+            <div v-if="t.status === 'pending'" class="lm-input-row">
               <input v-model="drafts[t.id]" :data-mtid="t.id" class="lm-input lm-input--num" inputmode="decimal"
                 :placeholder="`填结果值（${unitPick[t.id] || t.unit}）`" @focus="ensureUnit(t)" />
               <select v-if="t.unitOptions && t.unitOptions.length > 1" v-model="unitPick[t.id]" class="lm-unit" @focus="ensureUnit(t)">
@@ -1032,12 +1093,27 @@ const actionText: Record<string, string> = {
                 {{ savingId === t.id ? '保存中' : '保存' }}
               </button>
             </div>
-            <p v-if="i === 0 && mTasks.length > 1" class="lm-tip lm-tip--mini">存完自动跳到下一条，接着敲就行</p>
+            <div v-else class="lm-sign-row">
+              <div class="lm-sign-val">
+                <b>{{ t.result ?? '—' }}</b>
+                <span class="lm-chip sm" :class="t.judge === 'fail' ? 'is-bad' : t.judge === 'pass' ? 'is-ok' : ''">
+                  {{ t.judge === 'pass' ? '合格' : t.judge === 'fail' ? '不合格' : '不判定' }}
+                </span>
+              </div>
+              <button class="lm-btn" type="button" @click="openMobileSign(t)">{{ actionOf(t) }}</button>
+            </div>
+            <p v-if="t.status !== 'pending' && t.lastSigner" class="lm-tip lm-tip--mini">
+              上一步{{ stepLabel(t.lastStep) }}：{{ t.lastSigner }} 签 · 四眼原则，需换人
+            </p>
+            <p v-if="i === 0 && mStatus === 'pending' && mTasks.length > 1" class="lm-tip lm-tip--mini">存完自动跳到下一条，接着敲就行</p>
           </div>
           <button v-if="mHasMore" class="lm-btn lm-btn--block lm-btn--ghost" type="button" :disabled="mLoading" @click="loadMoreTasks">
             {{ mLoading ? '加载中…' : `加载更多（还有 ${mTotal - mTasks.length} 条）` }}
           </button>
-          <p v-if="!mTasks.length" class="lm-empty">{{ mKeyword ? '这个关键词没搜到待录入任务' : '没有待录入任务（样品要先接样）' }}</p>
+          <p v-if="!mTasks.length" class="lm-empty">
+            {{ mKeyword ? `这个关键词没搜到${activeStep.label}任务`
+              : mStatus === 'pending' ? '没有待录入任务（样品要先接样）' : `没有${activeStep.label}任务，可以歇一口` }}
+          </p>
         </div>
         <div v-if="queue.length" class="lm-card">
           <div class="lm-card__hd"><h3>待补传</h3><span class="lm-muted">{{ queue.length }} 条</span></div>
@@ -1047,6 +1123,40 @@ const actionText: Record<string, string> = {
             <span class="lm-row__meta">{{ fmt(op.at) }}</span>
           </div>
           <button class="lm-btn lm-btn--block" type="button" :disabled="flushing" @click="doFlush()">{{ flushing ? '补传中…' : '立即补传' }}</button>
+        </div>
+
+        <!-- 签名确认页：先看清这条是什么，再输密码 -->
+        <div v-if="signBox.open" class="lm-mask" @click="closeMobileSign" />
+        <div v-if="signBox.open && signBox.task" class="lm-sheet">
+          <div class="lm-sheet__bar" />
+          <div class="lm-sheet__hd">
+            <div>
+              <strong>{{ signBox.title }}签名</strong>
+              <p class="lm-muted">{{ signBox.task.sampleCode }} · {{ signBox.task.itemName }}</p>
+            </div>
+            <span class="lm-chip" :class="signBox.task.judge === 'fail' ? 'is-bad' : 'is-ok'">
+              {{ signBox.task.judge === 'pass' ? '合格' : signBox.task.judge === 'fail' ? '不合格' : '不判定' }}
+            </span>
+          </div>
+          <div class="lm-kv">
+            <div><span>任务单</span><b>{{ signBox.task.entrustNo }}</b></div>
+            <div><span>委托单位</span><b>{{ signBox.task.client }}</b></div>
+            <div><span>结果</span><b>{{ signBox.task.result ?? '—' }} {{ signBox.task.unit }}</b></div>
+            <div><span>限值</span><b>{{ signBox.task.limitOp }} {{ signBox.task.limitValue }} {{ signBox.task.unit }}</b></div>
+            <div v-if="signBox.task.lastSigner"><span>上一步</span><b>{{ stepLabel(signBox.task.lastStep) }} · {{ signBox.task.lastSigner }}</b></div>
+          </div>
+          <label class="lm-field"><span>本人登录密码</span>
+            <input v-model="signBox.pwd" class="lm-input" type="password" autocomplete="current-password"
+              placeholder="签谁的名，输谁的密码" @keyup.enter="confirmMobileSign" />
+          </label>
+          <p v-if="signBox.err" class="lm-tip is-bad">{{ signBox.err }}</p>
+          <p class="lm-tip">签完这一步结果就锁死，改要重新走流程；审计链会记签名人、时间、哈希。</p>
+          <div class="lm-actions">
+            <button class="lm-btn lm-btn--ghost" type="button" @click="closeMobileSign">取消</button>
+            <button class="lm-btn" type="button" :disabled="signBox.busy" @click="confirmMobileSign">
+              {{ signBox.busy ? '签名中…' : `确认${signBox.title}并签名` }}
+            </button>
+          </div>
         </div>
       </section>
 
@@ -1391,6 +1501,14 @@ const actionText: Record<string, string> = {
 .lm-search .lm-input { flex: 1; }
 /* 单位选择：只在该项目能换算时才出现（mg/L → μg/L 这类），没有就只显示限值里的单位 */
 /* 单位下拉固定在输入框右侧：手机上默认宽度会窄到看不见"mg/L"，必须给死宽度 */
+.lm-status-row { display: flex; gap: 6px; padding: 8px 0 2px; overflow-x: auto; }
+.lm-status-chip { flex: none; border: 1px solid #d8e1ee; background: #fff; color: var(--ink2); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; }
+.lm-status-chip.on { background: #1b4b8f; border-color: #1b4b8f; color: #fff; font-weight: 600; }
+.lm-sign-row { display: flex; align-items: center; gap: 8px; }
+.lm-sign-val { flex: 1; display: flex; align-items: center; gap: 6px; }
+.lm-sign-val b { font-size: 17px; letter-spacing: 0.2px; }
+.lm-chip.is-ok { background: #e8f6ee; color: #14713c; }
+.lm-chip.is-bad { background: #fdeaea; color: #b3261e; }
 .lm-unit { flex: none; width: 86px; height: 42px; border: 1px solid #d7dee9; border-radius: 10px; padding: 0 4px; font-size: 12.5px; background: #f8fafc; color: var(--ink2); }
 .lm-tip--mini { margin-top: 4px; font-size: 11.5px; opacity: .8; }
 .lm-input { width: 100%; box-sizing: border-box; border: 1px solid #d7dee9; border-radius: 10px; padding: 10px 11px; font-size: 14px; color: var(--ink); background: #fff; }

@@ -297,6 +297,16 @@ async function main() {
   check('hasMore 与 total 自洽', td1.hasMore === (Number(td1.total) > (td1.rows ?? []).length),
     `hasMore=${td1.hasMore} total=${td1.total}`);
 
+  // ── 16. 移动端签核（权限段 + 四眼）──────────────────────
+  head('16. 移动端签核');
+  const hm = await get('/admin/lims/mobile/home', lab1.token);
+  const hp = hm.data?.perms ?? [];
+  check('移动端返回本人权限段', Array.isArray(hp) && hp.some((x) => x.startsWith('lims:')),
+    hp.join(','));
+  const crossList = await get('/admin/lims/mobile/tasks?status=entered&limit=5', lab1.token);
+  check('待校核列表可拉', crossList.status < 300 && Number(crossList.data?.total) >= 0,
+    `status=${crossList.status} total=${crossList.data?.total ?? '-'}`);
+
   // ── 汇总 ────────────────────────────────────────────────
   const fail = results.filter((r) => !r.ok);
   console.log(`\n${'='.repeat(60)}`);

@@ -322,6 +322,7 @@ export interface MobileTodoGroup { key: string; label: string; status: string; c
 /** 移动端录入列表的行：比首页待办多两个字段——限值（手机上也要能看判没判超）和可选单位 */
 export interface MobileTaskRow extends MobileTodoRow {
   limitOp: string; limitValue: number | null; decimals: number | null; unitOptions: string[];
+  lastSigner?: string | null; lastStep?: string | null;
 }
 export interface MobileTaskList { rows: MobileTaskRow[]; total: number; limit: number; offset: number; status: string; hasMore: boolean }
 
@@ -334,6 +335,8 @@ export interface MobileHome {
   lifecycle: Array<{ key: string; label: string; count: number }>;
   todos: MobileTodoGroup[];
   reports: Array<{ id: string; no: string; status: string; conclusion: string | null; issuedAt: string | null; client: string }>;
+  /** 当前账号拥有的 LIMS 权限（'*' 表示管理员），手机端据此决定能签哪一步 */
+  perms: string[];
   serverTime: string;
 }
 

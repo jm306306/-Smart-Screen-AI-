@@ -2039,7 +2039,9 @@ export class LimsService implements OnModuleInit {
          FROM lims_report r JOIN lims_entrust e ON e.id = r.entrust_id
         WHERE r.tenant_id = ? AND r.status <> 'void' ORDER BY r.created_at DESC LIMIT 3`, TENANT,
     );
-    return { kpi, lifecycle, todos, reports, serverTime: now() };
+    // 手机上也要知道"我能签哪一步"：核/审/批在手机端各自只看到自己能做的那一段
+    const limsPerms = perms.includes('*') ? ['*'] : perms.filter((x) => x.startsWith('lims:'));
+    return { kpi, lifecycle, todos, reports, perms: limsPerms, serverTime: now() };
   }
 
   /**
@@ -2082,7 +2084,13 @@ export class LimsService implements OnModuleInit {
               s.id AS sampleId, s.code AS sampleCode, s.name AS sampleName, s.received_at AS sampleReceivedAt,
               e.no AS entrustNo, e.client, e.due_at AS dueAt,
               i.name AS itemName, i.code AS itemCode, i.unit,
-              i.limit_op AS limitOp, i.limit_value AS limitValue, i.decimals
+              i.limit_op AS limitOp, i.limit_value AS limitValue, i.decimals,
+              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id
+                ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastSigner,
+              (SELECT g.step FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id
+                ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastStep,
+              (SELECT g.signer_id FROM lims_sign g WHERE g.target_type = 'task' AND g.target_id = t.id
+                ORDER BY g.signed_at DESC, g.rowid DESC LIMIT 1) AS lastSignerId
          ${from}
        ORDER BY COALESCE(e.due_at, '9999') ASC, s.code, i.sort
        LIMIT ${limit} OFFSET ${offset}`, ...params,
