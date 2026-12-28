@@ -699,6 +699,7 @@ function actionLabel(a: string) {
     'task.sign.cross': '校核签名', 'task.sign.review': '审核签名', 'task.sign.approve': '批准签名',
     'job.dispatch': '派出派工', 'job.accept': '现场接单', 'job.reject': '现场拒单',
     'job.done': '现场报完成', 'job.cancel': '撤回派工',
+    'import.preview': '解析仪器文件', 'import.apply': '确认写入结果', 'import.discard': '放弃导入批次',
   };
   return map[a] ?? a;
 }

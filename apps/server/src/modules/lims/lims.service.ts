@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as XLSX from 'xlsx';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 
@@ -402,6 +403,28 @@ CREATE TABLE IF NOT EXISTS lims_field_job (
 );
 
 CREATE INDEX IF NOT EXISTS idx_lims_field_job ON lims_field_job(tenant_id, status, assignee);
+
+-- 仪器数据导入：仪器导出的 CSV/Excel 不能直接进报告，必须先"解析成预览、人工核对、再确认写入"
+-- 所以一张表存两态：preview（解析完等人看）→ applied（已写入结果）/ discarded（放弃）
+CREATE TABLE IF NOT EXISTS lims_import (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'instrument',  -- instrument=仪器导出 / excel=手工台账
+  filename TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER DEFAULT 0,
+  sha256 TEXT,                             -- 原始文件指纹：换一台仪器重导同一文件，能认出是同一份
+  source TEXT,                             -- 仪器型号 / 导出说明（自由文本，进审计）
+  header_json TEXT,                        -- 识别到的表头与列映射
+  rows_json TEXT,                          -- 解析后的每一行 + 匹配结果
+  stats_json TEXT,                         -- {rows, matched, unmatched, blocked, applied, failed}
+  status TEXT NOT NULL DEFAULT 'preview',  -- preview / applied / discarded
+  applied_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lims_import ON lims_import(tenant_id, created_at DESC);
 `;
 
 function now(): string {
@@ -652,7 +675,8 @@ export class LimsService implements OnModuleInit {
     // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
     // lims:job（派单/撤回）单独发给主管角色，普通检测员只拿 lims:job:accept；
     // 这样"能看全所派工"和"只能接自己的单"是两套权限，不是靠前端藏按钮。
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept'];
+    // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
     const mgrPerms = [...perms, 'lims:job'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
@@ -2437,6 +2461,297 @@ export class LimsService implements OnModuleInit {
     const job = this.db.get<any>('SELECT * FROM lims_field_job WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!job) throw new NotFoundException('派工单不存在');
     return job;
+  }
+
+  // ── 仪器数据导入 ────────────────────────────────────────────
+  //
+  // 仪器导出的文件（液相/气相/分光/滴定仪常见）：表头不统一、列顺序不固定、样品号还常常带空格。
+  // 所以这里不做"一键直写"，而是三段式：
+  //   1) 上传 → 解析 → 逐行匹配到「样品 + 检测项」，落成 preview（任何人可复核）
+  //   2) 人工核对预览（哪行没匹配、哪行样品没接样）
+  //   3) 确认写入 → 逐行走 enterResult（同一套判定/修约/审计，和手录完全同一条路）
+  // 直接跳过预览把仪器文件写进结果库，是 LIMS 里最常见的造假入口。
+
+  /** 上传即解析：只落预览，不动结果表 */
+  previewImport(input: { filename?: string; mime?: string; source?: string; buf: Buffer }, actor: { account?: string; name?: string }) {
+    const filename = String(input.filename ?? '').trim() || 'instrument.csv';
+    if (!input.buf?.length) throw new BadRequestException('文件是空的');
+    if (input.buf.length > 8 * 1024 * 1024) throw new BadRequestException('单个文件不能超过 8MB');
+    const ext = filename.toLowerCase().split('.').pop() ?? '';
+    if (!['csv', 'txt', 'tsv', 'xls', 'xlsx'].includes(ext)) {
+      throw new BadRequestException('只认 CSV / TXT / XLSX：仪器导出的原始文件，不要传截图或 PDF');
+    }
+
+    const parsed = this.parseInstrument(input.buf, ext);
+    const rows = parsed.rows.map((r) => this.matchImportRow(r));
+    const ok = rows.filter((r) => r.status === 'ok').length;
+    const blocked = rows.filter((r) => r.status === 'blocked').length;
+    const unmatched = rows.filter((r) => r.status === 'unmatched').length;
+    const stats = { rows: rows.length, ok, unmatched, blocked, applied: 0, failed: 0 };
+    const id = `imp-${randomUUID().slice(0, 8)}`;
+    const t = now();
+    this.db.run(
+      `INSERT INTO lims_import (id, tenant_id, kind, filename, mime, size, sha256, source, header_json, rows_json, stats_json, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, ext === 'xlsx' || ext === 'xls' ? 'excel' : 'instrument',
+      filename, String(input.mime ?? ''), input.buf.length, sha256(input.buf).slice(0, 32),
+      String(input.source ?? '').trim() || null,
+      JSON.stringify(parsed.header), JSON.stringify(rows), JSON.stringify(stats),
+      'preview', actor?.account ?? '-', t, t,
+    );
+    this.audit('import', id, 'import.preview', { filename, rows: stats.rows, ok, unmatched, blocked }, actor?.account ?? '-');
+    return { id, filename, status: 'preview', header: parsed.header, rows, stats };
+  }
+
+  listImports(limit?: string) {
+    const n = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const rows = this.db.all<any>(
+      `SELECT id, kind, filename, mime, size, sha256, source, header_json, stats_json, status, applied_at, created_by, created_at
+         FROM lims_import WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?`, TENANT, n,
+    );
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, kind: r.kind, filename: r.filename, size: r.size, sha256: r.sha256, source: r.source,
+        header: JSON.parse(r.header_json || '{}'), stats: JSON.parse(r.stats_json || '{}'),
+        status: r.status, appliedAt: r.applied_at, createdBy: r.created_by, createdAt: r.created_at,
+      })),
+      labels: { preview: '待核对', applied: '已写入', discarded: '已放弃' },
+    };
+  }
+
+  importDetail(id: string) {
+    const row = this.requireImport(id);
+    return {
+      id: row.id, filename: row.filename, source: row.source, status: row.status,
+      header: JSON.parse(row.header_json || '{}'), rows: JSON.parse(row.rows_json || '[]'),
+      stats: JSON.parse(row.stats_json || '{}'), appliedAt: row.applied_at, createdAt: row.created_at,
+    };
+  }
+
+  /** 确认写入：只写 status=ok 的行；每行仍走 enterResult（未接样的样品照样会被拦下） */
+  applyImport(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const row = this.requireImport(id);
+    if (row.status !== 'preview') {
+      throw new ConflictException(`这批是「${row.status === 'applied' ? '已写入' : '已放弃'}」，不能重复写；要再导请重新上传`);
+    }
+    const lines = Array.isArray(body?.lines) ? new Set(body.lines.map((n: unknown) => Number(n))) : null;
+    const rows = JSON.parse(row.rows_json || '[]') as any[];
+    let applied = 0;
+    const failed: Array<{ line: number; sampleCode: string; itemName: string; reason: string }> = [];
+    for (const r of rows) {
+      if (r.status !== 'ok') continue;
+      if (lines && !lines.has(r.line)) continue;
+      try {
+        const out = this.enterResult(r.taskId, { result: r.result, unit: r.unit || undefined }, { id: actor.id, account: actor.account, name: actor.name });
+        r.status = 'applied';
+        r.stored = out.result;
+        r.judge = out.judge;
+        applied += 1;
+      } catch (e) {
+        r.status = 'failed';
+        r.reason = (e as Error).message;
+        failed.push({ line: r.line, sampleCode: r.sampleCode, itemName: r.itemName, reason: r.reason });
+      }
+    }
+    const stats = {
+      rows: rows.length,
+      ok: rows.filter((r) => r.status === 'ok').length,
+      applied: rows.filter((r) => r.status === 'applied').length,
+      failed: rows.filter((r) => r.status === 'failed').length,
+      unmatched: rows.filter((r) => r.status === 'unmatched').length,
+      blocked: rows.filter((r) => r.status === 'blocked').length,
+    };
+    const t = now();
+    this.db.run(
+      "UPDATE lims_import SET rows_json = ?, stats_json = ?, status = 'applied', applied_at = ?, updated_at = ? WHERE id = ?",
+      JSON.stringify(rows), JSON.stringify(stats), t, t, id,
+    );
+    this.audit('import', id, 'import.apply', { filename: row.filename, applied, failed: failed.length }, actor?.account ?? '-');
+    return { id, status: 'applied', applied, failed, stats, rows };
+  }
+
+  discardImport(id: string, body: any, actor: { account?: string; name?: string }) {
+    const row = this.requireImport(id);
+    if (row.status === 'applied') throw new ConflictException('已写入的批次不能放弃；要纠正请对结果走变更申请');
+    const reason = String(body?.reason ?? '').trim();
+    if (reason && reason.length < 4) throw new BadRequestException('放弃原因至少 4 个字，写清楚为什么不采信这份文件');
+    const t = now();
+    this.db.run("UPDATE lims_import SET status = 'discarded', updated_at = ? WHERE id = ?", t, id);
+    this.audit('import', id, 'import.discard', { filename: row.filename, reason: reason || null }, actor?.account ?? '-');
+    return { id, status: 'discarded' };
+  }
+
+  private requireImport(id: string) {
+    const row = this.db.get<any>('SELECT * FROM lims_import WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new NotFoundException('导入批次不存在');
+    return row;
+  }
+
+  /** 解析成二维表：xlsx 走库，csv/txt 走自己拆（仪器的 txt 常是 tab 分隔 + 引号包裹） */
+  private parseInstrument(buf: Buffer, ext: string): {
+    header: { found: boolean; columns: string[]; map: Record<string, number>; sheet?: string };
+    rows: Array<{ line: number; sampleCode: string; sampleName: string; itemName: string; result: string; unit: string }>;
+  } {
+    let matrix: string[][] = [];
+    let sheetName = '';
+    if (ext === 'xlsx' || ext === 'xls') {
+      const wb = XLSX.read(buf, { type: 'buffer' });
+      const first = wb.SheetNames[0];
+      sheetName = first ?? '';
+      const sheet = first ? wb.Sheets[first] : null;
+      const json = sheet ? XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '' }) : [];
+      matrix = (json as unknown as string[][]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []));
+    } else {
+      const text = buf.toString('utf8').replace(/^\uFEFF/, '');
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const delim = this.pickDelimiter(lines.slice(0, 5).join('\n'));
+      matrix = lines.map((l) => this.splitLine(l, delim).map((c) => c.trim()));
+    }
+    matrix = matrix.filter((r) => r.some((c) => c.length > 0));
+
+    const headKeys: Array<[string, RegExp]> = [
+      ['sampleCode', /样品(编号|号|编码)|sample\s*(id|no|code)|^编号$/i],
+      ['sampleName', /样品名称|sample\s*name/i],
+      ['itemName', /检测?(项目|参数)|分析项|项目|参数|item|analyte|parameter/i],
+      ['result', /结果|测定值|检测值|浓度|含量|result|value|conc/i],
+      ['unit', /单位|unit/i],
+    ];
+    // 表头行 = 前 10 行里同时认出"样品号"和"结果"的那行；仪器文件常在前几行写仪器名/日期
+    let headIdx = -1;
+    let map: Record<string, number> = {};
+    for (let i = 0; i < Math.min(matrix.length, 10); i += 1) {
+      const found: Record<string, number> = {};
+      matrix[i].forEach((cell, ci) => {
+        for (const [key, re] of headKeys) {
+          if (found[key] === undefined && re.test(cell)) { found[key] = ci; break; }
+        }
+      });
+      if (found.sampleCode !== undefined && found.result !== undefined) { headIdx = i; map = found; break; }
+    }
+    const hasHeader = headIdx >= 0;
+    // 没表头就按"样品号 / 项目 / 结果 / 单位"的固定列位读，并在预览里明确告诉用户"没认到表头"
+    if (!hasHeader) map = { sampleCode: 0, itemName: 1, result: 2, unit: 3 };
+
+    const headerRow = hasHeader ? matrix[headIdx] : [];
+    const body = matrix.slice(hasHeader ? headIdx + 1 : 0);
+    const rows = body
+      .map((cells, i) => ({
+        line: (hasHeader ? headIdx + 1 : 0) + i + 1,
+        sampleCode: String(cells[map.sampleCode] ?? '').trim(),
+        sampleName: map.sampleName !== undefined ? String(cells[map.sampleName] ?? '').trim() : '',
+        itemName: String(cells[map.itemName ?? 1] ?? '').trim(),
+        result: String(cells[map.result] ?? '').trim(),
+        unit: map.unit !== undefined ? String(cells[map.unit] ?? '').trim() : '',
+      }))
+      .filter((r) => r.sampleCode || r.itemName || r.result);
+    if (!rows.length) throw new BadRequestException('文件里没解析出数据行：确认这份是仪器导出的原始结果文件，不是空白模板');
+
+    return {
+      header: { found: hasHeader, columns: headerRow.map((c) => String(c)), map, sheet: sheetName || undefined },
+      rows,
+    };
+  }
+
+  private pickDelimiter(sample: string): string {
+    const count = (ch: string) => sample.split(ch).length - 1;
+    const tab = count('\t');
+    const semi = count(';');
+    const comma = count(',');
+    if (tab >= semi && tab >= comma && tab > 0) return '\t';
+    if (semi > comma) return ';';
+    return ',';
+  }
+
+  /** 拆一行：支持双引号包裹（仪器导出的样品名里常带逗号）、"" 转义 */
+  private splitLine(line: string, delim: string): string[] {
+    const out: string[] = [];
+    let cur = '';
+    let quoted = false;
+    for (let i = 0; i < line.length; i += 1) {
+      const ch = line[i];
+      if (quoted) {
+        if (ch === '"' && line[i + 1] === '"') { cur += '"'; i += 1; }
+        else if (ch === '"') quoted = false;
+        else cur += ch;
+      } else if (ch === '"') quoted = true;
+      else if (ch === delim) { out.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    out.push(cur);
+    return out;
+  }
+
+  /** 一行 → 匹配到「样品 + 检测项 + 任务」，并把不能写的原因说清楚 */
+  private matchImportRow(r: { line: number; sampleCode: string; sampleName: string; itemName: string; result: string; unit: string }) {
+    const base = { ...r, taskId: null as string | null, entrustNo: '', sampleStatus: '', status: 'unmatched' as string, reason: '' };
+    if (!r.sampleCode) return { ...base, reason: '没有样品编号' };
+    if (!r.itemName) return { ...base, reason: '没有检测项目' };
+    if (!r.result) return { ...base, reason: '结果为空' };
+
+    const sample = this.db.get<any>(
+      'SELECT s.*, e.no AS entrustNo FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id WHERE s.tenant_id = ? AND s.code = ?',
+      TENANT, r.sampleCode,
+    );
+    if (!sample) return { ...base, reason: `样品 ${r.sampleCode} 不在这套台账里` };
+    const items = this.db.all<any>('SELECT * FROM lims_item WHERE tenant_id = ?', TENANT);
+    const hit = this.matchItem(items, r.itemName);
+    if (!hit) return { ...base, entrustNo: sample.entrustNo, sampleStatus: sample.status, reason: `项目「${r.itemName}」不在项目库里` };
+    const item = hit.item;
+    const task = this.db.get<any>(
+      'SELECT * FROM lims_task WHERE tenant_id = ? AND sample_id = ? AND item_id = ?', TENANT, sample.id, item.id,
+    );
+    if (!task) {
+      // 把"这个样品到底有哪些项"直接说出来：检测员看到提示就能自己判断是加项还是导错文件，
+      // 不用再翻任务单列表对一遍（这一步每天要重复几十次，省下来的就是人效）。
+      const have = this.db
+        .all<any>(
+          `SELECT i.name FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+            WHERE t.tenant_id = ? AND t.sample_id = ? ORDER BY i.sort`, TENANT, sample.id,
+        )
+        .map((x) => x.name);
+      return {
+        ...base, entrustNo: sample.entrustNo, sampleStatus: sample.status,
+        reason: `样品 ${r.sampleCode} 没有「${item.name}」这个检测项（现有：${have.length ? have.join('、') : '还没建项'}），先在任务单里加项`,
+      };
+    }
+    const common = { ...base, taskId: task.id, itemName: item.name, matchHow: hit.how, entrustNo: sample.entrustNo, sampleStatus: sample.status };
+    if (!sample.received_at) return { ...common, status: 'blocked', reason: `样品 ${r.sampleCode} 还没接样，先在移动端扫码接样` };
+    if (task.status !== 'pending' && task.status !== 'entered') {
+      return { ...common, status: 'blocked', reason: `该检测项已到「${TASK_STATUS_LABEL[task.status as TaskStatus] ?? task.status}」，结果锁定` };
+    }
+    // 单位：文件里带了就用文件里的，没带就沿用项目默认单位（calcResult 内部会再换算）
+    // 但"能不能换算"必须在预览阶段就说清楚：mg/L（水质）和 μg/m³（空气）不同量纲，
+    // 硬写进去只会得到一条失败记录，让人以为系统坏了。这里提前挡，并说明白为什么。
+    const unitIn = String(r.unit ?? '').trim();
+    const unit = String(item.unit ?? '').trim();
+    if (unitIn && unit && unitIn !== unit && !UNIT_CONVERSIONS.some((x) => x.from === unitIn && x.to === unit)) {
+      return {
+        ...common, status: 'unmatched', unit: unitIn,
+        reason: `文件单位「${unitIn}」不能换算成项目单位「${unit}」（不同量纲，例如水的 mg/L 与空气的 μg/m³），确认是不是同一类样品`,
+      };
+    }
+    return { ...common, status: 'ok', unit: unitIn || unit, reason: '' };
+  }
+
+  /**
+   * 项目名匹配：仪器导出的项目名常带方法/介质后缀（"苯（活性炭管）"、"COD-重铬酸钾法"）。
+   * 这里只放宽"名称后面跟了分界符"，绝不做模糊包含——否则"苯乙烯"会被写进"苯"的结果里，
+   * 这种串项错误在报告上是致命缺陷，宁可判未匹配让人来选。
+   */
+  private matchItem(items: any[], raw: string): { item: any; how: 'exact' | 'code' | 'prefix' } | null {
+    const name = raw.trim();
+    if (!name) return null;
+    for (const it of items) if (String(it.name ?? '').trim() === name) return { item: it, how: 'exact' };
+    for (const it of items) if (String(it.code ?? '').trim().toLowerCase() === name.toLowerCase()) return { item: it, how: 'code' };
+    const esc = (v: string) => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const boundary = '(\\s|[-_/·,，:：0-9]|[（(\\[])';
+    for (const it of items) {
+      const n = String(it.name ?? '').trim();
+      if (!n) continue;
+      if (new RegExp(`^${esc(n)}${boundary}`).test(name)) return { item: it, how: 'prefix' };
+      if (new RegExp(`^${esc(name)}${boundary}`).test(n)) return { item: it, how: 'prefix' };
+    }
+    return null;
   }
 
   // ── 内部工具 ────────────────────────────────────────────────

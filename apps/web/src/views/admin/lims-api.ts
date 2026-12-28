@@ -472,3 +472,68 @@ export const limsJobApi = {
   cancel: (id: string, reason: string) =>
     req<{ id: string; status: FieldJobStatus; reason: string }>(`/api/admin/lims/field-jobs/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
 };
+
+/* ── 仪器数据导入 ────────────────────────────────────────────
+ * 三段式：上传解析（preview）→ 人工核对 → 确认写入（apply）。
+ * 前端在这里只负责"把不能写的行标出来"，判定与写库仍在服务端（和手录同一条路）。
+ */
+export type ImportRowStatus = 'ok' | 'unmatched' | 'blocked' | 'applied' | 'failed';
+export interface ImportRow {
+  line: number;
+  sampleCode: string;
+  sampleName?: string;
+  itemName: string;
+  result: string;
+  unit?: string;
+  taskId?: string | null;
+  matchHow?: 'exact' | 'code' | 'prefix';
+  entrustNo?: string;
+  sampleStatus?: string;
+  status: ImportRowStatus;
+  reason?: string;
+  stored?: string;
+  judge?: string;
+}
+export interface ImportStats {
+  rows: number; ok: number; unmatched: number; blocked: number; applied: number; failed: number;
+}
+export interface ImportHeader {
+  found: boolean; columns: string[]; map: Record<string, number>; sheet?: string;
+}
+export interface ImportBatch {
+  id: string; filename: string; source?: string | null; status: 'preview' | 'applied' | 'discarded';
+  header: ImportHeader; rows: ImportRow[]; stats: ImportStats;
+  appliedAt?: string | null; createdAt?: string; createdBy?: string;
+  size?: number; sha256?: string; kind?: string;
+}
+export interface ImportList {
+  rows: Array<Omit<ImportBatch, 'rows'> & { header: ImportHeader; stats: ImportStats }>;
+  labels: Record<string, string>;
+}
+
+export const limsImportApi = {
+  /** 上传原始文件：走 body 原始流，和服务端附件同一套（不用 base64 白涨体积） */
+  upload: async (file: File, source = ''): Promise<ImportBatch> => {
+    const p = new URLSearchParams({ filename: file.name });
+    if (source.trim()) p.set('source', source.trim());
+    const res = await fetch(`/api/admin/lims/import/instrument?${p}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
+      body: file,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const b = await res.json(); msg = b.message ?? msg; } catch { /* 保留状态码 */ }
+      throw new Error(msg);
+    }
+    return (await res.json()) as ImportBatch;
+  },
+  list: (limit = 20) => req<ImportList>(`/api/admin/lims/imports?limit=${limit}`),
+  detail: (id: string) => req<ImportBatch>(`/api/admin/lims/imports/${id}`),
+  apply: (id: string, lines?: number[]) =>
+    req<{ id: string; status: string; applied: number; failed: Array<{ line: number; reason: string }>; stats: ImportStats; rows: ImportRow[] }>(
+      `/api/admin/lims/imports/${id}/apply`, { method: 'POST', body: JSON.stringify(lines?.length ? { lines } : {}) },
+    ),
+  discard: (id: string, reason = '') =>
+    req<{ id: string; status: string }>(`/api/admin/lims/imports/${id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};

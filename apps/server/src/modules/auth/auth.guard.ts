@@ -82,6 +82,12 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/reject$/, 'lims:job:accept'],
   ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/done$/, 'lims:job:accept'],
   ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/cancel$/, 'lims:job'],
+  // 仪器数据导入：解析预览、确认写入、放弃批次，都是"往结果库里写数"的动作，单独一个权限
+  ['POST', /^\/api\/admin\/lims\/import\/instrument$/, 'lims:import'],
+  ['GET', /^\/api\/admin\/lims\/imports$/, 'lims:import'],
+  ['GET', /^\/api\/admin\/lims\/imports\/[^/]+$/, 'lims:import'],
+  ['POST', /^\/api\/admin\/lims\/imports\/[^/]+\/apply$/, 'lims:import'],
+  ['POST', /^\/api\/admin\/lims\/imports\/[^/]+\/discard$/, 'lims:import'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

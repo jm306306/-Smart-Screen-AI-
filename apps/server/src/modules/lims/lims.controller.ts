@@ -276,6 +276,39 @@ export class LimsController {
     return this.lims.cancelFieldJob(id, body, this.who(req));
   }
 
+  // ── 仪器数据导入 ────────────────────────────────────────────
+  // 上传走原始流（和附件一致），不经过 base64：仪器文件动辄几 MB，base64 会白涨 33%
+  @Post('import/instrument')
+  async importInstrument(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    const buf = await readStream(req, 8 * 1024 * 1024);
+    return this.lims.previewImport({
+      filename: q.filename ? decodeURIComponent(q.filename) : '',
+      mime: String(req.headers['content-type'] ?? ''),
+      source: q.source ? decodeURIComponent(q.source) : '',
+      buf,
+    }, this.who(req));
+  }
+
+  @Get('imports')
+  imports(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listImports(q.limit);
+  }
+
+  @Get('imports/:id')
+  importDetail(@Param('id') id: string) {
+    return this.lims.importDetail(id);
+  }
+
+  @Post('imports/:id/apply')
+  applyImport(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.applyImport(id, body, this.who(req));
+  }
+
+  @Post('imports/:id/discard')
+  discardImport(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.discardImport(id, body, this.who(req));
+  }
+
   // ── 标准库版本 ──────────────────────────────────────────────
 
   @Get('standards')
