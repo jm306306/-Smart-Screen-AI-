@@ -18,15 +18,16 @@ export class HrAdminController {
   ) {}
 
   @Get('meta')
-  meta() {
-    return this.hr.meta();
+  meta(@Req() req?: any) {
+    return this.hr.meta(req?.user);
   }
 
   /** 历史快照：区间行 + 期初期末对比 + 部门环比（只读，没有写入口——快照是结果，不是台账） */
   @Get('snapshots')
-  snapshots(@Query('days') days?: string, @Query('deptId') deptId?: string) {
+  snapshots(@Query('days') days?: string, @Query('deptId') deptId?: string, @Req() req?: any) {
     const n = Number(days ?? 30);
-    return this.snap.overview(Number.isFinite(n) ? n : 30, deptId || '');
+    const scoped = req?.user?.dataScope === 'dept' ? String(req.user.deptId ?? '__none__') : '';
+    return this.snap.overview(Number.isFinite(n) ? n : 30, scoped || deptId || '');
   }
 
   /**
@@ -41,13 +42,13 @@ export class HrAdminController {
   /* ---------- 员工 ---------- */
 
   @Get('employees')
-  employees(@Query() q: Record<string, string>) {
-    return this.hr.listEmployees(q);
+  employees(@Query() q: Record<string, string>, @Req() req?: any) {
+    return this.hr.listEmployees(q, req?.user);
   }
 
   @Get('employees/:id')
-  employee(@Param('id') id: string, @Query('revealSalary') revealSalary?: string) {
-    return this.hr.employeeDetail(id, revealSalary === '1');
+  employee(@Param('id') id: string, @Query('revealSalary') revealSalary?: string, @Req() req?: any) {
+    return this.hr.employeeDetail(id, revealSalary === '1', req?.user);
   }
 
   @Post('employees')
@@ -75,8 +76,8 @@ export class HrAdminController {
   /* ---------- 组织编制 ---------- */
 
   @Get('departments')
-  departments() {
-    return this.hr.listDepartments();
+  departments(@Req() req?: any) {
+    return this.hr.listDepartments(req?.user);
   }
 
   @Post('departments')
@@ -140,8 +141,10 @@ export class HrAdminController {
   /* ---------- 招聘岗位 ---------- */
 
   @Get('jobs')
-  jobs(@Query() q: Record<string, string>) {
-    return this.hr.listJobs(q);
+  jobs(@Query() q: Record<string, string>, @Req() req?: any) {
+    // 部门主管只该看到自己部门的在招岗位
+    const scoped = req?.user?.dataScope === 'dept' ? String(req.user.deptId ?? '__none__') : '';
+    return this.hr.listJobs(scoped ? { ...q, deptId: scoped } : q);
   }
 
   @Post('jobs')

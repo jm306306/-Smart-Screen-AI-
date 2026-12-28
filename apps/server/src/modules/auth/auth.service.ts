@@ -12,7 +12,7 @@ import { AdminService } from '../admin/admin.service';
  *  - doctor  医生端工作台
  *  - patient 患者端 H5
  */
-export type Role = 'admin' | 'hr' | 'operator' | 'inner' | 'doctor' | 'patient';
+export type Role = 'admin' | 'hr' | 'deptmgr' | 'operator' | 'inner' | 'doctor' | 'patient';
 
 export interface SessionUser {
   sub: string;
@@ -20,11 +20,18 @@ export interface SessionUser {
   role: Role;
   perms: string[];
   exp: number;
+  /** 行级数据范围：未带即 all，兼容老 token */
+  dataScope?: 'all' | 'dept';
+  deptId?: string;
+  deptName?: string;
 }
 
 export interface LoginResult {
   token: string;
-  user: { id: string; account: string; name: string; role: Role; perms: string[] };
+  user: {
+    id: string; account: string; name: string; role: Role; perms: string[];
+    dataScope?: 'all' | 'dept'; deptId?: string; deptName?: string;
+  };
 }
 
 /**
@@ -62,8 +69,11 @@ export class AuthService {
   login(account: string, password: string): LoginResult | null {
     const u = this.admin.verifyCredentials(account, password);
     if (!u) return null;
-    const token = this.sign({ sub: u.id, name: u.name, role: u.role, perms: u.perms });
-    return { token, user: { id: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms } };
+    const token = this.sign({ sub: u.id, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName });
+    return {
+      token,
+      user: { id: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName },
+    };
   }
 
   /** 内嵌会话：strict 模式下必须与 SSAI_INNER_TOKEN 一致 */
@@ -115,7 +125,7 @@ export class AuthService {
     try {
       const user = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionUser;
       if (!user?.exp || user.exp < Math.floor(Date.now() / 1000)) return null;
-      if (!['admin', 'hr', 'operator', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
+      if (!['admin', 'hr', 'deptmgr', 'operator', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
       return user;
     } catch {
       return null;

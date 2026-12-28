@@ -36,7 +36,11 @@ const route = useRoute();
  * 会话权限：页面上的按钮跟着权限项走，别让 HR 专员点了才被 403。
  * 真正的拦截在后端（AuthGuard 的 PERM_RULES），这里只负责"别画出来"。
  */
-const me = reactive<{ role: string; perms: string[] }>({ role: '', perms: [] });
+const me = reactive<{ role: string; perms: string[]; dataScope: 'all' | 'dept'; deptName: string }>({
+  role: '', perms: [], dataScope: 'all', deptName: '',
+});
+/** 部门主管：数据在服务端已按部门收口，这里只负责别让筛选器假装能跨部门 */
+const scoped = computed(() => me.dataScope === 'dept');
 const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
 const RES_PERM: Record<string, string> = {
   employees: 'hr:employee', departments: 'hr:department', jobs: 'hr:job', trainings: 'hr:training',
@@ -787,6 +791,8 @@ onMounted(async () => {
     const boot = await getBootstrap();
     me.role = boot.user.role;
     me.perms = boot.user.perms ?? [];
+    me.dataScope = boot.user.dataScope === 'dept' ? 'dept' : 'all';
+    me.deptName = boot.user.deptName ?? '';
   } catch {
     // 拿不到 bootstrap 就当作没有任何动作权限：页面只读，总比误触后一堆 403 好
     me.perms = [];
@@ -1033,11 +1039,15 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button v-if="keyword" class="clear" title="清空" @click="keyword = ''; applyFilter()">×</button>
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
-        <button class="btn ghost appr-btn" @click="openApprovals">
+        <button
+          v-if="can('hr:plan:approve') || can('hr:plan:submit')"
+          class="btn ghost appr-btn"
+          @click="openApprovals"
+        >
           变更审批
           <span v-if="appr.summary.pending" class="appr-dot">{{ appr.summary.pending }}</span>
         </button>
-        <button v-if="resource === 'departments'" class="btn ghost" @click="openBatches">
+        <button v-if="resource === 'departments' && can('hr:plan:history')" class="btn ghost" @click="openBatches">
           导入记录
         </button>
         <button v-if="resource === 'departments' && can('hr:plan:import')" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
@@ -1056,6 +1066,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </template>
       <span class="sep" />
       <span class="muted">租户 {{ meta?.stats.tenantId ?? '—' }}</span>
+      <span v-if="scoped" class="scope-chip sm">只读 · {{ me.deptName }}</span>
       <span class="grow" />
       <button v-if="resource === 'employees' && can('hr:employee:salary')" class="btn mini ghost" :class="{ on: revealSalary }" @click="toggleSalary">
         {{ revealSalary ? '隐藏薪资档位' : '显示薪资档位' }}
@@ -1064,7 +1075,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
     </div>
 
     <div v-if="resource === 'employees'" class="filters">
-      <select v-model="deptFilter" class="inp" @change="applyFilter">
+      <span v-if="scoped" class="scope-chip">数据范围：{{ me.deptName }}（仅本部门）</span>
+      <select v-else v-model="deptFilter" class="inp" @change="applyFilter">
         <option value="">全部部门</option>
         <option v-for="d in meta?.departments ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
       </select>
@@ -1093,7 +1105,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       <span class="muted">共 {{ rowCount }} 天</span>
     </div>
     <div v-else-if="resource === 'jobs'" class="filters">
-      <select v-model="deptFilter" class="inp" @change="applyFilter">
+      <span v-if="scoped" class="scope-chip">数据范围：{{ me.deptName }}（仅本部门）</span>
+      <select v-else v-model="deptFilter" class="inp" @change="applyFilter">
         <option value="">全部部门</option>
         <option v-for="d in meta?.departments ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
       </select>
@@ -1150,7 +1163,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <td class="dim">{{ r.achievePct }}%</td>
             <td class="dim">{{ r.jobOpen }}</td>
             <td class="ops">
-              <button class="op" @click="openPlanHistory(r)">变更史</button>
+              <button v-if="can('hr:plan:history')" class="op" @click="openPlanHistory(r)">变更史</button>
               <button v-if="canUpdate" class="op" @click="openEdit(r)">编辑</button>
               <button v-if="canDelete" class="op danger" @click="confirmDelete(r)">删除</button>
             </td>
@@ -1845,6 +1858,11 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .dim { color: #8fb0d8; }
 .num { color: #eaf7ff; font-weight: 600; }
 .role-name { color: #eaf7ff; font-weight: 500; }
+.scope-chip {
+  display: inline-flex; align-items: center; height: 28px; padding: 0 10px; border-radius: 4px;
+  font-size: 12px; color: #7fe0ff; border: 1px solid rgba(80, 200, 255, 0.35); background: rgba(40, 140, 200, 0.12);
+}
+.scope-chip.sm { height: 20px; font-size: 11px; padding: 0 8px; }
 .masked { letter-spacing: 2px; color: #5f7fa4; }
 .ops { display: flex; gap: 2px; }
 .op { padding: 3px 7px; border: 0; background: transparent; color: #7fc7e8; font-size: 11px; cursor: pointer; border-radius: 2px; white-space: nowrap; }

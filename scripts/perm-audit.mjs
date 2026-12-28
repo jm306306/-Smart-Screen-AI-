@@ -130,6 +130,7 @@ const ACCOUNTS = {
   hr: ['hr01', 'Hr@1234'],
   duty: ['duty01', 'Duty@123'],
   hse: ['hse01', 'Hse@123'],
+  mgr: ['mgr01', 'Mgr@1234'],
 };
 
 /**
@@ -169,7 +170,14 @@ const CASES = [
   ['GET', '/api/admin/hr/plan-requests', { hr: 'allow', admin: 'allow' }],
   // 站点角色（operator）只该拿到"处置报警"这一条，后台一律进不来
   ['POST', '/api/v1/alarms/alarm-audit-nope/actions', { duty: 'allow', hse: 'allow', hr: 'deny', admin: 'allow' }],
-  ['GET', '/api/admin/audit', { hr: 'deny', duty: 'deny', admin: 'allow' }],
+  // 部门主管：能进后台，但只读、且只读本部门
+  ['GET', '/api/admin/hr/employees', { mgr: 'allow', admin: 'allow' }],
+  ['GET', '/api/admin/hr/departments', { mgr: 'allow', admin: 'allow' }],
+  ['GET', '/api/admin/hr/meta', { mgr: 'allow', admin: 'allow' }],
+  ['POST', '/api/admin/hr/employees', { mgr: 'deny', admin: 'allow' }],
+  ['PATCH', '/api/admin/hr/employees/emp-audit-nope', { mgr: 'deny', admin: 'allow' }],
+  ['POST', '/api/admin/hr/plan-requests', { mgr: 'deny', admin: 'allow' }],
+  ['GET', '/api/admin/audit', { hr: 'deny', mgr: 'deny', duty: 'deny', admin: 'allow' }],
   ['GET', '/api/admin/users', { hr: 'deny', admin: 'allow' }],
   ['POST', '/api/admin/users', { hr: 'deny', admin: 'allow' }],
   ['GET', '/api/admin/roles', { hr: 'deny', admin: 'allow' }],
@@ -217,6 +225,54 @@ for (const [method, path, expect] of CASES) {
     if (!ok) fail(`${method} ${path} [${role}] 期望 ${want}，实得 ${res.status}`);
   }
   console.log(`  ${pad(method, 6)} ${pad(path, 62)} ${line.join('  ')}`);
+}
+
+// ---------------------------------------------------------------- C. 行级数据范围
+
+console.log('\nC. 行级数据范围（部门主管只看本部门）');
+const mgrSession = sessions.mgr;
+const adminSession = sessions.admin;
+if (!mgrSession || !adminSession) {
+  console.log('  ! 缺 mgr01 或 admin 会话，跳过');
+} else {
+  const mh = { Authorization: `Bearer ${mgrSession.token}` };
+  const ah = { Authorization: `Bearer ${adminSession.token}` };
+  const mine = await (await fetch(`${BASE}/api/admin/hr/employees?pageSize=200`, { headers: mh })).json();
+  const rows = mine.rows ?? mine.items ?? [];
+  const depts = [...new Set(rows.map((r) => r.deptName))];
+  if (rows.length && depts.length === 1 && depts[0] === '研发中心') {
+    console.log(`  ✓ 员工台账只返回本部门：${rows.length} 人，部门集合 [${depts.join(',')}]`);
+  } else {
+    fail(`员工台账越界：${rows.length} 行，部门集合 [${depts.join(',')}]`);
+  }
+  const hijack = await (await fetch(`${BASE}/api/admin/hr/employees?pageSize=200&deptId=d-fin`, { headers: mh })).json();
+  const hijackRows = hijack.rows ?? hijack.items ?? [];
+  const hijackDepts = [...new Set(hijackRows.map((r) => r.deptName))];
+  if (hijackDepts.every((d) => d === '研发中心')) console.log('  ✓ 传别人部门 id 也不能越权（仍只返回本部门）');
+  else fail(`查询参数放大范围：${hijackDepts.join(',')}`);
+
+  const dep = await (await fetch(`${BASE}/api/admin/hr/departments`, { headers: mh })).json();
+  if ((dep.rows ?? []).length === 1 && dep.rows[0].name === '研发中心') console.log('  ✓ 组织编制只返回 1 个部门（研发中心）');
+  else fail(`组织编制越界：${(dep.rows ?? []).map((r) => r.name).join(',')}`);
+
+  const all = await (await fetch(`${BASE}/api/admin/hr/employees?pageSize=200`, { headers: ah })).json();
+  const allRows = all.rows ?? all.items ?? [];
+  const otherDept = allRows.find((r) => r.deptName && r.deptName !== '研发中心');
+  const own = rows[0];
+  if (otherDept) {
+    const r1 = await fetch(`${BASE}/api/admin/hr/employees/${otherDept.id}`, { headers: mh });
+    if (r1.status === 404) console.log(`  ✓ 跨部门详情 404（${otherDept.deptName} ${otherDept.name}）`);
+    else fail(`跨部门详情应 404，实得 ${r1.status}`);
+  }
+  if (own) {
+    const r2 = await fetch(`${BASE}/api/admin/hr/employees/${own.id}`, { headers: mh });
+    if (r2.status === 200) console.log(`  ✓ 本部门详情 200（${own.name}）`);
+    else fail(`本部门详情应 200，实得 ${r2.status}`);
+  }
+  const meta = await (await fetch(`${BASE}/api/admin/hr/meta`, { headers: mh })).json();
+  const st = meta.stats ?? {};
+  if (st.headcountPlan === 72 && st.onDuty === 67) console.log(`  ✓ meta 也按部门算：编制 ${st.headcountPlan} / 在岗 ${st.onDuty} / 达成 ${st.achievePct}%`);
+  else fail(`meta 未按部门收口：编制 ${st.headcountPlan} 在岗 ${st.onDuty}`);
 }
 
 console.log(`\n${fails ? `✗ 失败 ${fails} 项` : `✓ 全部通过：静态 ${adminWrites.length} 个写口 + 在线 ${cells} 格`}`);

@@ -34,7 +34,7 @@ export interface DomainDef {
 }
 export interface Bootstrap {
   productName: string;
-  user: { id: string; name: string; role: string; perms: string[] };
+  user: { id: string; name: string; role: string; perms: string[]; dataScope?: 'all' | 'dept'; deptId?: string; deptName?: string };
   menuTree: Array<{ group: string; items: DomainDef['menus'] }>;
   domains: DomainDef[];
   dicts: Record<string, DictItem[]>;

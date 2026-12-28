@@ -113,7 +113,7 @@ export class AuthGuard implements CanActivate {
     req.user = user;
     // HR 专员能进后台，但只到 HR 域：具体某个写操作再按 PERM_RULES 收口
     if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) {
-      this.require(user.role, res, ['admin', 'hr'], path);
+      this.require(user.role, res, ['admin', 'hr', 'deptmgr'], path);
       return this.requirePerm(user, path, method, req);
     }
     // 大屏报警处置：站点角色（operator）靠 alarm:handle 放行，admin 直通。

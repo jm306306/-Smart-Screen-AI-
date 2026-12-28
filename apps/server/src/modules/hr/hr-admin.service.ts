@@ -173,18 +173,25 @@ export class HrAdminService {
 
   /* ============================ 元数据 ============================ */
 
-  meta() {
+  meta(scope?: { dataScope?: string; deptId?: string }) {
+    const dept = this.scopeDept(scope);
     const depts = this.db.all<{ id: string; name: string; kind: string; city: string | null; headcount_plan: number }>(
-      'SELECT id, name, kind, city, headcount_plan FROM hr_department WHERE tenant_id = ? ORDER BY sort_no, name', TENANT,
+      `SELECT id, name, kind, city, headcount_plan FROM hr_department WHERE tenant_id = ?${dept ? ' AND id = ?' : ''} ORDER BY sort_no, name`,
+      ...(dept ? [TENANT, dept] : [TENANT]),
     );
     const onDuty = this.db.get<{ c: number }>(
-      "SELECT COUNT(*) AS c FROM hr_employee WHERE tenant_id = ? AND status <> 'resigned'", TENANT,
+      `SELECT COUNT(*) AS c FROM hr_employee WHERE tenant_id = ? AND status <> 'resigned'${dept ? ' AND dept_id = ?' : ''}`,
+      ...(dept ? [TENANT, dept] : [TENANT]),
     );
     const plan = depts.reduce((s, d) => s + Number(d.headcount_plan), 0);
     const resigned = this.db.get<{ c: number }>(
-      "SELECT COUNT(*) AS c FROM hr_employee WHERE tenant_id = ? AND status = 'resigned'", TENANT,
+      `SELECT COUNT(*) AS c FROM hr_employee WHERE tenant_id = ? AND status = 'resigned'${dept ? ' AND dept_id = ?' : ''}`,
+      ...(dept ? [TENANT, dept] : [TENANT]),
     );
-    const jobs = this.db.get<{ c: number; hc: number }>('SELECT COUNT(*) AS c, COALESCE(SUM(headcount),0) AS hc FROM hr_job WHERE tenant_id = ?', TENANT);
+    const jobs = this.db.get<{ c: number; hc: number }>(
+      `SELECT COUNT(*) AS c, COALESCE(SUM(headcount),0) AS hc FROM hr_job WHERE tenant_id = ?${dept ? ' AND dept_id = ?' : ''}`,
+      ...(dept ? [TENANT, dept] : [TENANT]),
+    );
     const trains = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM hr_training WHERE tenant_id = ?', TENANT);
     return {
       departments: depts,
@@ -211,15 +218,26 @@ export class HrAdminService {
     };
   }
 
+  /**
+   * 行级数据范围：只认会话里的 data_scope，不认 query 参数。
+   * query 只能"缩小"，不能"放大"——传别人部门 id 也只会得到空列表。
+   */
+  private scopeDept(scope?: { dataScope?: string; deptId?: string }): string {
+    return scope?.dataScope === 'dept' ? (scope.deptId ?? '__none__') : '';
+  }
+
   /* ============================ 员工 ============================ */
 
-  listEmployees(q: Record<string, string | undefined>) {
+  listEmployees(q: Record<string, string | undefined>, scope?: { dataScope?: string; deptId?: string }) {
     const page = Math.max(1, Number(q.page ?? 1) || 1);
     const pageSize = Math.min(200, Math.max(1, Number(q.pageSize ?? 20) || 20));
     const reveal = q.revealSalary === '1';
     const where = ['e.tenant_id = ?'];
     const params: unknown[] = [TENANT];
-    if (q.deptId) { where.push('e.dept_id = ?'); params.push(q.deptId); }
+    // 会话范围优先：部门主管就算传别的 deptId，也只会在本部门里查
+    const scopeDept = this.scopeDept(scope);
+    if (scopeDept) { where.push('e.dept_id = ?'); params.push(scopeDept); }
+    else if (q.deptId) { where.push('e.dept_id = ?'); params.push(q.deptId); }
     if (q.status) { where.push('e.status = ?'); params.push(q.status); }
     const kw = String(q.q ?? '').trim();
     if (kw) {
@@ -269,14 +287,17 @@ export class HrAdminService {
   }
 
   /** 员工详情（含该员工近 7 天考勤，编辑前先看清人） */
-  employeeDetail(id: string, reveal: boolean) {
+  employeeDetail(id: string, reveal: boolean, scope?: { dataScope?: string; deptId?: string }) {
     const r = this.db.get<EmpDbRow>(
       `SELECT e.id, e.emp_no, e.name, e.dept_id, d.name AS dept_name, e.position, e.level, e.status,
               e.hire_date, e.leave_date, e.gender, e.birth_year, e.edu, e.salary_band, e.perf, e.risk, e.risk_reason
          FROM hr_employee e LEFT JOIN hr_department d ON d.id = e.dept_id
         WHERE e.id = ? AND e.tenant_id = ?`, id, TENANT,
     );
-    if (!r) throw new NotFoundException(`员工不存在：${id}`);
+    // 越权不是 403 而是 404：不告诉你"这个人存在但你看不到"
+    if (!r || (this.scopeDept(scope) && r.dept_id !== this.scopeDept(scope))) {
+      throw new NotFoundException(`员工不存在：${id}`);
+    }
     const att = this.db.all<{ day: string; status: string; late_min: number; work_hours: number }>(
       'SELECT day, status, late_min, work_hours FROM hr_attendance WHERE emp_id = ? ORDER BY day DESC LIMIT 14', id,
     );
@@ -420,12 +441,14 @@ export class HrAdminService {
 
   /* ============================ 组织编制 ============================ */
 
-  listDepartments() {
+  listDepartments(scope?: { dataScope?: string; deptId?: string }) {
+    const dept = this.scopeDept(scope);
     const rows = this.db.all<DeptDbRow>(
       `SELECT d.id, d.name, d.kind, d.city, d.headcount_plan, d.sort_no,
               (SELECT COUNT(*) FROM hr_employee e WHERE e.dept_id = d.id AND e.status <> 'resigned') AS on_duty,
               (SELECT COUNT(*) FROM hr_job j WHERE j.dept_id = d.id) AS job_open
-         FROM hr_department d WHERE d.tenant_id = ? ORDER BY d.sort_no, d.name`, TENANT,
+         FROM hr_department d WHERE d.tenant_id = ?${dept ? ' AND d.id = ?' : ''} ORDER BY d.sort_no, d.name`,
+      ...(dept ? [TENANT, dept] : [TENANT]),
     );
     const plan = rows.reduce((s, r) => s + Number(r.headcount_plan), 0);
     const onDuty = rows.reduce((s, r) => s + Number(r.on_duty), 0);

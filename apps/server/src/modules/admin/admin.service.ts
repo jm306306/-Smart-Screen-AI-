@@ -118,6 +118,9 @@ export class AdminService implements OnModuleInit {
   onModuleInit(): void {
     this.db.exec(ADMIN_SCHEMA);
     this.ensureColumn('admin_user', 'password_hash', 'TEXT');
+    // 行级数据范围：角色上声明"能看多少"，用户上绑定"属于哪个部门"
+    this.ensureColumn('admin_role', 'data_scope', "TEXT DEFAULT 'all'");
+    this.ensureColumn('admin_user', 'dept_id', 'TEXT');
     this.normalizeAlarmStatus();
     this.seedAdmin();
     this.seedPasswords();
@@ -139,6 +142,7 @@ export class AdminService implements OnModuleInit {
     }
     this.ensureApprovalUser();
     this.ensureHrRole();
+    this.ensureDeptManager();
     this.ensureStationRoles();
     // 新增权限项后，管理员角色要跟着长：否则"角色管理"里看不到 hr:plan:approve 这类新权限
     this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-admin'", JSON.stringify(allPerms()));
@@ -193,6 +197,33 @@ export class AdminService implements OnModuleInit {
   }
 
   /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
+  /**
+   * 部门主管：只读自己部门的台账。
+   * 「只看本部门」不是前端筛一下就算，data_scope='dept' 会进 token，
+   * 服务端每个读接口都按 dept_id 收口——看不见的部门，连详情接口都 404。
+   */
+  private ensureDeptManager(): void {
+    const perms = JSON.stringify(['admin:console', 'hr:employee', 'hr:department', 'hr:job', 'hr:training', 'hr:snapshot']);
+    const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-deptmgr'");
+    if (role) {
+      this.db.run("UPDATE admin_role SET perms = ?, data_scope = 'dept' WHERE id = 'r-deptmgr'", perms);
+    } else {
+      this.db.run(
+        'INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
+        'r-deptmgr', 'dept-mgr', '部门主管', perms, 'enabled', nowDb(),
+      );
+      this.db.run("UPDATE admin_role SET data_scope = 'dept' WHERE id = 'r-deptmgr'");
+    }
+    const user = this.db.get<{ id: string }>("SELECT id FROM admin_user WHERE id = 'u-mgr01'");
+    if (!user) {
+      this.db.run(
+        `INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, dept_id, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        'u-mgr01', 'mgr01', '周明', '研发中心', '13800000006', 'r-deptmgr', 'enabled', hashPassword('Mgr@1234'), 'd-rd', nowDb(),
+      );
+    }
+  }
+
   /**
    * 站点角色（值班、HSE、值班长）补一个 alarm:handle。
    * 它们的旧权限项是 alarm:ack/dispatch 这种展示用清单，接口层从来没有校验过；
@@ -347,10 +378,17 @@ export class AdminService implements OnModuleInit {
    * 账号密码校验（供 AuthService 使用）：只认 enabled 用户 + scrypt 加盐哈希。
    * 失败一律返回 null，不区分"账号不存在 / 密码错误 / 用户禁用"，避免账号枚举。
    */
-  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; role: 'admin' | 'hr' | 'operator'; perms: string[] } | null {
+  verifyCredentials(account: string, password: string): {
+    id: string; account: string; name: string;
+    role: 'admin' | 'hr' | 'deptmgr' | 'operator';
+    perms: string[];
+    dataScope: 'all' | 'dept';
+    deptId?: string;
+    deptName?: string;
+  } | null {
     if (!account || !password) return null;
-    const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; status: string; password_hash: string | null }>(
-      'SELECT id, account, name, role_ids, status, password_hash FROM admin_user WHERE account = ?',
+    const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; status: string; password_hash: string | null; dept_id: string | null }>(
+      'SELECT id, account, name, role_ids, status, password_hash, dept_id FROM admin_user WHERE account = ?',
       account,
     );
     if (!row || row.status !== 'enabled' || !row.password_hash) return null;
@@ -361,20 +399,29 @@ export class AdminService implements OnModuleInit {
     if (calc.length !== expect.length || !timingSafeEqual(calc, expect)) return null;
     const roleIds = parseIds(row.role_ids);
     const perms = new Set<string>();
+    let dataScope: 'all' | 'dept' = 'all';
     for (const rid of roleIds) {
-      const role = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE id = ?', rid);
+      const role = this.db.get<{ perms: string; data_scope: string | null }>('SELECT perms, data_scope FROM admin_role WHERE id = ?', rid);
       if (!role) continue;
       for (const p of parseIds(role.perms)) perms.add(p);
+      // 多角色取最严：只要有一个角色是"本部门"，就按本部门算
+      if (role.data_scope === 'dept') dataScope = 'dept';
     }
     // 角色决定会话能进哪个域。这里必须显式白名单：
     // 旧写法是「不是 r-hr 就当 admin」，等于把 r-duty / r-hse / r-shift 这些站点角色
     // 全部升格成超级管理员——值班员能删员工、能看审计，这是售卖前必须堵的洞。
-    const role: 'admin' | 'hr' | 'operator' = roleIds.includes('r-admin')
+    const role: 'admin' | 'hr' | 'deptmgr' | 'operator' = roleIds.includes('r-admin')
       ? 'admin'
       : roleIds.includes('r-hr')
         ? 'hr'
-        : 'operator';
-    return { id: row.id, account: row.account, name: row.name, role, perms: [...perms] };
+        : roleIds.includes('r-deptmgr')
+          ? 'deptmgr'
+          : 'operator';
+    const deptId = dataScope === 'dept' ? (row.dept_id ?? '__none__') : undefined;
+    const deptName = deptId
+      ? (this.db.get<{ name: string }>('SELECT name FROM hr_department WHERE id = ?', deptId)?.name ?? '未绑定部门')
+      : undefined;
+    return { id: row.id, account: row.account, name: row.name, role, perms: [...perms], dataScope, deptId, deptName };
   }
 
   audit(actor: string, action: string, targetType: string, targetId: string, params: unknown, result: string, ip = '-') {
@@ -389,9 +436,13 @@ export class AdminService implements OnModuleInit {
    * 登录人取自会话：多账号演示时右上角写死"系统管理员"会让"提交人不能审自己"
    * 这条规则在界面上看不出所以然。
    */
-  bootstrap(roleCode = 'admin', viewer?: { sub?: string; name?: string }) {
+  bootstrap(roleCode = 'admin', viewer?: { sub?: string; name?: string; perms?: string[]; dataScope?: string; deptId?: string; deptName?: string }) {
+    // 菜单以会话权限为准：部门主管这类角色的 code 和 role 不是一一对应，
+    // 再按 role 反查角色表会把菜单放大成全集。
     const role = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE code = ?', roleCode);
-    const perms = new Set<string>(role ? (JSON.parse(role.perms) as string[]) : allPerms());
+    const perms = new Set<string>(
+      Array.isArray(viewer?.perms) ? viewer!.perms! : role ? (JSON.parse(role.perms) as string[]) : allPerms(),
+    );
     const menus = allMenus().filter((m) => perms.has(m.perm));
     const groups = [...new Set(menus.map((m) => m.group))];
     const menuTree = groups.map((g) => ({ group: g, items: menus.filter((m) => m.group === g) }));
@@ -404,6 +455,10 @@ export class AdminService implements OnModuleInit {
         name: viewer?.name ?? '系统管理员',
         role: roleCode,
         perms: [...perms],
+        // 前端据此显示"数据范围：XX部"，并锁掉跨部门筛选
+        dataScope: viewer?.dataScope ?? 'all',
+        deptId: viewer?.deptId ?? '',
+        deptName: viewer?.deptName ?? '',
       },
       menuTree,
       domains: DOMAINS,
