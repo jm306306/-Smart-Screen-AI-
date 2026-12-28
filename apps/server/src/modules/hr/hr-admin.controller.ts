@@ -83,7 +83,7 @@ export class HrAdminController {
     const fields = Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null;
     const preview = this.empImport.preview(rows, mode, fields);
     // 试算留痕：客户问"上周试算过什么"要答得上（只记结论，不存行数据）
-    this.drafts.record({
+    const draftId = this.drafts.record({
       kind: 'employee',
       actor: String(req?.user?.name ?? 'system'),
       fileName: String(body.fileName ?? ''),
@@ -92,7 +92,8 @@ export class HrAdminController {
       rows,
       summary: preview.summary,
     });
-    return preview;
+    // draftId 回给前端：导入时带回来，批次就知道"照哪次试算导的"，也用来核验内容没被换过
+    return { ...preview, draftId };
   }
 
   /** 试算留痕：员工 / 编制两个导入入口共用，按最近的时间倒序 */
@@ -115,6 +116,7 @@ export class HrAdminController {
         fields: Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null,
         seen: body.seen && typeof body.seen === 'object' ? (body.seen as Record<string, string>) : null,
         force: body.force === true,
+        draftId: body.draftId ? String(body.draftId) : undefined,
       });
   }
 

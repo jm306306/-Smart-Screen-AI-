@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
 
@@ -65,7 +65,7 @@ export class HrImportDraftService {
   }) {
     try {
       const now = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
-      const hash = createHash('sha1').update(JSON.stringify(input.rows)).digest('hex').slice(0, 16);
+      const hash = this.hashRows(input.rows);
       const fields = Array.isArray(input.fields) ? [...input.fields].sort().join(',') : '';
       const fileName = (input.fileName ?? '').slice(0, 160);
       const mode = input.mode ?? '';
@@ -115,6 +115,41 @@ export class HrImportDraftService {
       this.logger.warn(`试算留痕写入失败：${e?.message ?? e}`);
       return '';
     }
+  }
+
+  /**
+   * 行数据指纹：记的时候、比的时候必须是同一个函数，否则"核验"只是自欺。
+   * 用 JSON 字符串的 sha1 前 16 位——不需要密码学强度，只需要"改了就变"。
+   */
+  private hashRows(rows: unknown[]): string {
+    return createHash('sha1').update(JSON.stringify(rows)).digest('hex').slice(0, 16);
+  }
+
+  /**
+   * 导入时核验：这份行数据，是不是它声称的那次试算？
+   *
+   * 只比 id 不够——客户完全可能"试算旧文件、导入新文件"，两次都合法，结果写的是没人看过的值。
+   * 所以重算一次指纹：对不上就要求重新试算。
+   */
+  verify(id: string, kind: 'employee' | 'plan', rows: unknown[]) {
+    const row = this.db.get<any>(
+      `SELECT * FROM hr_import_draft WHERE tenant_id = ? AND id = ? AND kind = ?`, TENANT, id, kind,
+    );
+    if (!row) throw new BadRequestException('这次导入对应的试算记录不存在（可能已被清理），请重新试算');
+    if (this.hashRows(rows) !== row.rows_hash) {
+      throw new BadRequestException('这份表和你试算的不是同一份内容（文件被改过），请重新试算再导入');
+    }
+    return row;
+  }
+
+  /** 批次上反查该次试算：批次列表里直接看到"试算过几次、最后一版勾了几列" */
+  byId(id: string) {
+    return this.db.get<any>(
+      `SELECT id, kind, file_name, fields, rows, create_n, update_n, noop_n, error_n, hits,
+              created_by, created_at, updated_at
+         FROM hr_import_draft WHERE tenant_id = ? AND id = ?`,
+      TENANT, id,
+    ) || null;
   }
 
   list(kind?: string, limit = 30) {

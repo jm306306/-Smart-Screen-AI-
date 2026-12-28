@@ -202,6 +202,8 @@ export interface EmpImportPreview {
   summary: { create: number; update: number; noop: number; error: number; total: number };
   /** 这次真正允许写库的列（服务端回显，界面按它说"哪几列生效"） */
   fields?: string[];
+  /** 本次试算的留痕 id：导入时带回去，批次就能反查"照哪次试算导的"，也用来核验内容没被换 */
+  draftId?: string;
 }
 export interface ImportDraft {
   id: string; kind: 'employee' | 'plan'; fileName: string; mode: string; fields: string[];
@@ -211,8 +213,12 @@ export interface ImportDraft {
 export interface EmpImportBatchRow {
   line: number; action: string; empNo: string; name: string; deptName: string; status: string; note: string;
 }
+export interface EmpImportBatchDraft {
+  id: string; hits: number; fields: string[]; rows: number; error: number; previewedAt: string; previewedBy: string;
+}
 export interface EmpImportBatch {
   id: string; fileName: string; total: number; created: number; updated: number; skipped: number;
+  draft?: EmpImportBatchDraft | null;
   status: 'applied' | 'reverted' | 'partial'; createdBy: string; createdAt: string;
   rejectable: boolean; rows: EmpImportBatchRow[];
 }
@@ -257,11 +263,11 @@ export const hrApi = {
 
   /** 批量导入：dryRun 只试算（不写库），用于"先给我看错误清单" */
   previewPlanImport: (rows: PlanImportRowInput[], fileName: string) =>
-    req<{ ok: boolean; dryRun: true; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
+    req<{ ok: boolean; dryRun: true; preview: PlanImportPreview; draftId?: string }>('/api/admin/hr/plan-versions/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: true }) }),
-  importPlanVersions: (rows: PlanImportRowInput[], fileName: string, retryOf?: string | null) =>
-    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview; batchId: string | null; retryOf: string | null }>('/api/admin/hr/plan-versions/import',
-      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false, ...(retryOf ? { retryOf } : {}) }) }),
+  importPlanVersions: (rows: PlanImportRowInput[], fileName: string, retryOf?: string | null, draftId?: string) =>
+    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview; batchId: string | null; retryOf: string | null; draftId?: string | null }>('/api/admin/hr/plan-versions/import',
+      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false, ...(retryOf ? { retryOf } : {}), ...(draftId ? { draftId } : {}) }) }),
 
   /** 导入批次：新的在前，用于"导错了 → 退回（整批或勾选的行）" */
   planImports: (limit = 20) => req<{ rows: PlanImportBatch[] }>(`/api/admin/hr/plan-imports?limit=${limit}`),
@@ -323,7 +329,7 @@ export const hrApi = {
   /** seen：试算时每人的 updated_at（empId→时间戳），后端拿它判断"试算后有没有人改过"；force=用户已确认覆盖 */
   importEmployees: (
     rows: Array<Record<string, unknown>>, fileName: string, mode: EmpImportMode = 'upsert',
-    opts: { fields?: string[] | null; seen?: Record<string, string>; force?: boolean } = {},
+    opts: { fields?: string[] | null; seen?: Record<string, string>; force?: boolean; draftId?: string } = {},
   ) =>
     req<{ batchId: string; summary: EmpImportPreview['summary'] }>('/api/admin/hr/employees/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, mode, ...opts }) }),

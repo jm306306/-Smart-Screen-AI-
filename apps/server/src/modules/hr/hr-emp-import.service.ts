@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 import { HrSnapshotService } from './hr-snapshot.service';
+import { HrImportDraftService } from './hr-import-draft.service';
 
 /**
  * 员工台账批量导入（CSV / 粘贴）
@@ -42,7 +43,8 @@ CREATE TABLE IF NOT EXISTS hr_emp_import_batch (
   skipped INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'applied',
   created_by TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  draft_id TEXT
 );
 CREATE TABLE IF NOT EXISTS hr_emp_import_row (
   id TEXT PRIMARY KEY,
@@ -145,11 +147,14 @@ export class HrEmpImportService {
     private readonly db: DatabaseService,
     private readonly admin: AdminService,
     private readonly snap: HrSnapshotService,
+    private readonly drafts: HrImportDraftService,
   ) {}
 
   private ensure(): void {
     if (this.ready) return;
     this.db.exec(DDL);
+    // §37：把批次和它对应的那次试算绑起来（老库补列）
+    try { this.db.run('ALTER TABLE hr_emp_import_batch ADD COLUMN draft_id TEXT'); } catch { /* 已有该列 */ }
     this.ready = true;
   }
 
@@ -420,12 +425,14 @@ export class HrEmpImportService {
     actor: string,
     ip: string,
     mode: EmpImportMode = 'upsert',
-    opts: { fields?: string[] | null; seen?: Record<string, string> | null; force?: boolean } = {},
+    opts: { fields?: string[] | null; seen?: Record<string, string> | null; force?: boolean; draftId?: string } = {},
   ): {
     batchId: string;
     summary: { create: number; update: number; noop: number; error: number; total: number };
   } {
     this.ensure();
+    // §37：先核验"你导入的是不是刚试算的那份内容"，再谈写不写
+    if (opts.draftId) this.drafts.verify(opts.draftId, 'employee', raw);
     const allowed = this.allowedFields(opts.fields);
     const preview = this.preview(raw, mode, opts.fields);
     if (!preview.rows.length) throw new BadRequestException('没有可导入的行');
@@ -460,9 +467,10 @@ export class HrEmpImportService {
     this.db.exec('BEGIN');
     try {
       this.db.run(
-        `INSERT INTO hr_emp_import_batch (id, tenant_id, file_name, total, created, updated, skipped, status, created_by, created_at)
-         VALUES (?,?,?,?,?,?,?, 'applied', ?, datetime('now','+8 hours'))`,
+        `INSERT INTO hr_emp_import_batch (id, tenant_id, file_name, total, created, updated, skipped, status, created_by, created_at, draft_id)
+         VALUES (?,?,?,?,?,?,?, 'applied', ?, datetime('now','+8 hours'), ?)`,
         batchId, TENANT, fileName || 'manual', parsed.length, 0, 0, preview.summary.noop, actor,
+        opts.draftId ?? null,
       );
       parsed.forEach((p, idx) => {
         const pv = preview.rows[idx];
@@ -587,6 +595,17 @@ export class HrEmpImportService {
         createdBy: b.created_by,
         createdAt: b.created_at,
         rejectable: b.status === 'applied',
+        // 这一批是照哪次试算导的：试算了多少次、最后一版勾了哪几列、试算时报了几行错
+        draft: b.draft_id
+          ? (() => {
+            const d = this.drafts.byId(b.draft_id);
+            if (!d) return null;
+            return {
+              id: d.id, hits: d.hits, fields: d.fields ? String(d.fields).split(',') : [],
+              rows: d.rows, error: d.error_n, previewedAt: d.updated_at, previewedBy: d.created_by,
+            };
+          })()
+          : null,
         rows: rows.map((r) => ({
           line: r.line_no, action: r.action, empNo: r.emp_no, name: r.name,
           // 老批次存的是 CSV 里的空部门，列表按当前员工补齐，别让记录看起来"不知道改的是谁"

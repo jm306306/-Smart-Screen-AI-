@@ -585,17 +585,20 @@ export class HrAdminService {
     const dryRun = body.dryRun === true || body.dryRun === 'true';
     const fileName = this.text(body.fileName ?? '', '文件名', 0, 120, false) || '';
     const retryOf = this.text(body.retryOf ?? '', '重试批次', 0, 40, false) || '';
+    const draftIdIn = body.draftId ? String(body.draftId) : '';
     if (dryRun) {
       const preview = this.planSvc.previewImport(rows);
-      this.drafts.record({
+      const draftId = this.drafts.record({
         kind: 'plan', actor, fileName, mode: 'upsert', fields: null, rows, summary: preview.summary,
       });
-      return { ok: true, dryRun: true, preview, batchId: null, retryOf: retryOf || null };
+      return { ok: true, dryRun: true, preview, batchId: null, retryOf: retryOf || null, draftId };
     }
+    // §37：导入前核验"这份表就是刚试算的那份"，不是同一份内容就要求重新试算
+    if (draftIdIn) this.drafts.verify(draftIdIn, 'plan', rows);
     let preview: ReturnType<HrPlanService['previewImport']>;
     let batchId: string | null;
     try {
-      ({ preview, batchId } = this.planSvc.importBatch(rows, actor, fileName, retryOf || undefined));
+      ({ preview, batchId } = this.planSvc.importBatch(rows, actor, fileName, retryOf || undefined, draftIdIn || undefined));
     } catch (e: any) {
       // 重试关系不成立（父批次不存在/仍在生效）是业务规则，不是服务端故障
       throw new BadRequestException(e?.message ?? '导入失败');

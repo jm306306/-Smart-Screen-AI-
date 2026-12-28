@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS hr_plan_import_batch (
   retry_of TEXT,                            -- 这一批是"改完表重导"时，指向被退掉的那一批
   min_day TEXT,
   max_day TEXT,
-  skipped TEXT                              -- 回退时被后续修改覆盖、因而没动的行（JSON 数组）
+  skipped TEXT,                             -- 回退时被后续修改覆盖、因而没动的行（JSON 数组）
+  draft_id TEXT                             -- 这一批照哪次试算导的（§37）
 );
 CREATE INDEX IF NOT EXISTS idx_hr_plan_batch_time ON hr_plan_import_batch(tenant_id, created_at);
 
@@ -223,6 +224,7 @@ export class HrPlanService {
     const cols: Array<[string, string, string]> = [
       ['hr_plan_import_batch', 'row_reverted', 'INTEGER NOT NULL DEFAULT 0'],
       ['hr_plan_import_batch', 'retry_of', 'TEXT'],
+      ['hr_plan_import_batch', 'draft_id', 'TEXT'],
       ['hr_plan_import_item', 'reverted_at', 'TEXT'],
       ['hr_plan_import_item', 'reverted_by', 'TEXT'],
     ];
@@ -538,6 +540,7 @@ export class HrPlanService {
     operator: string,
     fileName = '',
     retryOf?: string,
+    draftId?: string,
   ): { preview: PlanImportPreview; batchId: string | null } {
     const preview = this.previewImport(rows);
     const writable = preview.items.filter((i) => i.action === 'insert' || i.action === 'update');
@@ -550,11 +553,11 @@ export class HrPlanService {
     this.db.transaction(() => {
       this.db.run(
         `INSERT INTO hr_plan_import_batch
-           (id, tenant_id, file_name, operator, created_at, status, row_total, row_insert, row_update, min_day, max_day, retry_of)
-         VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?, ?)`,
+           (id, tenant_id, file_name, operator, created_at, status, row_total, row_insert, row_update, min_day, max_day, retry_of, draft_id)
+         VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?, ?, ?)`,
         batchId, TENANT, fileName || 'manual', operator, ts,
         preview.summary.total, preview.summary.insert, preview.summary.update,
-        preview.summary.minDay, preview.summary.maxDay, parent?.id ?? null,
+        preview.summary.minDay, preview.summary.maxDay, parent?.id ?? null, draftId ?? null,
       );
       for (const i of writable) {
         this.db.run(
@@ -650,6 +653,7 @@ export class HrPlanService {
       revertAt: r.revert_at ?? null,
       revertBy: r.revert_by ?? null,
       retryOf: r.retry_of ?? null,
+      draftId: r.draft_id ?? null,
       retriedBy: retriedBy.get(r.id) ?? null,
       skipped: this.parseSkipped(r.skipped),
       items: this.db.all<any>(

@@ -165,6 +165,8 @@ const imp = reactive({
   retryOf: '',
   /** 被重试批次的文件名，只为在弹窗里说人话（"重试 编制历史0815.xlsx"） */
   retryFile: '',
+  /** 这次试算的留痕 id：导入时带回去，批次才知道"照哪次试算导的" */
+  draftId: '',
 });
 
 const IMP_TEXT: Record<string, string> = {
@@ -204,7 +206,9 @@ async function onPickFile(e: Event) {
     })).filter((r) => r.dept || r.effectiveDay || String(r.plan));
     if (!rows.length) throw new Error('没解析出数据行（检查表头是否包含 部门 / 生效日 / 编制）');
     imp.rows = rows;
-    imp.preview = (await hrApi.previewPlanImport(rows, file.name)).preview;
+    const pv = await hrApi.previewPlanImport(rows, file.name);
+    imp.preview = pv.preview;
+    imp.draftId = pv.draftId ?? '';
   } catch (err: any) {
     imp.error = err?.message ?? '解析失败';
     imp.rows = [];
@@ -221,7 +225,7 @@ async function commitImport() {
   imp.error = '';
   try {
     const retryOf = imp.retryOf;
-    const res = await hrApi.importPlanVersions(imp.rows, imp.fileName || '粘贴导入', retryOf || null);
+    const res = await hrApi.importPlanVersions(imp.rows, imp.fileName || '粘贴导入', retryOf || null, imp.draftId || undefined);
     const s = res.preview.summary;
     if (retryOf) {
       toast.value = s.insert + s.update === 0
@@ -236,6 +240,7 @@ async function commitImport() {
     imp.rows = [];
     imp.retryOf = '';
     imp.retryFile = '';
+    imp.draftId = '';
     // 编制变了，顶部「编制 / 缺口 / 达成率」也得跟着变——只 reload 表格会留下一个过期的汇总条
     await Promise.all([loadMeta(), load()]);
   } catch (err: any) {
@@ -264,6 +269,8 @@ const empImp = reactive({
   preview: null as EmpImportPreview | null,
   /** 试算后有人改过：后端 409，这里留着原文与"确认覆盖"入口 */
   stale: '',
+  /** 这次试算的留痕 id：导入时带回去，批次才知道"照哪次试算导的"，也用来核验表没被换过 */
+  draftId: '',
   parsing: false,
   importing: false,
   error: '',
@@ -288,6 +295,7 @@ function openEmpImport() {
   empImp.error = '';
   empImp.stale = '';
   empImp.preview = null;
+  empImp.draftId = '';
   empImp.writeFields = EMP_WRITE_FIELDS.map((f) => f.key);
 }
 
@@ -321,6 +329,7 @@ async function onPickEmpFile(e: Event) {
       empImp.writeFields,
       file.name,
     );
+    empImp.draftId = empImp.preview?.draftId ?? '';
   } catch (err: any) {
     empImp.error = err?.message ?? '解析失败';
     empImp.rows = [];
@@ -357,7 +366,7 @@ async function commitEmpImport(force = false) {
       empImp.rows as unknown as Array<Record<string, unknown>>,
       empImp.fileName || '员工台账',
       empImp.mode,
-      { fields: empImp.writeFields, seen: empSeen(), force },
+      { fields: empImp.writeFields, seen: empSeen(), force, draftId: empImp.draftId || undefined },
     );
     const s = res.summary;
     toast.value = `导入完成：新增 ${s.create} 人、更新 ${s.update} 人（批次 ${res.batchId}，可在「导入记录」整批退回）`;
@@ -389,6 +398,7 @@ async function refreshEmpPreview() {
       empImp.writeFields,
       empImp.fileName,
     );
+    empImp.draftId = empImp.preview?.draftId ?? '';
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
   }
@@ -411,6 +421,7 @@ async function toggleEmpField(key: string) {
       empImp.writeFields,
       empImp.fileName,
     );
+    empImp.draftId = empImp.preview?.draftId ?? '';
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
   }
@@ -2137,6 +2148,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
                 <span class="mono dim nowrap">{{ (b.createdAt || '').slice(0, 16).replace('T', ' ') }}</span>
                 <span class="dim nowrap">{{ b.createdBy }}</span>
                 <span class="mono dim nowrap">#{{ b.id }}</span>
+                <span v-if="b.draft" class="imp-draft-chip">
+                  照试算 {{ b.draft.hits }} 次 · 最后一版 {{ b.draft.fields.length }} 列 · 试算 {{ b.draft.error }} 错
+                </span>
               </div>
               <table class="tbl imp-tbl bat-items">
                 <thead><tr><th>行</th><th>动作</th><th>工号</th><th>姓名</th><th>部门</th><th>状态</th></tr></thead>
@@ -2709,6 +2723,12 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .imp-old { color: #7d9dc4; }
 .imp-arrow { margin: 0 5px; color: #4f6b8c; }
 .imp-revert { height: 24px; padding: 0 10px; font-size: 11px; }
+
+/* 批次上标"照哪次试算导的"：一眼看出这批数据是不是有人看过 */
+.imp-draft-chip {
+  padding: 1px 6px; border-radius: 3px; font-size: 10px;
+  border: 1px solid rgba(57, 214, 246, .35); color: #7fe3ff; background: rgba(57, 214, 246, .08);
+}
 
 /* 批次 / 试算两个 tab：同一个弹窗里的两种"记录"，别混成一列 */
 .imp-tabs { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
