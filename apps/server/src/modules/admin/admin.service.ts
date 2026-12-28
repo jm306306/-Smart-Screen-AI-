@@ -139,6 +139,7 @@ export class AdminService implements OnModuleInit {
     }
     this.ensureApprovalUser();
     this.ensureHrRole();
+    this.ensureStationRoles();
     // 新增权限项后，管理员角色要跟着长：否则"角色管理"里看不到 hr:plan:approve 这类新权限
     this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-admin'", JSON.stringify(allPerms()));
     const hr01 = this.db.get<{ role_ids: string }>("SELECT role_ids FROM admin_user WHERE id = 'u-hr01'");
@@ -176,7 +177,9 @@ export class AdminService implements OnModuleInit {
       'hr:department', 'hr:department:create', 'hr:department:update', 'hr:department:delete',
       'hr:job', 'hr:job:create', 'hr:job:update', 'hr:job:delete',
       'hr:training', 'hr:training:create', 'hr:training:update', 'hr:training:delete',
-      'hr:snapshot', 'hr:plan:submit',
+      'hr:snapshot', 'hr:plan:submit', 'hr:plan:history',
+      // 后台外壳（bootstrap / help / domains）：不给的话 HR 登录后连菜单都拿不到
+      'admin:console',
     ]);
     const exists = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-hr'");
     if (exists) {
@@ -190,6 +193,23 @@ export class AdminService implements OnModuleInit {
   }
 
   /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
+  /**
+   * 站点角色（值班、HSE、值班长）补一个 alarm:handle。
+   * 它们的旧权限项是 alarm:ack/dispatch 这种展示用清单，接口层从来没有校验过；
+   * 现在 /api/v1/alarms/:id/actions 认 alarm:handle，不补就会把大屏的处置按钮打回 403。
+   * 只补这一项：它们仍然进不了后台（/api/admin 要 admin 或 hr）。
+   */
+  private ensureStationRoles(): void {
+    for (const id of ['r-duty', 'r-hse', 'r-shift']) {
+      const row = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE id = ?', id);
+      if (!row) continue;
+      const perms = parseIds(row.perms);
+      if (!perms.includes('alarm:handle')) {
+        this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify([...perms, 'alarm:handle']), id);
+      }
+    }
+  }
+
   private ensureAdminPerms() {
     const row = this.db.get<{ perms: string }>("SELECT perms FROM admin_role WHERE code = 'admin'");
     if (!row) return;
@@ -327,7 +347,7 @@ export class AdminService implements OnModuleInit {
    * 账号密码校验（供 AuthService 使用）：只认 enabled 用户 + scrypt 加盐哈希。
    * 失败一律返回 null，不区分"账号不存在 / 密码错误 / 用户禁用"，避免账号枚举。
    */
-  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; role: 'admin' | 'hr'; perms: string[] } | null {
+  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; role: 'admin' | 'hr' | 'operator'; perms: string[] } | null {
     if (!account || !password) return null;
     const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; status: string; password_hash: string | null }>(
       'SELECT id, account, name, role_ids, status, password_hash FROM admin_user WHERE account = ?',
@@ -346,8 +366,14 @@ export class AdminService implements OnModuleInit {
       if (!role) continue;
       for (const p of parseIds(role.perms)) perms.add(p);
     }
-    // 角色决定会话能进哪个域：HR 专员只拿到 hr 相关权限，不是"缩小号的 admin"
-    const role: 'admin' | 'hr' = roleIds.includes('r-hr') ? 'hr' : 'admin';
+    // 角色决定会话能进哪个域。这里必须显式白名单：
+    // 旧写法是「不是 r-hr 就当 admin」，等于把 r-duty / r-hse / r-shift 这些站点角色
+    // 全部升格成超级管理员——值班员能删员工、能看审计，这是售卖前必须堵的洞。
+    const role: 'admin' | 'hr' | 'operator' = roleIds.includes('r-admin')
+      ? 'admin'
+      : roleIds.includes('r-hr')
+        ? 'hr'
+        : 'operator';
     return { id: row.id, account: row.account, name: row.name, role, perms: [...perms] };
   }
 

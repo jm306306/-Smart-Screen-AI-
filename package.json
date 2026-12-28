@@ -10,6 +10,7 @@
     "build": "pnpm -r build",
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
-    "docs:components": "node scripts/gen-component-docs.mjs"
+    "docs:components": "node scripts/gen-component-docs.mjs",
+    "perm:audit": "node scripts/perm-audit.mjs"
   }
 }

@@ -6,13 +6,22 @@ import { getProject } from './studio-api';
 
 const boot = ref<Bootstrap | null>(null);
 const error = ref('');
+/** 站点角色（operator）打后台：整页换成提示，别让 RouterView 一格格吃 403 横幅 */
+const noAccess = ref(false);
 const route = useRoute();
 const projectId = computed(() => String(route.query.projectId ?? ''));
 const projectName = ref('');
 const projectPages = ref<Array<{ pageId: string; title: string; menuKey: string }>>([]);
 
 onMounted(async () => {
-  try { boot.value = await getBootstrap(); } catch (e: any) { error.value = e?.message ?? '加载失败'; }
+  try {
+    boot.value = await getBootstrap();
+  } catch (e: any) {
+    const msg = String(e?.message ?? '加载失败');
+    // 403 是守卫给的：站点角色（operator）进不了后台。别显示一串接口报错，直接告诉他去哪。
+    noAccess.value = /无权访问|没有权限|403/.test(msg);
+    error.value = noAccess.value ? '当前账号没有后台权限，请回到大屏使用' : msg;
+  }
   if (projectId.value) {
     try {
       const p = await getProject(projectId.value, String(route.query.tenantId ?? 'local-bjgd'));
@@ -63,7 +72,10 @@ const returnTo = computed(() => {
           </RouterLink>
         </div>
       </template>
-      <div v-else-if="error" class="side-err">{{ error }}</div>
+      <div v-else-if="error" class="side-err">
+        <div>{{ error }}</div>
+        <RouterLink to="/" class="side-err-back">← 回到大屏</RouterLink>
+      </div>
 
       <div v-if="projectId && projectPages.length" class="side-group project-group">
         <div class="group-title">项目 · {{ projectName }}</div>
@@ -85,7 +97,16 @@ const returnTo = computed(() => {
       </div>
     </aside>
 
-    <main class="ad-main">
+    <main v-if="noAccess" class="ad-main ad-denied">
+      <div class="denied-card">
+        <b>这个账号进不了管理后台</b>
+        <p>{{ error }}</p>
+        <p class="denied-hint">值班员 / HSE / 值班长这些站点角色只能在大屏上处置报警，后台归管理员和 HR 专员。</p>
+        <RouterLink to="/" class="denied-btn">回到大屏</RouterLink>
+      </div>
+    </main>
+
+    <main v-else class="ad-main">
       <header class="ad-top">
         <div class="crumb">
           <span>管理后台</span><em>/</em><b>{{ title }}</b>
@@ -104,6 +125,18 @@ const returnTo = computed(() => {
 </template>
 
 <style scoped>
+.ad-denied { display: flex; align-items: center; justify-content: center; }
+.denied-card {
+  max-width: 460px; padding: 28px 30px; border-radius: 12px; line-height: 1.9;
+  border: 1px solid rgba(255, 143, 156, 0.35); background: rgba(255, 143, 156, 0.06);
+}
+.denied-card b { color: #ffb3bc; font-size: 15px; }
+.denied-card p { margin: 8px 0 0; font-size: 12px; color: #a9bdd6; }
+.denied-hint { color: #7f95ae !important; }
+.denied-btn {
+  display: inline-block; margin-top: 16px; padding: 7px 16px; border-radius: 6px; font-size: 12px;
+  color: #04121f; background: linear-gradient(135deg, #48e0ff, #2ea6ff); text-decoration: none; font-weight: 600;
+}
 .admin-shell {
   display: flex;
   height: 100vh;
@@ -148,5 +181,7 @@ const returnTo = computed(() => {
 .pill.warn { color: #ffc94d; border-color: rgba(255, 176, 32, 0.45); background: rgba(255, 176, 32, 0.08); }
 .user { margin-left: 6px; color: #cfe3fa; }
 .ad-body { flex: 1; min-height: 0; overflow: auto; padding: 16px 18px 24px; }
-.side-err { color: #ff8f9c; font-size: 11px; padding: 10px; }
+.side-err { color: #ff8f9c; font-size: 11px; padding: 10px; line-height: 1.7; }
+.side-err-back { display: inline-block; margin-top: 6px; color: #6fe3ff; text-decoration: none; }
+.side-err-back:hover { text-decoration: underline; }
 </style>

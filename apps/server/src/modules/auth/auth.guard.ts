@@ -52,6 +52,24 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/dicts$/, 'system:dict:create'],
   ['PATCH', /^\/api\/admin\/dicts\/[^/]+$/, 'system:dict:update'],
   ['DELETE', /^\/api\/admin\/dicts\/[^/]+$/, 'system:dict:delete'],
+  // 读接口同样进表：默认拒绝之后，"能看"也必须显式给
+  ['GET', /^\/api\/admin\/(bootstrap|help|domains)$/, 'admin:console'],
+  ['GET', /^\/api\/admin\/hr\/meta$/, 'hr:employee'],
+  ['GET', /^\/api\/admin\/hr\/employees$/, 'hr:employee'],
+  ['GET', /^\/api\/admin\/hr\/departments$/, 'hr:department'],
+  ['GET', /^\/api\/admin\/hr\/jobs$/, 'hr:job'],
+  ['GET', /^\/api\/admin\/hr\/trainings$/, 'hr:training'],
+  ['GET', /^\/api\/admin\/hr\/snapshots$/, 'hr:snapshot'],
+  ['GET', /^\/api\/admin\/hr\/plan-versions$/, 'hr:plan:history'],
+  ['GET', /^\/api\/admin\/hr\/plan-imports$/, 'hr:plan:history'],
+  ['GET', /^\/api\/admin\/hr\/plan-requests(\/[^/]+)?$/, 'hr:plan:submit'],
+  ['POST', /^\/api\/admin\/alarms\/[^/]+\/action$/, 'alarm:handle'],
+  ['PATCH', /^\/api\/admin\/video\/cameras\/[^/]+\/streams$/, 'video:stream:update'],
+  ['POST', /^\/api\/admin\/hr\/plan-versions$/, 'hr:plan:import'],
+  ['POST', /^\/api\/admin\/hr\/plan-requests$/, 'hr:plan:submit'],
+  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/approve$/, 'hr:plan:approve'],
+  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/reject$/, 'hr:plan:approve'],
+  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/cancel$/, 'hr:plan:submit'],
   ['GET', /^\/api\/admin\/configs$/, 'system:config'],
   ['PATCH', /^\/api\/admin\/configs\/[^/]+$/, 'system:config:update'],
 ];
@@ -98,6 +116,12 @@ export class AuthGuard implements CanActivate {
       this.require(user.role, res, ['admin', 'hr'], path);
       return this.requirePerm(user, path, method, req);
     }
+    // 大屏报警处置：站点角色（operator）靠 alarm:handle 放行，admin 直通。
+    // 这条必须排在 ADMIN_WRITE_PREFIXES 前面，否则 operator 会被"写操作要 admin"直接打回。
+    if (method !== 'GET' && method !== 'HEAD' && /^\/api\/v1\/alarms\/[^/]+\/actions$/.test(path)) {
+      if (user.role === 'admin') return true;
+      return this.assertPerm(user, 'alarm:handle', path);
+    }
     if (ADMIN_WRITE_PREFIXES.some((p) => path.startsWith(p))) {
       if (method === 'GET' || method === 'HEAD') return true;
       return this.require(user.role, res, ['admin'], path);
@@ -133,12 +157,17 @@ export class AuthGuard implements CanActivate {
     if (user.role === 'admin') return true;
 
     // 单独一条：按 id 看员工详情时，显式展开薪资要薪资权限（列表里 salaryBand 是脱敏的）
-    if (method === 'GET' && /^\/api\/admin\/hr\/employees\/[^/]+$/.test(path) && String(req?.query?.revealSalary ?? '') === '1') {
-      return this.assertPerm(user, 'hr:employee:salary', path);
+    if (method === 'GET' && /^\/api\/admin\/hr\/employees\/[^/]+$/.test(path)) {
+      if (String(req?.query?.revealSalary ?? '') === '1') return this.assertPerm(user, 'hr:employee:salary', path);
+      return this.assertPerm(user, 'hr:employee', path);
     }
 
     const hit = PERM_RULES.find(([m, re]) => m === method && re.test(path));
-    if (!hit) return true;
+    if (!hit) {
+      // 默认拒绝：以后新加的后台接口忘了写规则，是「谁都进不去」而不是「谁都进得去」。
+      // 不这么写的话，漏一条规则就等于静默放开一条越权路径（§29 的静态检查就是为这个而生）。
+      throw new ForbiddenException({ code: 403, message: `当前角色（${user.role}）无权访问 ${path}` });
+    }
     return this.assertPerm(user, hit[2], path);
   }
 
