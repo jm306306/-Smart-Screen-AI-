@@ -102,7 +102,9 @@ export interface PlanImportItem {
 export interface PlanImportPreview {
   items: PlanImportItem[];
   summary: {
-    total: number; insert: number; update: number; same: number;
+    total: number; insert: number; update: number;
+  /** 明细表里真正落库的行数（0 = 重试时与库内一致，仅留痕） */
+  written: number; same: number;
     duplicate: number; error: number;
     minDay: string | null; maxDay: string | null;
   };
@@ -114,14 +116,23 @@ export interface PlanImportBatch {
   fileName: string;
   operator: string;
   createdAt: string;
-  status: 'applied' | 'reverted';
+  /** applied=全在生效；partial=退了一部分；reverted=整批退完 */
+  status: 'applied' | 'partial' | 'reverted';
   total: number; insert: number; update: number;
+  /** 明细表里真正落库的行数（0 = 重试时与库内一致，仅留痕） */
+  written: number;
+  /** 已回退的行数 */
+  reverted: number;
   minDay: string | null; maxDay: string | null;
   revertAt: string | null; revertBy: string | null;
+  /** 这一批是"退回—改表—再导"的重试，指向上一次被退掉的批次 */
+  retryOf: string | null;
+  /** 反过来：这一批被哪一批重试过 */
+  retriedBy: string | null;
   skipped: string[];
   items: Array<{
     deptId: string; deptName: string; effectiveDay: string; action: string;
-    oldPlan: number | null; newPlan: number | null;
+    oldPlan: number | null; newPlan: number | null; reverted: boolean;
   }>;
 }
 
@@ -167,15 +178,20 @@ export const hrApi = {
   previewPlanImport: (rows: PlanImportRowInput[], fileName: string) =>
     req<{ ok: boolean; dryRun: true; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: true }) }),
-  importPlanVersions: (rows: PlanImportRowInput[], fileName: string) =>
-    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview; batchId: string | null }>('/api/admin/hr/plan-versions/import',
-      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false }) }),
+  importPlanVersions: (rows: PlanImportRowInput[], fileName: string, retryOf?: string | null) =>
+    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview; batchId: string | null; retryOf: string | null }>('/api/admin/hr/plan-versions/import',
+      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false, ...(retryOf ? { retryOf } : {}) }) }),
 
-  /** 导入批次：新的在前，用于"导错了 → 整批退回" */
+  /** 导入批次：新的在前，用于"导错了 → 退回（整批或勾选的行）" */
   planImports: (limit = 20) => req<{ rows: PlanImportBatch[] }>(`/api/admin/hr/plan-imports?limit=${limit}`),
-  revertPlanImport: (id: string) =>
-    req<{ ok: boolean; batchId: string; deleted: number; restored: number; skipped: string[]; minDay: string | null }>(
-      `/api/admin/hr/plan-imports/${encodeURIComponent(id)}/revert`, { method: 'POST' },
+  revertPlanImport: (id: string, picks?: Array<{ deptId: string; effectiveDay: string }>) =>
+    req<{
+      ok: boolean; batchId: string; mode: 'all' | 'selected';
+      deleted: number; restored: number; skipped: string[]; minDay: string | null;
+      status: PlanImportBatch['status']; remaining: number;
+    }>(
+      `/api/admin/hr/plan-imports/${encodeURIComponent(id)}/revert`,
+      { method: 'POST', body: JSON.stringify(picks && picks.length ? { items: picks } : {}) },
     ),
 
   jobs: (params: Record<string, string | undefined> = {}) => {

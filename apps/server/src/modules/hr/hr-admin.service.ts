@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
-import { HrPlanService } from './hr-plan.service';
+import { HrPlanService, PlanImportRevertResult } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
 
 /**
@@ -548,13 +548,22 @@ export class HrAdminService {
     const actor = this.actorOf(req);
     const dryRun = body.dryRun === true || body.dryRun === 'true';
     const fileName = this.text(body.fileName ?? '', '文件名', 0, 120, false) || '';
+    const retryOf = this.text(body.retryOf ?? '', '重试批次', 0, 40, false) || '';
     if (dryRun) {
-      return { ok: true, dryRun: true, preview: this.planSvc.previewImport(rows), batchId: null };
+      return { ok: true, dryRun: true, preview: this.planSvc.previewImport(rows), batchId: null, retryOf: retryOf || null };
     }
-    const { preview, batchId } = this.planSvc.importBatch(rows, actor, fileName);
+    let preview: ReturnType<HrPlanService['previewImport']>;
+    let batchId: string | null;
+    try {
+      ({ preview, batchId } = this.planSvc.importBatch(rows, actor, fileName, retryOf || undefined));
+    } catch (e: any) {
+      // 重试关系不成立（父批次不存在/仍在生效）是业务规则，不是服务端故障
+      throw new BadRequestException(e?.message ?? '导入失败');
+    }
 
     const { summary } = preview;
-    if (summary.insert + summary.update > 0) {
+    // 重试即使 0 行改动也要留审计：客户说"我改好了重导了"，这条记录就是证据
+    if (summary.insert + summary.update > 0 || retryOf) {
       // 合并区间：一批里最早的生效日到最后一行，只重算一次
       if (summary.minDay && summary.minDay < todayStr()) {
         try {
@@ -569,11 +578,12 @@ export class HrAdminService {
         {
           file: fileName || 'manual', insert: summary.insert, update: summary.update,
           same: summary.same, error: summary.error, range: [summary.minDay, summary.maxDay],
+          ...(retryOf ? { retryOf } : {}),
         },
         'ok', this.ipOf(req),
       );
     }
-    return { ok: true, dryRun: false, preview, batchId };
+    return { ok: true, dryRun: false, preview, batchId, retryOf: retryOf || null };
   }
 
   /**
@@ -594,15 +604,20 @@ export class HrAdminService {
   }
 
   /**
-   * 整批回退导入。
+   * 回退导入。整批退或只退勾选的行都走这里。
    * 「导错了」是客户一定会发生的事（选错文件、旧模板、少了一列），所以撤销必须是产品能力，
    * 而不是让我们 DBA 去 DELETE 几行。回退后同样重算历史快照，否则曲线还停在错的口径上。
    */
-  revertPlanImportBatch(id: string, req?: any) {
+  revertPlanImportBatch(id: string, body: Record<string, unknown> = {}, req?: any) {
     const actor = this.actorOf(req);
-    let res: { deleted: number; restored: number; skipped: string[]; minDay: string | null };
+    const rawPicks = Array.isArray(body.items) ? (body.items as Array<Record<string, unknown>>) : [];
+    const picks = rawPicks
+      .map((p) => ({ deptId: String(p.deptId ?? '').trim(), effectiveDay: String(p.effectiveDay ?? '').trim().slice(0, 10) }))
+      .filter((p) => p.deptId && /^\d{4}-\d{2}-\d{2}$/.test(p.effectiveDay));
+    if (rawPicks.length && !picks.length) throw new BadRequestException('勾选的行格式不对（需要 deptId + effectiveDay）');
+    let res: PlanImportRevertResult;
     try {
-      res = this.planSvc.revertImportBatch(id, actor);
+      res = this.planSvc.revertImportBatch(id, actor, picks.length ? picks : null);
     } catch (e: any) {
       throw new BadRequestException(e?.message ?? '回退失败');
     }
@@ -615,10 +630,15 @@ export class HrAdminService {
     }
     this.record(
       actor, 'hr.plan.revert', 'hr_plan_import_batch', id,
-      { deleted: res.deleted, restored: res.restored, skipped: res.skipped.length, from: res.minDay },
+      {
+        mode: res.mode, deleted: res.deleted, restored: res.restored,
+        skipped: res.skipped.length, from: res.minDay,
+        status: res.status, remaining: res.remaining,
+        ...(res.mode === 'selected' ? { picks: picks.length } : {}),
+      },
       'ok', this.ipOf(req),
     );
-    return { ok: true, ...res };
+    return res;
   }
 
   removeDepartment(id: string, req?: any) {

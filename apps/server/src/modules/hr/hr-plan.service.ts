@@ -40,12 +40,14 @@ CREATE TABLE IF NOT EXISTS hr_plan_import_batch (
   file_name TEXT,
   operator TEXT,
   created_at TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'applied',   -- applied | reverted
+  status TEXT NOT NULL DEFAULT 'applied',   -- applied | partial | reverted
   revert_at TEXT,
   revert_by TEXT,
   row_total INTEGER NOT NULL DEFAULT 0,
   row_insert INTEGER NOT NULL DEFAULT 0,
   row_update INTEGER NOT NULL DEFAULT 0,
+  row_reverted INTEGER NOT NULL DEFAULT 0,  -- 已回退的行数（按行回退时不会一次退完）
+  retry_of TEXT,                            -- 这一批是"改完表重导"时，指向被退掉的那一批
   min_day TEXT,
   max_day TEXT,
   skipped TEXT                              -- 回退时被后续修改覆盖、因而没动的行（JSON 数组）
@@ -63,6 +65,8 @@ CREATE TABLE IF NOT EXISTS hr_plan_import_item (
   old_note TEXT,
   new_plan INTEGER,
   new_note TEXT,
+  reverted_at TEXT,                         -- 这一行退过没有：整批回退是一次性全标，按行回退只标选中的
+  reverted_by TEXT,
   PRIMARY KEY (batch_id, dept_id, effective_day)
 );
 `;
@@ -124,34 +128,55 @@ export interface PlanImportItem {
   oldSrc?: 'exact' | 'before' | 'none';
 }
 
+export type PlanImportBatchStatus = 'applied' | 'partial' | 'reverted';
+
 export interface PlanImportBatchRow {
   id: string;
   fileName: string;
   operator: string;
   createdAt: string;
-  status: 'applied' | 'reverted';
+  status: PlanImportBatchStatus;
   total: number;
+  /** 明细表里真正落库的行数（0 = 这次重试与库内一致，仅留痕） */
+  written: number;
   insert: number;
   update: number;
+  /** 已回退的行数：按行回退时一批可能只退了一部分 */
+  reverted: number;
   minDay: string | null;
   maxDay: string | null;
   revertAt: string | null;
   revertBy: string | null;
+  /** 这一批是"退回—改表—再导"的重试，指向上一次被退掉的批次 */
+  retryOf: string | null;
+  /** 反过来：这一批后来被哪一批重试过。不给这个，"重试"只是单向箭头，看历史仍是一地碎片 */
+  retriedBy: string | null;
   skipped: string[];
-  /** 明细（列表接口只带前 3 条，够前端预览"这批动了谁"） */
+  /** 明细（列表接口只带前 40 条，够前端预览"这批动了谁"） */
   items: Array<{
     deptId: string; deptName: string; effectiveDay: string; action: string;
-    oldPlan: number | null; newPlan: number | null;
+    oldPlan: number | null; newPlan: number | null; reverted: boolean;
   }>;
 }
 
 export interface PlanImportRevertResult {
   ok: boolean;
   batchId: string;
+  /** all=整批退回；selected=只退勾选的行 */
+  mode: 'all' | 'selected';
   deleted: number;
   restored: number;
   skipped: string[];
   minDay: string | null;
+  status: PlanImportBatchStatus;
+  /** 退完之后这一批还剩几行仍生效 */
+  remaining: number;
+}
+
+/** 按行回退的选中项：批次明细的主键是 (部门, 生效日) */
+export interface PlanImportPick {
+  deptId: string;
+  effectiveDay: string;
 }
 
 export interface PlanImportPreview {
@@ -184,9 +209,58 @@ export class HrPlanService {
   ensure(): void {
     if (this.ready) return;
     this.db.exec(DDL);
+    this.ensureColumns();
     const row = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM hr_plan_version WHERE tenant_id = ?', TENANT);
     if (!row || Number(row.c) === 0) this.seedBaseline();
     this.ready = true;
+  }
+
+  /**
+   * 老库补列：DDL 里的 CREATE TABLE IF NOT EXISTS 只对新库生效，
+   * 客户已经装好的库不会因为加了一列就重建表——不加这一步，升级后按行回退会直接报 no such column。
+   */
+  private ensureColumns(): void {
+    const cols: Array<[string, string, string]> = [
+      ['hr_plan_import_batch', 'row_reverted', 'INTEGER NOT NULL DEFAULT 0'],
+      ['hr_plan_import_batch', 'retry_of', 'TEXT'],
+      ['hr_plan_import_item', 'reverted_at', 'TEXT'],
+      ['hr_plan_import_item', 'reverted_by', 'TEXT'],
+    ];
+    const added: string[] = [];
+    for (const [table, column, ddl] of cols) {
+      const exist = this.db.all<{ name: string }>(`PRAGMA table_info(${table})`);
+      if (exist.some((c) => c.name === column)) continue;
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+      added.push(`${table}.${column}`);
+    }
+    if (added.length) this.logger.log(`编制导入表列迁移：${added.join(', ')}`);
+    // 幂等：只处理"状态已退、但行上没有回退标记"的批次，正常批次不会命中
+    this.backfillRevertedItems();
+  }
+
+  /**
+   * 老批次补痕：加 reverted_at 之前退过的批次，行上没有回退标记、批次上也没有 row_reverted。
+   * 不回填的话，这些批次在页面上会显示成"已回退 · 已回退 0 行"，还会被再次当成可退的行。
+   */
+  private backfillRevertedItems(): void {
+    const rows = this.db.all<{ id: string; revert_at: string | null; revert_by: string | null }>(
+      `SELECT id, revert_at, revert_by FROM hr_plan_import_batch
+        WHERE tenant_id = ? AND status IN ('reverted', 'partial') AND row_reverted = 0`,
+      TENANT,
+    );
+    if (!rows.length) return;
+    const ts = new Date().toISOString();
+    for (const r of rows) {
+      this.db.run(
+        'UPDATE hr_plan_import_item SET reverted_at = ?, reverted_by = ? WHERE batch_id = ? AND reverted_at IS NULL',
+        r.revert_at ?? ts, r.revert_by ?? 'system', r.id,
+      );
+      const c = Number(this.db.get<{ c: number }>(
+        'SELECT COUNT(*) AS c FROM hr_plan_import_item WHERE batch_id = ?', r.id,
+      )?.c ?? 0);
+      this.db.run('UPDATE hr_plan_import_batch SET row_reverted = ? WHERE id = ?', c, r.id);
+    }
+    this.logger.log(`编制导入批次补痕：${rows.length} 个历史批次回填回退标记`);
   }
 
   /** 基线：每个部门一条 2025-12-01 的版本；样例库里再叠三次历史调整 */
@@ -455,25 +529,32 @@ export class HrPlanService {
    *
    * 同时落一条"批次"和逐行 before 值：客户导错一次，要能一键整批退回去。
    * 没有 before 值的导入，回退只能靠"再导一遍旧数"——而旧数在客户手里往往已经没有了。
+   *
+   * retryOf：这条链是"退回 → 改表 → 再导"。客户实际上就是这么干的，
+   * 但系统里若不记下父子关系，历史里只剩三个互不相干的批次，事后没人说得清哪次是修正。
    */
   importBatch(
     rows: PlanImportRow[],
     operator: string,
     fileName = '',
+    retryOf?: string,
   ): { preview: PlanImportPreview; batchId: string | null } {
     const preview = this.previewImport(rows);
     const writable = preview.items.filter((i) => i.action === 'insert' || i.action === 'update');
-    if (!writable.length) return { preview, batchId: null };
+    const parent = retryOf ? this.assertRetryable(retryOf) : null;
+    // 没有可写的行、也不是重试：不留批次记录，免得历史里堆一串空批次
+    // 但"重试"必须留痕——客户说"我重导了"，这一条 0 行记录就是证据（表改对了、确实没差异）
+    if (!writable.length && !parent) return { preview, batchId: null };
     const ts = new Date().toISOString();
     const batchId = `IB${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     this.db.transaction(() => {
       this.db.run(
         `INSERT INTO hr_plan_import_batch
-           (id, tenant_id, file_name, operator, created_at, status, row_total, row_insert, row_update, min_day, max_day)
-         VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?)`,
+           (id, tenant_id, file_name, operator, created_at, status, row_total, row_insert, row_update, min_day, max_day, retry_of)
+         VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?, ?)`,
         batchId, TENANT, fileName || 'manual', operator, ts,
         preview.summary.total, preview.summary.insert, preview.summary.update,
-        preview.summary.minDay, preview.summary.maxDay,
+        preview.summary.minDay, preview.summary.maxDay, parent?.id ?? null,
       );
       for (const i of writable) {
         this.db.run(
@@ -503,6 +584,22 @@ export class HrPlanService {
     return { preview, batchId };
   }
 
+  /**
+   * 重试的前置条件：被重试的那批必须已经退过。
+   * 如果它还全在生效，再导一遍同一张表等于把同一批数据写第二次——
+   * 这时真正该做的是先回退，而不是叠一层。
+   */
+  private assertRetryable(batchId: string): { id: string; status: string } {
+    const b = this.db.get<{ id: string; status: string }>(
+      'SELECT id, status FROM hr_plan_import_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId,
+    );
+    if (!b) throw new Error(`要重试的批次不存在：${batchId}`);
+    if (String(b.status) === 'applied') {
+      throw new Error('该批次仍在生效，先把要改的行回退，再从修正后的表重试');
+    }
+    return b;
+  }
+
   /** 部门当前编制 = 最新一条 ≤ 今天的版本 */
   private syncDeptPlan(deptId: string): void {
     const latest = this.db.get<{ plan: number }>(
@@ -525,22 +622,38 @@ export class HrPlanService {
       `SELECT * FROM hr_plan_import_batch WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?`,
       TENANT, Math.min(Math.max(limit, 1), 100),
     );
+    // 反查"被谁重试过"：一次查询拿全部 retry_of，别在 map 里逐条再查
+    const links = this.db.all<{ id: string; retry_of: string }>(
+      'SELECT id, retry_of FROM hr_plan_import_batch WHERE tenant_id = ? AND retry_of IS NOT NULL ORDER BY created_at DESC',
+      TENANT,
+    );
+    const retriedBy = new Map<string, string>();
+    for (const l of links) if (!retriedBy.has(l.retry_of)) retriedBy.set(l.retry_of, l.id);
+    // 真正落库的明细行数：重试时若与库内一致，会有一个 0 行的批次（仅留痕），不能被当成"可回退"
+    const written = new Map<string, number>();
+    for (const c of this.db.all<{ batch_id: string; c: number }>(
+      'SELECT batch_id, COUNT(*) AS c FROM hr_plan_import_item GROUP BY batch_id',
+    )) written.set(c.batch_id, Number(c.c));
     return rows.map((r) => ({
       id: r.id,
       fileName: r.file_name ?? '',
       operator: r.operator ?? '',
       createdAt: r.created_at,
-      status: r.status,
+      status: (r.status ?? 'applied') as PlanImportBatchStatus,
       total: Number(r.row_total ?? 0),
+      written: written.get(r.id) ?? 0,
       insert: Number(r.row_insert ?? 0),
       update: Number(r.row_update ?? 0),
+      reverted: Number(r.row_reverted ?? 0),
       minDay: r.min_day ?? null,
       maxDay: r.max_day ?? null,
       revertAt: r.revert_at ?? null,
       revertBy: r.revert_by ?? null,
+      retryOf: r.retry_of ?? null,
+      retriedBy: retriedBy.get(r.id) ?? null,
       skipped: this.parseSkipped(r.skipped),
       items: this.db.all<any>(
-        `SELECT dept_id, dept_name, effective_day, action, old_plan, new_plan
+        `SELECT dept_id, dept_name, effective_day, action, old_plan, new_plan, reverted_at
            FROM hr_plan_import_item WHERE batch_id = ? ORDER BY effective_day, dept_name LIMIT 40`,
         r.id,
       ).map((it) => ({
@@ -550,6 +663,7 @@ export class HrPlanService {
         action: it.action,
         oldPlan: it.old_plan === null ? null : Number(it.old_plan),
         newPlan: it.new_plan === null ? null : Number(it.new_plan),
+        reverted: !!it.reverted_at,
       })),
     }));
   }
@@ -565,24 +679,45 @@ export class HrPlanService {
   }
 
   /**
-   * 整批回退。
+   * 回退导入批次：picks 为空 = 整批退，否则只退勾选的行。
    *
    * 两条规矩，决定了它不能是"把库改回去"这么简单：
    *  1. 只退这次写过、且**之后没人再改过**的行。同一 (部门, 生效日) 若已被后续导入/补录覆盖，
    *     说明有人在这之后做过决定，回退不能把别人的修改一起抹掉 → 记为 skipped 并向用户报告。
    *  2. 回退要重算快照。否则版本退了、历史曲线还停在错的口径上，比不回退更糟。
+   *
+   * 为什么要有"只退几行"：客户那批 30 行里往往只有 5 行错（旧模板多出来的部门、手改过的编制），
+   * 整批退会把另外 25 行对的也退掉，再让他重导一遍——风险远大于收益。
    */
-  revertImportBatch(batchId: string, operator: string): PlanImportRevertResult {
+  revertImportBatch(
+    batchId: string,
+    operator: string,
+    picks?: PlanImportPick[] | null,
+  ): PlanImportRevertResult {
     this.ensure();
     const batch = this.db.get<any>(
       'SELECT * FROM hr_plan_import_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId,
     );
     if (!batch) throw new Error(`导入批次不存在：${batchId}`);
-    if (String(batch.status) === 'reverted') throw new Error('该批次已经回退过了，不能重复回退');
-    const items = this.db.all<any>('SELECT * FROM hr_plan_import_item WHERE batch_id = ?', batchId);
+    if (String(batch.status) === 'reverted') throw new Error('该批次已经整批回退过了，不能重复回退');
+    const all = this.db.all<any>(
+      'SELECT * FROM hr_plan_import_item WHERE batch_id = ? ORDER BY effective_day, dept_name', batchId,
+    );
+    if (!all.length) throw new Error('该批次没有可回退的明细');
+
+    const mode: 'all' | 'selected' = picks && picks.length ? 'selected' : 'all';
+    let items = all;
+    if (mode === 'selected') {
+      const want = new Set(picks!.map((p) => `${p.deptId}@${p.effectiveDay}`));
+      items = all.filter((it) => want.has(`${it.dept_id}@${it.effective_day}`));
+      if (!items.length) throw new Error('选中的行不在这个批次里，请重新打开导入记录再试');
+      if (items.length !== want.size) throw new Error(`有 ${want.size - items.length} 行已不在批次里（可能被其它操作改过），请刷新后重选`);
+    }
 
     let deleted = 0;
     let restored = 0;
+    /** 本次真正退掉的行数：0 意味着这次是空操作（全都跳过了），不该改写批次上的回退时间与跳过清单 */
+    let okCount = 0;
     const skipped: string[] = [];
     const days: string[] = [];
     const touchedDepts = new Set<string>();
@@ -591,6 +726,7 @@ export class HrPlanService {
     this.db.transaction(() => {
       for (const it of items) {
         const label = `${it.dept_name || it.dept_id} ${it.effective_day}`;
+        if (it.reverted_at) { skipped.push(`${label}：该行之前已回退过`); continue; }
         const cur = this.db.get<{ plan: number; note: string }>(
           'SELECT plan, note FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day = ?',
           TENANT, it.dept_id, it.effective_day,
@@ -614,19 +750,49 @@ export class HrPlanService {
           );
           restored += 1;
         }
+        // 逐行留痕：退过哪几行必须记在行上，否则"部分回退"再点一次整批，会把退过又退一遍
+        this.db.run(
+          'UPDATE hr_plan_import_item SET reverted_at = ?, reverted_by = ? WHERE batch_id = ? AND dept_id = ? AND effective_day = ?',
+          ts, operator, batchId, it.dept_id, it.effective_day,
+        );
+        okCount += 1;
         days.push(it.effective_day);
         touchedDepts.add(it.dept_id);
       }
       for (const deptId of touchedDepts) this.syncDeptPlan(deptId);
-      this.db.run(
-        `UPDATE hr_plan_import_batch SET status = 'reverted', revert_at = ?, revert_by = ?, skipped = ? WHERE id = ?`,
-        ts, operator, JSON.stringify(skipped), batchId,
-      );
+
+      // 批次状态由"还剩几行没退"决定：全退完=reverted，退了一部分=partial
+      const remaining = Number(this.db.get<{ c: number }>(
+        'SELECT COUNT(*) AS c FROM hr_plan_import_item WHERE batch_id = ? AND reverted_at IS NULL', batchId,
+      )?.c ?? 0);
+      const done = all.length - remaining;
+      if (okCount > 0) {
+        const status: PlanImportBatchStatus = remaining === 0 ? 'reverted' : 'partial';
+        this.db.run(
+          'UPDATE hr_plan_import_batch SET status = ?, revert_at = ?, revert_by = ?, skipped = ?, row_reverted = ? WHERE id = ?',
+          status, ts, operator, JSON.stringify(skipped), done, batchId,
+        );
+      }
     });
 
+    const after = this.db.get<{ status: string; row_reverted: number }>(
+      'SELECT status, row_reverted FROM hr_plan_import_batch WHERE id = ?', batchId,
+    );
     const minDay = days.length ? days.slice().sort()[0] : null;
-    this.logger.log(`编制导入回退：batch=${batchId} 删 ${deleted} 还原 ${restored} 跳过 ${skipped.length}`);
-    return { ok: true, batchId, deleted, restored, skipped, minDay };
+    this.logger.log(
+      `编制导入回退（${mode}）：batch=${batchId} 删 ${deleted} 还原 ${restored} 跳过 ${skipped.length} 状态 ${after?.status ?? 'applied'}`,
+    );
+    return {
+      ok: true,
+      batchId,
+      mode,
+      deleted,
+      restored,
+      skipped,
+      minDay,
+      status: (after?.status ?? 'applied') as PlanImportBatchStatus,
+      remaining: Math.max(0, all.length - Number(after?.row_reverted ?? 0)),
+    };
   }
 
   /** 某部门（或全部）的版本序列，新的在前 */

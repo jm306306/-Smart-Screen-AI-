@@ -125,10 +125,13 @@ export class HrAdminController {
     return this.hr.listPlanImportBatches(q);
   }
 
-  /** 整批回退；已被后续修改覆盖的行会跳过并在 skipped 里说明原因 */
+  /**
+   * 回退导入：不传 items = 整批退；传 items=[{deptId,effectiveDay}] = 只退勾选的行。
+   * 已被后续修改覆盖的行会跳过并在 skipped 里说明原因。
+   */
   @Post('plan-imports/:id/revert')
-  revertPlanImport(@Param('id') id: string, @Req() req?: any) {
-    return this.hr.revertPlanImportBatch(id, req);
+  revertPlanImport(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.revertPlanImportBatch(id, body ?? {}, req);
   }
 
   /* ---------- 招聘岗位 ---------- */

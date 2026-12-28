@@ -117,6 +117,10 @@ const imp = reactive({
   importing: false,
   error: '',
   note: '',
+  /** 这一批是重试哪一次被退掉的导入：留空=普通导入 */
+  retryOf: '',
+  /** 被重试批次的文件名，只为在弹窗里说人话（"重试 编制历史0815.xlsx"） */
+  retryFile: '',
 });
 
 const IMP_TEXT: Record<string, string> = {
@@ -172,13 +176,22 @@ async function commitImport() {
   imp.importing = true;
   imp.error = '';
   try {
-    const res = await hrApi.importPlanVersions(imp.rows, imp.fileName || '粘贴导入');
+    const retryOf = imp.retryOf;
+    const res = await hrApi.importPlanVersions(imp.rows, imp.fileName || '粘贴导入', retryOf || null);
     const s = res.preview.summary;
-    toast.value = `导入完成：新增 ${s.insert} 行、覆盖 ${s.update} 行${s.error ? `，跳过 ${s.error} 行错误` : ''}（批次 ${res.batchId ?? '—'}，可在导入记录里整批退回）`;
+    if (retryOf) {
+      toast.value = s.insert + s.update === 0
+        ? `重试完成：与现有版本无差异（0 行改动），已记在 #${retryOf} 的重试链上`
+        : `重试完成：新增 ${s.insert} 行、覆盖 ${s.update} 行，已接在 #${retryOf} 之后${s.error ? `，跳过 ${s.error} 行错误` : ''}`;
+    } else {
+      toast.value = `导入完成：新增 ${s.insert} 行、覆盖 ${s.update} 行${s.error ? `，跳过 ${s.error} 行错误` : ''}（批次 ${res.batchId ?? '—'}，可在导入记录里整批退回）`;
+    }
     setTimeout(() => { toast.value = ''; }, 5200);
     imp.open = false;
     imp.preview = null;
     imp.rows = [];
+    imp.retryOf = '';
+    imp.retryFile = '';
     // 编制变了，顶部「编制 / 缺口 / 达成率」也得跟着变——只 reload 表格会留下一个过期的汇总条
     await Promise.all([loadMeta(), load()]);
   } catch (err: any) {
@@ -200,7 +213,11 @@ const batches = reactive({
   rows: [] as PlanImportBatch[],
   /** 第一次点「回退」只进入确认态，第二次才真的退——避免手滑把一批正经数据退掉 */
   confirming: '',
+  /** 勾选退的确认态单独记，别跟"整批退"共用一个变量（否则先点整批再点勾选会直接执行） */
+  confirmingSel: '',
   busy: '',
+  /** 勾选的行：key = batchId|deptId@day */
+  picked: {} as Record<string, boolean>,
 });
 
 async function openBatches() {
@@ -214,11 +231,68 @@ async function loadBatches() {
   batches.loading = true;
   try {
     batches.rows = (await hrApi.planImports(20)).rows;
+    // 刷新后把已退掉/已不存在的行从勾选里剔除，避免拿着旧 key 去提交
+    const alive = new Set<string>();
+    for (const b of batches.rows) for (const it of b.items) if (!it.reverted) alive.add(pickKey(b.id, it));
+    for (const k of Object.keys(batches.picked)) if (!alive.has(k)) delete batches.picked[k];
   } catch (e: any) {
     batches.error = e?.message ?? '导入记录加载失败';
   } finally {
     batches.loading = false;
   }
+}
+
+type BatchItem = PlanImportBatch['items'][number];
+
+function pickKey(batchId: string, it: BatchItem): string {
+  return `${batchId}|${it.deptId}@${it.effectiveDay}`;
+}
+function isPicked(b: PlanImportBatch, it: BatchItem): boolean {
+  return !!batches.picked[pickKey(b.id, it)];
+}
+function togglePick(b: PlanImportBatch, it: BatchItem) {
+  const k = pickKey(b.id, it);
+  if (batches.picked[k]) delete batches.picked[k];
+  else batches.picked[k] = true;
+  batches.confirmingSel = '';
+}
+function pickedItems(b: PlanImportBatch): BatchItem[] {
+  return b.items.filter((it) => !it.reverted && isPicked(b, it));
+}
+function allPicked(b: PlanImportBatch): boolean {
+  const live = b.items.filter((it) => !it.reverted);
+  return live.length > 0 && live.every((it) => isPicked(b, it));
+}
+function toggleAll(b: PlanImportBatch) {
+  const live = b.items.filter((it) => !it.reverted);
+  const on = allPicked(b);
+  for (const it of live) {
+    const k = pickKey(b.id, it);
+    if (on) delete batches.picked[k];
+    else batches.picked[k] = true;
+  }
+  batches.confirmingSel = '';
+}
+
+function statusText(b: PlanImportBatch): string {
+  if (b.written === 0) return '无改动';
+  return b.status === 'applied' ? '已生效' : b.status === 'partial' ? '部分回退' : '已回退';
+}
+function statusClass(b: PlanImportBatch): string {
+  if (b.written === 0) return 'st-offline';
+  return b.status === 'applied' ? 'st-ok' : b.status === 'partial' ? 'st-warn' : 'st-offline';
+}
+
+/** 按此表重试：把批次号带进导入弹窗，导入时作为 retry_of 记下来 */
+function retryBatch(b: PlanImportBatch) {
+  batches.open = false;
+  imp.retryOf = b.id;
+  imp.retryFile = b.fileName;
+  imp.open = true;
+  imp.error = '';
+  imp.preview = null;
+  imp.rows = [];
+  imp.fileName = '';
 }
 
 /** 批次里每行改了什么：新增只报新值，覆盖才画 原→新（新增的"原值"不存在，画成 —→ 会让人以为丢了数据） */
@@ -237,9 +311,36 @@ async function doRevert(b: PlanImportBatch) {  if (batches.confirming !== b.id) 
   batches.error = '';
   try {
     const r = await hrApi.revertPlanImport(b.id);
-    toast.value = `已回退：删除 ${r.deleted} 行、还原 ${r.restored} 行${r.skipped.length ? `，跳过 ${r.skipped.length} 行（已被后续修改）` : ''}`;
+    const left = r.remaining > 0 ? `；这批还剩 ${r.remaining} 行仍生效` : '';
+    toast.value = `已回退：删除 ${r.deleted} 行、还原 ${r.restored} 行${r.skipped.length ? `，跳过 ${r.skipped.length} 行（已被后续修改）` : ''}${left}`;
     setTimeout(() => { toast.value = ''; }, 5200);
     batches.confirming = '';
+    await Promise.all([loadBatches(), loadMeta(), load()]);
+  } catch (e: any) {
+    batches.error = e?.message ?? '回退失败';
+  } finally {
+    batches.busy = '';
+  }
+}
+
+/** 只退勾选的行：同一批里往往只有几行错，整批退会把对的也退掉 */
+async function doRevertPicked(b: PlanImportBatch) {
+  const picks = pickedItems(b);
+  if (!picks.length) return;
+  const key = `sel:${b.id}`;
+  if (batches.confirmingSel !== key) {
+    batches.confirmingSel = key;
+    setTimeout(() => { if (batches.confirmingSel === key) batches.confirmingSel = ''; }, 8000);
+    return;
+  }
+  batches.busy = b.id;
+  batches.error = '';
+  try {
+    const r = await hrApi.revertPlanImport(b.id, picks.map((it) => ({ deptId: it.deptId, effectiveDay: it.effectiveDay })));
+    const left = r.remaining > 0 ? `；这批还剩 ${r.remaining} 行仍生效（状态：${r.status === 'partial' ? '部分回退' : '已回退'}）` : '；这批已全部退回';
+    toast.value = `已回退选中 ${picks.length} 行：删除 ${r.deleted} 行、还原 ${r.restored} 行${r.skipped.length ? `，跳过 ${r.skipped.length} 行（已被后续修改）` : ''}${left}`;
+    setTimeout(() => { toast.value = ''; }, 5600);
+    batches.confirmingSel = '';
     await Promise.all([loadBatches(), loadMeta(), load()]);
   } catch (e: any) {
     batches.error = e?.message ?? '回退失败';
@@ -1016,6 +1117,14 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </div>
         <div class="dlg-body">
           <div v-if="imp.error" class="form-err">{{ imp.error }}</div>
+          <div v-if="imp.retryOf" class="imp-retrybar">
+            <span>
+              正在重试批次 <code>#{{ imp.retryOf }}</code>
+              <template v-if="imp.retryFile">（原文件：{{ imp.retryFile }}）</template>：
+              导入后会作为「重试」接在这条链上，导入记录里能看出"哪次是修正版"。
+            </span>
+            <button class="btn ghost imp-revert" @click="imp.retryOf = ''; imp.retryFile = ''">取消重试关联</button>
+          </div>
           <div class="imp-bar">
             <label class="btn primary file-btn">
               {{ imp.parsing ? '解析中…' : '选择文件（.xlsx / .csv）' }}
@@ -1074,10 +1183,14 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button class="btn ghost" @click="imp.open = false">取消</button>
           <button
             class="btn primary"
-            :disabled="!imp.preview || imp.importing || (imp.preview.summary.insert + imp.preview.summary.update) === 0"
+            :disabled="!imp.preview || imp.importing || ((imp.preview.summary.insert + imp.preview.summary.update) === 0 && !imp.retryOf)"
             @click="commitImport"
           >
-            {{ imp.importing ? '导入中…' : imp.preview ? `导入 ${imp.preview.summary.insert + imp.preview.summary.update} 行并重算` : '导入' }}
+            <template v-if="imp.importing">导入中…</template>
+            <template v-else-if="!imp.preview">导入</template>
+            <template v-else-if="imp.retryOf && imp.preview.summary.insert + imp.preview.summary.update === 0">记录重试（无差异）</template>
+            <template v-else-if="imp.retryOf">重试导入 {{ imp.preview.summary.insert + imp.preview.summary.update }} 行并重算</template>
+            <template v-else>导入 {{ imp.preview.summary.insert + imp.preview.summary.update }} 行并重算</template>
           </button>
         </div>
       </div>
@@ -1099,50 +1212,97 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <div v-else-if="!batches.rows.length" class="imp-empty">
             还没有导入记录。用「批量导入编制」导入一次，这里就会出现批次。
           </div>
-          <div v-else class="imp-tbl-wrap">
-            <table class="tbl imp-tbl">
-              <thead>
-                <tr><th>时间</th><th>文件</th><th>行数</th><th>影响区间</th><th>状态</th><th>操作</th></tr>
-              </thead>
-              <tbody>
-                <tr v-for="b in batches.rows" :key="b.id">
-                  <td class="mono dim nowrap">{{ b.createdAt.slice(0, 16).replace('T', ' ') }}</td>
-                  <td>
-                    {{ b.fileName }}
-                    <i class="imp-msg" v-if="b.items.length">
-                      {{ b.items.slice(0, 2).map(fmtBatchItem).join('；') }}
-                      <template v-if="b.items.length > 2">；等 {{ b.items.length }} 行</template>
-                    </i>
-                  </td>
-                  <td class="num">{{ b.insert + b.update }}</td>
-                  <td class="mono dim nowrap">{{ b.minDay }} ~ {{ b.maxDay }}</td>
-                  <td>
-                    <span class="badge" :class="b.status === 'applied' ? 'st-ok' : 'st-offline'">
-                      {{ b.status === 'applied' ? '已生效' : '已回退' }}
-                    </span>
-                    <i class="imp-msg" v-if="b.status === 'reverted' && b.revertBy">
-                      {{ b.revertBy }} · {{ (b.revertAt || '').slice(0, 16).replace('T', ' ') }}
-                    </i>
-                    <i class="imp-msg" v-if="b.skipped.length">回退时跳过 {{ b.skipped.length }} 行（已被后续修改）</i>
-                  </td>
-                  <td>
-                    <button
-                      v-if="b.status === 'applied'"
-                      class="btn ghost imp-revert"
-                      :class="{ danger: batches.confirming === b.id }"
-                      :disabled="batches.busy === b.id"
-                      @click="doRevert(b)"
-                    >
-                      {{ batches.busy === b.id ? '回退中…' : batches.confirming === b.id ? '确认回退整批？' : '回退整批' }}
-                    </button>
-                    <span v-else class="dim">—</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+          <div v-else class="imp-tbl-wrap bat-wrap">
+            <section v-for="b in batches.rows" :key="b.id" class="bat">
+              <header class="bat-h">
+                <div class="bat-t">
+                  <span class="badge" :class="statusClass(b)">{{ statusText(b) }}</span>
+                  <b class="bat-file">{{ b.fileName }}</b>
+                </div>
+                <div class="bat-a">
+                  <span class="dim nowrap">改 {{ b.insert + b.update }} 行 · {{ b.minDay }} ~ {{ b.maxDay }}</span>
+                  <button
+                    v-if="b.status !== 'applied' && b.written > 0"
+                    class="btn ghost imp-revert"
+                    :disabled="batches.busy === b.id"
+                    @click="retryBatch(b)"
+                  >按此表重试</button>
+                  <button
+                    v-if="pickedItems(b).length"
+                    class="btn ghost imp-revert"
+                    :class="{ danger: batches.confirmingSel === `sel:${b.id}` }"
+                    :disabled="batches.busy === b.id"
+                    @click="doRevertPicked(b)"
+                  >
+                    {{ batches.busy === b.id ? '回退中…' : batches.confirmingSel === `sel:${b.id}` ? `确认回退选中 ${pickedItems(b).length} 行？` : `回退选中 ${pickedItems(b).length} 行` }}
+                  </button>
+                  <button
+                    v-if="b.status !== 'reverted' && b.written > 0"
+                    class="btn ghost imp-revert"
+                    :class="{ danger: batches.confirming === b.id }"
+                    :disabled="batches.busy === b.id"
+                    @click="doRevert(b)"
+                  >
+                    {{ batches.busy === b.id ? '回退中…' : batches.confirming === b.id ? '确认回退整批？' : b.status === 'partial' ? `回退剩余 ${b.total - b.reverted} 行` : '回退整批' }}
+                  </button>
+                </div>
+              </header>
+
+              <div class="bat-meta">
+                <span class="mono dim nowrap">{{ (b.createdAt || '').slice(0, 16).replace('T', ' ') }}</span>
+                <span class="dim nowrap">{{ b.operator }}</span>
+                <span v-if="b.retryOf" class="bat-link">重试自 <code>#{{ b.retryOf }}</code></span>
+                <span v-if="b.retriedBy" class="bat-link">已被 <code>#{{ b.retriedBy }}</code> 重试导入</span>
+                <span v-if="b.status !== 'applied'" class="dim">
+                  已退 {{ b.reverted }} / {{ b.total }} 行<template v-if="b.revertBy"> · {{ b.revertBy }} {{ (b.revertAt || '').slice(0, 16).replace('T', ' ') }}</template>
+                </span>
+                <span v-if="b.written === 0" class="dim">这一批没有可执行的改动（重试时与库内一致），仅作留痕</span>
+                <span v-if="b.skipped.length" class="imp-msg inline" :title="b.skipped.join('\n')">回退跳过 {{ b.skipped.length }} 行（已被后续修改或已退过，悬停看原因）</span>
+              </div>
+
+              <table class="tbl imp-tbl bat-items">
+                <thead>
+                  <tr>
+                    <th class="imp-ck">
+                      <input
+                        type="checkbox"
+                        :checked="allPicked(b)"
+                        :disabled="b.items.every((it) => it.reverted)"
+                        @change="toggleAll(b)"
+                        title="全选可退的行"
+                      />
+                    </th>
+                    <th>部门</th><th>生效日</th><th>改动</th><th>状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="it in b.items" :key="`${it.deptId}@${it.effectiveDay}`" :class="{ 'imp-row-reverted': it.reverted }">
+                    <td class="imp-ck">
+                      <input type="checkbox" :checked="isPicked(b, it)" :disabled="it.reverted" @change="togglePick(b, it)" />
+                    </td>
+                    <td>{{ it.deptName || it.deptId }}</td>
+                    <td class="mono">{{ it.effectiveDay }}</td>
+                    <td class="num">
+                      <template v-if="it.action === 'update'">
+                        <span class="imp-old">{{ it.oldPlan ?? '—' }}</span>
+                        <span class="imp-arrow">→</span>
+                        <b>{{ it.newPlan }}</b>
+                      </template>
+                      <template v-else>
+                        <span class="imp-old">新增</span><span class="imp-arrow">→</span><b>{{ it.newPlan }}</b>
+                      </template>
+                    </td>
+                    <td>
+                      <span class="badge" :class="it.reverted ? 'st-offline' : 'st-ok'">{{ it.reverted ? '已退回' : '生效中' }}</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
           </div>
           <p class="imp-hint" style="margin-top: 10px">
-            回退只撤回「这次写过、且之后没人再改过」的行；同一部门同一天若已被后续导入或补录覆盖，会跳过并在状态里说明，不会抹掉别人的修改。
+            回退只撤回「这次写过、且之后没人再改过」的行；同一部门同一天若已被后续导入或补录覆盖，会跳过并在状态里说明，不会抹掉别人的修改。<br />
+            一批里只错几行时，勾上那几行点「回退选中」即可，不用整批退；退完拿修正后的表点「按此表重试」，新批次会挂在原批次下面。
           </p>
         </div>
         <div class="dlg-f">
@@ -1359,6 +1519,44 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .imp-old { color: #7d9dc4; }
 .imp-arrow { margin: 0 5px; color: #4f6b8c; }
 .imp-revert { height: 24px; padding: 0 10px; font-size: 11px; }
+
+/* 重试横幅：导入弹窗顶上，明确"这次是修正版" */
+.imp-retrybar {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 12px; padding: 9px 12px; border-radius: 3px;
+  border: 1px solid rgba(57, 214, 246, 0.32); background: rgba(57, 214, 246, 0.08);
+  font-size: 11px; line-height: 1.7; color: #a9c8e6;
+}
+.imp-retrybar code { padding: 1px 4px; border-radius: 2px; background: rgba(57, 214, 246, 0.14); color: #7fe3ff; }
+
+/* 批次卡片：一个批次 = 一件事，行级可退，所以不能再压在六列表格里 */
+.bat-wrap { max-height: 520px; padding: 10px; display: flex; flex-direction: column; gap: 12px; }
+.bat { border: 1px solid rgba(80, 130, 200, 0.22); border-radius: 3px; background: rgba(10, 24, 44, 0.45); }
+.bat-h {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  flex-wrap: wrap; row-gap: 6px;
+  padding: 8px 10px; border-bottom: 1px solid rgba(80, 130, 200, 0.14);
+  background: rgba(30, 60, 100, 0.18);
+}
+.bat-t { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+/* 徽标在卡片头里被 flex 压缩会竖着断字（"已生效"断成"已生/效"），必须禁换行 */
+.bat .badge { white-space: nowrap; flex-shrink: 0; }
+.bat-h .btn { flex-shrink: 0; }
+.bat-file { font-size: 12px; color: #d7e7f8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 300px; }
+.bat-a { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.bat-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 6px 10px 2px; font-size: 10.5px; }
+.bat-link { color: #7fe3ff; }
+.bat-link code { padding: 1px 4px; border-radius: 2px; background: rgba(57, 214, 246, 0.12); }
+.bat-items { border: 0; }
+.bat-items th, .bat-items td { padding: 5px 8px; }
+.bat-items thead th { position: sticky; top: 0; background: #0d1b2e; z-index: 1; }
+.imp-ck { width: 30px; text-align: center; }
+.imp-ck input { width: 13px; height: 13px; accent-color: #39d6f6; cursor: pointer; }
+.imp-row-reverted td { opacity: 0.72; }
+/* 退回的行在"改动"列打删除线：数字还在（历史要留痕），但一眼看出已经不是现行值 */
+.imp-row-reverted td:nth-child(4) b { text-decoration: line-through; text-decoration-color: rgba(255, 141, 132, 0.8); }
+.imp-row-reverted td:first-child { opacity: 1; }
+.imp-msg.inline { display: inline; margin-top: 0; }
 .imp-revert.danger { border-color: rgba(255, 90, 110, 0.55); color: #ff8d84; }
 .nowrap { white-space: nowrap; }
 .imp-tbl .badge { white-space: nowrap; }
