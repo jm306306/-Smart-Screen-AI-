@@ -11,6 +11,7 @@ const PUBLIC_PREFIXES = [
   '/api/auth/health',
   '/api/mock/',
   '/api/health',
+  '/api/public/lims/',
 ];
 
 /** 只允许管理端：后台的全域写读都在这里（含用户、角色、字典、配置、审计） */
@@ -51,6 +52,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/reports$/, 'lims:report:create'],
   ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/sign$/, 'lims:report'],
   ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/void$/, 'lims:report:void'],
+  // 我的签名档案：只有本人读写，但仍然要求是实验室域账号（lims:task 是 lab 三个账号的基础权限）
+  ['GET', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
+  ['PUT', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
+  ['DELETE', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

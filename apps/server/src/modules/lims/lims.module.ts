@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AdminModule } from '../admin/admin.module';
 import { DataPlatformModule } from '../data-platform/data-platform.module';
 import { LimsController } from './lims.controller';
+import { LimsPublicController } from './lims-public.controller';
 import { LimsService } from './lims.service';
 
 /**
@@ -12,7 +13,7 @@ import { LimsService } from './lims.service';
  */
 @Module({
   imports: [DataPlatformModule, AdminModule],
-  controllers: [LimsController],
+  controllers: [LimsController, LimsPublicController],
   providers: [LimsService],
   exports: [LimsService],
 })

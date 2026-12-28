@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { LimsService } from './lims.service';
 
 /**
@@ -129,5 +129,26 @@ export class LimsController {
   @Post('audit/verify')
   verifyAudit() {
     return this.lims.verifyAudit();
+  }
+
+  // ── 我的签名档案 ──────────────────────────────────────────────
+  // 只有本人能读写自己的签名图；管理员也不行（签名是要担责的，不能代画）
+
+  @Get('signature')
+  mySignature(@Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.mySignature(String(u.account ?? ''));
+  }
+
+  @Put('signature')
+  saveSignature(@Body() body: any, @Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.saveSignature(body, { account: u.account, name: u.name });
+  }
+
+  @Delete('signature')
+  clearSignature(@Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.clearSignature({ account: u.account, name: u.name });
   }
 }

@@ -12,7 +12,7 @@
  *  - 四眼原则在界面上先提示（同一人签下一步时按钮置灰并说明原因），别让人点了才 403
  *  - 审计链的"校验"是主动操作，不是自动跑：客户验的时候要能看见"从第几条断的"
  */
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
 import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
@@ -319,8 +319,115 @@ async function submitSign() {
   }
 }
 
-/** 同一人签下一步时先说清楚为什么点不下去，别让人点了才 403 */
-function blockedReason(t: TaskRow) {
+// ── 我的签名档案 ────────────────────────────────────────────
+/**
+ * 手写签名图是"签名长什么样"，不是"签名算不算数"：
+ * 算数靠的仍是 账号 + 重输密码 + 内容指纹 + 不可回退的签名链。
+ * 所以这里只让本人画/存自己的签名，管理员也不能代画。
+ */
+const mySig = ref<{ has: boolean; image: string | null }>({ has: false, image: null });
+const sig = reactive({ open: false, error: '', saving: false, dirty: false });
+const pad = ref<HTMLCanvasElement | null>(null);
+let inked = false;
+let drawing = false;
+
+function paintPad() {
+  const c = pad.value;
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.clearRect(0, 0, c.width, c.height);
+  inked = false;
+  const img = mySig.value.image;
+  if (!img) return;
+  const im = new Image();
+  im.onload = () => { ctx.drawImage(im, 0, 0, c.width, c.height); sig.dirty = false; };
+  im.src = img;
+}
+
+async function openSig() {
+  sig.open = true; sig.error = ''; sig.saving = false; sig.dirty = false;
+  await nextTick();
+  paintPad();
+  try {
+    const res = await limsApi.mySignature();
+    mySig.value = { has: res.has, image: res.image };
+    paintPad();
+  } catch (e: any) {
+    sig.error = e?.message ?? '签名档案加载失败';
+  }
+}
+
+function padPoint(e: PointerEvent) {
+  const c = pad.value!;
+  const r = c.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (c.width / r.width), y: (e.clientY - r.top) * (c.height / r.height) };
+}
+function padDown(e: PointerEvent) {
+  const c = pad.value;
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  drawing = true;
+  try { c.setPointerCapture(e.pointerId); } catch { /* 合成事件没有活跃指针，忽略 */ }
+  const p = padPoint(e);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.2; ctx.strokeStyle = '#1b2a3a';
+  ctx.beginPath(); ctx.moveTo(p.x, p.y);
+}
+function padMove(e: PointerEvent) {
+  if (!drawing) return;
+  const ctx = pad.value?.getContext('2d');
+  if (!ctx) return;
+  const p = padPoint(e);
+  ctx.lineTo(p.x, p.y); ctx.stroke();
+  inked = true; sig.dirty = true;
+}
+function padUp() { drawing = false; }
+function padClear() {
+  const c = pad.value;
+  if (!c) return;
+  c.getContext('2d')?.clearRect(0, 0, c.width, c.height);
+  inked = false; sig.dirty = true; mySig.value = { has: false, image: null };
+}
+async function saveSig() {
+  const c = pad.value;
+  if (!c) return;
+  sig.error = '';
+  const data = c.toDataURL('image/png');
+  if (!inked && data.length < 1200) { sig.error = '先在框里手写签名，再保存'; return; }
+  sig.saving = true;
+  try {
+    const res = await limsApi.saveSignature(data);
+    mySig.value = { has: true, image: res.image };
+    sig.open = false;
+    say('手写签名已保存：之后你签发时会自动带上这份签名图');
+  } catch (e: any) {
+    sig.error = e?.message ?? '保存失败';
+  } finally {
+    sig.saving = false;
+  }
+}
+async function removeSig() {
+  try {
+    await limsApi.clearSignature();
+    mySig.value = { has: false, image: null };
+    paintPad();
+    say('签名图已删除：之后只按账号 + 密码签名');
+  } catch (e: any) {
+    sig.error = e?.message ?? '删除失败';
+  }
+}
+/** 打印纸上把 16 位验真码按 4 位分组，方便客户电话里念 */
+function fmtCode(code?: string) {
+  return (code ?? '').replace(/(.{4})/g, '$1 ').trim();
+}
+/** 纸上只印站点 + 路由，编号和验真码已经单独列出来，整条 URL 太长会挤爆一行 */
+function verifyBase(url?: string) {
+  const base = (url ?? '').split('#')[0];
+  return base ? `${base}#/lims/verify` : '';
+}
+
+/** 同一人签下一步时先说清楚为什么点不下去，别让人点了才 403 */function blockedReason(t: TaskRow) {
   if (!t.lastSigner) return '';
   return t.lastSigner === me.name ? `上一步是「${t.lastSigner}」签的，四眼原则要求换人` : '';
 }
@@ -388,6 +495,7 @@ onMounted(async () => {
     const boot = await getBootstrap();
     me.role = boot.user.role; me.perms = boot.user.perms; me.name = boot.user.name;
   } catch { /* 无会话时下面的请求会给出 401 文案 */ }
+  limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
   await reloadAll();
 });
 watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; void load(); });
@@ -406,6 +514,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           <span class="search-ico">⌕</span>
           <input v-model="keyword" placeholder="单号 / 客户 / 样品编号 / 项目" @keyup.enter="load" />
         </div>
+        <button class="btn ghost" @click="openSig">✎ 我的签名<span v-if="mySig.has" class="dot-ok" /></button>
         <button class="btn ghost" :class="{ loading }" @click="reloadAll">刷新</button>
         <button v-if="tab === 'entrusts' && can('lims:entrust:create')" class="btn primary" @click="openCreate">＋ 新建任务单</button>
         <button v-if="tab === 'reports' && can('lims:report:create')" class="btn primary" @click="openGen">＋ 生成报告</button>
@@ -723,10 +832,27 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             <div v-if="rpt.data.note" class="p-note">备注：{{ rpt.data.note }}</div>
 
             <div class="p-signs">
-              <div class="p-sign"><span>编制</span><b>{{ rpt.data.createdBy }}</b><i>{{ rpt.data.createdAt }}</i></div>
-              <div class="p-sign"><span>校核</span><b>{{ signOf('check')?.signerName || '—' }}</b><i>{{ signOf('check')?.signedAt || '未签' }}</i></div>
-              <div class="p-sign"><span>审核</span><b>{{ signOf('review')?.signerName || '—' }}</b><i>{{ signOf('review')?.signedAt || '未签' }}</i></div>
-              <div class="p-sign"><span>批准</span><b>{{ signOf('approve')?.signerName || '—' }}</b><i>{{ signOf('approve')?.signedAt || '未签' }}</i></div>
+              <div class="p-sign"><span>编制</span><div class="p-sign-img" /><b>{{ rpt.data.createdBy }}</b><i>{{ rpt.data.createdAt }}</i></div>
+              <div v-for="row in [
+                { step: 'check', label: '校核' }, { step: 'review', label: '审核' }, { step: 'approve', label: '批准' },
+              ]" :key="row.step" class="p-sign">
+                <span>{{ row.label }}</span>
+                <div class="p-sign-img">
+                  <img v-if="signOf(row.step)?.image" :src="signOf(row.step)!.image!" alt="" />
+                </div>
+                <b>{{ signOf(row.step)?.signerName || '—' }}</b>
+                <i>{{ signOf(row.step)?.signedAt || '未签' }}</i>
+              </div>
+            </div>
+            <div class="p-verify">
+              <img v-if="rpt.data.verify.qr" class="p-qr" :src="rpt.data.verify.qr" alt="报告验真二维码" />
+              <div class="p-verify-copy">
+                <b>报告验真</b>
+                <span>扫码打开验真页；也可在浏览器输入下方网址</span>
+                <span class="mono">{{ verifyBase(rpt.data.verify.url) }}</span>
+                <span>编号 <b class="mono">{{ rpt.data.no }}</b>　验真码 <b class="mono">{{ fmtCode(rpt.data.verify.code) }}</b></span>
+                <span class="mono">内容指纹 SHA-1 {{ rpt.data.verify.digest }}</span>
+              </div>
             </div>
             <div class="p-foot">
               <span>本报告仅对来样负责；未经签发人书面同意不得部分复制。</span>
@@ -816,6 +942,34 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       </div>
     </div>
 
+    <!-- 我的签名 -->
+    <div v-if="sig.open" class="mask" @click.self="sig.open = false">
+      <div class="modal sig-modal">
+        <header><b>我的手写签名</b><button class="x" @click="sig.open = false">×</button></header>
+        <div class="body">
+          <div v-if="sig.error" class="err sm"><span>{{ sig.error }}</span></div>
+          <div class="sig-note">
+            <b>{{ me.name }}</b>
+            <span>签名图只是纸面上的"样子"；签名算不算数，靠的是账号 + 重输密码 + 内容指纹 + 签名链。</span>
+          </div>
+          <div class="pad-wrap">
+            <canvas ref="pad" width="600" height="200" class="pad"
+              @pointerdown.prevent="padDown" @pointermove.prevent="padMove" @pointerup="padUp" @pointerleave="padUp" />
+            <span v-if="!mySig.has && !sig.dirty" class="pad-hint">在框内用鼠标或手写笔签名</span>
+            <span class="pad-line" />
+          </div>
+          <div class="hint-line">建议签在横线上、别顶到边：打印到 A4 时签名框只有 28mm 高。</div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="padClear">清空重写</button>
+          <button v-if="mySig.has" class="btn ghost" @click="removeSig">删除签名图</button>
+          <span class="grow" />
+          <button class="btn ghost" @click="sig.open = false">取消</button>
+          <button class="btn primary" :class="{ loading: sig.saving }" @click="saveSig">保存签名</button>
+        </footer>
+      </div>
+    </div>
+
     <!-- 签名 -->
     <div v-if="sign.open" class="mask" @click.self="sign.open = false">
       <div class="modal sm">
@@ -834,7 +988,12 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             <span>判定</span><b>{{ sign.task?.judge === 'pass' ? '合格' : sign.task?.judge === 'fail' ? '超标' : '不判定' }}</b>
             <span>签名人</span><b>{{ me.name }}</b>
           </div>
-          <label class="field"><span>登录密码 *（签名不认会话，必须本人再输一次）</span><input v-model="sign.password" class="inp" type="password" placeholder="输入你的登录密码" @keyup.enter="submitSign" /></label>
+          <div class="sign-stamp">
+            <span>本次签名的纸面样子</span>
+            <div class="sign-stamp-img"><img v-if="mySig.has" :src="mySig.image!" alt="我的签名" /><i v-else>未设置手写签名</i></div>
+            <button v-if="!mySig.has" class="btn mini ghost" @click="openSig">现在去签名</button>
+          </div>
+          <label class="field"><span>登录密码 *（签名不认会话，必须本人再输一次）</span><input v-model="sign.password" class="inp" type="password" autocomplete="new-password" placeholder="输入你的登录密码" @keyup.enter="submitSign" /></label>
           <label class="field"><span>意见</span><input v-model="sign.reason" class="inp" placeholder="数据与原始记录一致 / 方法与限值核对无误 …" /></label>
           <div class="hint-line">{{ sign.kind === 'report' ? '报告签名绑定整份快照的哈希：签发后再改任何检测数据，这份报告的签名都对不上。' : '签名会绑定当前结果的哈希：签完之后这条数据就锁死，改数需要走变更申请。' }}</div>
         </div>
@@ -1050,6 +1209,26 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .p-sign span { font-size: 10.5px; color: #7c8ea0; }
 .p-sign b { font-size: 13px; }
 .p-sign i { font-style: normal; font-size: 10px; color: #7c8ea0; }
+.p-sign-img { height: 34px; display: flex; align-items: center; justify-content: center; margin: 2px 0; }
+.p-sign-img img { max-height: 32px; max-width: 100%; object-fit: contain; }
+.p-verify { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding-top: 10px; border-top: 1px dashed #c3d1dc; }
+.p-qr { width: 74px; height: 74px; display: block; }
+.p-verify-copy { display: flex; flex-direction: column; gap: 2px; font-size: 10px; line-height: 1.5; color: #5b6b7b; }
+.p-verify-copy b { font-size: 11px; color: #1b2a3a; }
+.p-verify-copy .mono { font-size: 9.5px; word-break: break-all; }
+.dot-ok { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: #2fb36b; vertical-align: middle; }
+.sig-modal { width: 660px; }
+.sig-note { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 12px; color: #a9c1d6; }
+.sig-note b { font-size: 14px; color: #e6f2ff; }
+.pad-wrap { position: relative; border: 1px dashed #3c7899; border-radius: 8px; background: #fff; padding: 6px; }
+.pad { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }
+.pad-hint { position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%); font-size: 13px; color: #9fb2c2; pointer-events: none; }
+.pad-line { position: absolute; left: 8%; right: 8%; bottom: 26%; height: 1px; background: #d5dfe8; pointer-events: none; }
+.sign-stamp { display: flex; align-items: center; gap: 10px; margin: 10px 0 12px; padding: 8px 10px; border: 1px solid rgba(60, 120, 160, .35); border-radius: 8px; }
+.sign-stamp > span { font-size: 12px; color: #8fa9c0; flex: 0 0 auto; }
+.sign-stamp-img { flex: 1; height: 44px; display: flex; align-items: center; justify-content: center; background: #fff; border-radius: 6px; }
+.sign-stamp-img img { max-height: 40px; max-width: 100%; object-fit: contain; }
+.sign-stamp-img i { font-style: normal; font-size: 12px; color: #8b98a5; }
 .p-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 8px;
   border-top: 1px solid #d6e0e8; font-size: 10px; color: #7c8ea0; }
 .rpt-actions { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid rgba(48, 88, 120, .5); }

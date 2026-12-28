@@ -81,6 +81,8 @@ export interface TaskRow {
 export interface SignRow {
   id: string; step: string; signerName: string; signerAccount: string;
   reason: string | null; payloadHash: string; hash: string; signedAt: string;
+  /** 签名时点的手写签名图（data:image/png;base64）；没设签名的账号为空 */
+  image?: string | null;
 }
 
 export interface ReportRow {
@@ -109,6 +111,8 @@ export interface ReportDetail {
   voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
   snapshot: ReportSnapshot; signs: SignRow[];
   labels: Record<string, string>; steps: LimsSignStep[];
+  /** 纸面验真块：短码给人念、二维码给扫码、URL 给复制 */
+  verify: { code: string; digest: string; url: string; qr: string | null };
 }
 export interface AuditRow {
   id: string; entity: string; entityId: string | null; action: string;
@@ -187,4 +191,34 @@ export const limsApi = {
   verifyAudit: () => req<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number }>(
     '/api/admin/lims/audit/verify', { method: 'POST' },
   ),
+  /** 我的签名档案：只有本人能读写 */
+  mySignature: () => req<{ has: boolean; image: string | null; updatedAt: string | null }>('/api/admin/lims/signature'),
+  saveSignature: (image: string) =>
+    req<{ has: boolean; image: string; updatedAt: string }>('/api/admin/lims/signature', {
+      method: 'PUT', body: JSON.stringify({ image }),
+    }),
+  clearSignature: () => req<{ has: boolean; image: null; updatedAt: null }>('/api/admin/lims/signature', { method: 'DELETE' }),
 };
+
+export interface VerifyResult {
+  found: boolean;
+  valid: boolean;
+  reasons?: string[];
+  reason?: string;
+  no?: string; title?: string; client?: string; contractNo?: string | null;
+  categoryName?: string | null; standardCode?: string | null;
+  status?: string; statusLabel?: string; issuedAt?: string | null;
+  voidedAt?: string | null; voidReason?: string | null; supersedesNo?: string | null;
+  conclusion?: string | null; digest?: string; digestMatch?: boolean | null;
+  signs?: Array<{ step: string; label: string; name: string; at: string; hash: string }>;
+  chainOk?: boolean;
+}
+
+/** 对外验真：公开接口，不带后台登录态（客户手机扫码打开的就是这个） */
+export async function verifyPublicReport(no: string, d?: string): Promise<VerifyResult> {
+  const p = new URLSearchParams();
+  if (d) p.set('d', d);
+  const res = await fetch(`/api/public/lims/verify/${encodeURIComponent(no)}${p.toString() ? `?${p}` : ''}`);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as VerifyResult;
+}

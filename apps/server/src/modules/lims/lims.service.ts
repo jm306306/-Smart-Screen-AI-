@@ -18,6 +18,13 @@ import { DatabaseService } from '../data-platform/db/database.service';
 // 私有化部署默认一套实例一个租户。共享 SaaS 模式将在后续把租户改为请求级上下文。
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 
+/** 报告二维码里写的对外地址（客户手机扫码要能打开；私有化部署改成对外的域名） */
+const PUBLIC_BASE = (process.env.SSAI_PUBLIC_BASE?.trim() || 'http://localhost:5173').replace(/\/+$/, '');
+
+// qrcode 没有自带类型声明，按 CommonJS 取，只用来把验真链接画成二维码
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const QRCode = require('qrcode') as { toDataURL(text: string, opts?: Record<string, unknown>): Promise<string> };
+
 /** 检测项状态机：只允许沿这条线走，不允许回退或跳跃 */
 export const TASK_FLOW = ['pending', 'entered', 'crossed', 'reviewed', 'approved'] as const;
 export type TaskStatus = (typeof TASK_FLOW)[number];
@@ -201,6 +208,16 @@ CREATE TABLE IF NOT EXISTS lims_sign (
   signed_at TEXT NOT NULL
 );
 
+-- 签字人签名档案：手写签名图（data:image/png;base64）。签名时会把当时的图"拍"进 lims_sign。
+CREATE TABLE IF NOT EXISTS lims_sign_profile (
+  tenant_id TEXT NOT NULL,
+  account TEXT NOT NULL,
+  name TEXT,
+  image TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, account)
+);
+
 CREATE TABLE IF NOT EXISTS lims_audit (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -238,6 +255,10 @@ function day(): string {
 function sha1(s: string): string {
   return createHash('sha1').update(s).digest('hex').slice(0, 24);
 }
+/** 完整 40 位摘要：验真要比完整值，不能只比截断的前 24 位 */
+function sha1Full(s: string): string {
+  return createHash('sha1').update(s).digest('hex');
+}
 function num(v: unknown): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
@@ -270,6 +291,10 @@ export class LimsService implements OnModuleInit {
       ['void_reason', 'TEXT'],
     ];
     for (const [name, ddl] of add) if (!cols.has(name)) this.db.exec(`ALTER TABLE lims_report ADD COLUMN ${name} ${ddl}`);
+
+    // 签名图快照：签的时候长什么样就存什么样，之后改档案不会改写历史签名
+    const signCols = has('lims_sign');
+    if (!signCols.has('signer_image')) this.db.exec('ALTER TABLE lims_sign ADD COLUMN signer_image TEXT');
   }
 
   // ── 基础数据 ────────────────────────────────────────────────
@@ -669,9 +694,44 @@ export class LimsService implements OnModuleInit {
       rows: rows.map((r) => ({
         id: r.id, step: r.step, signerName: r.signer_name, signerAccount: r.signer_account,
         reason: r.reason, payloadHash: r.payload_hash, hash: r.hash, signedAt: r.signed_at,
+        /** 签名时点拍下来的手写签名图（可能为空：只用账号+密码签，不带手写体） */
+        image: r.signer_image ?? null,
       })),
       chainOk: ok,
     };
+  }
+
+  /** 我的签名档案：手写签名图只有本人能看、能改 */
+  mySignature(account: string) {
+    const row = this.db.get<any>(
+      'SELECT image, name, updated_at FROM lims_sign_profile WHERE tenant_id = ? AND account = ?', TENANT, account,
+    );
+    return { has: !!row, image: row?.image ?? null, updatedAt: row?.updated_at ?? null };
+  }
+
+  saveSignature(body: any, actor: { account?: string; name?: string }) {
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    const image = String(body?.image ?? '');
+    if (!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image)) {
+      throw new BadRequestException('签名图必须是手写生成的 PNG');
+    }
+    // 白底 600×200 的线稿 PNG 一般在 6–15KB；300KB 已经远超正常手写
+    if (image.length > 400_000) throw new BadRequestException('签名图太大（约 300KB 上限），请重新手写');
+    const t = now();
+    this.db.run(
+      `INSERT INTO lims_sign_profile (tenant_id, account, name, image, updated_at) VALUES (?,?,?,?,?)
+       ON CONFLICT(tenant_id, account) DO UPDATE SET image = excluded.image, name = excluded.name, updated_at = excluded.updated_at`,
+      TENANT, actor.account, actor.name ?? '-', image, t,
+    );
+    this.audit('sign', actor.account, 'sign.profile.save', { bytes: image.length }, actor.account);
+    return { has: true, image, updatedAt: t };
+  }
+
+  clearSignature(actor: { account?: string; name?: string }) {
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    this.db.run('DELETE FROM lims_sign_profile WHERE tenant_id = ? AND account = ?', TENANT, actor.account);
+    this.audit('sign', actor.account, 'sign.profile.clear', {}, actor.account);
+    return { has: false, image: null, updatedAt: null };
   }
 
   listAudit(q: { entityId?: string; action?: string; limit?: string }) {
@@ -830,11 +890,12 @@ export class LimsService implements OnModuleInit {
     const payloadHash = sha1(JSON.stringify(payload));
     const prevHash = last?.hash ?? '';
     const hash = sha1([prevHash, payloadHash, actor.id, t].join('|'));
+    const image = this.signatureImage(actor.account);
     this.db.transaction(() => {
       this.db.run(
-        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         `sig-${randomUUID().slice(0, 8)}`, TENANT, 'task', taskId, stepKey, actor.id ?? '-', actor.account ?? '-',
-        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t,
+        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t, image,
       );
       const col = stepKey === 'cross' ? 'crossed_at' : stepKey === 'review' ? 'reviewed_at' : 'approved_at';
       this.db.run(`UPDATE lims_task SET status = ?, ${col} = ?, updated_at = ? WHERE id = ?`, rule.to, t, t, taskId);
@@ -968,9 +1029,13 @@ export class LimsService implements OnModuleInit {
     };
   }
 
-  reportDetail(id: string) {
+  async reportDetail(id: string) {
     const r = this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!r) throw new NotFoundException('报告不存在');
+    const signs = this.signs(id, 'report').rows;
+    const digest = sha1Full(r.snapshot);
+    const code = digest.slice(0, 16).toUpperCase();
+    const url = this.verifyUrl(r.no, code);
     return {
       id: r.id, no: r.no, entrustId: r.entrust_id, title: r.title, client: r.client,
       contractNo: r.contract_no, categoryName: r.category_name, standardCode: r.standard_code,
@@ -980,9 +1045,65 @@ export class LimsService implements OnModuleInit {
       supersedesNo: r.supersedes ? (this.db.get<any>('SELECT no FROM lims_report WHERE id = ?', r.supersedes)?.no ?? null) : null,
       voidedAt: r.voided_at ?? null, voidedBy: r.voided_by ?? null, voidReason: r.void_reason ?? null,
       snapshot: JSON.parse(r.snapshot || '{}'),
-      signs: this.signs(id, 'report').rows,
+      signs,
       labels: REPORT_STATUS_LABEL,
       steps: REPORT_STEPS,
+      /** 纸面右下角的验真块：短码给人念，二维码给扫码，URL 给点不开二维码的邮件客户端 */
+      verify: { code, digest: digest.slice(0, 16), url, qr: await this.qrDataUrl(url) },
+    };
+  }
+
+  /**
+   * 报告验真（对外，不需要登录）。
+   *
+   * 客户拿到 PDF 后扫码 → 打开验真页 → 服务端用"库里存的快照原文"重算摘要，
+   * 和二维码里带的摘要比对：
+   *  - 比对不一致 = 这份 PDF 的内容被改过（或者压根不是这里出的）
+   *  - 状态已作废 = 内容真，但这份报告已经失效
+   * 注意口径：这是"系统内可靠电子签名"的验真，不是 CA 证书验签；后接 CA 时在这里换实现即可。
+   */
+  verifyReport(no: string, d?: string) {
+    const r = this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id = ? AND no = ?', TENANT, String(no ?? '').trim());
+    if (!r) {
+      return { found: false, valid: false, reason: '报告编号不存在：请核对编号，或联系出具机构确认' };
+    }
+    const digest = sha1Full(r.snapshot).slice(0, 16);
+    const claimed = String(d ?? '').trim().toUpperCase();
+    const digestMatch = claimed ? claimed === digest.toUpperCase() : null;
+    const signs = this.signs(r.id, 'report').rows.map((s) => ({
+      step: s.step,
+      label: REPORT_STEPS.find((x) => x.step === s.step)?.label ?? s.step,
+      name: s.signerName,
+      at: s.signedAt,
+      hash: s.hash,
+    }));
+    const status = r.status as ReportStatus;
+    const reasons: string[] = [];
+    if (digestMatch === false) reasons.push('内容指纹与二维码不一致：这份文件被改动过，不是本系统签发的原件');
+    if (status === 'void') reasons.push('这份报告已作废，内容仍可查，但不能再作为有效报告使用');
+    if (status !== 'approved' && status !== 'void') reasons.push(`报告尚未签发（当前：${REPORT_STATUS_LABEL[status] ?? status}）`);
+    if (!signs.length) reasons.push('没有签名记录：这份报告没走过签发流程');
+    return {
+      found: true,
+      valid: reasons.length === 0,
+      reasons,
+      no: r.no,
+      title: r.title,
+      client: r.client,
+      contractNo: r.contract_no,
+      categoryName: r.category_name,
+      standardCode: r.standard_code,
+      status,
+      statusLabel: REPORT_STATUS_LABEL[status] ?? status,
+      issuedAt: r.issued_at,
+      voidedAt: r.voided_at ?? null,
+      voidReason: r.void_reason ?? null,
+      supersedesNo: r.supersedes ? (this.db.get<any>('SELECT no FROM lims_report WHERE id = ?', r.supersedes)?.no ?? null) : null,
+      conclusion: r.conclusion,
+      digest,
+      digestMatch,
+      signs,
+      chainOk: this.signs(r.id, 'report').chainOk,
     };
   }
 
@@ -1016,11 +1137,12 @@ export class LimsService implements OnModuleInit {
     const payloadHash = sha1(JSON.stringify({ reportId: id, step: stepKey, snapshot: sha1(r.snapshot) }));
     const prevHash = last?.hash ?? '';
     const hash = sha1([prevHash, payloadHash, actor.id, t].join('|'));
+    const image = this.signatureImage(actor.account);
     this.db.transaction(() => {
       this.db.run(
-        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
         `sig-${randomUUID().slice(0, 8)}`, TENANT, 'report', id, stepKey, actor.id ?? '-', actor.account ?? '-',
-        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t,
+        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t, image,
       );
       this.db.run(
         'UPDATE lims_report SET status = ?, issued_at = ?, updated_at = ? WHERE id = ?',
@@ -1069,6 +1191,27 @@ export class LimsService implements OnModuleInit {
   }
 
   // ── 内部工具 ────────────────────────────────────────────────
+
+  /** 取签名档案里的手写图；签的瞬间复制进 lims_sign，之后改档案不影响历史签名 */
+  private signatureImage(account?: string): string | null {
+    if (!account) return null;
+    const row = this.db.get<any>(
+      'SELECT image FROM lims_sign_profile WHERE tenant_id = ? AND account = ?', TENANT, account,
+    );
+    return row?.image ?? null;
+  }
+
+  private verifyUrl(no: string, code: string): string {
+    return `${PUBLIC_BASE}/#/lims/verify?no=${encodeURIComponent(no)}&d=${code}`;
+  }
+
+  private async qrDataUrl(text: string): Promise<string | null> {
+    try {
+      return await QRCode.toDataURL(text, { margin: 0, width: 200, errorCorrectionLevel: 'M' });
+    } catch {
+      return null; // 二维码画不出来不阻断出报告，纸面还有短码和网址
+    }
+  }
 
   private nextNo(key: string) {
     const d = day().replace(/-/g, '');

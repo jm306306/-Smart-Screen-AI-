@@ -6,6 +6,8 @@ const router = createRouter({
   routes: [
     { path: '/lims', redirect: '/admin/lims/dashboard' },
     { path: '/lims/login', component: () => import('./views/admin/LabLogin.vue') },
+    // 报告验真页：客户扫码打开，不需要登录，所以放在 /admin/lims 之外
+    { path: '/lims/verify', component: () => import('./views/admin/LimsVerify.vue') },
     { path: '/lims/board', component: () => import('./views/admin/LabBoard.vue') },
     { path: '/', name: 'screen', component: ScreenPage, meta: { title: '大屏预览', requiresAuth: true } },
     {
