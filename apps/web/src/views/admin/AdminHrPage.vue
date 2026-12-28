@@ -256,9 +256,14 @@ const empImp = reactive({
   /** 首次交接用 upsert；日常维护用 update-only，谁没在表里就报错，不悄无声息建人 */
   mode: 'upsert' as EmpImportMode,
   fileName: '',
-  fields: [] as string[],
+  /** 文件里识别到的列名（只用于提示"认了几列"） */
+  headers: [] as string[],
+  /** 本次允许写库的列；空数组=全部允许。没勾的列即使表里有值也不写 */
+  writeFields: [] as string[],
   rows: [] as EmpImportRowInput[],
   preview: null as EmpImportPreview | null,
+  /** 试算后有人改过：后端 409，这里留着原文与"确认覆盖"入口 */
+  stale: '',
   parsing: false,
   importing: false,
   error: '',
@@ -267,6 +272,15 @@ const empBatches = reactive({ open: false, rows: [] as EmpImportBatch[], loading
 
 const EMP_TEXT: Record<string, string> = { create: '新增', update: '更新', noop: '无变化', error: '错误' };
 const EMP_CLASS: Record<string, string> = { create: 'st-ok', update: 'st-warn', noop: 'st-idle', error: 'st-alarm' };
+
+/** 打开导入：默认"全部列可写"，用户从这一步开始收窄范围 */
+function openEmpImport() {
+  empImp.open = true;
+  empImp.error = '';
+  empImp.stale = '';
+  empImp.preview = null;
+  empImp.writeFields = EMP_WRITE_FIELDS.map((f) => f.key);
+}
 
 function downloadEmpTemplate() {
   const blob = new Blob([empTemplateCsv()], { type: 'text/csv;charset=utf-8' });
@@ -288,11 +302,14 @@ async function onPickEmpFile(e: Event) {
   try {
     const parsed = await parseEmpFile(file);
     if (!parsed.ok) throw new Error(parsed.message ?? '文件解析失败');
-    empImp.fields = parsed.fields;
+    empImp.headers = parsed.fields;
+    empImp.writeFields = EMP_WRITE_FIELDS.map((f) => f.key);
     empImp.rows = parsed.rows;
+    empImp.stale = '';
     empImp.preview = await hrApi.previewEmpImport(
       parsed.rows as unknown as Array<Record<string, unknown>>,
       empImp.mode,
+      empImp.writeFields,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '解析失败';
@@ -304,7 +321,24 @@ async function onPickEmpFile(e: Event) {
   }
 }
 
-async function commitEmpImport() {
+/** 可写列：和 server 的 allowedFields 同一份口径，界面只负责勾 */
+const EMP_WRITE_FIELDS: Array<{ key: string; label: string }> = [
+  { key: 'deptName', label: '部门' }, { key: 'position', label: '岗位' }, { key: 'level', label: '职级' },
+  { key: 'status', label: '状态' }, { key: 'hireDate', label: '入职日期' }, { key: 'leaveDate', label: '离职日期' },
+  { key: 'edu', label: '学历' }, { key: 'salaryBand', label: '薪资档位' }, { key: 'perf', label: '绩效' },
+  { key: 'gender', label: '性别' }, { key: 'birthYear', label: '出生年份' },
+];
+
+/** 试算那一刻每个人的 updated_at：导入时回传，后端据此发现"你试算完有人改过这个人" */
+function empSeen() {
+  const seen: Record<string, string> = {};
+  empImp.preview?.rows.forEach((r) => {
+    if (r.empId && r.matchedAt) seen[r.empId] = r.matchedAt;
+  });
+  return seen;
+}
+
+async function commitEmpImport(force = false) {
   if (!empImp.preview) return;
   empImp.importing = true;
   empImp.error = '';
@@ -313,6 +347,7 @@ async function commitEmpImport() {
       empImp.rows as unknown as Array<Record<string, unknown>>,
       empImp.fileName || '员工台账',
       empImp.mode,
+      { fields: empImp.writeFields, seen: empSeen(), force },
     );
     const s = res.summary;
     toast.value = `导入完成：新增 ${s.create} 人、更新 ${s.update} 人（批次 ${res.batchId}，可在「导入记录」整批退回）`;
@@ -320,11 +355,52 @@ async function commitEmpImport() {
     empImp.open = false;
     empImp.preview = null;
     empImp.rows = [];
+    empImp.stale = '';
     await Promise.all([loadMeta(), load()]);
   } catch (err: any) {
-    empImp.error = err?.message ?? '导入失败';
+    const msg = err?.message ?? '导入失败';
+    // 409 不是"导失败"，是"要不要覆盖别人刚改的值"——交给用户决定，别默默重算后重导
+    if (/被改过/.test(msg)) empImp.stale = msg;
+    else empImp.error = msg;
   } finally {
     empImp.importing = false;
+  }
+}
+
+/** 重新试算：拿到最新的值和时间戳，冲突自然消失 */
+async function refreshEmpPreview() {
+  if (!empImp.rows.length) return;
+  empImp.stale = '';
+  empImp.error = '';
+  try {
+    empImp.preview = await hrApi.previewEmpImport(
+      empImp.rows as unknown as Array<Record<string, unknown>>,
+      empImp.mode,
+      empImp.writeFields,
+    );
+  } catch (err: any) {
+    empImp.error = err?.message ?? '重新试算失败';
+  }
+}
+
+/** 勾/取消一列：白名单变了必须重算，否则屏幕上还显示着"会改薪资"而实际不写 */
+async function toggleEmpField(key: string) {
+  const base = empImp.writeFields.length ? empImp.writeFields : EMP_WRITE_FIELDS.map((f) => f.key);
+  // 至少留一列：全不勾等于"什么都不写"，应该用取消导入，而不是让人误以为导了
+  if (base.includes(key) && base.length === 1) return;
+  const next = base.includes(key) ? base.filter((k) => k !== key) : [...base, key];
+  // 保持声明顺序，别让勾选顺序影响展示
+  empImp.writeFields = EMP_WRITE_FIELDS.map((f) => f.key).filter((k) => next.includes(k));
+  if (!empImp.rows.length) return;
+  empImp.stale = '';
+  try {
+    empImp.preview = await hrApi.previewEmpImport(
+      empImp.rows as unknown as Array<Record<string, unknown>>,
+      empImp.mode,
+      empImp.writeFields,
+    );
+  } catch (err: any) {
+    empImp.error = err?.message ?? '重新试算失败';
   }
 }
 
@@ -338,6 +414,7 @@ async function switchEmpMode(mode: EmpImportMode) {
     empImp.preview = await hrApi.previewEmpImport(
       empImp.rows as unknown as Array<Record<string, unknown>>,
       mode,
+      empImp.writeFields,
     );
   } catch (err: any) {
     empImp.error = err?.message ?? '重新试算失败';
@@ -1341,7 +1418,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <button
           v-if="resource === 'employees' && can('hr:employee:create')"
           class="btn ghost"
-          @click="empImp.open = true; empImp.error = ''; empImp.preview = null"
+          @click="openEmpImport"
         >
           批量导入员工
         </button>
@@ -1847,6 +1924,16 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </div>
         <div class="dlg-body">
           <div v-if="empImp.error" class="form-err">{{ empImp.error }}</div>
+          <div v-if="empImp.stale" class="imp-stale">
+            <b>这批人有人被改过</b>
+            <p>{{ empImp.stale }}</p>
+            <div class="imp-stale-act">
+              <button class="btn mini primary" :disabled="empImp.importing" @click="() => commitEmpImport(true)">
+                以我这份表为准，强制覆盖
+              </button>
+              <button class="btn mini ghost" @click="refreshEmpPreview">先重新试算（推荐）</button>
+            </div>
+          </div>
           <div class="imp-bar">
             <label class="btn primary file-btn">
               {{ empImp.parsing ? '解析中…' : '选择文件（.xlsx / .csv）' }}
@@ -1854,7 +1941,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             </label>
             <button class="btn ghost" @click="downloadEmpTemplate">下载模板</button>
             <span class="imp-file">{{ empImp.fileName || '未选择文件' }}</span>
-            <span v-if="empImp.fields.length" class="muted">已识别：{{ empImp.fields.length }} 列</span>
+            <span v-if="empImp.headers.length" class="muted">已识别：{{ empImp.headers.length }} 列</span>
           </div>
           <div class="imp-mode">
             <span class="dim">导入模式</span>
@@ -1875,6 +1962,21 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <p class="imp-hint">
             <b>有工号按工号认人，没工号按「姓名 + 部门」唯一匹配</b>；<b>空单元格 = 不改</b>（新建时空着用默认值）。
             同一个人出现两次、部门不存在、新增缺部门、工号对不上都会在试算里标红，整批导入会被拒绝，不会导一半。
+          <div class="imp-mode imp-fields">
+            <span class="dim">本次写入的列</span>
+            <button
+              v-for="f in EMP_WRITE_FIELDS"
+              :key="f.key"
+              class="btn mini"
+              :class="empImp.writeFields.includes(f.key) ? 'primary' : 'ghost'"
+              @click="toggleEmpField(f.key)"
+            >{{ f.label }}</button>
+            <span class="muted">
+              只有勾上的列会被写库：没勾的列即使表里有值也不动（
+              {{ empImp.writeFields.length }} / {{ EMP_WRITE_FIELDS.length }}）
+            </span>
+          </div>
+
           </p>
 
           <template v-if="empImp.preview">
@@ -1906,6 +2008,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
                         </span>
                       </template>
                       <span v-else class="dim">—</span>
+                      <i v-if="it.ignored?.length" class="imp-ign">本次不写：{{ it.ignored.join('、') }}（未勾选）</i>
                     </td>
                     <td><i v-if="it.errors.length" class="imp-msg">{{ it.errors.join('；') }}</i><span v-else class="dim">—</span></td>
                   </tr>
@@ -1921,7 +2024,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button
             class="btn primary"
             :disabled="!empImp.preview || empImp.importing || empImp.preview.summary.error > 0 || (empImp.preview.summary.create + empImp.preview.summary.update) === 0"
-            @click="commitEmpImport"
+            @click="() => commitEmpImport()"
           >
             <template v-if="empImp.importing">导入中…</template>
             <template v-else-if="!empImp.preview">导入</template>
@@ -2540,6 +2643,18 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 .imp-old { color: #7d9dc4; }
 .imp-arrow { margin: 0 5px; color: #4f6b8c; }
 .imp-revert { height: 24px; padding: 0 10px; font-size: 11px; }
+
+/* 白名单未勾的列：小字提示，不抢"改动"的视线 */
+.imp-ign { display: block; margin-top: 4px; font-style: normal; font-size: 11px; color: var(--fg-3); }
+
+/* 覆盖冲突：黄底红字，两个出路（重新试算 / 强制覆盖）摊开给用户选 */
+.imp-stale {
+  margin: 10px 0 0; padding: 10px 12px; border-radius: 8px;
+  border: 1px solid rgba(240, 160, 40, .45); background: rgba(240, 160, 40, .08);
+}
+.imp-stale b { color: var(--warn, #f0a028); }
+.imp-stale p { margin: 6px 0 8px; font-size: 12px; line-height: 1.6; }
+.imp-stale-act { display: flex; gap: 8px; }
 
 /* 重试横幅：导入弹窗顶上，明确"这次是修正版" */
 .imp-retrybar {

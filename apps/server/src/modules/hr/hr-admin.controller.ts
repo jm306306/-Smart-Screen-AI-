@@ -77,7 +77,11 @@ export class HrAdminController {
     const rows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
     if (!rows.length) throw new BadRequestException('没有可导入的行');
     if (rows.length > 2000) throw new BadRequestException('单次最多 2000 行，请拆分文件后分批导入');
-    return this.empImport.preview(rows, body.mode === 'update-only' ? 'update-only' : 'upsert');
+    return this.empImport.preview(
+      rows,
+      body.mode === 'update-only' ? 'update-only' : 'upsert',
+      Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null,
+    );
   }
 
   @Post('employees/import')
@@ -88,7 +92,12 @@ export class HrAdminController {
     const actor = String(req?.user?.name ?? 'system');
     const ip = String(req?.ip ?? '');
     return this.empImport.apply(rows, String(body.fileName ?? ''), actor, ip,
-      body.mode === 'update-only' ? 'update-only' : 'upsert');
+      body.mode === 'update-only' ? 'update-only' : 'upsert',
+      {
+        fields: Array.isArray(body.fields) ? (body.fields as unknown[]).map(String) : null,
+        seen: body.seen && typeof body.seen === 'object' ? (body.seen as Record<string, string>) : null,
+        force: body.force === true,
+      });
   }
 
   @Get('employee-imports')

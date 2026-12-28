@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
@@ -65,6 +65,7 @@ interface EmpRow {
   id: string; emp_no: string; name: string; dept_id: string; dept_name: string | null;
   position: string | null; level: string | null; status: string; hire_date: string; leave_date: string | null;
   gender: string | null; birth_year: number | null; edu: string | null; salary_band: number | null; perf: string | null;
+  updated_at: string | null;
 }
 
 interface Parsed {
@@ -98,8 +99,18 @@ export interface EmpImportPreviewRow {
   name: string;
   deptName: string;
   changes: Array<{ field: string; label: string; before: string; after: string }>;
+  /** 表里有、但这次白名单没勾的列：不写库，只在界面上说清楚 */
+  ignored: string[];
+  /** 试算这一刻库里的 updated_at；导入时拿它比对，就能发现"你试算完有人动过" */
+  matchedAt: string | null;
   errors: string[];
 }
+
+/** 白名单里字段被忽略时，界面用中文说清是哪一列 */
+const FIELD_LABEL: Record<string, string> = {
+  deptName: '部门', position: '岗位', level: '职级', status: '状态', hireDate: '入职日期',
+  leaveDate: '离职日期', edu: '学历', salaryBand: '薪资档位', perf: '绩效', gender: '性别', birthYear: '出生年份',
+};
 
 function todayStr(): string {
   const d = new Date();
@@ -282,7 +293,8 @@ export class HrEmpImportService {
     if (row.empNo) {
       const emp = this.db.get<EmpRow>(
         `SELECT id, emp_no, name, dept_id, status, hire_date, leave_date, position, level, gender, birth_year, edu,
-                salary_band, perf, (SELECT name FROM hr_department d WHERE d.id = e.dept_id) AS dept_name
+                salary_band, perf, updated_at,
+                (SELECT name FROM hr_department d WHERE d.id = e.dept_id) AS dept_name
            FROM hr_employee e WHERE tenant_id = ? AND emp_no = ?`, TENANT, row.empNo,
       );
       return { emp: emp ?? null, ambiguous: 0 };
@@ -290,29 +302,40 @@ export class HrEmpImportService {
     if (!row.name || !row.deptId) return { emp: null, ambiguous: 0 };
     const found = this.db.all<EmpRow>(
       `SELECT id, emp_no, name, dept_id, status, hire_date, leave_date, position, level, gender, birth_year, edu,
-              salary_band, perf, (SELECT name FROM hr_department d WHERE d.id = e.dept_id) AS dept_name
+              salary_band, perf, updated_at,
+              (SELECT name FROM hr_department d WHERE d.id = e.dept_id) AS dept_name
          FROM hr_employee e WHERE tenant_id = ? AND name = ? AND dept_id = ? AND status <> 'resigned'`,
       TENANT, row.name, row.deptId,
     );
     return { emp: found[0] ?? null, ambiguous: found.length > 1 ? found.length : 0 };
   }
 
-  private diff(emp: EmpRow, row: Parsed): Array<{ field: string; label: string; before: string; after: string }> {
+  private diff(
+    emp: EmpRow,
+    row: Parsed,
+    allowed: Set<string>,
+  ): Array<{ field: string; label: string; before: string; after: string }> {
     const changes: Array<{ field: string; label: string; before: string; after: string }> = [];
     const add = (field: string, label: string, before: unknown, after: unknown) => {
       const b = before === null || before === undefined ? '' : String(before);
       const a = after === null || after === undefined ? '' : String(after);
       if (b !== a) changes.push({ field, label, before: b, after: a });
     };
-    // 空单元格 = 不改：只有 CSV 里填了的字段才参与比较
-    if (row.present.position) add('position', '岗位', emp.position, row.position);
-    if (row.present.level) add('level', '职级', emp.level, row.level);
-    if (row.present.status) add('status', '状态', emp.status, row.status);
-    if (row.present.hireDate) add('hire_date', '入职日期', emp.hire_date, row.hireDate);
-    if (row.present.leaveDate) add('leave_date', '离职日期', emp.leave_date, row.leaveDate);
-    if (row.present.edu) add('edu', '学历', emp.edu, row.edu);
-    if (row.present.salaryBand) add('salary_band', '薪资档位', emp.salary_band, row.salaryBand);
-    if (row.present.perf) add('perf', '绩效', emp.perf, row.perf);
+    // 空单元格 = 不改；没勾进白名单的列 = 也不改。两条都必须有，否则"问我改哪几列"就是假的
+    const on = (k: string) => row.present[k] && allowed.has(k);
+    if (on('deptName') && row.deptId && emp.dept_id !== row.deptId) {
+      add('dept_id', '部门', emp.dept_name, row.deptName);
+    }
+    if (on('position')) add('position', '岗位', emp.position, row.position);
+    if (on('level')) add('level', '职级', emp.level, row.level);
+    if (on('status')) add('status', '状态', emp.status, row.status);
+    if (on('hireDate')) add('hire_date', '入职日期', emp.hire_date, row.hireDate);
+    if (on('leaveDate')) add('leave_date', '离职日期', emp.leave_date, row.leaveDate);
+    if (on('edu')) add('edu', '学历', emp.edu, row.edu);
+    if (on('salaryBand')) add('salary_band', '薪资档位', emp.salary_band, row.salaryBand);
+    if (on('perf')) add('perf', '绩效', emp.perf, row.perf);
+    if (on('gender')) add('gender', '性别', emp.gender, row.gender);
+    if (on('birthYear')) add('birth_year', '出生年份', emp.birth_year, row.birthYear);
     return changes;
   }
 
@@ -322,12 +345,18 @@ export class HrEmpImportService {
    * mode=upsert：匹配不到就新建（默认，适合首次交接花名册）
    * mode=update-only：匹配不到直接报错，不新建（适合"以我的表为准维护，但别给我造人"）
    */
-  preview(raw: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert'): {
+  preview(
+    raw: Array<Record<string, unknown>>,
+    mode: EmpImportMode = 'upsert',
+    fields?: string[] | null,
+  ): {
     rows: EmpImportPreviewRow[];
     summary: { create: number; update: number; noop: number; error: number; total: number };
+    fields: string[];
   } {
     this.ensure();
     const parsed = this.parse(raw, false);
+    const allowed = this.allowedFields(fields);
     const rows: EmpImportPreviewRow[] = parsed.map((p) => {
       const { emp, ambiguous } = this.match(p);
       const errors = [...p.errors];
@@ -338,12 +367,16 @@ export class HrEmpImportService {
         errors.push('新增员工必须填部门（按工号改老员工可留空）');
       }
       if (ambiguous) errors.push(`「${p.name}」在${p.deptName}有 ${ambiguous} 条在职记录，请补工号再导`);
+      // 表里填了、但不在本次白名单里的列：不写库，列出来让客户知道"这一列这次没生效"
+      const ignored = Object.keys(p.present)
+        .filter((k) => !['name', 'deptName', 'empNo'].includes(k) && !allowed.has(k))
+        .map((k) => FIELD_LABEL[k] ?? k);
       let action: EmpImportPreviewRow['action'] = 'error';
       let changes: EmpImportPreviewRow['changes'] = [];
       if (!errors.length) {
         if (!emp) action = 'create';
         else {
-          changes = this.diff(emp, p);
+          changes = this.diff(emp, p, allowed);
           action = changes.length ? 'update' : 'noop';
         }
       }
@@ -356,6 +389,8 @@ export class HrEmpImportService {
         // 按工号改人时 CSV 里通常不写部门，展示库里这个人现在的部门，别显示成"—"让人以为要失业了
         deptName: p.deptName || emp?.dept_name || '',
         changes,
+        ignored,
+        matchedAt: emp?.updated_at ?? null,
         errors,
       };
     });
@@ -366,23 +401,57 @@ export class HrEmpImportService {
       error: rows.filter((r) => r.action === 'error').length,
       total: rows.length,
     };
-    return { rows, summary };
+    return { rows, summary, fields: Array.from(allowed) };
+  }
+
+  /** 白名单：不传=全部可改；传了就只允许这些字段，其余列即使表里有值也不写 */
+  private allowedFields(fields?: string[] | null): Set<string> {
+    const all = ['deptName', 'position', 'level', 'status', 'hireDate', 'leaveDate', 'edu', 'salaryBand', 'perf', 'gender', 'birthYear'];
+    // 不传（null/undefined）= 全部可改；传了空数组 = 一列都不改（界面明确取消全部勾选时，不能偷偷全量写）
+    if (!Array.isArray(fields)) return new Set(all);
+    return new Set(all.filter((f) => fields.includes(f)));
   }
 
   /* ============================ 应用 ============================ */
 
-  apply(raw: Array<Record<string, unknown>>, fileName: string, actor: string, ip: string, mode: EmpImportMode = 'upsert'): {
+  apply(
+    raw: Array<Record<string, unknown>>,
+    fileName: string,
+    actor: string,
+    ip: string,
+    mode: EmpImportMode = 'upsert',
+    opts: { fields?: string[] | null; seen?: Record<string, string> | null; force?: boolean } = {},
+  ): {
     batchId: string;
     summary: { create: number; update: number; noop: number; error: number; total: number };
   } {
     this.ensure();
-    const preview = this.preview(raw, mode);
+    const allowed = this.allowedFields(opts.fields);
+    const preview = this.preview(raw, mode, opts.fields);
     if (!preview.rows.length) throw new BadRequestException('没有可导入的行');
     if (preview.summary.error) {
       throw new BadRequestException(`还有 ${preview.summary.error} 行校验不通过，先把错误改完再导入（试算里能看到具体行号）`);
     }
     if (!preview.summary.create && !preview.summary.update) {
       throw new BadRequestException('这批数据没有产生任何变化（全部与库里一致），不需要导入');
+    }
+
+    // 冲突：试算时记下每个人的 updated_at，导入前再核一遍。中间有人改过就停下来问，
+    // 因为"客户表里的旧值盖掉后台刚改的值"是这类功能最典型的翻车方式（force 用于用户确认后强制覆盖）
+    if (!opts.force) {
+      const seen = opts.seen ?? {};
+      const stale = preview.rows.filter((r) => {
+        if (r.action !== 'update') return false;
+        const at = seen[r.empId ?? ''];
+        return at !== undefined && at !== r.matchedAt;
+      });
+      if (stale.length) {
+        const names = stale.slice(0, 5).map((r) => `${r.name}(${r.empNo})`).join('、');
+        throw new ConflictException(
+          `有 ${stale.length} 人在你试算之后被改过：${names}${stale.length > 5 ? ' 等' : ''}。` +
+          '继续导入会覆盖这些修改，请重新试算，或确认后强制覆盖。',
+        );
+      }
     }
 
     const batchId = `EI${Date.now().toString(36).toUpperCase()}${randomUUID().slice(0, 4).toUpperCase()}`;
@@ -411,11 +480,20 @@ export class HrEmpImportService {
           this.db.run(
             `INSERT INTO hr_employee (id, tenant_id, emp_no, name, dept_id, position, level, status, hire_date, leave_date,
                                       gender, birth_year, edu, salary_band, perf, risk, risk_reason)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-            id, TENANT, empNo, p.name, p.deptId, p.position, p.level, status, hireDate,
-            status === 'resigned' ? (p.leaveDate || todayStr()) : null,
-            p.gender, p.birthYear, p.edu, p.salaryBand, p.perf, 10,
-            status === 'resigned' ? '导入登记离职' : '',
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','+8 hours'))`,
+            id, TENANT, empNo, p.name, p.deptId,
+            // 新建时白名单同样要生效：没勾的列即使表里有值也用默认，不能悄悄写进去
+            allowed.has('position') ? p.position : '',
+            allowed.has('level') ? p.level : 'P5',
+            allowed.has('status') ? status : 'active',
+            allowed.has('hireDate') ? hireDate : todayStr(),
+            (allowed.has('status') ? status : 'active') === 'resigned' ? (p.leaveDate || todayStr()) : null,
+            allowed.has('gender') ? p.gender : '',
+            allowed.has('birthYear') ? p.birthYear : null,
+            allowed.has('edu') ? p.edu : '本科',
+            allowed.has('salaryBand') ? p.salaryBand : 4,
+            allowed.has('perf') ? p.perf : 'B', 10,
+            (allowed.has('status') ? status : 'active') === 'resigned' ? '导入登记离职' : '',
           );
           this.db.run(
             `INSERT INTO hr_emp_import_row (id, batch_id, line_no, emp_id, emp_no, name, dept_name, action, before_json, after_json, status)
@@ -441,8 +519,9 @@ export class HrEmpImportService {
         const sets: string[] = [];
         const params: unknown[] = [];
         const map: Record<string, string> = {
-          position: 'position', level: 'level', status: 'status', hire_date: 'hire_date',
+          dept_id: 'dept_id', position: 'position', level: 'level', status: 'status', hire_date: 'hire_date',
           leave_date: 'leave_date', edu: 'edu', salary_band: 'salary_band', perf: 'perf',
+          gender: 'gender', birth_year: 'birth_year',
         };
         for (const c of pv.changes) {
           const col = map[c.field];
@@ -455,6 +534,7 @@ export class HrEmpImportService {
           params.push(todayStr());
         }
         if (!sets.length) return;
+        sets.push("updated_at = datetime('now','+8 hours')");
         this.db.run(`UPDATE hr_employee SET ${sets.join(', ')} WHERE id = ?`, ...params, emp.id);
         const afterRow = this.db.get<EmpRow>(
           `SELECT id, emp_no, name, dept_id, status, hire_date, leave_date, position, level, gender, birth_year, edu,

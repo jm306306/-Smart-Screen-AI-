@@ -68,7 +68,8 @@ CREATE TABLE IF NOT EXISTS hr_employee (
   salary_band INTEGER,
   perf TEXT,
   risk INTEGER NOT NULL DEFAULT 0,
-  risk_reason TEXT
+  risk_reason TEXT,
+  updated_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_hr_emp_dept ON hr_employee(dept_id);
 CREATE INDEX IF NOT EXISTS idx_hr_emp_status ON hr_employee(status);
@@ -134,7 +135,17 @@ export class HrService implements OnModuleInit {
 
   onModuleInit(): void {
     this.db.exec(DDL);
+    this.migrate();
     this.seed();
+  }
+
+  /** 老库补列：updated_at 是员工导入的"试算快照 vs 当前值"冲突检测依据 */
+  private migrate(): void {
+    const cols = this.db.all<{ name: string }>('PRAGMA table_info(hr_employee)');
+    if (!cols.some((c) => c.name === 'updated_at')) {
+      this.db.exec('ALTER TABLE hr_employee ADD COLUMN updated_at TEXT');
+      this.logger.log('hr_employee 补列 updated_at');
+    }
   }
 
   /* ============================ 种子数据 ============================ */

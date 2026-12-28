@@ -357,8 +357,8 @@ export class HrAdminService {
     const risk = Math.min(100, baseRisk(perf, hireDate, band) + Math.floor(Math.random() * 20));
     this.db.run(
       `INSERT INTO hr_employee (id, tenant_id, emp_no, name, dept_id, position, level, status, hire_date, leave_date,
-                                gender, birth_year, edu, salary_band, perf, risk, risk_reason)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                                gender, birth_year, edu, salary_band, perf, risk, risk_reason, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, datetime('now','+8 hours'))`,
       id, TENANT, empNo, name, deptId, position, level, status, hireDate,
       status === 'resigned' ? todayStr() : null,
       gender, birthYear, edu, band, perf, risk,
@@ -410,7 +410,8 @@ export class HrAdminService {
 
     this.db.run(
       `UPDATE hr_employee SET name=?, dept_id=?, position=?, level=?, status=?, hire_date=?, leave_date=?,
-              gender=?, birth_year=?, edu=?, salary_band=?, perf=?, risk=?, risk_reason=? WHERE id = ?`,
+              gender=?, birth_year=?, edu=?, salary_band=?, perf=?, risk=?, risk_reason=?,
+              updated_at = datetime('now','+8 hours') WHERE id = ?`,
       name, deptId, position, level, status, hireDate, leaveDate, gender, birthYear, edu, band, perf, risk, riskReason, id,
     );
     const actor = this.actorOf(req);

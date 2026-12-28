@@ -192,10 +192,16 @@ export interface EmpImportItem {
   line: number; action: 'create' | 'update' | 'noop' | 'error';
   empId?: string; empNo: string; name: string; deptName: string;
   changes: EmpImportChange[]; errors: string[];
+  /** 表里有值、但这列没勾进白名单，本次不写库 */
+  ignored?: string[];
+  /** 试算那一刻库里的 updated_at，导入时回传，用来发现"试算后有人改过" */
+  matchedAt?: string | null;
 }
 export interface EmpImportPreview {
   rows: EmpImportItem[];
   summary: { create: number; update: number; noop: number; error: number; total: number };
+  /** 这次真正允许写库的列（服务端回显，界面按它说"哪几列生效"） */
+  fields?: string[];
 }
 export interface EmpImportBatchRow {
   line: number; action: string; empNo: string; name: string; deptName: string; status: string; note: string;
@@ -303,12 +309,16 @@ export const hrApi = {
 
   /** 员工导入：试算（只读）与落库是同一套判定，预览说几行、导入就几行 */
   /** mode：upsert=匹配不到就新建（首次交接）；update-only=只维护老员工，不给人凭空造人 */
-  previewEmpImport: (rows: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert') =>
+  previewEmpImport: (rows: Array<Record<string, unknown>>, mode: EmpImportMode = 'upsert', fields?: string[] | null) =>
     req<EmpImportPreview>('/api/admin/hr/employees/import/preview',
-      { method: 'POST', body: JSON.stringify({ rows, mode }) }),
-  importEmployees: (rows: Array<Record<string, unknown>>, fileName: string, mode: EmpImportMode = 'upsert') =>
+      { method: 'POST', body: JSON.stringify({ rows, mode, fields: fields ?? null }) }),
+  /** seen：试算时每人的 updated_at（empId→时间戳），后端拿它判断"试算后有没有人改过"；force=用户已确认覆盖 */
+  importEmployees: (
+    rows: Array<Record<string, unknown>>, fileName: string, mode: EmpImportMode = 'upsert',
+    opts: { fields?: string[] | null; seen?: Record<string, string>; force?: boolean } = {},
+  ) =>
     req<{ batchId: string; summary: EmpImportPreview['summary'] }>('/api/admin/hr/employees/import',
-      { method: 'POST', body: JSON.stringify({ rows, fileName, mode }) }),
+      { method: 'POST', body: JSON.stringify({ rows, fileName, mode, ...opts }) }),
   empImportBatches: (limit = 20) =>
     req<{ rows: EmpImportBatch[] }>(`/api/admin/hr/employee-imports?limit=${limit}`),
   revertEmpImport: (id: string) =>
