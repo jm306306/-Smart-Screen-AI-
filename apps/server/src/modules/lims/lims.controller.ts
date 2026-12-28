@@ -225,6 +225,40 @@ export class LimsController {
     return this.lims.listAttach({ entity: q.entity, entityId: q.entityId });
   }
 
+  // ── 检测环境监控 ────────────────────────────────────────────
+
+  @Get('env')
+  env(@Query('hours') hours?: string) {
+    return this.lims.envOverview(Math.min(168, Math.max(1, Number(hours) || 24)));
+  }
+
+  @Post('env/readings')
+  recordEnv(@Body() body: any, @Req() req: any) {
+    return this.lims.recordEnv(body, this.who(req));
+  }
+
+  @Patch('env/points/:id')
+  updateEnvPoint(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateEnvPoint(id, body, this.who(req));
+  }
+
+  // ── 标准库版本 ──────────────────────────────────────────────
+
+  @Get('standards')
+  standards(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listStandards({ keyword: q.keyword, status: q.status });
+  }
+
+  @Patch('standards/:id')
+  patchStandard(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.patchStandard(id, body, this.who(req));
+  }
+
+  @Post('standards/:id/toggle')
+  toggleStandard(@Param('id') id: string, @Req() req: any) {
+    return this.lims.toggleStandard(id, this.who(req));
+  }
+
   /** 原始字节上传：Content-Type 用 application/octet-stream，文件名/挂在谁身上走 query */
   @Post('attachments')
   async uploadAttach(@Query() q: Record<string, string | undefined>, @Req() req: any) {

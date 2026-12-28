@@ -8,6 +8,21 @@ import './styles/element-dark.css';
 import './styles/screen-system.css';
 import App from './App.vue';
 import router from './router';
+
+/**
+ * 现场端 PWA：Service Worker 只缓存应用壳与静态资源，业务接口不缓存。
+ * 生产环境自动注册；开发环境加 `?pwa=1` 才注册，避免热更新被缓存挡住。
+ */
+if ('serviceWorker' in navigator) {
+  const want = import.meta.env.PROD || new URLSearchParams(location.search).has('pwa');
+  if (want) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {
+        /* 注册失败不影响业务，只是不能离线打开 */
+      });
+    });
+  }
+}
 import './core/chart-theme';
 import { registerComponent } from './core/component-registry';
 import SvgIcon from './components/SvgIcon.vue';

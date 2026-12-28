@@ -9,8 +9,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  limsApi, limsMobileApi,
-  type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
+  limsApi, limsMobileApi, limsQualityApi,
+  type EnvPoint, type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
 } from '../admin/lims-api';
 import { flushQueue, geoText, loadQueue, locate, newKey, saveQueue, type Geo, type QueuedOp } from './lims-offline';
 
@@ -58,6 +58,42 @@ const qrTarget = ref('');
 const task = ref<MobileTodoRow | null>(null);
 const drafts = ref<Record<string, string>>({});
 const savingId = ref('');
+
+/* 现场照片与现场环控：照片挂样品（哈希归档），环控读数进点位曲线 */
+const photos = ref<Array<{ id: string; name: string; sha256: string; size: number; createdAt: string; url?: string }>>([]);
+const photoBusy = ref(false);
+let photoUrls: string[] = [];
+const envPoints = ref<EnvPoint[]>([]);
+const envPick = ref('');
+const envTemp = ref('');
+const envHum = ref('');
+const envPress = ref('');
+const envNote = ref('');
+const envBusy = ref(false);
+const envLast = ref<{ verdict: string; text: string } | null>(null);
+
+/* 安装到桌面：Chrome 给 beforeinstallprompt，iOS 只能靠用户手动"分享 → 添加到主屏幕" */
+const installEvt = ref<{ prompt: () => Promise<void> } | null>(null);
+const installed = ref(false);
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+function onBeforeInstall(e: Event) {
+  e.preventDefault();
+  installEvt.value = e as unknown as { prompt: () => Promise<void> };
+}
+async function installApp() {
+  if (installEvt.value) {
+    await installEvt.value.prompt();
+    installEvt.value = null;
+    installed.value = true;
+    return;
+  }
+  showToast(isIOS ? 'iPhone：点 Safari 的分享按钮 → 添加到主屏幕' : '这个浏览器不支持一键安装，请用 Chrome / Safari 打开', 'warn');
+}
+type EnvPending = { key: string; pointId: string; pointName: string; temp: number | null; humidity: number | null; pressure: number | null; note: string; at: string };
+const ENV_Q = 'lims.m.envqueue.v1';
+function loadEnvQueue(): EnvPending[] { try { return JSON.parse(localStorage.getItem(ENV_Q) ?? '[]') as EnvPending[]; } catch { return []; } }
+const envQueue = ref<EnvPending[]>(loadEnvQueue());
+function saveEnvQueue() { try { localStorage.setItem(ENV_Q, JSON.stringify(envQueue.value)); } catch { /* 隐私模式忽略 */ } }
 const calc = ref<{ taskId: string; label: string; display: string; judge: string; steps: string[] } | null>(null);
 
 const auditRows = ref<Array<{ id?: string; action: string; actor: string; createdAt: string; detail?: unknown }>>([]);
@@ -235,10 +271,113 @@ async function openCard(s: MobileSample) {
   fieldNote.value = s.fieldNote ?? '';
   qrSvg.value = '';
   qrCode.value = '';
+  void loadPhotos(s.id);
 }
 async function refreshCard(id: string) {
   const r = await limsMobileApi.scan(id);
   if (r.kind === 'sample') sample.value = r.sample;
+}
+
+/* ── 现场照片：拍照即归档，服务端算 sha256 存进附件表 ─────── */
+
+/** 手机原图 3-8MB，直接传会被 8MB 上限拦；压到长边 1400、JPEG 0.82 一般 200-400KB，字还看得清 */
+async function shrinkPhoto(file: File, max = 1400, quality = 0.82): Promise<Blob> {
+  if (typeof createImageBitmap !== 'function') return file;
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const w = Math.max(1, Math.round(bmp.width * scale));
+  const h = Math.max(1, Math.round(bmp.height * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return file;
+  ctx.drawImage(bmp, 0, 0, w, h);
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', quality));
+  return blob ?? file;
+}
+
+async function loadPhotos(sampleId: string) {
+  for (const u of photoUrls) URL.revokeObjectURL(u);
+  photoUrls = [];
+  photos.value = [];
+  try {
+    const r = await limsQualityApi.photoList(sampleId);
+    photos.value = r.rows.slice(0, 6).map((x) => ({ id: x.id, name: x.name, sha256: x.sha256, size: x.size, createdAt: x.createdAt }));
+  } catch { return; }
+  // 缩略图：raw 要带登录态，`<img src>` 带不了 header，只能取 blob 再转 objectURL
+  for (const p of photos.value) {
+    try { const b = await limsQualityApi.photoBlob(p.id); p.url = URL.createObjectURL(b); photoUrls.push(p.url); } catch { /* 单张失败不影响列表 */ }
+  }
+}
+
+async function onPickPhoto(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0] ?? null;
+  input.value = '';
+  if (!file || !sample.value) return;
+  photoBusy.value = true;
+  try {
+    const blob = await shrinkPhoto(file);
+    const name = `${sample.value.code}-${new Date().toISOString().slice(11, 19).replace(/:/g, '')}.jpg`;
+    const r = await limsQualityApi.uploadPhoto(sample.value.id, blob, name, '现场照片');
+    showToast(`照片已归档 · ${Math.round(r.size / 1024)}KB · ${r.sha256.slice(0, 10)}`);
+    await loadPhotos(sample.value.id);
+  } catch (err) {
+    showToast(err instanceof Error ? err.message : '照片上传失败', 'bad');
+  } finally { photoBusy.value = false; }
+}
+
+/* ── 现场环控：读数进点位曲线，超标立刻报警 ───────────────── */
+async function loadEnvPoints() {
+  try {
+    const r = await limsQualityApi.env(24);
+    envPoints.value = r.points.filter((p) => p.status === 'on');
+    if (!envPick.value && envPoints.value.length) envPick.value = envPoints.value[0].id;
+  } catch { /* 离线时用缓存为空也能录，提交时再报 */ }
+}
+
+function envBody() {
+  const numOf = (v: string) => (v.trim() === '' ? null : Number(v));
+  return { pointId: envPick.value, temp: numOf(envTemp.value), humidity: numOf(envHum.value), pressure: numOf(envPress.value), note: envNote.value.trim() };
+}
+
+async function submitEnv() {
+  if (!envPick.value) return showToast('先选监测点', 'warn');
+  const b = envBody();
+  if (b.temp === null && b.humidity === null && b.pressure === null) return showToast('温度 / 湿度 / 气压 至少填一个', 'warn');
+  if (!navigator.onLine) {
+    envQueue.value.push({
+      key: newKey(), pointId: b.pointId, pointName: envPoints.value.find((p) => p.id === b.pointId)?.name ?? '',
+      temp: b.temp, humidity: b.humidity, pressure: b.pressure, note: b.note, at: new Date().toISOString(),
+    });
+    saveEnvQueue();
+    envTemp.value = ''; envHum.value = ''; envPress.value = ''; envNote.value = '';
+    return showToast('没网，读数已存本地，联网后自动补传', 'warn');
+  }
+  envBusy.value = true;
+  try {
+    const r = await limsQualityApi.recordEnv({ ...b, source: 'manual' });
+    envLast.value = { verdict: r.verdict, text: r.verdict === 'fail' ? r.reasons.join('；') : '达标' };
+    envTemp.value = ''; envHum.value = ''; envPress.value = ''; envNote.value = '';
+    showToast(r.verdict === 'fail' ? `已记录 · 超标：${r.reasons[0]}` : '已记录 · 达标', r.verdict === 'fail' ? 'warn' : 'ok');
+  } catch (e) {
+    showToast(e instanceof Error ? e.message : '记录失败', 'bad');
+  } finally { envBusy.value = false; }
+}
+
+async function flushEnvQueue() {
+  if (!envQueue.value.length || !navigator.onLine) return;
+  const left: EnvPending[] = [];
+  let sent = 0;
+  for (const it of envQueue.value) {
+    try {
+      await limsQualityApi.recordEnv({ pointId: it.pointId, temp: it.temp, humidity: it.humidity, pressure: it.pressure, note: it.note, source: 'manual' });
+      sent += 1;
+    } catch { left.push(it); }
+  }
+  envQueue.value = left;
+  saveEnvQueue();
+  if (sent) showToast(`环境读数已补传 ${sent} 条`);
 }
 
 /* ── 接样 / 采样：在线直接发，离线入队 ───────────────────── */
@@ -404,10 +543,14 @@ async function onOnline() {
   showToast('网络恢复，开始补传');
   const r = await doFlush(true);
   if (r?.sent) showToast(`网络恢复，已补传 ${r.sent} 条${r.left ? `，还剩 ${r.left} 条` : ''}`);
+  void flushEnvQueue();
 }
 function onOffline() { online.value = false; showToast('已断网，写操作会先存本地', 'warn'); }
 
 onMounted(() => {
+  installed.value = window.matchMedia('(display-mode: standalone)').matches
+    || (navigator as unknown as { standalone?: boolean }).standalone === true;
+  window.addEventListener('beforeinstallprompt', onBeforeInstall);
   readCache();
   void loadHome();
   void loadSampled();
@@ -418,7 +561,7 @@ onMounted(() => {
   if (navigator.onLine && queue.value.length) void doFlush(true);
   watch(tab, (t) => {
     if (t === 'reg') { void loadSampled(); void loadMeta(); }
-    if (t === 'more') { void loadAudit(); void loadSampled(); }
+    if (t === 'more') { void loadAudit(); void loadSampled(); void loadEnvPoints(); }
     if (t === 'test' || t === 'todo') void loadHome(true);
   }, { immediate: true });
   watch(testRows, (rows) => {
@@ -426,6 +569,7 @@ onMounted(() => {
   }, { immediate: true });
 });
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   window.removeEventListener('online', onOnline);
   window.removeEventListener('offline', onOffline);
   stopScan();
@@ -670,6 +814,31 @@ const actionText: Record<string, string> = {
       <!-- 更多 -->
       <section v-else class="lm-sec">
         <div class="lm-card">
+          <div class="lm-card__hd"><h3>现场环控</h3><span class="lm-muted">{{ envQueue.length ? `待补传 ${envQueue.length}` : '温湿度 · 超标即报警' }}</span></div>
+          <select v-model="envPick" class="lm-input">
+            <option value="">选监测点</option>
+            <option v-for="p in envPoints" :key="p.id" :value="p.id">{{ p.name }}（{{ p.tempMin }}~{{ p.tempMax }}℃）</option>
+          </select>
+          <div class="lm-input-row">
+            <input v-model="envTemp" class="lm-input lm-input--num" inputmode="decimal" placeholder="温度 ℃" />
+            <input v-model="envHum" class="lm-input lm-input--num" inputmode="decimal" placeholder="湿度 %RH" />
+          </div>
+          <div class="lm-input-row">
+            <input v-model="envPress" class="lm-input lm-input--num" inputmode="decimal" placeholder="气压 kPa（可空）" />
+            <button class="lm-btn" type="button" :disabled="envBusy" @click="submitEnv">{{ envBusy ? '提交中' : '记录' }}</button>
+          </div>
+          <input v-model="envNote" class="lm-input" placeholder="备注：如空调故障已报修" />
+          <p v-if="envLast" class="lm-tip" :class="envLast.verdict === 'fail' ? 'is-bad' : 'is-ok'">上次记录：{{ envLast.text }}</p>
+          <p class="lm-tip">读数证明"这批样的检测条件成立"；出报告时当天环境会一起冻结进快照。断网先存本地，联网补传。</p>
+        </div>
+
+        <div v-if="!installed" class="lm-card">
+          <div class="lm-card__hd"><h3>装到手机桌面</h3><span class="lm-muted">像 App 一样用</span></div>
+          <p class="lm-tip">装完是全屏、无地址栏，断网也能打开；扫码、拍照、补传都在本地完成。</p>
+          <button class="lm-btn lm-btn--block" type="button" @click="installApp">安装到桌面</button>
+        </div>
+
+        <div class="lm-card">
           <div class="lm-card__hd"><h3>样品二维码</h3><span class="lm-muted">打印贴标签</span></div>
           <select v-model="qrTarget" class="lm-input">
             <option value="">选一个样品</option>
@@ -778,6 +947,26 @@ const actionText: Record<string, string> = {
         <div><span>接样人</span><b>{{ sample.receivedBy ?? '—' }}</b></div>
         <div><span>接样定位</span><b>{{ sample.receivedLat && sample.receivedLng ? `${sample.receivedLat}, ${sample.receivedLng}` : '未记录' }}</b></div>
         <div><span>保存条件</span><b>{{ condText[sample.cond ?? ''] ?? '—' }}</b></div>
+      </div>
+
+      <div class="lm-photos">
+        <div class="lm-photos__hd">
+          <span>现场照片 {{ photos.length ? `${photos.length} 张` : '' }}</span>
+          <span class="lm-muted">{{ photoBusy ? '上传中…' : '拍照即算哈希归档' }}</span>
+        </div>
+        <div class="lm-photos__grid">
+          <div v-for="p in photos" :key="p.id" class="lm-photo">
+            <img v-if="p.url" :src="p.url" alt="现场照片" />
+            <div v-else class="lm-photo__ph">无预览</div>
+            <span>{{ p.name }}</span>
+            <small>{{ p.sha256.slice(0, 8) }} · {{ Math.round(p.size / 1024) }}KB</small>
+          </div>
+          <label class="lm-photo-add">
+            <input type="file" accept="image/*" capture="environment" hidden @change="onPickPhoto" />
+            <span>{{ photoBusy ? '上传中' : '＋ 拍一张' }}</span>
+          </label>
+        </div>
+        <p class="lm-tip">照片挂在样品上，出报告时一并冻进快照；附件只追加，改动会被哈希验出来。</p>
       </div>
 
       <div class="lm-tasks">
@@ -898,6 +1087,17 @@ const actionText: Record<string, string> = {
 .lm-tile__l { font-size: 13px; font-weight: 600; }
 .lm-tile__h { font-size: 10.5px; opacity: .62; line-height: 1.35; }
 
+.lm-photos { border-top: 1px solid var(--line); padding-top: 10px; }
+.lm-photos__hd { display: flex; justify-content: space-between; align-items: baseline; font-size: 12px; color: var(--ink2); margin-bottom: 8px; }
+.lm-photos__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.lm-photo { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: #f8fafc; }
+.lm-photo img { width: 100%; height: 74px; object-fit: cover; display: block; }
+.lm-photo__ph { height: 74px; display: flex; align-items: center; justify-content: center; font-size: 10.5px; color: var(--ink3); }
+.lm-photo span { display: block; padding: 3px 5px 0; font-size: 10px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lm-photo small { display: block; padding: 0 5px 4px; font-size: 9.5px; color: var(--ink3); }
+.lm-photo-add { min-height: 74px; border: 1px dashed #b9c6d6; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--brand); background: #fff; cursor: pointer; }
+.lm-tip.is-bad { color: var(--bad); }
+.lm-tip.is-ok { color: var(--ok); }
 .lm-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
 .lm-card__hd { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .lm-card__hd h3 { margin: 0; font-size: 15px; font-weight: 600; }

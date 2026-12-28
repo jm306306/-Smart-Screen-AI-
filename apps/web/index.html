@@ -4,6 +4,13 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>AI 大屏可视化中台</title>
+    <!-- 现场端可安装：PWA 清单 + iOS 主屏图标；不装也不会影响网页使用 -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0d6efd" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="现场 LIMS" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-180.png" />
     <script>
       // Cesium 静态资源基础路径：必须在任何 ES module 加载之前设置，
       // 否则 Cesium 无法定位 Workers/Assets，WebGL 初始化异常导致 maximumTextureSize=0

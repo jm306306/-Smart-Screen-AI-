@@ -114,8 +114,19 @@ export interface ReportSnapshot {
   /** 生成报告时冻进快照的原始记录清单（之后再加附件也不会改写已签发报告） */
   attachments?: Array<{ name: string; sha256: string; size: number; createdAt: string }>;
   qc?: { total: number; pass: number; fail: number };
+  /** 采样现场照片（生成报告时冻结；id 用于回取缩略图，老报告没有 id 只显示清单） */
+  samplePhotos?: Array<{ id?: string; sampleId: string; name: string; mime?: string | null; sha256: string; size: number; createdAt: string }>;
+  /** 出报告当天的检测环境（各点位最近一条，超标的也如实写入） */
+  env?: {
+    date: string; failToday: number;
+    points: Array<{
+      code: string; name: string; temp: number | null; humidity: number | null; pressure: number | null;
+      verdict: string; recordedAt: string; tempMin: number | null; tempMax: number | null;
+      humMin: number | null; humMax: number | null;
+    }>;
+  } | null;
   samples: Array<{
-    code: string; name: string; kind: string;
+    sampleId?: string; code: string; name: string; kind: string;
     rows: Array<{ itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
   }>;
 }
@@ -348,4 +359,74 @@ export const limsMobileApi = {
   receive: (id: string, body: { lat?: number | null; lng?: number | null; cond?: string; note?: string }) =>
     req<MobileSample>(`/api/admin/lims/samples/${id}/receive`, { method: 'POST', body: JSON.stringify(body) }),
   qr: (id: string) => req<{ code: string; svg: string }>(`/api/admin/lims/samples/${id}/qr`),
+};
+
+/* ── 质量与环境：环控点位 / 标准库版本 ─────────────────────── */
+
+export interface EnvReading {
+  temp: number | null; humidity: number | null; pressure: number | null;
+  source: string; verdict: string; reasons: string | null;
+  recorder: string | null; recordedAt: string;
+}
+export interface EnvPoint {
+  id: string; code: string; name: string; room: string | null; status: string;
+  tempMin: number | null; tempMax: number | null; humMin: number | null; humMax: number | null;
+  latest: EnvReading | null;
+  todayTotal: number; todayFail: number;
+  series: Array<{ t: string; temp: number | null; humidity: number | null; pressure: number | null }>;
+}
+export interface EnvAlarm {
+  id: string; pointId: string; pointName: string; pointCode: string;
+  temp: number | null; humidity: number | null; pressure: number | null;
+  reasons: string | null; recorder: string | null; recordedAt: string;
+}
+export interface EnvOverview {
+  hours: number;
+  points: EnvPoint[];
+  alarms: EnvAlarm[];
+  summary: { points: number; online: number; failToday: number; readingsToday: number };
+}
+
+export interface StdRow {
+  id: string; code: string; name: string; version: string | null; level: string | null;
+  effectiveDate: string | null; supersededDate: string | null; issuer: string | null;
+  status: string;
+  changeLog: Array<{ at: string; by: string; changes: string[]; note: string | null }>;
+  methods: number; categories: number;
+}
+export interface StdList { rows: StdRow[]; summary: { total: number; on: number; off: number; superseded: number } }
+
+export const limsQualityApi = {
+  env: (hours = 24) => req<EnvOverview>(`/api/admin/lims/env?hours=${hours}`),
+  recordEnv: (body: { pointId: string; temp?: number | null; humidity?: number | null; pressure?: number | null; note?: string; source?: string }) =>
+    req<{ id: string; verdict: string; reasons: string[]; recordedAt: string; point: { id: string; name: string; code: string } }>(
+      '/api/admin/lims/env/readings', { method: 'POST', body: JSON.stringify(body) },
+    ),
+  updatePoint: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/lims/env/points/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  standards: (q: { keyword?: string; status?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.keyword) p.set('keyword', q.keyword);
+    if (q.status) p.set('status', q.status);
+    return req<StdList>(`/api/admin/lims/standards${p.toString() ? `?${p}` : ''}`);
+  },
+  patchStandard: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; changes: string[]; changeLog: StdRow['changeLog'] }>(`/api/admin/lims/standards/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  toggleStandard: (id: string) => req<{ ok: boolean; status: string }>(`/api/admin/lims/standards/${id}/toggle`, { method: 'POST' }),
+  /** 现场照片：二进制直传，文件名与挂载对象走 query，服务端算 sha256 后只追加 */
+  uploadPhoto: (sampleId: string, blob: Blob, name: string, note = '') =>
+    req<{ id: string; name: string; size: number; sha256: string; createdAt: string }>(
+      `/api/admin/lims/attachments?entity=sample&entityId=${encodeURIComponent(sampleId)}&name=${encodeURIComponent(name)}&note=${encodeURIComponent(note)}`,
+      { method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob },
+    ),
+  photoList: (sampleId: string) =>
+    req<{ rows: Array<{ id: string; name: string; mime: string | null; size: number; sha256: string; note: string | null; uploader: string | null; createdAt: string }> }>(
+      `/api/admin/lims/attachments?entity=sample&entityId=${encodeURIComponent(sampleId)}`,
+    ),
+  /** 缩略图：raw 接口要带登录态，`<img src>` 带不了 header，所以先取 blob 再转 objectURL */
+  photoBlob: async (id: string): Promise<Blob> => {
+    const res = await fetch(`/api/admin/lims/attachments/${id}/raw`, { headers: authHeaders() });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.blob();
+  },
 };

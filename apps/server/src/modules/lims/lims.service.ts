@@ -337,6 +337,37 @@ CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target
 CREATE INDEX IF NOT EXISTS idx_lims_qc_task ON lims_qc(tenant_id, task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_lims_attach_entity ON lims_attach(tenant_id, entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
+
+-- 检测环境监控：温湿度/气压超限时，那段时间做的样，数据有效性要能解释。
+-- 点位（实验室/房间）+ 读数两级，读数只追加不覆盖，曲线才有意义。
+CREATE TABLE IF NOT EXISTS lims_env_point (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  room TEXT,
+  temp_min REAL, temp_max REAL,
+  hum_min REAL, hum_max REAL,
+  status TEXT NOT NULL DEFAULT 'on',        -- on / off
+  sort INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_env_reading (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  point_id TEXT NOT NULL,
+  temp REAL, humidity REAL, pressure REAL,
+  source TEXT NOT NULL DEFAULT 'manual',    -- manual / auto
+  verdict TEXT NOT NULL,                    -- pass / fail / na
+  reasons TEXT,
+  recorder TEXT,
+  note TEXT,
+  recorded_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_env_reading ON lims_env_reading(tenant_id, point_id, recorded_at);
 `;
 
 function now(): string {
@@ -417,6 +448,99 @@ export class LimsService implements OnModuleInit {
       response TEXT,
       created_at TEXT NOT NULL
     )`);
+
+    // 标准库版本管理：一个标准会换版、会废止，报告里引用的"当时那一版"必须留得住
+    const stdCols = has('lims_standard');
+    const stdAdd: Array<[string, string]> = [
+      ['level', 'TEXT'],            // 国标 / 行标 / 地标 / 国际
+      ['superseded_date', 'TEXT'],  // 废止（被替代）日期
+      ['status', "TEXT DEFAULT 'on'"], // on 在用 / off 停用
+      ['change_log', 'TEXT'],       // 换版/勘误留痕，JSON 数组
+    ];
+    for (const [name, ddl] of stdAdd) if (!stdCols.has(name)) this.db.exec(`ALTER TABLE lims_standard ADD COLUMN ${name} ${ddl}`);
+    // 老库标准没有级别：按编号前缀回填一次，列表里"国标/行标"才有得筛
+    this.db.exec(`UPDATE lims_standard SET level = CASE
+        WHEN code LIKE 'GB%' THEN '国家标准'
+        WHEN code LIKE 'HJ%' THEN '行业标准'
+        WHEN code LIKE 'DB%' THEN '地方标准'
+        ELSE '其他' END
+      WHERE level IS NULL OR level = ''`);
+
+    // 老库补一条"已废止的老版标准"，用于演示换版追溯（新库由 seedStatic 建）
+    const hasOld = this.db.get<any>("SELECT id FROM lims_standard WHERE tenant_id = ? AND code = 'GB 8978-1988'", TENANT);
+    const hasMain = this.db.get<any>("SELECT id FROM lims_standard WHERE tenant_id = ? AND code = 'GB 8978-1996'", TENANT);
+    if (!hasOld && hasMain) {
+      this.db.run(
+        'INSERT INTO lims_standard (id, tenant_id, code, name, version, effective_date, issuer, created_at, level, superseded_date, status, change_log) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        'std-gb8978-old', TENANT, 'GB 8978-1988', '污水综合排放标准（已被 1996 版替代）', '1988', '1989-01-01',
+        '生态环境部', now(), '国家标准', '1998-01-01', 'off',
+        JSON.stringify([{ at: now(), by: '历史导入', changes: ['状态 on → off'], note: '被 GB 8978-1996 替代，保留供老报告回溯' }]),
+      );
+    }
+
+    this.seedEnv();
+  }
+
+  /**
+   * 环控点位与历史读数：演示库要能直接看到"一条超标 + 一条正常"的对比，
+   * 否则曲线是空的、报警也没法演示。
+   */
+  private seedEnv(): void {
+    const c = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_env_point');
+    if (c && Number(c.c) > 0) return;
+    const t = now();
+    const points: Array<[string, string, string, string, number, number, number, number]> = [
+      ['envp-wet', 'DEMO-AREA-WET', '水质实验室（前处理间）', '一楼东', 18, 26, 30, 70],
+      ['envp-balance', 'DEMO-AREA-BAL', '天平室', '二楼西', 18, 24, 35, 65],
+      ['envp-fridge', 'DEMO-AREA-FRG', '样品冷藏室', '一楼北', 2, 8, 20, 60],
+    ];
+    points.forEach(([id, code, name, room, tmin, tmax, hmin, hmax], i) => {
+      this.db.run(
+        'INSERT INTO lims_env_point (id, tenant_id, code, name, room, temp_min, temp_max, hum_min, hum_max, status, sort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, room, tmin, tmax, hmin, hmax, 'on', i, t,
+      );
+    });
+    // 近 24h，每 2h 一条；冷藏室故意给一条超标（压缩机故障），其余正常
+    const base: Record<string, [number, number, number]> = {
+      'envp-wet': [22.4, 44.5, 101.3],
+      'envp-balance': [21.8, 41.2, 101.2],
+      'envp-fridge': [4.6, 38.0, 101.4],
+    };
+    const iso = (offsetH: number) => {
+      const d = new Date(Date.now() + 8 * 3600_000 - offsetH * 3600_000);
+      return d.toISOString().slice(0, 19).replace('T', ' ');
+    };
+    for (const [pid, [t0, h0, p0]] of Object.entries(base)) {
+      const p = this.db.get<any>('SELECT * FROM lims_env_point WHERE id = ?', pid);
+      for (let k = 12; k >= 0; k -= 1) {
+        const wob = Math.sin(k / 2) * 0.6;
+        let temp = Number((t0 + wob).toFixed(1));
+        const hum = Number((h0 + wob * 3).toFixed(1));
+        const pressure = Number((p0 + wob / 8).toFixed(2));
+        // 冷藏室 4 小时前那一条：温度 12.4℃，超上限 8℃，报警样本
+        if (pid === 'envp-fridge' && k === 2) temp = 12.4;
+        const v = this.envVerdict({ temp, humidity: hum }, p);
+        this.db.run(
+          'INSERT INTO lims_env_reading (id, tenant_id, point_id, temp, humidity, pressure, source, verdict, reasons, recorder, note, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+          `envr-${pid.slice(-3)}-${12 - k}`, TENANT, pid, temp, hum, pressure, 'auto', v.verdict, v.reasons.join('；') || null,
+          '环控采集器', null, iso(k * 2), iso(k * 2),
+        );
+      }
+    }
+  }
+
+  /** 一条读数怎么判：有阈值才判，没阈值判 na；温湿度任一越界就算 fail */
+  private envVerdict(
+    reading: { temp: number | null; humidity: number | null },
+    point: { temp_min: number | null; temp_max: number | null; hum_min: number | null; hum_max: number | null },
+  ) {
+    const reasons: string[] = [];
+    if (reading.temp !== null && point.temp_min !== null && reading.temp < point.temp_min) reasons.push(`温度 ${reading.temp}℃ 低于下限 ${point.temp_min}℃`);
+    if (reading.temp !== null && point.temp_max !== null && reading.temp > point.temp_max) reasons.push(`温度 ${reading.temp}℃ 高于上限 ${point.temp_max}℃`);
+    if (reading.humidity !== null && point.hum_min !== null && reading.humidity < point.hum_min) reasons.push(`湿度 ${reading.humidity}%RH 低于下限 ${point.hum_min}%RH`);
+    if (reading.humidity !== null && point.hum_max !== null && reading.humidity > point.hum_max) reasons.push(`湿度 ${reading.humidity}%RH 高于上限 ${point.hum_max}%RH`);
+    const judged = reading.temp !== null || reading.humidity !== null;
+    return { verdict: reasons.length ? 'fail' : judged ? 'pass' : 'na', reasons };
   }
 
   // ── 基础数据 ────────────────────────────────────────────────
@@ -429,16 +553,21 @@ export class LimsService implements OnModuleInit {
     const exists = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_category');
     if (exists && Number(exists.c) > 0) return;
     const t = now();
-    const standards: Array<[string, string, string, string, string]> = [
-      ['std-gb3095', 'GB 3095-2012', '环境空气质量标准', '2012', '2016-01-01'],
-      ['std-gb8978', 'GB 8978-1996', '污水综合排放标准', '1996', '1998-01-01'],
-      ['std-hj644', 'HJ 644-2013', '环境空气 挥发性有机物的测定 吸附管采样-热脱附/气相色谱-质谱法', '2013', '2013-08-01'],
-      ['std-gb37822', 'GB 37822-2019', '挥发性有机物无组织排放控制标准', '2019', '2019-07-01'],
+    const standards: Array<[string, string, string, string, string, string]> = [
+      ['std-gb3095', 'GB 3095-2012', '环境空气质量标准', '2012', '2016-01-01', '国家标准'],
+      ['std-gb8978', 'GB 8978-1996', '污水综合排放标准', '1996', '1998-01-01', '国家标准'],
+      ['std-hj644', 'HJ 644-2013', '环境空气 挥发性有机物的测定 吸附管采样-热脱附/气相色谱-质谱法', '2013', '2013-08-01', '行业标准'],
+      ['std-gb37822', 'GB 37822-2019', '挥发性有机物无组织排放控制标准', '2019', '2019-07-01', '国家标准'],
+      // 换版样本：老版已废止，新版在用。列表里两条并排，客户一眼看懂"为什么报告引用的是新那版"
+      ['std-gb8978-old', 'GB 8978-1988', '污水综合排放标准（已被 1996 版替代）', '1988', '1989-01-01', '国家标准'],
     ];
-    for (const [id, code, name, version, eff] of standards) {
+    for (const [id, code, name, version, eff, level] of standards) {
+      const superseded = id.endsWith('-old') ? '1998-01-01' : null;
       this.db.run(
-        'INSERT INTO lims_standard (id, tenant_id, code, name, version, effective_date, issuer, created_at) VALUES (?,?,?,?,?,?,?,?)',
-        id, TENANT, code, name, version, eff, '生态环境部', t,
+        'INSERT INTO lims_standard (id, tenant_id, code, name, version, effective_date, issuer, created_at, level, superseded_date, status, change_log) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, version, eff, '生态环境部', t, level, superseded,
+        superseded ? 'off' : 'on',
+        superseded ? JSON.stringify([{ at: t, by: '历史导入', changes: ['状态 on → off'], note: '被 GB 8978-1996 替代，保留供老报告回溯' }]) : null,
       );
     }
 
@@ -488,7 +617,7 @@ export class LimsService implements OnModuleInit {
   private ensureLabOrg(): void {
     const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-lab'");
     // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit'];
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard'];
     if (!role) {
       this.db.run(
         'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
@@ -498,9 +627,9 @@ export class LimsService implements OnModuleInit {
       this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify(perms), 'r-lab');
     }
     const users: Array<[string, string, string, string, string]> = [
-      ['u-lab01', 'lab01', '李静', '13800000031', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:enter'])],
+      ['u-lab01', 'lab01', '李静', '13800000031', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:enter', 'lims:env'])],
       ['u-lab02', 'lab02', '张伟', '13800000032', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:cross'])],
-      ['u-lab03', 'lab03', '王建国', '13800000033', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:review', 'lims:task:approve', 'lims:audit'])],
+      ['u-lab03', 'lab03', '王建国', '13800000033', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:review', 'lims:task:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard'])],
     ];
     for (const [id, account, name, phone, userPerms] of users) {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_user WHERE account = ?', account);
@@ -1319,12 +1448,12 @@ export class LimsService implements OnModuleInit {
   createAttach(input: { entity?: string; entityId?: string; name?: string; mime?: string; note?: string; buf: Buffer },
     actor: { id?: string; account?: string; name?: string }) {
     const entity = String(input.entity ?? 'task').trim();
-    if (entity !== 'task' && entity !== 'report') throw new BadRequestException('附件只能挂在检测任务或报告上');
+    if (!['task', 'report', 'sample'].includes(entity)) throw new BadRequestException('附件只能挂在检测任务、样品或报告上');
     const entityId = String(input.entityId ?? '').trim();
     if (!entityId) throw new BadRequestException('要指定附件挂在哪个对象上');
-    const table = entity === 'task' ? 'lims_task' : 'lims_report';
+    const table = entity === 'task' ? 'lims_task' : entity === 'report' ? 'lims_report' : 'lims_sample';
     const target = this.db.get<any>(`SELECT id FROM ${table} WHERE tenant_id = ? AND id = ?`, TENANT, entityId);
-    if (!target) throw new BadRequestException(entity === 'task' ? '检测任务不存在' : '报告不存在');
+    if (!target) throw new BadRequestException(entity === 'task' ? '检测任务不存在' : entity === 'report' ? '报告不存在' : '样品不存在');
     const name = String(input.name ?? '').trim();
     if (!name) throw new BadRequestException('文件要有名字');
     const buf = input.buf;
@@ -1440,7 +1569,7 @@ export class LimsService implements OnModuleInit {
     const sampleMap = new Map<string, any>();
     for (const t of tasks) {
       if (!sampleMap.has(t.sample_id)) {
-        sampleMap.set(t.sample_id, { code: t.sampleCode, name: t.sampleName, kind: t.sampleKind, rows: [] });
+        sampleMap.set(t.sample_id, { sampleId: t.sample_id, code: t.sampleCode, name: t.sampleName, kind: t.sampleKind, rows: [] });
       }
       sampleMap.get(t.sample_id).rows.push({
         itemCode: t.itemCode, itemName: t.itemName, methodCode: t.methodCode, methodName: t.methodName,
@@ -1483,6 +1612,33 @@ export class LimsService implements OnModuleInit {
           WHERE a.tenant_id = ? AND a.entity = 'task' AND a.entity_id IN (${tasks.map(() => '?').join(',')})
           ORDER BY a.created_at`, TENANT, ...tasks.map((t) => t.id),
       ).map((a) => ({ name: a.name, sha256: a.sha256, size: a.size, createdAt: a.created_at })),
+      // 采样照片也进快照：绿色那几行是"样品在客户现场长什么样"，报告被质疑时这是第一手物证
+      samplePhotos: this.db.all<any>(
+        `SELECT a.id, a.entity_id, a.name, a.mime, a.sha256, a.size, a.created_at FROM lims_attach a
+          WHERE a.tenant_id = ? AND a.entity = 'sample' AND a.entity_id IN (${[...sampleMap.keys()].map(() => '?').join(',')})
+          ORDER BY a.created_at`, TENANT, ...sampleMap.keys(),
+      ).map((a) => ({ id: a.id, sampleId: a.entity_id, name: a.name, mime: a.mime, sha256: a.sha256, size: a.size, createdAt: a.created_at })),
+      // 检测环境：出报告当天各点位的最近读数。超标的照样写进去，让客户看到"那天空调坏了"而不是藏起来
+      env: (() => {
+        const d = day();
+        const pts = this.db.all<any>('SELECT * FROM lims_env_point WHERE tenant_id = ? AND status = \'on\' ORDER BY sort', TENANT);
+        const list = pts.map((p) => {
+          const r = this.db.get<any>(
+            'SELECT * FROM lims_env_reading WHERE tenant_id = ? AND point_id = ? AND recorded_at <= ? ORDER BY recorded_at DESC LIMIT 1',
+            TENANT, p.id, `${d} 23:59:59`,
+          );
+          return r ? {
+            code: p.code, name: p.name, temp: r.temp, humidity: r.humidity, pressure: r.pressure,
+            verdict: r.verdict, recordedAt: r.recorded_at,
+            tempMin: p.temp_min, tempMax: p.temp_max, humMin: p.hum_min, humMax: p.hum_max,
+          } : null;
+        }).filter(Boolean);
+        const fail = this.db.get<any>(
+          "SELECT COUNT(*) AS c FROM lims_env_reading WHERE tenant_id = ? AND verdict = 'fail' AND recorded_at LIKE ?",
+          TENANT, `${d}%`,
+        )?.c ?? 0;
+        return { date: d, points: list, failToday: Number(fail) };
+      })(),
     };
     const t = now();
     const no = this.nextNo('BG');
@@ -1885,6 +2041,184 @@ export class LimsService implements OnModuleInit {
     const card = this.sampleCard(sampleId);
     const svg = await QRCode.toString(card.code, { type: 'svg', margin: 1, width: 240, errorCorrectionLevel: 'M' });
     return { code: card.code, svg };
+  }
+
+  // ── 检测环境监控 ────────────────────────────────────────────
+
+  /**
+   * 点位 + 最新读数 + 近 N 小时曲线。判定在写入时算好落库（verdict 列），
+   * 阈值后来被改也不会把历史结论改掉——审计要的是"当时怎么判的"。
+   */
+  envOverview(hours = 24) {
+    const points = this.db.all<any>('SELECT * FROM lims_env_point WHERE tenant_id = ? ORDER BY sort, code', TENANT);
+    const since = new Date(Date.now() + 8 * 3600_000 - hours * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+    const today = day();
+    const rows = this.db.all<any>(
+      'SELECT * FROM lims_env_reading WHERE tenant_id = ? AND recorded_at >= ? ORDER BY recorded_at', TENANT, since,
+    );
+    const byPoint = new Map<string, any[]>();
+    for (const r of rows) {
+      if (!byPoint.has(r.point_id)) byPoint.set(r.point_id, []);
+      byPoint.get(r.point_id)!.push(r);
+    }
+    const cards = points.map((p) => {
+      const list = byPoint.get(p.id) ?? [];
+      const latest = list.length ? list[list.length - 1] : null;
+      const todayList = list.filter((r) => String(r.recorded_at).slice(0, 10) === today);
+      const failToday = todayList.filter((r) => r.verdict === 'fail').length;
+      return {
+        id: p.id, code: p.code, name: p.name, room: p.room, status: p.status,
+        tempMin: p.temp_min, tempMax: p.temp_max, humMin: p.hum_min, humMax: p.hum_max,
+        latest: latest ? {
+          temp: latest.temp, humidity: latest.humidity, pressure: latest.pressure,
+          source: latest.source, verdict: latest.verdict, reasons: latest.reasons,
+          recorder: latest.recorder, recordedAt: latest.recorded_at,
+        } : null,
+        todayTotal: todayList.length,
+        todayFail: failToday,
+        series: list.map((r) => ({ t: r.recorded_at, temp: r.temp, humidity: r.humidity, pressure: r.pressure })),
+      };
+    });
+    // 报警记录：超标的那几条，按时间倒序，带处理状态（现在只做"看到"，处置留到 v2）
+    const alarms = this.db.all<any>(
+      `SELECT r.*, p.name AS pointName, p.code AS pointCode FROM lims_env_reading r
+         JOIN lims_env_point p ON p.id = r.point_id
+        WHERE r.tenant_id = ? AND r.verdict = 'fail' ORDER BY r.recorded_at DESC LIMIT 50`, TENANT,
+    ).map((r) => ({
+      id: r.id, pointId: r.point_id, pointName: r.pointName, pointCode: r.pointCode,
+      temp: r.temp, humidity: r.humidity, pressure: r.pressure,
+      reasons: r.reasons, recorder: r.recorder, recordedAt: r.recorded_at,
+    }));
+    return {
+      hours,
+      points: cards,
+      alarms,
+      summary: {
+        points: points.length,
+        online: points.filter((p) => p.status === 'on').length,
+        failToday: cards.reduce((s, c) => s + c.todayFail, 0),
+        readingsToday: cards.reduce((s, c) => s + c.todayTotal, 0),
+      },
+    };
+  }
+
+  /** 录一条读数：手机端现场录、后台补录都走这里，判定和审计一次做完 */
+  recordEnv(body: any, actor: { id?: string; account?: string; name?: string }) {
+    const pointId = String(body?.pointId ?? '').trim();
+    const p = this.db.get<any>('SELECT * FROM lims_env_point WHERE tenant_id = ? AND id = ?', TENANT, pointId);
+    if (!p) throw new BadRequestException('环境监测点不存在');
+    if (p.status !== 'on') throw new BadRequestException(`监测点「${p.name}」已停用，不能再录读数`);
+    const temp = num(body?.temp);
+    const humidity = num(body?.humidity);
+    const pressure = num(body?.pressure);
+    if (temp === null && humidity === null && pressure === null) throw new BadRequestException('温度、湿度、气压 至少填一个');
+    if (temp !== null && (temp < -80 || temp > 120)) throw new BadRequestException('温度超出合理范围（-80 ~ 120℃）');
+    if (humidity !== null && (humidity < 0 || humidity > 100)) throw new BadRequestException('湿度应在 0 ~ 100%RH');
+    if (pressure !== null && (pressure < 50 || pressure > 120)) throw new BadRequestException('气压应在 50 ~ 120kPa');
+    const v = this.envVerdict({ temp, humidity }, p);
+    const t = now();
+    const at = String(body?.recordedAt ?? '').trim() || t;
+    const id = `envr-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      'INSERT INTO lims_env_reading (id, tenant_id, point_id, temp, humidity, pressure, source, verdict, reasons, recorder, note, recorded_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, pointId, temp, humidity, pressure, String(body?.source ?? 'manual'), v.verdict,
+      v.reasons.join('；') || null, actor?.name ?? '-', String(body?.note ?? '').trim() || null, at, t,
+    );
+    this.audit('env_point', pointId, 'env.record', { at, temp, humidity, pressure, verdict: v.verdict, reasons: v.reasons }, actor?.account ?? '-');
+    return { id, verdict: v.verdict, reasons: v.reasons, recordedAt: at, point: { id: p.id, name: p.name, code: p.code } };
+  }
+
+  /** 改阈值/改点位：温湿度限值属于方法条件，改一次要留痕 */
+  updateEnvPoint(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const p = this.db.get<any>('SELECT * FROM lims_env_point WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!p) throw new NotFoundException('环境监测点不存在');
+    const n = (v: unknown, cur: number | null) => (v === undefined ? cur : num(v));
+    const tempMin = n(body?.tempMin, p.temp_min);
+    const tempMax = n(body?.tempMax, p.temp_max);
+    const humMin = n(body?.humMin, p.hum_min);
+    const humMax = n(body?.humMax, p.hum_max);
+    if (tempMin !== null && tempMax !== null && tempMin >= tempMax) throw new BadRequestException('温度下限要小于上限');
+    if (humMin !== null && humMax !== null && humMin >= humMax) throw new BadRequestException('湿度下限要小于上限');
+    const status = String(body?.status ?? p.status).trim();
+    if (!['on', 'off'].includes(status)) throw new BadRequestException('点位状态只能是在用/停用');
+    this.db.run(
+      'UPDATE lims_env_point SET temp_min = ?, temp_max = ?, hum_min = ?, hum_max = ?, status = ? WHERE tenant_id = ? AND id = ?',
+      tempMin, tempMax, humMin, humMax, status, TENANT, id,
+    );
+    this.audit('env_point', id, 'env.point.update', { before: { tempMin: p.temp_min, tempMax: p.temp_max, humMin: p.hum_min, humMax: p.hum_max, status: p.status }, after: { tempMin, tempMax, humMin, humMax, status } }, actor?.account ?? '-');
+    return { ok: true };
+  }
+
+  // ── 标准库版本 ──────────────────────────────────────────────
+
+  /** 标准库列表：带在用方法数、类别数，停用的排后面——"这条标准还用不用"一眼看出来 */
+  listStandards(q: { keyword?: string; status?: string } = {}) {
+    const where = ['tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.keyword) { where.push('(code LIKE ? OR name LIKE ?)'); params.push(`%${q.keyword}%`, `%${q.keyword}%`); }
+    if (q.status) { where.push('COALESCE(status, \'on\') = ?'); params.push(q.status); }
+    const rows = this.db.all<any>(
+      `SELECT * FROM lims_standard WHERE ${where.join(' AND ')} ORDER BY COALESCE(status,'on') DESC, code`, ...params,
+    ).map((s) => ({
+      id: s.id, code: s.code, name: s.name, version: s.version, level: s.level,
+      effectiveDate: s.effective_date, supersededDate: s.superseded_date, issuer: s.issuer,
+      status: s.status ?? 'on',
+      changeLog: s.change_log ? JSON.parse(s.change_log) : [],
+      methods: this.db.get<any>('SELECT COUNT(*) AS c FROM lims_method WHERE standard_id = ?', s.id)?.c ?? 0,
+      categories: this.db.get<any>('SELECT COUNT(*) AS c FROM lims_category WHERE standard_id = ?', s.id)?.c ?? 0,
+    }));
+    return {
+      rows,
+      summary: {
+        total: rows.length,
+        on: rows.filter((r) => r.status === 'on').length,
+        off: rows.filter((r) => r.status !== 'on').length,
+        superseded: rows.filter((r) => r.supersededDate).length,
+      },
+    };
+  }
+
+  /** 改标准：换版/勘误/停用。每次改动写一条 change_log，报告引用旧版时能解释 */
+  patchStandard(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const s = this.db.get<any>('SELECT * FROM lims_standard WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!s) throw new NotFoundException('标准不存在');
+    const pick = (k: string, cur: string | null) => (body?.[k] === undefined ? cur : (String(body[k]).trim() || null));
+    const next = {
+      version: pick('version', s.version),
+      level: pick('level', s.level),
+      effectiveDate: pick('effectiveDate', s.effective_date),
+      supersededDate: pick('supersededDate', s.superseded_date),
+      status: String(body?.status ?? s.status ?? 'on').trim(),
+    };
+    if (!['on', 'off'].includes(next.status)) throw new BadRequestException('标准状态只能是在用/停用');
+    const changed: string[] = [];
+    if (next.version !== s.version) changed.push(`版本 ${s.version ?? '-'} → ${next.version ?? '-'}`);
+    if (next.level !== s.level) changed.push(`级别 ${s.level ?? '-'} → ${next.level ?? '-'}`);
+    if (next.effectiveDate !== s.effective_date) changed.push(`实施日期 ${s.effective_date ?? '-'} → ${next.effectiveDate ?? '-'}`);
+    if (next.supersededDate !== s.superseded_date) changed.push(`废止日期 ${s.superseded_date ?? '-'} → ${next.supersededDate ?? '-'}`);
+    if (next.status !== (s.status ?? 'on')) changed.push(`状态 ${s.status ?? 'on'} → ${next.status}`);
+    const note = String(body?.note ?? '').trim();
+    if (!changed.length && !note) throw new BadRequestException('没有要改的内容');
+    const log = s.change_log ? JSON.parse(s.change_log) : [];
+    log.push({ at: now(), by: actor?.name ?? '-', changes: changed, note: note || null });
+    this.db.run(
+      'UPDATE lims_standard SET version = ?, level = ?, effective_date = ?, superseded_date = ?, status = ?, change_log = ? WHERE tenant_id = ? AND id = ?',
+      next.version, next.level, next.effectiveDate, next.supersededDate, next.status, JSON.stringify(log), TENANT, id,
+    );
+    this.audit('standard', id, 'standard.update', { code: s.code, changes: changed, note: note || null }, actor?.account ?? '-');
+    return { ok: true, changes: changed, changeLog: log };
+  }
+
+  /** 启用/停用：停用不删，历史报告还引着它 */
+  toggleStandard(id: string, actor: { id?: string; account?: string; name?: string }) {
+    const s = this.db.get<any>('SELECT * FROM lims_standard WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!s) throw new NotFoundException('标准不存在');
+    const next = (s.status ?? 'on') === 'on' ? 'off' : 'on';
+    const log = s.change_log ? JSON.parse(s.change_log) : [];
+    log.push({ at: now(), by: actor?.name ?? '-', changes: [`状态 ${s.status ?? 'on'} → ${next}`], note: null });
+    this.db.run('UPDATE lims_standard SET status = ?, change_log = ? WHERE tenant_id = ? AND id = ?', next, JSON.stringify(log), TENANT, id);
+    this.audit('standard', id, 'standard.toggle', { code: s.code, status: next }, actor?.account ?? '-');
+    return { ok: true, status: next };
   }
 
   // ── 内部工具 ────────────────────────────────────────────────

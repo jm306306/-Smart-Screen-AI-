@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
@@ -389,10 +389,35 @@ async function submitGen() {
   }
 }
 const rpt = reactive({ open: false, loading: false, data: null as ReportDetail | null });
+/** 照片缩略图：附件原件要带登录态取，`<img src>` 带不了 header，所以先换 objectURL */
+const rptPhotos = ref<Record<string, string>>({});
+function releaseRptPhotos() {
+  Object.values(rptPhotos.value).forEach((u) => URL.revokeObjectURL(u));
+  rptPhotos.value = {};
+}
+async function loadRptPhotos(d: ReportDetail) {
+  const list = d.snapshot.samplePhotos ?? [];
+  for (const p of list) {
+    if (!p.id || rptPhotos.value[p.id]) continue;
+    try {
+      const blob = await limsQualityApi.photoBlob(p.id);
+      rptPhotos.value[p.id] = URL.createObjectURL(blob);
+    } catch {
+      // 取不到就只显示清单，不编一张假图
+    }
+  }
+}
+function photosOfSample(sampleId?: string) {
+  if (!sampleId) return [] as Array<{ id?: string; name: string; sha256: string; size: number; createdAt: string }>;
+  return (rpt.data?.snapshot.samplePhotos ?? []).filter((p) => p.sampleId === sampleId);
+}
 async function openReport(row: ReportRow) {
   rpt.open = true; rpt.loading = true; rpt.data = null;
+  releaseRptPhotos();
   try {
-    rpt.data = await limsApi.reportDetail(row.id);
+    const d = await limsApi.reportDetail(row.id);
+    rpt.data = d;
+    void loadRptPhotos(d);
   } catch (e: any) {
     say(e?.message ?? '报告加载失败');
     rpt.open = false;
@@ -1133,6 +1158,39 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                   </tr>
                 </tbody>
               </table>
+              <div v-if="photosOfSample(s.sampleId).length" class="p-photos">
+                <b>现场照片（{{ photosOfSample(s.sampleId).length }} 张，拍摄于采样现场）</b>
+                <div class="p-photos-row">
+                  <figure v-for="p in photosOfSample(s.sampleId)" :key="p.id ?? p.sha256" class="p-photo">
+                    <img v-if="p.id && rptPhotos[p.id]" :src="rptPhotos[p.id]" :alt="p.name" />
+                    <div v-else class="p-photo-ph">原件见附件</div>
+                    <figcaption><span class="p-photo-name" :title="p.name">{{ p.name }}</span><span class="mono">{{ p.sha256.slice(0, 12) }}</span></figcaption>
+                  </figure>
+                </div>
+              </div>
+            </div>
+
+            <div v-if="rpt.data.snapshot.env?.points.length" class="p-env">
+              <b>检测环境（出报告当日各点位最近一次记录）</b>
+              <table class="p-table p-env-table">
+                <thead>
+                  <tr><th>点位</th><th>温度</th><th>湿度</th><th>气压</th><th>限值</th><th>判定</th><th>记录时间</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="e in rpt.data.snapshot.env!.points" :key="e.code">
+                    <td>{{ e.name }}<span class="p-code">{{ e.code }}</span></td>
+                    <td>{{ e.temp ?? '—' }} ℃</td>
+                    <td>{{ e.humidity ?? '—' }} %RH</td>
+                    <td>{{ e.pressure ?? '—' }} kPa</td>
+                    <td class="p-env-lim">{{ e.tempMin ?? '—' }}~{{ e.tempMax ?? '—' }}℃ / {{ e.humMin ?? '—' }}~{{ e.humMax ?? '—' }}%</td>
+                    <td :class="e.verdict === 'fail' ? 'p-fail' : ''">{{ e.verdict === 'pass' ? '符合' : e.verdict === 'fail' ? '超限' : '不判定' }}</td>
+                    <td>{{ e.recordedAt }}</td>
+                  </tr>
+                </tbody>
+              </table>
+              <p v-if="rpt.data.snapshot.env?.failToday" class="p-env-note">
+                当日共 {{ rpt.data.snapshot.env!.failToday }} 次温湿度越限，已按偏差处理留痕；如影响结果有效性，按合同约定复测。
+              </p>
             </div>
 
             <div v-if="rpt.data.snapshot.attachments?.length" class="p-attach">
@@ -1613,6 +1671,18 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .btn.disabled{opacity:.55;pointer-events:none}
 .att-verdict{grid-column:1/-1;font-size:11.5px;color:#2f8a63}
 .att-verdict.bad{color:#b3261e;font-weight:600}
+.p-photos{margin-top:10px;font-size:10.5px;color:#5b6b7b}
+.p-photos>b{display:block;font-size:11px;color:#1b2a3a;margin-bottom:6px}
+.p-photos-row{display:flex;gap:8px;flex-wrap:wrap}
+.p-photo{margin:0;width:96px}
+.p-photo img,.p-photo-ph{width:96px;height:72px;object-fit:cover;border:1px solid #d8e2ea;border-radius:3px;background:#f4f7f9;display:flex;align-items:center;justify-content:center;font-size:9.5px;color:#8b9aa8}
+.p-photo figcaption{font-size:9px;line-height:1.45;color:#5b6b7b;margin-top:3px;display:flex;flex-direction:column}
+.p-photo-name{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.p-env{margin-top:14px}
+.p-env>b{display:block;font-size:11px;color:#1b2a3a;margin-bottom:5px}
+.p-env-table td,.p-env-table th{font-size:10px}
+.p-env-lim{color:#5b6b7b}
+.p-env-note{margin:5px 0 0;font-size:10px;color:#a35b16;line-height:1.6}
 .p-attach{margin-top:12px;padding:8px 10px;border:1px dashed #c3d1dc;font-size:10.5px;color:#5b6b7b}
 .p-attach b{display:block;font-size:11px;color:#1b2a3a;margin-bottom:4px}
 .p-attach-row{display:grid;grid-template-columns:1fr auto auto;gap:8px;line-height:1.6}
