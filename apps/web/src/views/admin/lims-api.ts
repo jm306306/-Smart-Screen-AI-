@@ -95,6 +95,15 @@ export interface ReportRow {
   voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
   stats: { total: number; pass: number; fail: number; na: number } | null;
 }
+export interface CalcResult {
+  taskId: string; itemCode: string; itemName: string;
+  input: number; unitIn: string; unit: string; converted: number;
+  decimals: number; rounded: number;
+  lod: number | null; belowLod: boolean;
+  display: string; judge: 'pass' | 'fail' | 'na';
+  /** 每一步的口径，前端原样展示，客户问"怎么判的"就看这个 */
+  steps: string[];
+}
 export interface AttachRow {
   id: string; entity: 'task' | 'report'; entityId: string; name: string; mime: string | null;
   size: number; sha256: string; note: string | null; uploader: string | null; createdAt: string;
@@ -155,9 +164,13 @@ export const limsApi = {
       `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
     );
   },
-  enterResult: (id: string, result: string) =>
-    req<{ result: string; judge: string; status: string }>(`/api/admin/lims/tasks/${id}/result`, {
-      method: 'PATCH', body: JSON.stringify({ result }),
+  calcResult: (id: string, value: string, unit?: string) =>
+    req<CalcResult>(`/api/admin/lims/tasks/${id}/calc`, {
+      method: 'POST', body: JSON.stringify({ value, unit }),
+    }),
+  enterResult: (id: string, result: string, unit?: string) =>
+    req<{ result: string; judge: string; status: string; calc: CalcResult }>(`/api/admin/lims/tasks/${id}/result`, {
+      method: 'PATCH', body: JSON.stringify({ result, unit }),
     }),
   sign: (id: string, step: string, password: string, reason: string) =>
     req<{ step: string; status: string; hash: string }>(`/api/admin/lims/tasks/${id}/sign`, {

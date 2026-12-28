@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, type AttachRow, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
@@ -87,6 +87,8 @@ async function load() {
       samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
       tasks.value = (await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined })).rows;
+      // 已录入的行把库里存的值回填到编辑框，否则用户只看到 placeholder，误以为没存上
+      for (const t of tasks.value) if (t.status === 'entered' && !draft[t.id]) draft[t.id] = t.result || '';
       await loadQcMap();
     } else if (tab.value === 'reports') {
       const res = await limsApi.reports({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
@@ -303,13 +305,45 @@ async function submitCreate() {
 
 // ── 结果录入 ────────────────────────────────────────────────
 const draft = reactive<Record<string, string>>({});
+// ── 结果计算（修约 / 检出限 / 单位换算）─────────────────────
+/**
+ * 客户问得最多的一句是"你这个判定怎么来的"。
+ * 所以把服务端的计算过程原样摆出来：换算 → 修约 → 检出限 → 判定，四步一屏看完。
+ */
+const calc = reactive({
+  open: false, loading: false, error: '', taskId: '', label: '', value: '', unit: '',
+  res: null as CalcResult | null,
+});
+function openCalc(t: TaskRow) {
+  calc.open = true;
+  calc.taskId = t.id;
+  calc.label = `${t.sampleCode} · ${t.itemName}（限值 ${t.limitOp} ${t.limitValue} ${t.unit}）`;
+  calc.value = (draft[t.id] || t.result || '').toString();
+  calc.unit = '';
+  calc.res = null;
+  calc.error = '';
+}
+async function runCalc() {
+  calc.error = '';
+  if (!calc.value.trim()) { calc.error = '先填一个测定值'; return; }
+  calc.loading = true;
+  try {
+    calc.res = await limsApi.calcResult(calc.taskId, calc.value.trim(), calc.unit.trim() || undefined);
+  } catch (e: any) {
+    calc.error = e?.message ?? '试算失败';
+  } finally {
+    calc.loading = false;
+  }
+}
+
 async function saveResult(t: TaskRow) {
   const value = (draft[t.id] ?? '').trim();
   if (!value) { say('先填结果再保存'); return; }
   try {
     const res = await limsApi.enterResult(t.id, value);
     draft[t.id] = '';
-    say(`已录入 ${t.sampleCode} / ${t.itemName}：${res.result}（${res.judge === 'pass' ? '合格' : res.judge === 'fail' ? '超标' : '不判定'}）`);
+    const tail = res.calc?.steps?.length ? ` · ${res.calc.steps[res.calc.steps.length - 1]}` : '';
+    say(`已录入 ${t.sampleCode} / ${t.itemName}：${res.result}（${res.judge === 'pass' ? '合格' : res.judge === 'fail' ? '超标' : '不判定'}）${tail}`);
     await reloadAll();
   } catch (e: any) {
     say(e?.message ?? '保存失败');
@@ -804,6 +838,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'review', '审核')">审核签名</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
+                <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
                 <button class="btn mini ghost" @click="openAttach(t)">附件</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名</button>
               </td>
@@ -905,6 +940,30 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         </table>
       </div>
     </template>
+
+    <!-- 结果试算 -->
+    <div v-if="calc.open" class="mask" @click.self="calc.open = false">
+      <div class="modal calc-modal">
+        <header><b>结果计算</b><span class="muted sm">{{ calc.label }}</span><span class="grow" /><button class="x" @click="calc.open = false">×</button></header>
+        <div class="body">
+          <div class="calc-in">
+            <input v-model="calc.value" class="inp" placeholder="填测定值，例如 42.567" @keyup.enter="runCalc" />
+            <input v-model="calc.unit" class="inp unit" :placeholder="'单位（默认按项目单位）'" @keyup.enter="runCalc" />
+            <button class="btn primary" :disabled="calc.loading" @click="runCalc">{{ calc.loading ? '计算中…' : '试算' }}</button>
+          </div>
+          <p v-if="calc.error" class="err">{{ calc.error }}</p>
+          <div v-if="calc.res" class="calc-out">
+            <div class="calc-verdict" :class="calc.res.judge">
+              <b>{{ calc.res.display }}</b>
+              <span>{{ calc.res.judge === 'pass' ? '合格' : calc.res.judge === 'fail' ? '超标' : '不判定' }}</span>
+              <span v-if="calc.res.belowLod" class="tag-lod">未检出</span>
+            </div>
+            <ol class="calc-steps"><li v-for="(s, i) in calc.res.steps" :key="i">{{ s }}</li></ol>
+            <div class="muted sm">这套口径：单位只走同量纲白名单；修约按 GB/T 8170 四舍六入五成双；低于检出限报"未检出"。</div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- 原始记录 / 附件 -->
       <div v-if="att.open" class="mask" @click.self="att.open = false">
@@ -1529,6 +1588,19 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .qc-banner .dot-bad{width:8px;height:8px;border-radius:50%;background:#d93025;flex:none}
 .qc-banner b{font-size:13px}
 .qc-modal{width:740px}
+.calc-modal{width:620px}
+.calc-modal header{gap:10px}
+.calc-in{display:flex;gap:8px;margin-bottom:10px}
+.calc-in .unit{width:170px;flex:none}
+.calc-out{border:1px solid #dde6ee;border-radius:8px;padding:12px}
+.calc-verdict{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}
+.calc-verdict b{font-size:22px;font-family:ui-monospace,Menlo,monospace}
+.calc-verdict span{font-size:13px}
+.calc-verdict.pass b,.calc-verdict.pass span{color:#2f8a63}
+.calc-verdict.fail b,.calc-verdict.fail span{color:#b3261e}
+.calc-verdict.na b,.calc-verdict.na span{color:#7c8ea0}
+.tag-lod{font-size:11px;padding:1px 6px;border-radius:10px;background:#fff4e5;color:#a15c00}
+.calc-steps{margin:0 0 8px;padding-left:18px;font-size:12.5px;line-height:1.9;color:#33475b}
 .att-modal{width:660px}
 .att-modal header{gap:10px}
 .att-body{max-height:60vh;overflow:auto;padding:2px 2px 8px}

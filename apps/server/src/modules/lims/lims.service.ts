@@ -27,6 +27,40 @@ const PUBLIC_BASE = (process.env.SSAI_PUBLIC_BASE?.trim() || 'http://localhost:5
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const QRCode = require('qrcode') as { toDataURL(text: string, opts?: Record<string, unknown>): Promise<string> };
 
+/**
+ * 单位换算白名单：只做"同一量纲内"的换算，跨量纲（如 mg/L → mg/kg）一律拒绝。
+ * 配置化是为了让客户能自己加，而不是每次找开发改代码；换算系数都写死在一处，评审时能逐条对。
+ */
+export const UNIT_CONVERSIONS: Array<{ from: string; to: string; factor: number }> = [
+  { from: 'μg/L', to: 'mg/L', factor: 1e-3 },
+  { from: 'ug/L', to: 'mg/L', factor: 1e-3 },
+  { from: 'ng/L', to: 'mg/L', factor: 1e-6 },
+  { from: 'g/L', to: 'mg/L', factor: 1e3 },
+  { from: 'μg/m³', to: 'mg/m³', factor: 1e-3 },
+  { from: 'ug/m³', to: 'mg/m³', factor: 1e-3 },
+  { from: 'mg/m3', to: 'mg/m³', factor: 1 },
+  { from: 'μg/m3', to: 'mg/m³', factor: 1e-3 },
+];
+
+/**
+ * 数字修约按 GB/T 8170 的"四舍六入五成双"：
+ * 5 后面没有有效数字时看前一位奇偶（银行家舍入），避免大量 0.5 一律进位造成的系统性偏高。
+ */
+export function roundHalfEven(x: number, decimals: number): number {
+  if (!Number.isFinite(x)) return x;
+  const d = Math.max(0, Math.min(6, Math.trunc(decimals)));
+  const m = 10 ** d;
+  const y = x * m;
+  const sign = y < 0 ? -1 : 1;
+  const abs = Math.abs(y);
+  const floor = Math.floor(abs);
+  const diff = abs - floor;
+  let r: number;
+  if (Math.abs(diff - 0.5) < 1e-9) r = floor % 2 === 0 ? floor : floor + 1;
+  else r = Math.round(abs);
+  return (sign * r) / m;
+}
+
 /** 检测项状态机：只允许沿这条线走，不允许回退或跳跃 */
 export const TASK_FLOW = ['pending', 'entered', 'crossed', 'reviewed', 'approved'] as const;
 export type TaskStatus = (typeof TASK_FLOW)[number];
@@ -877,6 +911,77 @@ export class LimsService implements OnModuleInit {
   }
 
   /**
+   * 结果计算：换算 → 修约 → 检出限 → 判定，一步都不跳。
+   *
+   * 为什么拆成单独方法：客户最常问"你这个合格是怎么判的"。
+   * 把每一步写成可读的 explanation，前端直接展示，审计也能只看这几行。
+   */
+  calcResult(taskId: string, body: any) {
+    const task = this.db.get<any>(
+      `SELECT t.*, i.code AS itemCode, i.name AS itemName, i.limit_op AS limitOp, i.limit_value AS limitValue,
+              i.unit AS unit, i.decimals AS decimals, i.lod AS lod
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id
+        WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+    );
+    if (!task) throw new NotFoundException('检测任务不存在');
+    const raw = String(body?.value ?? '').trim();
+    if (!raw) throw new BadRequestException('填一下测定值');
+    const input = num(raw);
+    if (input === null) throw new BadRequestException('测定值必须是数字（未检出请填 0 并在备注里说明）');
+    const unitIn = String(body?.unit ?? task.unit ?? '').trim();
+    const unit = String(task.unit ?? '').trim();
+    const steps: string[] = [];
+
+    // 1) 单位换算（同量纲白名单）
+    let value = input;
+    if (unitIn && unit && unitIn !== unit) {
+      const rule = UNIT_CONVERSIONS.find((r) => r.from === unitIn && r.to === unit);
+      if (!rule) throw new BadRequestException(`单位「${unitIn}」不能换算成「${unit}」，请按项目单位录入或先在静态数据里补换算规则`);
+      value = input * rule.factor;
+      steps.push(`单位换算：${input} ${unitIn} × ${rule.factor} = ${Number(value.toPrecision(8))} ${unit}`);
+    } else {
+      steps.push(`单位：${unit || '无量纲'}`);
+    }
+
+    // 2) 修约（GB/T 8170 四舍六入五成双）
+    const decimals = Number.isFinite(Number(task.decimals)) ? Number(task.decimals) : 2;
+    const rounded = roundHalfEven(value, decimals);
+    steps.push(`修约：${Number(value.toPrecision(10))} → ${rounded.toFixed(decimals)}（${decimals} 位小数，四舍六入五成双）`);
+
+    // 3) 检出限：低于 LOD 按"未检出"报，不参与数值比较
+    const lod = task.lod === null || task.lod === undefined ? null : Number(task.lod);
+    const belowLod = lod !== null && rounded < lod;
+    let display = rounded.toFixed(decimals);
+    let judge: 'pass' | 'fail' | 'na' = 'na';
+    if (belowLod) {
+      display = `＜${Number(lod).toFixed(decimals)}（未检出）`;
+      steps.push(`检出限：${rounded.toFixed(decimals)} ＜ LOD ${Number(lod).toFixed(decimals)} ${unit}，按"未检出"报出`);
+    }
+
+    // 4) 判定
+    const limit = task.limitValue === null || task.limitValue === undefined ? null : Number(task.limitValue);
+    if (limit !== null) {
+      const op = task.limitOp === '≥' ? '≥' : '≤';
+      if (belowLod) {
+        // 未检出对上限型限值天然合格；对下限型（要求不低于某值）视为不合格
+        judge = op === '≤' ? 'pass' : 'fail';
+        steps.push(`判定：限值 ${op} ${limit} ${unit}；未检出 → ${judge === 'pass' ? '合格' : '不合格'}（${op === '≤' ? '上限型，未检出必然低于限值' : '下限型，未检出达不到最低要求'}）`);
+      } else {
+        judge = op === '≥' ? (rounded >= limit ? 'pass' : 'fail') : (rounded <= limit ? 'pass' : 'fail');
+        steps.push(`判定：${rounded.toFixed(decimals)} ${op} ${limit} ${unit} → ${judge === 'pass' ? '合格' : '超标'}`);
+      }
+    } else {
+      steps.push('判定：这个项目没有限值，只出数据不做判定（na）');
+    }
+
+    return {
+      taskId, itemCode: task.itemCode, itemName: task.itemName,
+      input, unitIn, unit, converted: value, decimals, rounded,
+      lod, belowLod, display, judge, steps,
+    };
+  }
+
+  /**
    * 结果录入。只允许 pending / entered 两个状态写——签过字再改就是篡改。
    * 判定按限值自动算，算不出来（比如"未检出"这种文字结果）记 na，不硬判。
    */
@@ -893,18 +998,17 @@ export class LimsService implements OnModuleInit {
     const result = String(body?.result ?? '').trim();
     if (!result) throw new BadRequestException('结果不能为空');
     if (result.length > 40) throw new BadRequestException('结果过长');
-    const value = num(result);
-    let judge = 'na';
-    if (value !== null && task.limitValue !== null && task.limitValue !== undefined) {
-      judge = task.limitOp === '≥' ? (value >= task.limitValue ? 'pass' : 'fail') : (value <= task.limitValue ? 'pass' : 'fail');
-    }
+    // 录入即走计算引擎（换算 → 修约 → 检出限 → 判定），保证"存下来的就是判定过的"
+    const calc = this.calcResult(taskId, { value: result, unit: body?.unit });
+    const judge = calc.judge;
+    const stored = calc.display;
     const t = now();
     this.db.run(
       "UPDATE lims_task SET result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
-      result, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
+      stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
     );
-    this.audit('task', taskId, 'task.result', { result, judge }, actor?.account ?? '-');
-    return { id: taskId, result, judge, status: 'entered' };
+    this.audit('task', taskId, 'task.result', { result: stored, judge, calc: calc.steps }, actor?.account ?? '-');
+    return { id: taskId, result: stored, judge, status: 'entered', calc };
   }
 
   /**

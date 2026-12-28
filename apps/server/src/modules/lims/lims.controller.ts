@@ -80,6 +80,12 @@ export class LimsController {
     );
   }
 
+  /** 试算：只算不存，给录入界面做"判定预览"用 */
+  @Post('tasks/:id/calc')
+  calc(@Param('id') id: string, @Body() body: any) {
+    return this.lims.calcResult(id, body);
+  }
+
   @Patch('tasks/:id/result')
   enterResult(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.enterResult(id, body, this.who(req));
