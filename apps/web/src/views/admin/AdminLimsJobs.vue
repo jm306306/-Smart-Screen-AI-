@@ -10,8 +10,11 @@
  *  - 撤回要写原因（≥4 字）：撤回比拒单更需要解释，因为它是调度自己改主意
  *  - 后台只做派单与看板；接单/拒单/报完成在现场端（手机），因为那是现场动作
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
-import { limsApi, limsJobApi, type EntrustRow, type FieldJob, type FieldJobList } from './lims-api';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import {
+  limsApi, limsJobApi,
+  type EntrustRow, type FieldJob, type FieldJobConflict, type FieldJobList, type ScheduleConflictResult,
+} from './lims-api';
 
 const toast = reactive({ text: '', kind: 'info' as 'info' | 'ok' | 'err' });
 let toastTimer = 0;
@@ -30,47 +33,143 @@ const rows = computed(() => {
   return statusFilter.value ? list.filter((r) => r.status === statusFilter.value) : list;
 });
 
+const scheduleDate = ref('');
+
 async function load() {
   loading.value = true;
-  try { data.value = await limsJobApi.list(); }
+  try { data.value = await limsJobApi.list({ date: scheduleDate.value || undefined }); }
   catch (e) { say((e as Error).message, 'err'); }
   finally { loading.value = false; }
 }
 
-/* ── 派单 ── */
+/* ── 派单 / 采样排程 ── */
 const entrusts = ref<EntrustRow[]>([]);
-const form = reactive({ open: false, entrustId: '', assignee: '', plannedAt: '', priority: 'normal' as 'normal' | 'urgent', requirement: '' });
+const form = reactive({
+  open: false, entrustId: '', assignee: '',
+  plannedAt: '', plannedEndAt: '', siteAddress: '',
+  vehicleId: '', instrumentIds: [] as string[],
+  containerPlan: '', preservation: '', requirement: '',
+  priority: 'normal' as 'normal' | 'urgent',
+  force: false, overrideReason: '',
+});
 const saving = ref(false);
+const checking = ref(false);
+const conflictState = ref<ScheduleConflictResult | null>(null);
+let conflictTimer = 0;
+
+const vehicleOptions = computed(() => data.value?.options?.vehicles ?? []);
+const instrumentOptions = computed(() => data.value?.options?.instruments ?? []);
+const conflicts = computed<FieldJobConflict[]>(() => conflictState.value?.conflicts ?? []);
+const warnings = computed<string[]>(() => conflictState.value?.warnings ?? []);
+
+function toggleInstrument(id: string) {
+  const i = form.instrumentIds.indexOf(id);
+  if (i >= 0) form.instrumentIds.splice(i, 1);
+  else form.instrumentIds.push(id);
+}
+
+function onEntrustChange() {
+  const e = entrusts.value.find((x) => x.id === form.entrustId);
+  if (!e) return;
+  form.preservation = e.preservation ?? '';
+  form.siteAddress = e.address ?? '';
+  if (!form.requirement) form.requirement = e.note ?? '';
+}
+
+async function runConflicts(silent = false) {
+  if (!form.assignee || !form.plannedAt) {
+    conflictState.value = null;
+    return null;
+  }
+  checking.value = true;
+  try {
+    conflictState.value = await limsJobApi.conflicts({
+      assignee: form.assignee,
+      plannedAt: form.plannedAt,
+      plannedEndAt: form.plannedEndAt || undefined,
+      vehicleId: form.vehicleId || undefined,
+      instrumentIds: form.instrumentIds,
+    });
+    return conflictState.value;
+  } catch (e) {
+    if (!silent) say((e as Error).message, 'err');
+    return null;
+  } finally {
+    checking.value = false;
+  }
+}
+
+watch(
+  () => [form.assignee, form.plannedAt, form.plannedEndAt, form.vehicleId, form.instrumentIds.slice()],
+  () => {
+    if (!form.open) return;
+    window.clearTimeout(conflictTimer);
+    conflictTimer = window.setTimeout(() => { void runConflicts(true); }, 350);
+  },
+);
 
 async function openForm(preset?: FieldJob) {
   form.open = true;
   form.entrustId = preset?.entrustId ?? '';
   form.assignee = '';
   form.plannedAt = '';
-  form.priority = 'normal';
+  form.plannedEndAt = '';
+  form.siteAddress = '';
+  form.vehicleId = '';
+  form.instrumentIds = [];
+  form.containerPlan = '';
+  form.preservation = '';
   form.requirement = '';
+  form.priority = 'normal';
+  form.force = false;
+  form.overrideReason = '';
+  conflictState.value = null;
   try {
-    const res = await limsApi.entrusts();
+    const [entrustRes] = await Promise.all([
+      limsApi.entrusts(),
+      data.value?.options ? Promise.resolve(null) : load(),
+    ]);
     // 已出报告/已完成的不再派现场；其余按到期日近的排前面，调度不用翻
-    entrusts.value = res.rows
+    entrusts.value = entrustRes.rows
       .filter((e) => !e.reportNo && e.status !== 'completed')
       .sort((a, b) => String(a.dueAt ?? '9999').localeCompare(String(b.dueAt ?? '9999')));
+    if (preset?.entrustId) onEntrustChange();
   } catch (e) { say((e as Error).message, 'err'); }
 }
 
 async function submit() {
   if (!form.entrustId) return say('先选一张委托单', 'err');
-  if (!form.assignee) return say('派工要指定人', 'err');
+  if (!form.assignee) return say('派工要指定采样负责人', 'err');
+  if (!form.plannedAt) return say('请填写计划开始时间', 'err');
+  if (form.plannedEndAt && form.plannedEndAt <= form.plannedAt) return say('结束时间必须晚于开始时间', 'err');
+
+  const check = await runConflicts();
+  if (!check) return;
+  if (check.conflicts.length && !form.force) {
+    return say('存在人员/车辆/仪器时间冲突，可调整时间，或勾选强制排单并填写原因', 'err');
+  }
+  if (check.conflicts.length && form.force && form.overrideReason.trim().length < 4) {
+    return say('强制排单需填写至少 4 个字的调度说明', 'err');
+  }
+
   saving.value = true;
   try {
     const res = await limsJobApi.dispatch({
       entrustId: form.entrustId,
       assignee: form.assignee,
-      plannedAt: form.plannedAt || undefined,
+      plannedAt: form.plannedAt,
+      plannedEndAt: form.plannedEndAt || undefined,
+      siteAddress: form.siteAddress || undefined,
+      vehicleId: form.vehicleId || undefined,
+      instrumentIds: form.instrumentIds,
+      containerPlan: form.containerPlan || undefined,
+      preservation: form.preservation || undefined,
       requirement: form.requirement || undefined,
       priority: form.priority,
+      force: form.force,
+      overrideReason: form.overrideReason || undefined,
     });
-    say(`已派给 ${res.assigneeName} · ${res.entrustNo}，等现场接单`, 'ok');
+    say(`已排单并派给 ${res.assigneeName} · ${res.entrustNo}，等现场接单`, 'ok');
     form.open = false;
     await load();
   } catch (e) { say((e as Error).message, 'err'); }
@@ -108,6 +207,8 @@ const statusMeta: Record<string, { label: string; cls: string }> = {
 const statusOf = (s: string) => statusMeta[s] ?? { label: s, cls: 'grey' };
 const bizLabel = (b: string) => ({ sampling: '现场采样', sample: '送样检测', compare: '比对' } as Record<string, string>)[b] ?? b;
 const condLabel = (c: string | null) => ({ normal: '常温', cold: '冷藏', frozen: '冷冻' } as Record<string, string>)[c ?? ''] ?? '—';
+const conflictLabel = (t: FieldJobConflict['type']) => ({ staff: '采样人员', vehicle: '车辆', instrument: '仪器' })[t];
+const shortTime = (s: string | null) => (s ? s.slice(5, 16).replace('T', ' ') : '未定');
 
 const kpis = computed(() => {
   const s = data.value?.summary;
@@ -154,7 +255,11 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
           {{ m.label }}
         </button>
       </div>
-      <span class="muted">共 {{ rows.length }} 张派工单</span>
+      <div class="toolbar-right">
+        <input v-model="scheduleDate" class="date-input" type="date" @change="load" />
+        <button v-if="scheduleDate" class="btn mini ghost" @click="scheduleDate = ''; load()">全部日期</button>
+        <span class="muted">共 {{ rows.length }} 张派工单</span>
+      </div>
     </div>
 
     <div class="job-list">
@@ -174,22 +279,30 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
           </div>
         </div>
 
+        <div class="resource-strip">
+          <span><i>时间</i><b>{{ shortTime(r.plannedAt) }}–{{ r.plannedEndAt ? shortTime(r.plannedEndAt) : '约2h' }}</b></span>
+          <span><i>车辆</i><b>{{ r.vehicleName || '未派车' }}</b></span>
+          <span><i>仪器</i><b :title="r.instrumentNames ?? ''">{{ r.instrumentNames || '未指定' }}</b></span>
+          <span><i>容器/数量</i><b>{{ r.containerPlan || '按采样方案' }}</b></span>
+          <span><i>保存条件</i><b>{{ r.preservation || condLabel(r.cond) }}</b></span>
+        </div>
         <div class="job-body">
           <div class="job-col">
             <span class="k">委托单位</span><b>{{ r.client }}</b>
-            <span class="k">采样地址</span><span>{{ r.addr || '未登记（现场登记时回填）' }}</span>
+            <span class="k">采样地址</span><span>{{ r.siteAddress || r.addr || '未登记（现场登记时回填）' }}</span>
             <span class="k">样品 · 待接样</span><span>{{ r.sampleCount }} 个 · 待接 {{ r.pendingReceive }}</span>
-            <span class="k">保存条件</span><span>{{ condLabel(r.cond) }}</span>
           </div>
           <div class="job-col">
-            <span class="k">派给</span><b>{{ r.assigneeName }} <em class="muted">{{ r.assignee }}</em></b>
-            <span class="k">计划到场</span><span>{{ r.plannedAt || '未指定' }}</span>
+            <span class="k">负责人</span><b>{{ r.assigneeName }} <em class="muted">{{ r.assignee }}</em></b>
             <span class="k">委托到期</span><span>{{ r.dueAt || '-' }}</span>
             <span class="k">派单人</span><span>{{ r.createdBy || '-' }} · {{ r.createdAt.slice(5, 16) }}</span>
           </div>
           <div class="job-col wide">
             <span class="k">采样要求</span>
             <p class="req">{{ r.requirement || '未填写（按委托单备注执行）' }}</p>
+            <div v-if="r.conflictOverride" class="note amber">
+              冲突强制排单：{{ r.overrideReason || '调度已确认资源冲突' }}
+            </div>
             <div v-if="r.rejectedReason" class="note" :class="r.status === 'rejected' ? 'red' : 'grey'">
               {{ r.status === 'rejected' ? '拒单原因' : '撤回原因' }}：{{ r.rejectedReason }}
             </div>
@@ -235,32 +348,78 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
         <header><b>派工到现场</b><button class="x" @click="form.open = false">×</button></header>
         <div class="dlg-body">
           <label>委托单
-            <select v-model="form.entrustId" class="sel wide">
+            <select v-model="form.entrustId" class="sel wide" @change="onEntrustChange">
               <option value="">选择委托…</option>
               <option v-for="e in entrusts" :key="e.id" :value="e.id">
                 {{ e.no }} · {{ e.client }} · {{ bizLabel(e.bizType) }} · 到期 {{ e.dueAt || '未定' }}
               </option>
             </select>
           </label>
-          <div class="grid2">
-            <label>派给
+          <div class="grid3">
+            <label>采样负责人
               <select v-model="form.assignee" class="sel wide">
                 <option value="">选择人员…</option>
                 <option v-for="s in data?.staff ?? []" :key="s.account" :value="s.account">{{ s.name }}（{{ s.account }}）</option>
               </select>
             </label>
-            <label>计划到场<input v-model="form.plannedAt" placeholder="2026-12-29 09:00" /></label>
+            <label>开始时间<input v-model="form.plannedAt" type="datetime-local" /></label>
+            <label>结束时间<input v-model="form.plannedEndAt" type="datetime-local" /></label>
           </div>
-          <label>优先级
-            <div class="seg">
-              <button class="chip" :class="{ on: form.priority === 'normal' }" @click="form.priority = 'normal'">普通</button>
-              <button class="chip" :class="{ on: form.priority === 'urgent' }" @click="form.priority = 'urgent'">加急</button>
+          <label>采样地址<input v-model="form.siteAddress" placeholder="客户厂区、排口或采样点集合地址" /></label>
+          <div class="grid2">
+            <label>车辆
+              <select v-model="form.vehicleId" class="sel wide">
+                <option value="">不派车 / 自行前往</option>
+                <option v-for="v in vehicleOptions" :key="v.id" :value="v.id" :disabled="v.status !== '可用'">
+                  {{ v.plateNo }} · {{ v.brandModel }}（{{ v.status }}）
+                </option>
+              </select>
+            </label>
+            <label>容器 / 数量方案<input v-model="form.containerPlan" placeholder="如：棕色玻璃瓶 6×500mL、吸收管 4 支" /></label>
+          </div>
+          <label>携带仪器（可多选）
+            <div class="pick-grid">
+              <button
+                v-for="eq in instrumentOptions"
+                :key="eq.id"
+                type="button"
+                class="pick"
+                :class="{ on: form.instrumentIds.includes(eq.id), disabled: eq.status !== '在用' }"
+                :disabled="eq.status !== '在用'"
+                @click="toggleInstrument(eq.id)"
+              >
+                <b>{{ eq.code }}</b><span>{{ eq.name }}</span><em>{{ eq.status }}{{ eq.calibrateDue ? ` · 校至 ${eq.calibrateDue}` : '' }}</em>
+              </button>
             </div>
           </label>
+          <div class="grid2">
+            <label>保存条件 / 冷链要求<input v-model="form.preservation" placeholder="如：0–4℃避光，24h内分析" /></label>
+            <label>优先级
+              <div class="seg">
+                <button type="button" class="chip" :class="{ on: form.priority === 'normal' }" @click="form.priority = 'normal'">普通</button>
+                <button type="button" class="chip" :class="{ on: form.priority === 'urgent' }" @click="form.priority = 'urgent'">加急</button>
+              </div>
+            </label>
+          </div>
           <label>采样要求
             <textarea v-model="form.requirement" rows="3" placeholder="如：石油类样品用棕色玻璃瓶，现场加盐酸至 pH&lt;2，4℃ 冷藏；客户方见证人张工在场"></textarea>
           </label>
-          <p class="hint">派给谁就只进谁的待接单列表；他拒单要写原因，你再改派——每换一次人都是一条留痕。</p>
+
+          <div v-if="checking" class="check-state">正在校验人员、车辆和仪器时间冲突…</div>
+          <div v-for="w in warnings" :key="w" class="note amber">⚠ {{ w }}</div>
+          <div v-if="conflicts.length" class="conflict-box">
+            <b>发现 {{ conflicts.length }} 类资源时间冲突</b>
+            <div v-for="c in conflicts" :key="c.type + c.resource" class="conflict-row">
+              <span>{{ conflictLabel(c.type) }}：{{ c.resource }}</span>
+              <em v-for="j in c.jobs" :key="j.id">{{ j.entrustNo }} {{ shortTime(j.plannedAt) }}</em>
+            </div>
+            <label class="force-line">
+              <input v-model="form.force" type="checkbox" />
+              <span>调度确认强制排单（同一资源临时复用/时间窗口可调整），并填写原因</span>
+            </label>
+            <textarea v-if="form.force" v-model="form.overrideReason" rows="2" placeholder="如：已与李静确认先完成废水排口，噪声监测顺延 1 小时"></textarea>
+          </div>
+          <p class="hint">派给谁就只进谁的待接单列表；拒单、改派、强制覆盖冲突均写审计，历史派单不覆盖。</p>
         </div>
         <footer>
           <button class="btn ghost" @click="form.open = false">取消</button>
@@ -304,14 +463,16 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .toast.ok { border-color: #bfe3cd; background: #f1fbf5; color: #1f6b45; }
 .toast.err { border-color: #f2c9cf; background: #fff5f6; color: #a83242; }
 .mask { position: fixed; inset: 0; background: #0a1c2a66; display: flex; align-items: center; justify-content: center; z-index: 60; }
-.dlg { width: 540px; max-width: 94vw; background: #fff; border-radius: 12px; box-shadow: 0 18px 48px #0b223366; overflow: hidden; }
+.dlg { width: 720px; max-width: 94vw; max-height: 90vh; overflow: auto; background: #fff; border-radius: 12px; box-shadow: 0 18px 48px #0b223366; }
 .dlg header { display: flex; align-items: center; padding: 13px 16px; border-bottom: 1px solid #e7eff6; }
 .dlg header b { font-size: 14px; color: #10314b; flex: 1; }
 .dlg header .x { border: 0; background: none; font-size: 20px; color: #7d9ab5; cursor: pointer; }
 .dlg-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; font-size: 12.5px; color: #33556d; }
 .dlg-body label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #4a6b83; }
-.dlg-body input, .dlg-body textarea { border-radius: 7px; border: 1px solid #d5e5f1; padding: 6px 9px; font-size: 12.5px; color: #1c3f58; font-family: inherit; }
+.dlg-body input, .dlg-body textarea, .dlg-body select { border-radius: 7px; border: 1px solid #d5e5f1; padding: 6px 9px; font-size: 12.5px; color: #1c3f58; background: #fff; font-family: inherit; color-scheme: light; }
 .dlg-body input { height: 30px; padding: 0 9px; }
+.dlg-body input::placeholder, .dlg-body textarea::placeholder { color: #8aa4b8; opacity: 1; }
+.dlg-body input[type="checkbox"] { background: #fff; }
 .dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 16px; border-top: 1px solid #e7eff6; background: #fbfdff; }
 .hint { margin: 0; font-size: 11.5px; color: #7d9ab5; line-height: 1.5; }
 .code-line { margin: 0; font-size: 12.5px; color: #0f5f8d; }
@@ -330,6 +491,8 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .kpi.bad b { color: #d9534f; }
 
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.toolbar-right { display: flex; align-items: center; gap: 8px; }
+.date-input { height: 28px; border: 1px solid #d5e5f1; border-radius: 6px; padding: 0 8px; color: #1c3f58; font-size: 12px; background: #fff; }
 .seg { display: flex; gap: 6px; flex-wrap: wrap; }
 .chip { border: 1px solid #dfe9f2; background: #fff; color: #5b738c; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
 .chip.on { background: #1f3550; border-color: #1f3550; color: #fff; }
@@ -337,6 +500,10 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 
 .job-list { display: flex; flex-direction: column; gap: 10px; }
 .job-card { background: #fff; border: 1px solid #e4edf5; border-radius: 12px; padding: 12px 14px; }
+.resource-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.resource-strip span { min-width: 0; background: #f5f9fd; border: 1px solid #e6eff7; border-radius: 8px; padding: 7px 9px; display: flex; flex-direction: column; gap: 3px; }
+.resource-strip i { font-style: normal; color: #8aa2b8; font-size: 11px; }
+.resource-strip b { color: #24445e; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .job-card.accepted { border-left: 3px solid #2a7fd4; }
 .job-card.dispatched { border-left: 3px solid #e8a317; }
 .job-card.done { border-left: 3px solid #2fa36b; }
@@ -357,7 +524,24 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .note { font-size: 12px; padding: 6px 9px; border-radius: 7px; margin-top: 6px; }
 .note.red { background: #fdf1f0; color: #b3453f; }
 .note.green { background: #f0faf4; color: #2c7a52; }
+.note.amber { background: #fff7e8; color: #9a6508; }
 .note.grey { background: #f4f7fa; color: #7d93a8; }
+.grid3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.pick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+.pick { text-align: left; border: 1px solid #d9e7f2; background: #fff; border-radius: 8px; padding: 7px 9px; cursor: pointer; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pick b { font-size: 12px; color: #174b70; }
+.pick span { font-size: 12px; color: #29485f; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick em { font-style: normal; font-size: 11px; color: #8aa2b8; }
+.pick.on { border-color: #2388bd; background: #eef8ff; box-shadow: inset 0 0 0 1px #2388bd22; }
+.pick.disabled { opacity: .5; cursor: not-allowed; }
+.check-state { font-size: 12px; color: #2166ab; }
+.conflict-box { border: 1px solid #f0d2a1; background: #fff9ef; border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 7px; }
+.conflict-box > b { color: #9a5b08; font-size: 12.5px; }
+.conflict-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: #6f4b12; }
+.conflict-row span { font-weight: 650; margin-right: 4px; }
+.conflict-row em { font-style: normal; background: #fff; border: 1px solid #efd9b4; border-radius: 999px; padding: 2px 7px; }
+.force-line { display: flex !important; flex-direction: row !important; align-items: center; gap: 7px !important; color: #70480b !important; }
+.force-line input { width: auto; height: auto; }
 
 .tl { margin-top: 10px; padding: 10px 12px; background: #f8fbfe; border: 1px dashed #dbe7f1; border-radius: 9px; }
 .tl-row { display: flex; gap: 9px; align-items: flex-start; padding: 3px 0; }

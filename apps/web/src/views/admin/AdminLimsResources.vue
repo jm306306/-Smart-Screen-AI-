@@ -34,7 +34,7 @@
         <div class="res-toolbar">
           <div class="res-chips">
             <span class="chip chip--plain">共 {{ data.length }} 条</span>
-            <template v-if="kind === 'equipment' || kind === 'certs'">
+            <template v-if="kind === 'equipment' || kind === 'certs' || kind === 'vehicles'">
               <span class="chip chip--bad" v-if="summary.expired">已过期 {{ summary.expired }}</span>
               <span class="chip chip--warn" v-if="summary.soon">30 天内到期 {{ summary.soon }}</span>
               <span class="chip chip--ok" v-if="!summary.expired && !summary.soon">有效期正常</span>
@@ -234,6 +234,34 @@ const KINDS: KindConf[] = [
       { key: 'note', label: '备注', span: 2, type: 'textarea' },
     ],
   },
+  {
+    key: 'vehicles', label: '采样车辆', ico: '🚐', desc: '车牌 / 年检 / 保险',
+    hint: '排单时只能选择“可用”车辆；年检、保险和里程用于出车前检查与私有化交付演示。',
+    searchPlaceholder: '搜车牌、车型、驾驶员',
+    columns: [
+      { key: 'plateNo', label: '车牌号', width: '120px', kind: 'strong' },
+      { key: 'brandModel', label: '品牌车型', width: '170px' },
+      { key: 'vehicleType', label: '类型', width: '100px' },
+      { key: 'status', label: '状态', width: '80px', kind: 'status' },
+      { key: 'seats', label: '核载', width: '70px', kind: 'muted' },
+      { key: 'mileage', label: '里程(km)', width: '100px', kind: 'muted' },
+      { key: 'inspectionDue', label: '年检有效期', width: '130px', kind: 'date' },
+      { key: 'insuranceDue', label: '保险有效期', width: '120px', kind: 'muted' },
+      { key: 'keeper', label: '保管/驾驶员', width: '110px' },
+    ],
+    fields: [
+      { key: 'plateNo', label: '车牌号', required: true, placeholder: '如 京L·S031' },
+      { key: 'brandModel', label: '品牌车型' },
+      { key: 'vehicleType', label: '车辆类型', type: 'select', options: ['采样车', '冷链车', '辅助运输车', '其他'] },
+      { key: 'status', label: '状态', type: 'select', options: ['可用', '维修', '停用'] },
+      { key: 'seats', label: '核载人数' },
+      { key: 'mileage', label: '当前里程(km)' },
+      { key: 'inspectionDue', label: '年检有效期', type: 'date' },
+      { key: 'insuranceDue', label: '保险有效期', type: 'date' },
+      { key: 'keeper', label: '保管人/驾驶员' },
+      { key: 'note', label: '备注', span: 2, type: 'textarea' },
+    ],
+  },
 ];
 
 const kind = ref<ResourceKind>('equipment');
@@ -241,7 +269,7 @@ const keyword = ref('');
 const loading = ref(false);
 const data = ref<ResourceRow[]>([]);
 const summaries = reactive<Record<string, Record<string, number>>>({
-  equipment: {}, certs: {}, customers: {},
+  equipment: {}, certs: {}, customers: {}, vehicles: {},
 });
 
 const current = computed(() => KINDS.find((k) => k.key === kind.value)!);
@@ -293,6 +321,7 @@ function blankForm() {
   // 新建时给高频状态默认值，评审台账不允许出现“未选择状态”
   if (kind.value === 'equipment') form.status = '在用';
   if (kind.value === 'certs') form.status = '有效';
+  if (kind.value === 'vehicles') form.status = '可用';
   if (kind.value === 'customers') { form.status = '合作中'; form.level = 'B'; }
   formError.value = '';
 }
@@ -345,7 +374,7 @@ const CellView = defineComponent({
       if (!raw) return h('span', { class: 'muted' }, '—');
 
       if (col.kind === 'status') {
-        const tone = ['在用', '有效', '合作中', 'A'].includes(raw) ? 'ok'
+        const tone = ['在用', '有效', '合作中', '可用', 'A'].includes(raw) ? 'ok'
           : ['维修', '过期', '停用', 'C'].includes(raw) ? 'bad'
             : raw === 'B' ? 'warn' : 'plain';
         return h('span', { class: `st st--${tone}` }, raw);

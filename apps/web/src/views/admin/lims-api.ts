@@ -507,12 +507,29 @@ export const limsQualityApi = {
 
 export type FieldJobStatus = 'dispatched' | 'accepted' | 'rejected' | 'done' | 'cancelled';
 
+export interface FieldJobConflictHit {
+  id: string; entrustNo: string; plannedAt: string | null; plannedEndAt: string | null;
+  status: FieldJobStatus; assigneeName: string | null;
+}
+export interface FieldJobConflict {
+  type: 'staff' | 'vehicle' | 'instrument';
+  resource: string;
+  jobs: FieldJobConflictHit[];
+}
+export interface ScheduleOptions {
+  vehicles: Array<{ id: string; plateNo: string; brandModel: string | null; vehicleType: string | null; status: string; seats: number | null; keeper: string | null; inspectionDue: string | null }>;
+  instruments: Array<{ id: string; code: string; name: string; model: string | null; category: string | null; status: string; keeper: string | null; calibrateDue: string | null }>;
+}
 export interface FieldJob {
   id: string; entrustId: string; entrustNo: string; client: string; bizType: string;
   dueAt: string | null; addr: string | null; cond: string | null;
   sampleCount: number; pendingReceive: number;
-  assignee: string; assigneeName: string | null; plannedAt: string | null;
+  assignee: string; assigneeName: string | null; plannedAt: string | null; plannedEndAt: string | null;
+  siteAddress: string | null; vehicleId: string | null; vehicleName: string | null;
+  instrumentIds: string[]; instrumentNames: string | null;
+  containerPlan: string | null; preservation: string | null;
   requirement: string | null; priority: 'normal' | 'urgent'; status: FieldJobStatus;
+  conflictOverride: boolean; overrideReason: string | null;
   acceptedAt: string | null; acceptLat: number | null; acceptLng: number | null; acceptAddr: string | null;
   rejectedAt: string | null; rejectedReason: string | null;
   doneAt: string | null; doneNote: string | null; createdBy: string | null; createdAt: string;
@@ -521,18 +538,37 @@ export interface FieldJobList {
   rows: FieldJob[];
   summary: { dispatched: number; accepted: number; rejected: number; done: number };
   staff: Array<{ id: string; account: string; name: string; phone: string | null }>;
+  options?: ScheduleOptions;
   labels: Record<FieldJobStatus, string>;
+}
+export interface ScheduleConflictResult {
+  startAt: string | null;
+  endAt: string | null;
+  conflicts: FieldJobConflict[];
+  warnings: string[];
+}
+export interface DispatchJobBody {
+  entrustId: string; assignee: string;
+  plannedAt?: string; plannedEndAt?: string; siteAddress?: string;
+  vehicleId?: string; instrumentIds?: string[];
+  containerPlan?: string; preservation?: string; requirement?: string;
+  priority?: 'normal' | 'urgent'; force?: boolean; overrideReason?: string;
 }
 
 export const limsJobApi = {
-  list: (q: { status?: string; assignee?: string } = {}) => {
+  list: (q: { status?: string; assignee?: string; date?: string } = {}) => {
     const p = new URLSearchParams();
     if (q.status) p.set('status', q.status);
     if (q.assignee) p.set('assignee', q.assignee);
+    if (q.date) p.set('date', q.date);
     return req<FieldJobList>(`/api/admin/lims/field-jobs${p.toString() ? `?${p}` : ''}`);
   },
-  dispatch: (body: { entrustId: string; assignee: string; plannedAt?: string; requirement?: string; priority?: 'normal' | 'urgent' }) =>
-    req<{ id: string; status: FieldJobStatus; assignee: string; assigneeName: string; entrustNo: string }>(
+  conflicts: (body: Partial<DispatchJobBody>) =>
+    req<ScheduleConflictResult>('/api/admin/lims/field-jobs/schedule-conflicts', {
+      method: 'POST', body: JSON.stringify(body),
+    }),
+  dispatch: (body: DispatchJobBody) =>
+    req<{ id: string; status: FieldJobStatus; assignee: string; assigneeName: string; entrustNo: string; conflicts?: FieldJobConflict[] }>(
       '/api/admin/lims/field-jobs', { method: 'POST', body: JSON.stringify(body) },
     ),
   accept: (id: string, body: { lat?: number | null; lng?: number | null; addr?: string } = {}) =>
@@ -611,7 +647,7 @@ export const limsImportApi = {
 };
 
 // ── 资源台账：仪器 / 人员资质 / 客户 ─────────────────────────
-export type ResourceKind = 'equipment' | 'certs' | 'customers';
+export type ResourceKind = 'equipment' | 'certs' | 'customers' | 'vehicles';
 export type ResourceRow = { id: string; dueDate?: string | null; expiryState?: 'ok' | 'soon' | 'expired' | 'none' } & Record<string, string | null | undefined>;
 export interface ResourceList { kind: ResourceKind; label: string; rows: ResourceRow[]; summary: Record<string, number> }
 

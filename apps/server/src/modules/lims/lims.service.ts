@@ -416,8 +416,18 @@ CREATE TABLE IF NOT EXISTS lims_field_job (
   assignee_id TEXT,
   assignee TEXT NOT NULL,                   -- 派工对象的账号
   assignee_name TEXT,
-  planned_at TEXT,                          -- 计划到场时间
+  planned_at TEXT,                          -- 计划开始/到场时间
+  planned_end_at TEXT,                      -- 计划结束时间（冲突校验用）
+  site_address TEXT,                        -- 采样地点（派单时可先填，现场 GPS 再回填）
+  vehicle_id TEXT,                          -- 车辆台账 ID
+  vehicle_name TEXT,                        -- 车牌/车型快照，避免车辆改名后历史单跟着变
+  instrument_ids TEXT,                      -- 占用仪器 ID JSON 数组
+  instrument_names TEXT,                    -- 仪器编号/名称快照
+  container_plan TEXT,                      -- 容器/包装/数量方案
+  preservation TEXT,                        -- 样品保存条件/冷链要求
   requirement TEXT,                         -- 采样要求（容器/保存/注意事项）
+  conflict_override INTEGER NOT NULL DEFAULT 0, -- 是否强制覆盖资源冲突
+  override_reason TEXT,                     -- 强制排单原因
   priority TEXT NOT NULL DEFAULT 'normal',  -- normal / urgent
   status TEXT NOT NULL DEFAULT 'dispatched',-- dispatched / accepted / rejected / done / cancelled
   accepted_at TEXT, accept_lat REAL, accept_lng REAL, accept_addr TEXT,
@@ -494,9 +504,27 @@ CREATE TABLE IF NOT EXISTS lims_customer (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lims_vehicle (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plate_no TEXT NOT NULL,                   -- 车牌号
+  brand_model TEXT,                         -- 品牌车型
+  vehicle_type TEXT,                        -- 采样车 / 冷链车 / 货车
+  status TEXT NOT NULL DEFAULT '可用',       -- 可用 / 维修 / 停用
+  seats INTEGER,                            -- 核载人数
+  mileage INTEGER,                          -- 当前里程 km
+  inspection_due TEXT,                      -- 年检有效期
+  insurance_due TEXT,                       -- 保险有效期
+  keeper TEXT,                              -- 保管人/驾驶员
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_lims_equipment_due ON lims_equipment(tenant_id, calibrate_due);
 CREATE INDEX IF NOT EXISTS idx_lims_cert_expire ON lims_staff_cert(tenant_id, expire_date);
 CREATE INDEX IF NOT EXISTS idx_lims_customer_name ON lims_customer(tenant_id, name);
+CREATE INDEX IF NOT EXISTS idx_lims_vehicle_due ON lims_vehicle(tenant_id, inspection_due);
 
 -- 仪器数据导入：仪器导出的 CSV/Excel 不能直接进报告，必须先"解析成预览、人工核对、再确认写入"
 -- 所以一张表存两态：preview（解析完等人看）→ applied（已写入结果）/ discarded（放弃）
@@ -625,6 +653,11 @@ export class LimsService implements OnModuleInit {
     const jobAdd: Array<[string, string]> = [
       ['done_lat', 'REAL'], ['done_lng', 'REAL'], ['done_addr', 'TEXT'],
       ['photo_exception', 'TEXT'],
+      ['planned_end_at', 'TEXT'], ['site_address', 'TEXT'],
+      ['vehicle_id', 'TEXT'], ['vehicle_name', 'TEXT'],
+      ['instrument_ids', 'TEXT'], ['instrument_names', 'TEXT'],
+      ['container_plan', 'TEXT'], ['preservation', 'TEXT'],
+      ['conflict_override', 'INTEGER NOT NULL DEFAULT 0'], ['override_reason', 'TEXT'],
     ];
     for (const [name, ddl] of jobAdd) if (!jobCols.has(name)) this.db.exec(`ALTER TABLE lims_field_job ADD COLUMN ${name} ${ddl}`);
     // 老样品没有接样人，统一记成"历史导入"：否则新加的接样门禁会把已有数据全卡住
@@ -2855,6 +2888,16 @@ export class LimsService implements OnModuleInit {
         ['bankName', 'bank_name'], ['bankAccount', 'bank_account'], ['status', 'status'], ['note', 'note'],
       ],
     },
+    vehicles: {
+      table: 'lims_vehicle', label: '采样车辆', idPrefix: 'car', defaultStatus: '可用', dueCol: 'inspection_due',
+      search: ['plateNo', 'brandModel', 'vehicleType', 'keeper'],
+      fields: [
+        ['plateNo', 'plate_no'], ['brandModel', 'brand_model'], ['vehicleType', 'vehicle_type'],
+        ['status', 'status'], ['seats', 'seats'], ['mileage', 'mileage'],
+        ['inspectionDue', 'inspection_due'], ['insuranceDue', 'insurance_due'],
+        ['keeper', 'keeper'], ['note', 'note'],
+      ],
+    },
   };
 
   private mapResourceRow(kind: string, r: any) {
@@ -2917,7 +2960,12 @@ export class LimsService implements OnModuleInit {
       }
     }
 
-    if (!merged.name) throw new BadRequestException('名称必填');
+    if (kind === 'vehicles') {
+      if (!merged.plateNo) throw new BadRequestException('车牌号必填');
+      merged.name = merged.plateNo;
+    } else if (!merged.name) {
+      throw new BadRequestException('名称必填');
+    }
     if (kind === 'equipment' && !merged.code) throw new BadRequestException('资产编号必填');
 
     const values = conf.fields.map(([camel]) => merged[camel] ?? null);
@@ -2974,6 +3022,11 @@ export class LimsService implements OnModuleInit {
       { name: '王建国', account: 'lab03', title: '技术负责人/授权签字人', certNo: 'SXJY-2021-002', issuedBy: '最高管理者任命', issuedDate: '2021-09-01', expireDate: '', items: '全部水和废水、废气项目；报告批准签发；质控判定与异常数据裁决', status: '有效' },
       { name: '陈晓敏', account: '', title: '采样员', certNo: 'SXJY-2025-021', issuedBy: '技术负责人授权', issuedDate: '2025-05-20', expireDate: '2028-05-19', items: '现场采样、样品保存与交接、GPS 与采样记录填写（在李静监督下）', status: '有效' },
     ]);
+    seed('vehicles', [
+      { plateNo: '京L·S031', brandModel: '江铃福特全顺', vehicleType: '采样车', status: '可用', seats: '6', mileage: '48620', inspectionDue: '2027-03-31', insuranceDue: '2027-01-20', keeper: '李静', note: '配便携冰箱、电源逆变器和采样箱固定位' },
+      { plateNo: '京N·H118', brandModel: '福田风景G7冷链车', vehicleType: '冷链车', status: '可用', seats: '3', mileage: '31280', inspectionDue: '2026-12-31', insuranceDue: '2027-05-16', keeper: '王建国', note: '车厢 2–8℃，出车前记录温度' },
+      { plateNo: '京Q·C720', brandModel: '长城皮卡', vehicleType: '辅助运输车', status: '维修', seats: '5', mileage: '72105', inspectionDue: '2026-11-30', insuranceDue: '2026-12-25', keeper: '张伟', note: '轮胎与刹车保养，暂停长途派单' },
+    ]);
     seed('customers', [
       { name: '北京京诚环保科技有限公司', shortName: '京诚环保', industry: '环保技术服务', level: 'A', salesperson: '尚云', contact: '李工', phone: '13800000031', email: 'li@jingcheng-demo.cn', address: '北京市朝阳区建国路 88 号', invoiceTitle: '北京京诚环保科技有限公司', taxNo: '91110105MA00JC001X', bankName: '中国建设银行北京朝阳支行', bankAccount: '1100 1000 0000 0001', status: '合作中' },
       { name: '北京清源水务集团有限公司', shortName: '清源水务', industry: '水务/污水处理', level: 'A', salesperson: '尚云', contact: '王科长', phone: '13900000042', email: 'wang@qingyuan-water.cn', address: '北京市海淀区云水北路 12 号', invoiceTitle: '北京清源水务集团有限公司', taxNo: '91110108MA00QY002Y', bankName: '中国工商银行北京海淀支行', bankAccount: '0200 0000 0000 0002', status: '合作中' },
@@ -2988,10 +3041,14 @@ export class LimsService implements OnModuleInit {
    * 派工列表：后台看全部，现场端只看派给自己的。
    * 这不是"过滤参数"，是数据边界——现场端不该看到别人的单。
    */
-  fieldJobs(q: { status?: string; assignee?: string }, actor?: { account?: string; perms?: string[] }) {
+  fieldJobs(q: { status?: string; assignee?: string; date?: string }, actor?: { account?: string; perms?: string[] }) {
     const where = ['j.tenant_id = ?'];
     const params: unknown[] = [TENANT];
     if (q.status) { where.push('j.status = ?'); params.push(q.status); }
+    if (q.date && /^\d{4}-\d{2}-\d{2}$/.test(q.date)) {
+      where.push('substr(j.planned_at, 1, 10) = ?');
+      params.push(q.date);
+    }
     const canAll = (actor?.perms ?? []).some((p) => p === '*' || p === 'lims:job');
     if (!canAll && actor?.account) { where.push('j.assignee = ?'); params.push(actor.account); }
     if (q.assignee) { where.push('j.assignee = ?'); params.push(q.assignee); }
@@ -3016,16 +3073,134 @@ export class LimsService implements OnModuleInit {
         id: j.id, entrustId: j.entrust_id, entrustNo: j.entrustNo, client: j.client, bizType: j.bizType,
         dueAt: j.dueAt, addr: j.addr, cond: j.cond, sampleCount: Number(j.sampleCount ?? 0),
         pendingReceive: Number(j.pendingReceive ?? 0),
-        assignee: j.assignee, assigneeName: j.assignee_name, plannedAt: j.planned_at,
+        assignee: j.assignee, assigneeName: j.assignee_name, plannedAt: j.planned_at, plannedEndAt: j.planned_end_at,
+        siteAddress: j.site_address, vehicleId: j.vehicle_id, vehicleName: j.vehicle_name,
+        instrumentIds: this.parseIdList(j.instrument_ids), instrumentNames: j.instrument_names,
+        containerPlan: j.container_plan, preservation: j.preservation,
         requirement: j.requirement, priority: j.priority, status: j.status,
+        conflictOverride: Number(j.conflict_override ?? 0) === 1, overrideReason: j.override_reason,
         acceptedAt: j.accepted_at, acceptLat: j.accept_lat, acceptLng: j.accept_lng, acceptAddr: j.accept_addr,
         rejectedAt: j.rejected_at, rejectedReason: j.rejected_reason,
         doneAt: j.done_at, doneNote: j.done_note, createdBy: j.created_by, createdAt: j.created_at,
       })),
       summary: { dispatched: count('dispatched'), accepted: count('accepted'), rejected: count('rejected'), done: count('done') },
       staff: this.fieldStaff(),
+      options: canAll ? this.scheduleOptions() : undefined,
       labels: FIELD_JOB_LABEL,
     };
+  }
+
+  private parseIdList(raw: unknown): string[] {
+    if (Array.isArray(raw)) return raw.map((x) => String(x)).filter(Boolean);
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    try {
+      const v = JSON.parse(raw);
+      return Array.isArray(v) ? v.map((x) => String(x)).filter(Boolean) : [];
+    } catch {
+      return raw.split(',').map((x) => x.trim()).filter(Boolean);
+    }
+  }
+
+  private parseScheduleTime(v: unknown): number | null {
+    const s = String(v ?? '').trim();
+    if (!s) return null;
+    if (!/^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/.test(s)) return NaN;
+    const ms = new Date(`${s.slice(0, 10)}T${(s.slice(11) || '00:00').slice(0, 5)}:00+08:00`).getTime();
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+
+  private scheduleOptions() {
+    return {
+      vehicles: this.db.all<any>(
+        `SELECT id, plate_no AS plateNo, brand_model AS brandModel, vehicle_type AS vehicleType,
+                status, seats, keeper, inspection_due AS inspectionDue
+           FROM lims_vehicle WHERE tenant_id = ? ORDER BY status, plate_no`, TENANT,
+      ),
+      instruments: this.db.all<any>(
+        `SELECT id, code, name, model, category, status, keeper, calibrate_due AS calibrateDue
+           FROM lims_equipment
+          WHERE tenant_id = ? AND (category = '采样设备' OR capability LIKE '%现场%' OR capability LIKE '%采样%')
+          ORDER BY CASE status WHEN '在用' THEN 0 ELSE 1 END, code`, TENANT,
+      ),
+    };
+  }
+
+  /**
+   * 排单冲突预检：只拦截仍占用资源的待接单/已接单任务；完成、拒单、撤回不占车和仪器。
+   * 没填结束时间时按开始后 2 小时估算占用窗口，兼容历史派工单。
+   */
+  scheduleConflicts(body: any, excludeId?: string) {
+    const start = this.parseScheduleTime(body?.plannedAt);
+    const end = this.parseScheduleTime(body?.plannedEndAt);
+    if (Number.isNaN(start)) throw new BadRequestException('计划开始时间格式应为 2026-12-29 09:00');
+    if (Number.isNaN(end)) throw new BadRequestException('计划结束时间格式不正确');
+    if (start !== null && end !== null && end <= start) throw new BadRequestException('结束时间必须晚于开始时间');
+
+    const vehicleId = String(body?.vehicleId ?? '').trim();
+    const instrumentIds = Array.from(new Set(this.parseIdList(body?.instrumentIds)));
+    const assignee = String(body?.assignee ?? '').trim();
+    const warnings: string[] = [];
+
+    if (vehicleId) {
+      const car = this.db.get<any>('SELECT * FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId);
+      if (!car) throw new BadRequestException('所选车辆不存在');
+      if (car.status !== '可用') throw new BadRequestException(`车辆 ${car.plate_no} 当前为「${car.status}」，不能排单`);
+      if (car.inspection_due && car.inspection_due < day()) warnings.push(`车辆 ${car.plate_no} 年检已到期，请先更新台账`);
+    }
+    for (const id of instrumentIds) {
+      const eq = this.db.get<any>('SELECT * FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
+      if (!eq) throw new BadRequestException('所选仪器不存在');
+      if (eq.status !== '在用') throw new BadRequestException(`仪器 ${eq.code} 当前为「${eq.status}」，不能安排采样`);
+      if (eq.calibrate_due && eq.calibrate_due < day()) {
+        throw new BadRequestException(`仪器 ${eq.code} 校准有效期已于 ${eq.calibrate_due} 到期，不能用于出数`);
+      }
+      if (eq.calibrate_due && eq.calibrate_due <= new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)) {
+        warnings.push(`仪器 ${eq.code} 校准将于 ${eq.calibrate_due} 到期`);
+      }
+    }
+
+    const conflicts: Array<{ type: 'staff' | 'vehicle' | 'instrument'; resource: string; jobs: unknown[] }> = [];
+    if (start === null) return { startAt: null, endAt: null, conflicts, warnings };
+
+    const effectiveEnd = end ?? start + 2 * 3600_000;
+    const jobs = this.db.all<any>(
+      `SELECT j.id, j.assignee, j.assignee_name, j.planned_at, j.planned_end_at, j.status,
+              j.vehicle_id, j.vehicle_name, j.instrument_ids, e.no AS entrustNo
+         FROM lims_field_job j JOIN lims_entrust e ON e.id = j.entrust_id
+        WHERE j.tenant_id = ? AND j.status IN ('dispatched','accepted') AND j.planned_at IS NOT NULL
+          AND (? = '' OR j.id <> ?)`,
+      TENANT, excludeId ?? '', excludeId ?? '',
+    );
+
+    const hit = (js: any[]) => js.map((j) => ({
+      id: j.id, entrustNo: j.entrustNo, plannedAt: j.planned_at, plannedEndAt: j.planned_end_at,
+      status: j.status, assigneeName: j.assignee_name,
+    }));
+    const overlap = (j: any) => {
+      const js = this.parseScheduleTime(j.planned_at);
+      if (js === null || Number.isNaN(js)) return false;
+      const je = this.parseScheduleTime(j.planned_end_at) ?? js + 2 * 3600_000;
+      return js < effectiveEnd && je > start;
+    };
+
+    if (assignee) {
+      const js = jobs.filter((j) => j.assignee === assignee && overlap(j));
+      if (js.length) conflicts.push({ type: 'staff', resource: js[0].assignee_name || assignee, jobs: hit(js) });
+    }
+    if (vehicleId) {
+      const js = jobs.filter((j) => j.vehicle_id === vehicleId && overlap(j));
+      if (js.length) conflicts.push({ type: 'vehicle', resource: js[0].vehicle_name || vehicleId, jobs: hit(js) });
+    }
+    if (instrumentIds.length) {
+      for (const id of instrumentIds) {
+        const js = jobs.filter((j) => overlap(j) && this.parseIdList(j.instrument_ids).includes(id));
+        if (js.length) {
+          const eq = this.db.get<any>('SELECT code, name FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
+          conflicts.push({ type: 'instrument', resource: eq ? `${eq.code} ${eq.name}` : id, jobs: hit(js) });
+        }
+      }
+    }
+    return { startAt: new Date(start).toISOString(), endAt: new Date(effectiveEnd).toISOString(), conflicts, warnings };
   }
 
   /** 可派工的人：实验室角色且启用的账号。不让人派给一个不存在的账号，是派工这一步最低的校验 */
@@ -3052,23 +3227,65 @@ export class LimsService implements OnModuleInit {
     if (open) {
       throw new BadRequestException(`${staff.name} 手上这张单还没结束（${FIELD_JOB_LABEL[open.status as FieldJobStatus] ?? open.status}），不用重复派`);
     }
-    const plannedAt = String(body?.plannedAt ?? '').trim() || null;
-    if (plannedAt && !/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/.test(plannedAt)) {
-      throw new BadRequestException('计划到场时间格式是 2026-12-29 09:00');
+
+    const cleanTime = (v: unknown, label: string) => {
+      const s = String(v ?? '').trim().replace('T', ' ');
+      if (!s) return null;
+      if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(s)) throw new BadRequestException(`${label}格式应为 2026-12-29 09:00`);
+      return s.length === 16 ? `${s}:00` : s;
+    };
+    const plannedAt = cleanTime(body?.plannedAt, '计划开始时间');
+    const plannedEndAt = cleanTime(body?.plannedEndAt, '计划结束时间');
+    if (plannedAt && plannedEndAt && plannedEndAt <= plannedAt) throw new BadRequestException('结束时间必须晚于开始时间');
+
+    const vehicleId = String(body?.vehicleId ?? '').trim();
+    const instrumentIds = Array.from(new Set(this.parseIdList(body?.instrumentIds)));
+    const schedule = this.scheduleConflicts({ ...body, plannedAt, plannedEndAt, vehicleId, instrumentIds });
+    const force = body?.force === true || body?.force === 'true';
+    const overrideReason = String(body?.overrideReason ?? '').trim();
+    if (schedule.conflicts.length && !force) {
+      throw new ConflictException({ message: '人员、车辆或仪器在该时段已有排单，请调整时间或填写原因后强制排单', conflicts: schedule.conflicts });
     }
+    if (schedule.conflicts.length && force && overrideReason.length < 4) {
+      throw new BadRequestException('强制覆盖排单冲突时必须填写至少 4 个字的调度说明');
+    }
+
+    const vehicle = vehicleId
+      ? this.db.get<any>('SELECT plate_no, brand_model FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId)
+      : null;
+    const instrumentNames = instrumentIds.map((id) => {
+      const eq = this.db.get<any>('SELECT code, name FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
+      return eq ? `${eq.code} ${eq.name}` : id;
+    });
+    const text = (v: unknown, max = 500) => String(v ?? '').trim().slice(0, max) || null;
+    const siteAddress = text(body?.siteAddress, 300);
+    const containerPlan = text(body?.containerPlan, 500);
+    const preservation = text(body?.preservation, 500);
+    const requirement = text(body?.requirement, 1000);
     const priority = String(body?.priority ?? 'normal');
     if (!['normal', 'urgent'].includes(priority)) throw new BadRequestException('优先级只能是普通/加急');
-    const requirement = String(body?.requirement ?? '').trim() || null;
+
     const id = `job-${randomUUID().slice(0, 8)}`;
     const t = now();
     this.db.run(
-      `INSERT INTO lims_field_job (id, tenant_id, entrust_id, assignee_id, assignee, assignee_name, planned_at,
-        requirement, priority, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      id, TENANT, entrustId, staff.id, assignee, staff.name, plannedAt, requirement, priority, 'dispatched',
-      actor?.name ?? '-', t, t,
+      `INSERT INTO lims_field_job (
+        id, tenant_id, entrust_id, assignee_id, assignee, assignee_name, planned_at, planned_end_at,
+        site_address, vehicle_id, vehicle_name, instrument_ids, instrument_names,
+        container_plan, preservation, requirement, conflict_override, override_reason,
+        priority, status, created_by, created_at, updated_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, entrustId, staff.id, assignee, staff.name, plannedAt, plannedEndAt,
+      siteAddress, vehicleId || null, vehicle ? `${vehicle.plate_no} ${vehicle.brand_model ?? ''}`.trim() : null,
+      JSON.stringify(instrumentIds), instrumentNames.join('；') || null,
+      containerPlan, preservation, requirement, schedule.conflicts.length && force ? 1 : 0,
+      schedule.conflicts.length && force ? overrideReason : null,
+      priority, 'dispatched', actor?.name ?? '-', t, t,
     );
-    this.audit('job', id, 'job.dispatch', { entrustNo: entrust.no, assignee, plannedAt, priority }, actor?.account ?? '-');
-    return { id, status: 'dispatched', assignee, assigneeName: staff.name, entrustNo: entrust.no };
+    this.audit('job', id, 'job.dispatch', {
+      entrustNo: entrust.no, assignee, plannedAt, plannedEndAt, vehicleId, instrumentIds,
+      containerPlan, preservation, conflicts: schedule.conflicts, force, overrideReason: overrideReason || null,
+    }, actor?.account ?? '-');
+    return { id, status: 'dispatched', assignee, assigneeName: staff.name, entrustNo: entrust.no, conflicts: schedule.conflicts };
   }
 
   acceptFieldJob(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {

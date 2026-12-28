@@ -103,10 +103,11 @@
 | `lims_audit` | 审计链 | `seq / actor / action / payload / prev_hash / hash` |
 | `lims_standard` / `lims_method` / `lims_category` / `lims_item` | 标准库 / 方法 / 类别 / 检测项 | `lims_item`: `unit / limit_value / lod / decimals / judge_type` |
 | `lims_env_point` / `lims_env_reading` | 环境点位与读数 | `temp / humidity / pressure / alarm` |
-| `lims_field_job` | 现场派工 | `status(dispatched→accepted→done/rejected/cancelled) / lat,lng / photos` |
+| `lims_field_job` | 采样排单/现场派工 | `planned_at/end_at / vehicle_id / instrument_ids(JSON) / container_plan / preservation / conflict_override / status / lat,lng` |
 | `lims_import` | 仪器文件导入批次 | `status(preview→applied/discarded) / fingerprint / header_json / rows_json / stats_json` |
 | `lims_idem` | 移动端离线幂等键 | `key / response` |
 | `lims_equipment` | 仪器设备台账 | 编号/型号/厂家/位置/校准日期/校准机构/保管人/能力 |
+| `lims_vehicle` | 采样车辆台账 | 车牌/车型/类型/状态/核载/里程/年检/保险/保管人 |
 | `lims_staff_cert` | 人员资质与上岗证 | 人员/职称/证书号/发证机构/有效期/授权项目 |
 | `lims_customer` | 客户档案与商务开票信息 | 联系人/业务员/地址/发票抬头/税号/开户行/账号/等级 |
 
@@ -145,6 +146,20 @@
 - 样品标签展示包装、样品级或委托级保存条件、库位；样品交接单展示包装数量与异常/外观说明。
 
 权限口径：样品资料和入库属于一线样品流转，接口使用 `lims:sample:move`，检测员、收样员和主管可操作；商务金额、资源台账、派工调度仍按更高权限收口。2026-12-28 本地实测：admin PATCH 正常写入，非字符串字段返回 400；`lab01` 具备 `lims:sample:move`，可更新库位；`lab03` 空 PATCH 返回 `changed:0`；样品详情可读取 `sample.status` 与 `sample.info_update`，审计表 `lims_audit` 有对应前后值记录。
+
+#### 4.2.3 采样排单、车辆仪器与冲突校验（2026-12-28 P0）
+
+`lims_field_job` 在原派工状态机上平滑增加计划结束时间、采样地点、车辆、仪器集合、容器/数量方案、保存条件和强制冲突原因；新增 `lims_vehicle` 车辆台账，并复用 `lims_equipment` 作为仪器资源。
+
+接口：
+
+- `GET /api/admin/lims/field-jobs?date=YYYY-MM-DD&status=`：按日期查看排单；有 `lims:job` 的调度角色同时获得 `staff/options.vehicles/options.instruments`，现场账号仍只看自己的派工单。
+- `POST /api/admin/lims/field-jobs/schedule-conflicts`：按人员、车辆、仪器和时间窗口预检冲突，返回冲突资源、占用派工单和校准/年检预警。
+- `POST /api/admin/lims/field-jobs`：正式排单。待接单/已接单任务参与时间重叠计算；未填结束时间的历史单按开始后 2 小时估算。维修/停用车辆、非在用仪器、校准过期仪器直接拦截；时间冲突默认返回 `409`，只有传 `force=true` 且填写至少 4 个字调度原因时允许强制排单。
+- `POST /api/admin/lims/resources/vehicles`、`PATCH /api/admin/lims/resources/vehicles/:id`：车辆台账维护，权限同为 `lims:resource`。
+- 排单审计动作仍为 `job.dispatch`，detail 中记录时间、车辆、仪器、容器方案、保存条件、冲突列表、是否强制和原因；接单、拒单、完成、撤回状态机不变。
+
+2026-12-28 本地实测：同一人员/车辆/仪器在 `2027-01-15 09:00–11:00` 重复排单时，预检返回 3 类冲突，正式提交返回 `409`；无强制原因返回 `400`；填写原因后强制成功且审计包含 `conflicts=3,force=true`；维修车辆返回 `400`；`lab01` 调用调度预检返回 `403`；`?date=2027-01-16` 只返回当日两条排单。
 
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
@@ -407,6 +422,7 @@ curl -s localhost:8080/api/auth/health        # {"ok":true,...}
 - [ ] 建一张现场采样委托 → 补全联系人/费用/发票/保存要求 → 打印委托书、样品标签、样品交接单各一份，核对编号、保存条件和签字位
 - [ ] 用 `lab01` 尝试 PATCH 委托商务信息应返回 403；用主管账号保存成功且审计页可查 `entrust.biz_update`
 - [ ] 样品库核对容器/数量、保存条件、库位、异常列；打开“档案/库位”修改库位和异常，确认流转履历出现 `sample.info_update`；待入库样品执行“保存并确认入库”后状态、入库人和入库时间正确
+- [ ] 资源台账维护车辆；采样排单选择人员、起止时间、车辆、采样仪器、容器和保存条件；制造同一时段冲突，确认默认拦截、强制排单需原因且 `job.dispatch` 审计含冲突信息
 - [ ] 移动端接单到场 → 扫码接样，登记包装数量、冷链/破损/缺量等状态 → 录 4 条结果（含单位换算、未检出、超标各 1 条）
 - [ ] 质控做一次平行样，故意超差 → 出报告被拦 → 复测通过 → 出报告
 - [ ] 任务三级签名（校核/审核/批准，三个不同人），错密码被拒

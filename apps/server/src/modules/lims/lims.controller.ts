@@ -273,12 +273,17 @@ export class LimsController {
 
   @Get('field-jobs')
   fieldJobs(@Query() q: Record<string, string | undefined>, @Req() req: any) {
-    return this.lims.fieldJobs({ status: q.status, assignee: q.assignee }, this.who(req));
+    return this.lims.fieldJobs({ status: q.status, assignee: q.assignee, date: q.date }, this.who(req));
   }
 
   @Post('field-jobs')
   dispatchFieldJob(@Body() body: any, @Req() req: any) {
     return this.lims.dispatchFieldJob(body, this.who(req));
+  }
+
+  @Post('field-jobs/schedule-conflicts')
+  scheduleConflicts(@Body() body: any) {
+    return this.lims.scheduleConflicts(body);
   }
 
   @Post('field-jobs/:id/accept')
