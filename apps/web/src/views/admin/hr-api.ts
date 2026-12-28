@@ -185,6 +185,25 @@ export interface PlanImportBatch {
   }>;
 }
 
+export interface EmpImportChange { field: string; label: string; before: unknown; after: unknown }
+export interface EmpImportItem {
+  line: number; action: 'create' | 'update' | 'noop' | 'error';
+  empId?: string; empNo: string; name: string; deptName: string;
+  changes: EmpImportChange[]; errors: string[];
+}
+export interface EmpImportPreview {
+  rows: EmpImportItem[];
+  summary: { create: number; update: number; noop: number; error: number; total: number };
+}
+export interface EmpImportBatchRow {
+  line: number; action: string; empNo: string; name: string; deptName: string; status: string; note: string;
+}
+export interface EmpImportBatch {
+  id: string; fileName: string; total: number; created: number; updated: number; skipped: number;
+  status: 'applied' | 'reverted' | 'partial'; createdBy: string; createdAt: string;
+  rejectable: boolean; rows: EmpImportBatchRow[];
+}
+
 export const hrApi = {
   meta: () => req<HrMeta>('/api/admin/hr/meta'),
 
@@ -279,6 +298,19 @@ export const hrApi = {
   /** 撤销：只能撤自己提的、仍在待审的单 */
   cancelPlanRequest: (id: string) =>
     req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+
+  /** 员工导入：试算（只读）与落库是同一套判定，预览说几行、导入就几行 */
+  previewEmpImport: (rows: Array<Record<string, unknown>>) =>
+    req<EmpImportPreview>('/api/admin/hr/employees/import/preview',
+      { method: 'POST', body: JSON.stringify({ rows }) }),
+  importEmployees: (rows: Array<Record<string, unknown>>, fileName: string) =>
+    req<{ batchId: string; summary: EmpImportPreview['summary'] }>('/api/admin/hr/employees/import',
+      { method: 'POST', body: JSON.stringify({ rows, fileName }) }),
+  empImportBatches: (limit = 20) =>
+    req<{ rows: EmpImportBatch[] }>(`/api/admin/hr/employee-imports?limit=${limit}`),
+  revertEmpImport: (id: string) =>
+    req<{ ok: boolean; deleted: number; restored: number; skipped: Array<{ line: number; name: string; reason: string }> }>(
+      `/api/admin/hr/employee-imports/${encodeURIComponent(id)}/revert`, { method: 'POST' }),
 
   jobs: (params: Record<string, string | undefined> = {}) => {
     const q = new URLSearchParams();

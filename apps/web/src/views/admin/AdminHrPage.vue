@@ -12,8 +12,10 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow,
+  type EmpImportBatch, type EmpImportPreview } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
+import { empTemplateCsv, parseEmpFile, type EmpImportRowInput } from './emp-import';
 import { configApi, getBootstrap } from './admin-api';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
@@ -240,6 +242,114 @@ async function commitImport() {
     imp.error = err?.message ?? '导入失败';
   } finally {
     imp.importing = false;
+  }
+}
+
+
+/**
+ * 员工台账导入：客户接手系统时手上一定有一份人资导出的花名册，一条条敲不现实。
+ * 判定规则写在服务端（空单元格=不改、有工号按工号认人、无工号按姓名+部门唯一匹配），
+ * 前端只做「认表头 → 试算 → 让人看清差异 → 落库 → 可整批退回」，不重复实现判定。
+ */
+const empImp = reactive({
+  open: false,
+  fileName: '',
+  fields: [] as string[],
+  rows: [] as EmpImportRowInput[],
+  preview: null as EmpImportPreview | null,
+  parsing: false,
+  importing: false,
+  error: '',
+});
+const empBatches = reactive({ open: false, rows: [] as EmpImportBatch[], loading: false, busy: '', error: '' });
+
+const EMP_TEXT: Record<string, string> = { create: '新增', update: '更新', noop: '无变化', error: '错误' };
+const EMP_CLASS: Record<string, string> = { create: 'st-ok', update: 'st-warn', noop: 'st-idle', error: 'st-alarm' };
+
+function downloadEmpTemplate() {
+  const blob = new Blob([empTemplateCsv()], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '员工台账导入模板.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function onPickEmpFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  empImp.parsing = true;
+  empImp.error = '';
+  empImp.preview = null;
+  empImp.fileName = file.name;
+  try {
+    const parsed = await parseEmpFile(file);
+    if (!parsed.ok) throw new Error(parsed.message ?? '文件解析失败');
+    empImp.fields = parsed.fields;
+    empImp.rows = parsed.rows;
+    empImp.preview = await hrApi.previewEmpImport(parsed.rows as unknown as Array<Record<string, unknown>>);
+  } catch (err: any) {
+    empImp.error = err?.message ?? '解析失败';
+    empImp.rows = [];
+    empImp.preview = null;
+  } finally {
+    empImp.parsing = false;
+    input.value = '';
+  }
+}
+
+async function commitEmpImport() {
+  if (!empImp.preview) return;
+  empImp.importing = true;
+  empImp.error = '';
+  try {
+    const res = await hrApi.importEmployees(
+      empImp.rows as unknown as Array<Record<string, unknown>>,
+      empImp.fileName || '员工台账',
+    );
+    const s = res.summary;
+    toast.value = `导入完成：新增 ${s.create} 人、更新 ${s.update} 人（批次 ${res.batchId}，可在「导入记录」整批退回）`;
+    setTimeout(() => { toast.value = ''; }, 5600);
+    empImp.open = false;
+    empImp.preview = null;
+    empImp.rows = [];
+    await Promise.all([loadMeta(), load()]);
+  } catch (err: any) {
+    empImp.error = err?.message ?? '导入失败';
+  } finally {
+    empImp.importing = false;
+  }
+}
+
+async function openEmpBatches() {
+  empBatches.open = true;
+  empBatches.error = '';
+  empBatches.loading = true;
+  try {
+    empBatches.rows = (await hrApi.empImportBatches(20)).rows;
+  } catch (err: any) {
+    empBatches.error = err?.message ?? '导入记录加载失败';
+  } finally {
+    empBatches.loading = false;
+  }
+}
+
+async function revertEmpBatch(b: EmpImportBatch) {
+  empBatches.busy = b.id;
+  empBatches.error = '';
+  try {
+    const r = await hrApi.revertEmpImport(b.id);
+    const parts = [`删除新增 ${r.deleted} 人`, `还原更新 ${r.restored} 人`];
+    if (r.skipped.length) parts.push(`跳过 ${r.skipped.length} 行（导入后又被改过）`);
+    toast.value = `已回退批次 ${b.id}：${parts.join('，')}`;
+    setTimeout(() => { toast.value = ''; }, 5600);
+    empBatches.rows = (await hrApi.empImportBatches(20)).rows;
+    await Promise.all([loadMeta(), load()]);
+  } catch (err: any) {
+    empBatches.error = err?.message ?? '回退失败';
+  } finally {
+    empBatches.busy = '';
   }
 }
 
@@ -1174,6 +1284,16 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <button v-if="resource === 'departments' && can('hr:plan:import')" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
           批量导入编制
         </button>
+        <button v-if="resource === 'employees' && can('hr:employee')" class="btn ghost" @click="openEmpBatches">
+          导入记录
+        </button>
+        <button
+          v-if="resource === 'employees' && can('hr:employee:create')"
+          class="btn ghost"
+          @click="empImp.open = true; empImp.error = ''; empImp.preview = null"
+        >
+          批量导入员工
+        </button>
         <button v-if="resource !== 'snapshots' && canCreate" class="btn primary" @click="openCreate">＋ 新增</button>
       </div>
     </div>
@@ -1663,6 +1783,156 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </div>
     </div>
 
+
+    <!-- 员工台账批量导入：试算 → 落库 → 可整批退回 -->
+    <div v-if="empImp.open" class="dlg-mask" @click.self="empImp.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>批量导入员工台账</b>
+            <small>支持 .xlsx / .csv，认表头（姓名必填，其余按列名自动识别）；先试算，看清每人「哪一列从什么改成什么」再落库</small>
+          </div>
+          <button class="dlg-close" @click="empImp.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="empImp.error" class="form-err">{{ empImp.error }}</div>
+          <div class="imp-bar">
+            <label class="btn primary file-btn">
+              {{ empImp.parsing ? '解析中…' : '选择文件（.xlsx / .csv）' }}
+              <input type="file" accept=".xlsx,.csv,.txt" hidden @change="onPickEmpFile" />
+            </label>
+            <button class="btn ghost" @click="downloadEmpTemplate">下载模板</button>
+            <span class="imp-file">{{ empImp.fileName || '未选择文件' }}</span>
+            <span v-if="empImp.fields.length" class="muted">已识别：{{ empImp.fields.length }} 列</span>
+          </div>
+          <p class="imp-hint">
+            <b>有工号按工号认人，没工号按「姓名 + 部门」唯一匹配</b>；<b>空单元格 = 不改</b>（新建时空着用默认值）。
+            同一个人出现两次、部门不存在、新增缺部门、工号对不上都会在试算里标红，整批导入会被拒绝，不会导一半。
+          </p>
+
+          <template v-if="empImp.preview">
+            <div class="imp-sum">
+              <span class="badge st-ok">新增 {{ empImp.preview.summary.create }}</span>
+              <span class="badge st-warn">更新 {{ empImp.preview.summary.update }}</span>
+              <span class="badge st-idle">无变化 {{ empImp.preview.summary.noop }}</span>
+              <span class="badge st-alarm" v-if="empImp.preview.summary.error">错误 {{ empImp.preview.summary.error }}</span>
+              <span class="muted">共 {{ empImp.preview.summary.total }} 行</span>
+            </div>
+            <div class="imp-tbl-wrap">
+              <table class="tbl imp-tbl">
+                <thead>
+                  <tr><th>行</th><th>动作</th><th>工号</th><th>姓名</th><th>部门</th><th>改动（原 → 新）</th><th>问题</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="it in empImp.preview.rows" :key="it.line" :class="`imp-row-${it.action}`">
+                    <td class="mono dim">{{ it.line }}</td>
+                    <td><span class="badge" :class="EMP_CLASS[it.action]">{{ EMP_TEXT[it.action] }}</span></td>
+                    <td class="mono">{{ it.empNo || '（新）' }}</td>
+                    <td>{{ it.name || '—' }}</td>
+                    <td>{{ it.deptName || '—' }}</td>
+                    <td class="emp-diff">
+                      <template v-if="it.changes.length">
+                        <span v-for="c in it.changes" :key="c.field" class="emp-chg">
+                          {{ c.label }} <span class="imp-old">{{ c.before ?? '—' }}</span>
+                          <span class="imp-arrow">→</span><b>{{ c.after ?? '—' }}</b>
+                        </span>
+                      </template>
+                      <span v-else class="dim">—</span>
+                    </td>
+                    <td><i v-if="it.errors.length" class="imp-msg">{{ it.errors.join('；') }}</i><span v-else class="dim">—</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <div v-else class="imp-empty">还没有文件。点「下载模板」拿到表头（带两行示例），填好另存为 .xlsx 或 CSV 再上传。</div>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">导入会写审计（hr.employee.import），并立刻反映到大屏在岗 / 缺口 / 达成率。</span>
+          <button class="btn ghost" @click="empImp.open = false">取消</button>
+          <button
+            class="btn primary"
+            :disabled="!empImp.preview || empImp.importing || empImp.preview.summary.error > 0 || (empImp.preview.summary.create + empImp.preview.summary.update) === 0"
+            @click="commitEmpImport"
+          >
+            <template v-if="empImp.importing">导入中…</template>
+            <template v-else-if="!empImp.preview">导入</template>
+            <template v-else-if="empImp.preview.summary.error > 0">先改完 {{ empImp.preview.summary.error }} 行错误</template>
+            <template v-else>导入 {{ empImp.preview.summary.create + empImp.preview.summary.update }} 人</template>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 员工导入记录：整批退回，跳过被人改过的行 -->
+    <div v-if="empBatches.open" class="dlg-mask" @click.self="empBatches.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>员工导入记录</b>
+            <small>每次导入是一个批次；导错了整批退回，导入后又被别人改过的人会跳过并说明原因，不覆盖别人的修改</small>
+          </div>
+          <button class="dlg-close" @click="empBatches.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="empBatches.error" class="form-err">{{ empBatches.error }}</div>
+          <div v-if="empBatches.loading" class="imp-empty">加载中…</div>
+          <div v-else-if="!empBatches.rows.length" class="imp-empty">
+            还没有导入记录。用「批量导入员工」导一次，这里就会出现批次。
+          </div>
+          <div v-else class="imp-tbl-wrap bat-wrap">
+            <section v-for="b in empBatches.rows" :key="b.id" class="bat">
+              <header class="bat-h">
+                <div class="bat-t">
+                  <span class="badge" :class="b.status === 'applied' ? 'st-ok' : b.status === 'partial' ? 'st-warn' : 'st-offline'">
+                    {{ b.status === 'applied' ? '已生效' : b.status === 'partial' ? '部分回退' : '已回退' }}
+                  </span>
+                  <b class="bat-file">{{ b.fileName }}</b>
+                </div>
+                <div class="bat-a">
+                  <span class="dim nowrap">新增 {{ b.created }} · 更新 {{ b.updated }} · 共 {{ b.total }} 行</span>
+                  <button
+                    v-if="b.rejectable"
+                    class="btn ghost imp-revert"
+                    :disabled="empBatches.busy === b.id"
+                    @click="revertEmpBatch(b)"
+                  >{{ empBatches.busy === b.id ? '回退中…' : '整批回退' }}</button>
+                </div>
+              </header>
+              <div class="bat-meta">
+                <span class="mono dim nowrap">{{ (b.createdAt || '').slice(0, 16).replace('T', ' ') }}</span>
+                <span class="dim nowrap">{{ b.createdBy }}</span>
+                <span class="mono dim nowrap">#{{ b.id }}</span>
+              </div>
+              <table class="tbl imp-tbl bat-items">
+                <thead><tr><th>行</th><th>动作</th><th>工号</th><th>姓名</th><th>部门</th><th>状态</th></tr></thead>
+                <tbody>
+                  <tr v-for="r in b.rows" :key="r.line" :class="{ 'imp-row-reverted': r.status !== 'applied' }">
+                    <td class="mono dim">{{ r.line }}</td>
+                    <td><span class="badge" :class="EMP_CLASS[r.action] || 'st-idle'">{{ EMP_TEXT[r.action] || r.action }}</span></td>
+                    <td class="mono">{{ r.empNo || '—' }}</td>
+                    <td>{{ r.name || '—' }}</td>
+                    <td>{{ r.deptName || '—' }}</td>
+                    <td>
+                      <span class="badge" :class="r.status === 'applied' ? 'st-ok' : 'st-offline'">{{ r.status === 'applied' ? '生效中' : '已退回' }}</span>
+                      <i v-if="r.note" class="imp-msg">{{ r.note }}</i>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </section>
+          </div>
+          <p class="imp-hint" style="margin-top: 10px">
+            回退只撤「这次写过、且之后没人再改过」的记录：新增的删掉，更新的还原成导入前的值。当前值与导入后的快照不一致就跳过，避免抹掉别人的修改。
+          </p>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">回退会写审计（hr.employee.import.revert）。</span>
+          <button class="btn ghost" @click="empBatches.open = false">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <!-- 编制变更史（追加版本，不是改数） -->
     <div v-if="planDlg.open" class="dlg-mask" @click.self="planDlg.open = false">
       <div class="dlg dlg-wide">
@@ -1935,6 +2205,15 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 </template>
 
 <style scoped>
+/* 员工导入：一行里常有多列变化，允许换行，别把表格撑成横向滚动 */
+.emp-diff { min-width: 320px; }
+.emp-chg {
+  display: inline-block; margin: 0 10px 2px 0; padding: 1px 6px;
+  border: 1px solid var(--bd, #2a3550); border-radius: 4px;
+  font-size: 12px; color: var(--fg-2, #9fb0cc); white-space: nowrap;
+}
+.emp-chg b { color: var(--fg-0, #e8eefc); }
+
 
 /* ---- 编制只读块 ---- */
 .plan-ro { display: flex; align-items: center; gap: 6px; }

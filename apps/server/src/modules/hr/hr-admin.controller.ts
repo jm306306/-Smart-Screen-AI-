@@ -2,6 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Pa
 import { HrAdminService } from './hr-admin.service';
 import { HrPlanService } from './hr-plan.service';
 import { HrSnapshotService } from './hr-snapshot.service';
+import { HrEmpImportService } from './hr-emp-import.service';
 
 /**
  * 智慧 HR 后台台账接口（/api/admin/hr/*）
@@ -15,6 +16,7 @@ export class HrAdminController {
     private readonly hr: HrAdminService,
     private readonly snap: HrSnapshotService,
     private readonly plan: HrPlanService,
+    private readonly empImport: HrEmpImportService,
   ) {}
 
   @Get('meta')
@@ -64,6 +66,40 @@ export class HrAdminController {
   @Delete('employees/:id')
   removeEmployee(@Param('id') id: string, @Req() req?: any) {
     return this.hr.removeEmployee(id, req);
+  }
+
+  /* ---------- 员工批量导入（试算 → 确认 → 批次 → 回退） ---------- */
+
+  /** 试算：只读，不写库，返回每行动作、差异和错误行 */
+  @Post('employees/import/preview')
+  @HttpCode(200)
+  employeeImportPreview(@Body() body: Record<string, unknown>) {
+    const rows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
+    if (!rows.length) throw new BadRequestException('没有可导入的行');
+    if (rows.length > 2000) throw new BadRequestException('单次最多 2000 行，请拆分文件后分批导入');
+    return this.empImport.preview(rows);
+  }
+
+  @Post('employees/import')
+  employeeImport(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    const rows = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
+    if (!rows.length) throw new BadRequestException('没有可导入的行');
+    if (rows.length > 2000) throw new BadRequestException('单次最多 2000 行，请拆分文件后分批导入');
+    const actor = String(req?.user?.name ?? 'system');
+    const ip = String(req?.ip ?? '');
+    return this.empImport.apply(rows, String(body.fileName ?? ''), actor, ip);
+  }
+
+  @Get('employee-imports')
+  employeeImports(@Query('limit') limit?: string) {
+    const n = Number(limit ?? 20);
+    return { rows: this.empImport.listBatches(Number.isFinite(n) ? n : 20) };
+  }
+
+  @Post('employee-imports/:id/revert')
+  @HttpCode(200)
+  revertEmployeeImport(@Param('id') id: string, @Req() req?: any) {
+    return this.empImport.revert(id, String(req?.user?.name ?? 'system'), String(req?.ip ?? ''));
   }
 
   /** 展开薪资档位：写审计后再给数据，谁看过谁可查 */
