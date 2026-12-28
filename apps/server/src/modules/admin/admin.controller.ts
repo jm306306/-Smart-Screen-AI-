@@ -8,7 +8,9 @@ export class AdminController {
 
   @Get('bootstrap')
   bootstrap(@Query('role') role?: string, @Req() req?: any) {
-    return this.admin.bootstrap(role || 'admin', req?.user);
+    // 菜单与权限必须以会话角色为准：HR 专员登录时不能按 admin 全量下发，否则侧边栏会出现他点不动的页面
+    const roleCode = req?.user?.role ?? role ?? 'admin';
+    return this.admin.bootstrap(roleCode, req?.user);
   }
 
   @Get('alarms')

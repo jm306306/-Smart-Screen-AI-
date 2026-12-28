@@ -6,12 +6,13 @@ import { AdminService } from '../admin/admin.service';
 
 /**
  * 会话角色：
- *  - admin   管理端登录（账号密码校验 admin_user，scrypt）
+ *  - admin   管理端登录（账号密码校验 admin_user，scrypt），全部权限
+ *  - hr      HR 专员：能进后台的 HR 域，不能审批编制变更
  *  - inner   大屏 iframe 透传的内嵌会话（只读）
  *  - doctor  医生端工作台
  *  - patient 患者端 H5
  */
-export type Role = 'admin' | 'inner' | 'doctor' | 'patient';
+export type Role = 'admin' | 'hr' | 'inner' | 'doctor' | 'patient';
 
 export interface SessionUser {
   sub: string;
@@ -61,8 +62,8 @@ export class AuthService {
   login(account: string, password: string): LoginResult | null {
     const u = this.admin.verifyCredentials(account, password);
     if (!u) return null;
-    const token = this.sign({ sub: u.id, name: u.name, role: 'admin', perms: u.perms });
-    return { token, user: { id: u.id, account: u.account, name: u.name, role: 'admin', perms: u.perms } };
+    const token = this.sign({ sub: u.id, name: u.name, role: u.role, perms: u.perms });
+    return { token, user: { id: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms } };
   }
 
   /** 内嵌会话：strict 模式下必须与 SSAI_INNER_TOKEN 一致 */
@@ -114,7 +115,7 @@ export class AuthService {
     try {
       const user = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionUser;
       if (!user?.exp || user.exp < Math.floor(Date.now() / 1000)) return null;
-      if (!['admin', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
+      if (!['admin', 'hr', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
       return user;
     } catch {
       return null;

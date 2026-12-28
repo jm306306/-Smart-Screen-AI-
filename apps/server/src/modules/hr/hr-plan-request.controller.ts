@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { HrPlanRequestService, PlanRequestKind } from './hr-plan-request.service';
 
 /**
@@ -19,6 +19,18 @@ export class HrPlanRequestController {
     return req?.user?.name ?? req?.user?.sub ?? req?.user?.account ?? 'unknown';
   }
 
+  /** 权限项来自会话：admin 角色天然全量，HR 专员只拿到 hr:plan:submit */
+  private can(req: any, perm: string): boolean {
+    const perms: string[] = Array.isArray(req?.user?.perms) ? req.user.perms : [];
+    return req?.user?.role === 'admin' || perms.includes(perm);
+  }
+
+  private need(req: any, perm: string): void {
+    if (!this.can(req, perm)) {
+      throw new ForbiddenException({ code: 403, message: `没有权限：${perm}` });
+    }
+  }
+
   /** 待审数量角标 + 我提过的单量 */
   @Get('summary')
   summary(@Req() req?: any) {
@@ -32,7 +44,9 @@ export class HrPlanRequestController {
     const rows = this.svc.list(q.status, Number(q.limit ?? 30)).map((r) => ({
       ...r,
       // 前端据此把"通过/驳回"置灰：自己不批自己的单，不用等后端报错才知道
-      canReview: r.status === 'pending' && r.submitBy !== operator,
+      // 三个条件缺一不可：待审、不是自己提的、并且真的有审批权
+      canApprove: this.can(req, 'hr:plan:approve'),
+      canReview: r.status === 'pending' && r.submitBy !== operator && this.can(req, 'hr:plan:approve'),
       isMine: r.submitBy === operator,
     }));
     return { rows, summary: this.svc.summary(operator) };
@@ -51,6 +65,7 @@ export class HrPlanRequestController {
    */
   @Post()
   submit(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    this.need(req, 'hr:plan:submit');
     const kind = String(body.kind ?? '') as PlanRequestKind;
     return this.svc.submit({
       kind,
@@ -66,12 +81,18 @@ export class HrPlanRequestController {
   /** 通过并生效：写版本 / 执行回退，然后按最早生效日重算快照 */
   @Post(':id/approve')
   approve(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
-    return this.svc.approve(id, this.actorOf(req), body.note === undefined ? '' : String(body.note));
+    this.need(req, 'hr:plan:approve');
+    return this.svc.approve(
+      id, this.actorOf(req),
+      body.note === undefined ? '' : String(body.note),
+      body.force === true,
+    );
   }
 
   /** 驳回：必须写原因 */
   @Post(':id/reject')
   reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
+    this.need(req, 'hr:plan:approve');
     return this.svc.reject(id, this.actorOf(req), String(body.note ?? ''));
   }
 

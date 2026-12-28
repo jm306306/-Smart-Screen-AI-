@@ -56,7 +56,8 @@ export class AuthGuard implements CanActivate {
     }
 
     req.user = user;
-    if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) return this.require(user.role, res, ['admin'], path);
+    // HR 专员能进后台，但只到 HR 域：具体某个写操作还要看权限项（见 HrPlanRequestController）
+    if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) return this.require(user.role, res, ['admin', 'hr'], path);
     if (ADMIN_WRITE_PREFIXES.some((p) => path.startsWith(p))) {
       if (method === 'GET' || method === 'HEAD') return true;
       return this.require(user.role, res, ['admin'], path);

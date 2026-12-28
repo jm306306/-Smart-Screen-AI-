@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
@@ -367,7 +367,14 @@ export class HrPlanRequestService {
 
   /* ---------------- 审批 ---------------- */
 
-  approve(id: string, reviewer: string, note?: string): PlanRequestRow {
+  /**
+   * 通过并生效。
+   *
+   * force=false 时先做一次"提交时 vs 现在"的比对：审批人看到的是提交那刻的 oldPlan，
+   * 如果等待期间这一天已经被别的单据改过，直接覆盖等于悄悄抹掉别人的结果 —— 必须让审批人
+   * 明确知道并选择是否覆盖（force=true）。
+   */
+  approve(id: string, reviewer: string, note?: string, force = false): PlanRequestRow {
     this.ensure();
     const req = this.get(id);
     if (!req) throw new BadRequestException('单据不存在');
@@ -383,6 +390,26 @@ export class HrPlanRequestService {
     );
 
     if (req.kind === 'adjust') {
+      const drifted = req.items
+        .map((it) => {
+          const cur = this.planSvc.plansOn(it.effectiveDay).get(it.deptId);
+          const current = cur ? Number(cur.plan) : null;
+          return { it, current };
+        })
+        .filter(({ it, current }) => current !== (it.oldPlan ?? null));
+      if (drifted.length && !force) {
+        const detail = drifted
+          .slice(0, 5)
+          .map(({ it, current }) => `${it.deptName} ${it.effectiveDay}：提交时 ${it.oldPlan ?? '未设'}，现为 ${current ?? '未设'}`)
+          .join('；');
+        throw new ConflictException({
+          message: `提交后这 ${drifted.length} 行已被别的单据改动，直接通过会覆盖：${detail}`,
+          conflicts: drifted.map(({ it, current }) => ({
+            deptId: it.deptId, deptName: it.deptName, effectiveDay: it.effectiveDay,
+            submitOld: it.oldPlan, current, requestNew: it.newPlan,
+          })),
+        });
+      }
       // 逐个写版本；record 内部会同步部门投影（最新一条版本即当前编制）
       for (const it of req.items) {
         this.planSvc.record({
@@ -421,6 +448,7 @@ export class HrPlanRequestService {
     );
 
     this.audit(reviewer, 'hr.plan.request.approve', id, {
+      force: force === true,
       submitBy: req.submitBy, kind: req.kind, rows: req.items.length, note: reviewNote, result,
     });
     return this.get(id)!;

@@ -136,6 +136,7 @@ export interface PlanRequest {
   picks: Array<{ deptId: string; effectiveDay: string }> | null;
   /** 当前会话能否审批（提交人不能自审） */
   canReview?: boolean;
+  canApprove?: boolean;
   isMine?: boolean;
   items: Array<{
     deptId: string; deptName: string; effectiveDay: string;
@@ -251,9 +252,10 @@ export const hrApi = {
   }) => req<PlanRequest>('/api/admin/hr/plan-requests', { method: 'POST', body: JSON.stringify(body) }),
 
   /** 通过并生效（只有这一步会真正写版本表 / 执行回退） */
-  approvePlanRequest: (id: string, note = '') =>
+  /** force=true 表示审批人已确认"覆盖别人后改的值"，只用于并发冲突后的二次确认 */
+  approvePlanRequest: (id: string, note = '', force = false) =>
     req<PlanRequest>(`/api/admin/hr/plan-requests/${encodeURIComponent(id)}/approve`,
-      { method: 'POST', body: JSON.stringify({ note }) }),
+      { method: 'POST', body: JSON.stringify({ note, force }) }),
 
   /** 驳回：必须写原因，后端同样校验 */
   rejectPlanRequest: (id: string, note: string) =>

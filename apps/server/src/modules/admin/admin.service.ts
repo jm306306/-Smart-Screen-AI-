@@ -138,6 +138,13 @@ export class AdminService implements OnModuleInit {
       }
     }
     this.ensureApprovalUser();
+    this.ensureHrRole();
+    // 新增权限项后，管理员角色要跟着长：否则"角色管理"里看不到 hr:plan:approve 这类新权限
+    this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-admin'", JSON.stringify(allPerms()));
+    const hr01 = this.db.get<{ role_ids: string }>("SELECT role_ids FROM admin_user WHERE id = 'u-hr01'");
+    if (hr01 && hr01.role_ids === 'r-admin') {
+      this.db.run("UPDATE admin_user SET role_ids = 'r-hr' WHERE id = 'u-hr01'");
+    }
   }
 
   /**
@@ -153,7 +160,29 @@ export class AdminService implements OnModuleInit {
     this.db.run(
       `INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, created_at)
        VALUES (?,?,?,?,?,?,?,?,?)`,
-      'u-hr01', 'hr01', '王敏', '人力资源部', '13800000005', 'r-admin', 'enabled', hashPassword('Hr@1234'), nowDb(),
+      'u-hr01', 'hr01', '王敏', '人力资源部', '13800000005', 'r-hr', 'enabled', hashPassword('Hr@1234'), nowDb(),
+    );
+    this.ensureHrRole();
+  }
+
+  /**
+   * HR 专员角色：能看 HR 台账、能提交编制变更，但不能审批。
+   * 这条角色存在的意义就是让"提交人 ≠ 审批人"在真实权限层面成立，
+   * 而不是靠一句界面提示。
+   */
+  private ensureHrRole(): void {
+    const perms = JSON.stringify([
+      'hr:employee', 'hr:employee:create', 'hr:employee:update', 'hr:department',
+      'hr:job', 'hr:training', 'hr:snapshot', 'hr:plan:submit',
+    ]);
+    const exists = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-hr'");
+    if (exists) {
+      this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-hr'", perms);
+      return;
+    }
+    this.db.run(
+      'INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
+      'r-hr', 'hr', 'HR 专员', perms, 'enabled', nowDb(),
     );
   }
 
@@ -295,7 +324,7 @@ export class AdminService implements OnModuleInit {
    * 账号密码校验（供 AuthService 使用）：只认 enabled 用户 + scrypt 加盐哈希。
    * 失败一律返回 null，不区分"账号不存在 / 密码错误 / 用户禁用"，避免账号枚举。
    */
-  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; perms: string[] } | null {
+  verifyCredentials(account: string, password: string): { id: string; account: string; name: string; role: 'admin' | 'hr'; perms: string[] } | null {
     if (!account || !password) return null;
     const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; status: string; password_hash: string | null }>(
       'SELECT id, account, name, role_ids, status, password_hash FROM admin_user WHERE account = ?',
@@ -314,7 +343,9 @@ export class AdminService implements OnModuleInit {
       if (!role) continue;
       for (const p of parseIds(role.perms)) perms.add(p);
     }
-    return { id: row.id, account: row.account, name: row.name, perms: [...perms] };
+    // 角色决定会话能进哪个域：HR 专员只拿到 hr 相关权限，不是"缩小号的 admin"
+    const role: 'admin' | 'hr' = roleIds.includes('r-hr') ? 'hr' : 'admin';
+    return { id: row.id, account: row.account, name: row.name, role, perms: [...perms] };
   }
 
   audit(actor: string, action: string, targetType: string, targetId: string, params: unknown, result: string, ip = '-') {

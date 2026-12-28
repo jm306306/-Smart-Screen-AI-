@@ -398,6 +398,8 @@ const appr = reactive({
   /** 正在填驳回原因的单据 id；空串表示没在填 */
   rejecting: '',
   rejectNote: '',
+  /** 并发冲突：审批时发现这一天在提交之后被别人改过；id 为空表示没有冲突在展示 */
+  conflict: { id: '', message: '' },
 });
 
 async function loadRequests() {
@@ -438,19 +440,27 @@ async function refreshAfterApply() {
   if (planDlg.open) await loadPlanHistory();
 }
 
-async function doApprove(r: PlanRequest) {
+async function doApprove(r: PlanRequest, force = false) {
   appr.busy = r.id;
   appr.error = '';
+  if (!force) appr.conflict = { id: '', message: '' };
   try {
-    const out = await hrApi.approvePlanRequest(r.id, '');
+    const out = await hrApi.approvePlanRequest(r.id, force ? '审批人确认覆盖并发改动' : '', force);
     const res = out.result ?? {};
     toast.value = r.kind === 'revert'
       ? `已通过 ${r.id}：删除 ${res.deleted ?? 0} 行、还原 ${res.restored ?? 0} 行${Array.isArray(res.skipped) && res.skipped.length ? `，跳过 ${(res.skipped as string[]).length} 行` : ''}`
       : `已通过 ${r.id}：${r.items.length} 行编制变更已生效`;
     setTimeout(() => { toast.value = ''; }, 5600);
+    appr.conflict = { id: '', message: '' };
     await refreshAfterApply();
   } catch (e: any) {
-    appr.error = e?.message ?? '审批失败';
+    const msg = String(e?.message ?? '审批失败');
+    // 409 并发冲突：不当成普通报错糊过去，单独摆出来让审批人做选择
+    if (msg.includes('已被别的单据改动')) {
+      appr.conflict = { id: r.id, message: msg };
+    } else {
+      appr.error = msg;
+    }
   } finally {
     appr.busy = '';
   }
@@ -1602,7 +1612,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <div class="dlg-h">
           <div>
             <b>编制变更审批</b>
-            <small>提交人不能审批自己的单据：同一账号既提又批，等于没有审批</small>
+            <small>审批要 hr:plan:approve 权限，且提交人不能批自己的单据；提交后同一天被别人改过会先报冲突</small>
           </div>
           <button class="dlg-close" @click="appr.open = false">×</button>
         </div>
@@ -1658,7 +1668,19 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             </div>
             <p class="appr-reason"><span class="appr-k">原因</span>{{ r.reason }}</p>
             <p v-if="r.reviewNote" class="appr-reason appr-review"><span class="appr-k">审批意见</span>{{ r.reviewNote }}</p>
-            <p v-if="r.status === 'pending' && !r.canReview" class="appr-self">这是你自己提的单：换一位账号审批，或等负责人处理。</p>
+            <p v-if="r.status === 'pending' && !r.canApprove" class="appr-self">当前账号没有审批权限（hr:plan:approve）：可以提报和跟踪，不能拍板。</p>
+            <p v-else-if="r.status === 'pending' && !r.canReview" class="appr-self">这是你自己提的单：换一位账号审批，或等负责人处理。</p>
+            <div v-if="appr.conflict.id === r.id" class="appr-conflict">
+              <b>并发冲突：这单提交后已被改动</b>
+              <p>{{ appr.conflict.message }}</p>
+              <div class="appr-cf-a">
+                <button class="btn ghost" :disabled="appr.busy === r.id" @click="appr.conflict = { id: '', message: '' }">先不处理</button>
+                <button class="btn ghost" :disabled="appr.busy === r.id" @click="doReject(r)">驳回后重提</button>
+                <button class="btn primary" :disabled="appr.busy === r.id" @click="doApprove(r, true)">
+                  {{ appr.busy === r.id ? '处理中…' : '确认覆盖并生效' }}
+                </button>
+              </div>
+            </div>
             <div v-if="appr.rejecting === r.id" class="appr-reject">
               <input v-model="appr.rejectNote" class="inp" placeholder="驳回原因（必填，至少 4 个字）" />
             </div>
@@ -1737,6 +1759,13 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
 }
 .appr-review .appr-k { background: rgba(217,117,31,.18); color: #e0a76a; }
 .appr-self { font-size: 11px; color: #d9a441; margin: 4px 0; }
+.appr-conflict {
+  margin: 8px 0 4px; padding: 10px 12px; border-radius: 6px;
+  background: rgba(255,120,90,.08); border: 1px solid rgba(255,120,90,.28);
+}
+.appr-conflict b { font-size: 12px; color: #ffb0a0; }
+.appr-conflict p { margin: 6px 0 0; font-size: 11px; line-height: 1.6; color: #e8cbc4; }
+.appr-cf-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 .appr-reject { margin: 8px 0 4px; display: flex; align-items: center; gap: 8px; }
 .appr-reject .inp { flex: 1; min-width: 0; }
 .appr-reject::before { content: '驳回原因'; flex: 0 0 auto; font-size: 11px; color: #e0a76a; }
