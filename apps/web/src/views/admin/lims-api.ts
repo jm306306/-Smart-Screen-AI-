@@ -44,6 +44,20 @@ export interface LimsMeta {
     entrusts: number; samples: number; signs: number;
   };
   tenantId: string;
+  modules: Array<{ key: string; name: string; status: string }>;
+}
+
+export interface LimsDashboard {
+  kpi: Record<string, number>;
+  stages: Array<{ status: string; label: string; count: number }>;
+  recent: Array<{ entity: string; entityId: string; action: string; actor: string; createdAt: string }>;
+  workflow: Array<{ key: string; label: string; description: string }>;
+}
+
+export interface SampleRow {
+  id: string; code: string; name: string; kind: string; status: string; receivedAt: string | null; createdAt: string;
+  entrustId: string; entrustNo: string; client: string; categoryName: string | null;
+  taskCount: number; approvedCount: number;
 }
 
 export interface EntrustRow {
@@ -98,6 +112,16 @@ export interface AuditRow {
 
 export const limsApi = {
   meta: () => req<LimsMeta>('/api/admin/lims/meta'),
+  dashboard: () => req<LimsDashboard>('/api/admin/lims/dashboard'),
+  samples: (q: { status?: string; keyword?: string } = {}) => {
+    const p = new URLSearchParams();
+    Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
+    return req<{ rows: SampleRow[] }>(`/api/admin/lims/samples${p.toString() ? `?${p}` : ''}`);
+  },
+  sampleStatus: (id: string, status: string, reason?: string) =>
+    req<{ id: string; status: string }>(`/api/admin/lims/samples/${id}/status`, {
+      method: 'POST', body: JSON.stringify({ status, reason }),
+    }),
   entrusts: (q: { status?: string; keyword?: string } = {}) => {
     const p = new URLSearchParams();
     if (q.status) p.set('status', q.status);

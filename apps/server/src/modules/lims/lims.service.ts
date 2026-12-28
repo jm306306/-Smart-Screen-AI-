@@ -406,7 +406,96 @@ export class LimsService implements OnModuleInit {
       statusLabels: TASK_STATUS_LABEL,
       stats: { ...stats, ...counts },
       tenantId: TENANT,
+      modules: [
+        { key: 'entrust', name: '委托管理', status: 'ready' },
+        { key: 'sampling', name: '采样管理', status: 'planned' },
+        { key: 'sample', name: '样品管理', status: 'ready' },
+        { key: 'testing', name: '检测管理', status: 'ready' },
+        { key: 'report', name: '报告管理', status: 'ready' },
+        { key: 'resource', name: '资源管理', status: 'planned' },
+        { key: 'inventory', name: '试剂耗材', status: 'planned' },
+        { key: 'system', name: '系统管理', status: 'planned' },
+      ],
     };
+  }
+
+  /** LIMS 工作台数据只返回可解释的台账指标，后续大屏和 AI-Claw 复用同一接口。 */
+  dashboard() {
+    const kpi = this.db.get<any>(
+      `SELECT
+        (SELECT COUNT(*) FROM lims_entrust WHERE tenant_id = ?) AS entrusts,
+        (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ?) AS samples,
+        (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ? AND status = 'received') AS receivedSamples,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('pending','entered')) AS testingTasks,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('crossed','reviewed')) AS signingTasks,
+        (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status <> 'void') AS reports,
+        (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS approvedReports,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND judge = 'fail') AS failedTasks`,
+      TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT,
+    );
+    const stages = this.db.all<any>(
+      `SELECT status, COUNT(*) AS count FROM lims_task WHERE tenant_id = ? GROUP BY status ORDER BY status`, TENANT,
+    );
+    const recent = this.db.all<any>(
+      `SELECT entity, entity_id AS entityId, action, actor, created_at AS createdAt
+         FROM lims_audit WHERE tenant_id = ? ORDER BY rowid DESC LIMIT 8`, TENANT,
+    );
+    return {
+      kpi: Object.fromEntries(Object.entries(kpi ?? {}).map(([key, value]) => [key, Number(value ?? 0)])),
+      stages: stages.map((s) => ({ status: s.status, count: Number(s.count ?? 0), label: TASK_STATUS_LABEL[s.status as TaskStatus] ?? s.status })),
+      recent,
+      workflow: [
+        { key: 'entrust', label: '委托受理', description: '客户、合同、样品类别和检测项目' },
+        { key: 'sampling', label: '采样执行', description: '排单、现场参数、坐标、照片和样品标签' },
+        { key: 'testing', label: '检测分析', description: '接样、指派、结果、质控和原始记录' },
+        { key: 'report', label: '报告签发', description: '编制、校核、审核、批准和归档' },
+      ],
+    };
+  }
+
+  listSamples(q: { status?: string; keyword?: string; limit?: string }) {
+    const where = ['s.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('s.status = ?'); params.push(q.status); }
+    if (q.keyword) {
+      const k = `%${q.keyword}%`;
+      where.push('(s.code LIKE ? OR s.name LIKE ? OR e.no LIKE ? OR e.client LIKE ?)');
+      params.push(k, k, k, k);
+    }
+    const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const rows = this.db.all<any>(
+      `SELECT s.id, s.code, s.name, s.kind, s.status, s.received_at AS receivedAt, s.created_at AS createdAt,
+              e.id AS entrustId, e.no AS entrustNo, e.client,
+              c.name AS categoryName,
+              (SELECT COUNT(*) FROM lims_task t WHERE t.sample_id = s.id) AS taskCount,
+              (SELECT COUNT(*) FROM lims_task t WHERE t.sample_id = s.id AND t.status = 'approved') AS approvedCount
+         FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id
+         LEFT JOIN lims_category c ON c.id = s.category_id
+        WHERE ${where.join(' AND ')} ORDER BY s.created_at DESC LIMIT ${limit}`,
+      ...params,
+    );
+    return { rows: rows.map((s) => ({ ...s, taskCount: Number(s.taskCount), approvedCount: Number(s.approvedCount) })) };
+  }
+
+  updateSampleStatus(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const sample = this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id = ? AND id = ?', TENANT, sampleId);
+    if (!sample) throw new NotFoundException('样品不存在');
+    const next = String(body?.status ?? '').trim();
+    const transitions: Record<string, string[]> = {
+      received: ['stored', 'cancelled'],
+      stored: ['outbound', 'destroyed'],
+      outbound: ['stored', 'completed'],
+      completed: ['destroyed'],
+      cancelled: [],
+      destroyed: [],
+    };
+    if (!Object.prototype.hasOwnProperty.call(transitions, next) || !transitions[sample.status]?.includes(next)) {
+      throw new BadRequestException(`样品状态不能从「${sample.status}」流转到「${next}」`);
+    }
+    const t = now();
+    this.db.run('UPDATE lims_sample SET status = ? WHERE tenant_id = ? AND id = ?', next, TENANT, sampleId);
+    this.audit('sample', sampleId, 'sample.status', { from: sample.status, to: next, reason: String(body?.reason ?? '').trim() }, actor?.account ?? '-');
+    return { id: sampleId, status: next, updatedAt: t };
   }
 
   listEntrusts(q: { status?: string; keyword?: string; limit?: string }) {

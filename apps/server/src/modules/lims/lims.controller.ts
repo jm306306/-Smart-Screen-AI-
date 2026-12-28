@@ -22,6 +22,21 @@ export class LimsController {
     return this.lims.meta();
   }
 
+  @Get('dashboard')
+  dashboard() {
+    return this.lims.dashboard();
+  }
+
+  @Get('samples')
+  samples(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listSamples({ status: q.status, keyword: q.keyword, limit: q.limit });
+  }
+
+  @Post('samples/:id/status')
+  sampleStatus(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateSampleStatus(id, body, this.who(req));
+  }
+
   @Get('entrusts')
   entrusts(@Query() q: Record<string, string | undefined>) {
     return this.lims.listEntrusts({ status: q.status, keyword: q.keyword, limit: q.limit });

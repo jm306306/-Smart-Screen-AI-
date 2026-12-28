@@ -603,7 +603,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
 /**
  * 检测实验室域（LIMS 竖切版）
  *
- * 边界：这里只做"任务单 → 样品 → 检测项 → 录入 → 校核 → 审核 → 批准"，含电子签名与审计链。
+ * 边界：先交付工作台、委托、样品、检测、报告和审计基础闭环，采样排单、资源和库存逐步接入。
  * 采样排单、报告模板、仪器协议、试剂库存属于后续批次，不在本轮。
  */
 export const LIMS_DOMAIN: DomainDef = {
@@ -612,7 +612,9 @@ export const LIMS_DOMAIN: DomainDef = {
   status: 'ready',
   summary: '委托任务单、样品与检测项台账；结果录入后必须由另一个人校核、再审核、再批准；报告在数据全部批准后生成并冻结快照，再走校核/审核/签发。每一步签名都要重输密码并绑定内容哈希，所有写操作进哈希链审计。',
   menus: [
+    { key: 'lims-dashboard', title: 'LIMS 工作台', path: '/admin/lims/dashboard', icon: 'dashboard', perm: 'lims:entrust', group: '检测实验室' },
     { key: 'lims-entrust', title: '委托任务单', path: '/admin/lims/entrusts', icon: 'project', perm: 'lims:entrust', group: '检测实验室' },
+    { key: 'lims-samples', title: '样品库', path: '/admin/lims/samples', icon: 'database', perm: 'lims:entrust', group: '检测实验室' },
     { key: 'lims-task', title: '检测任务', path: '/admin/lims/tasks', icon: 'chart', perm: 'lims:task', group: '检测实验室' },
     { key: 'lims-report', title: '报告管理', path: '/admin/lims/reports', icon: 'file', perm: 'lims:report', group: '检测实验室' },
     { key: 'lims-audit', title: '审计与签名', path: '/admin/lims/audit', icon: 'shield', perm: 'lims:audit', group: '检测实验室' },

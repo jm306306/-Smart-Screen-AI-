@@ -17,16 +17,18 @@ import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
 import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
-type Tab = 'entrusts' | 'tasks' | 'reports' | 'audit';
+type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
 const tab = computed<Tab>(() => {
   const seg = route.path.split('/').pop() ?? 'entrusts';
-  return (['entrusts', 'tasks', 'reports', 'audit'].includes(seg) ? seg : 'entrusts') as Tab;
+  return (['dashboard', 'entrusts', 'samples', 'tasks', 'reports', 'audit'].includes(seg) ? seg : 'dashboard') as Tab;
 });
 
-const TITLE: Record<Tab, string> = { entrusts: '委托任务单', tasks: '检测任务', reports: '报告管理', audit: '审计与签名' };
+const TITLE: Record<Tab, string> = { dashboard: 'LIMS 工作台', entrusts: '委托任务单', samples: '样品库', tasks: '检测任务', reports: '报告管理', audit: '审计与签名' };
 const DESC: Record<Tab, string> = {
+  dashboard: '从委托受理到报告签发的全流程状态，所有数字都来自同一套 LIMS 台账。',
   entrusts: '一个任务单 = 一批样品 × 一组检测项。样品编号、任务单号按编号规则自动生成，不手填。',
+  samples: '接收后的样品统一入库、领用、归还和销毁，状态流转全部写入审计链。',
   tasks: '录入结果 → 校核 → 审核 → 批准。每一步签名都要重新输自己的登录密码，且必须是不同的人。',
   reports: '数据全部批准后才能生成报告；报告生成时冻结快照，之后数据再怎么变，客户手上这份不变。',
   audit: '所有写操作只追加、按哈希链串起来；签名单独绑"签名时点的结果内容"，事后改数会被验出来。',
@@ -39,6 +41,8 @@ const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
 const reports = ref<ReportRow[]>([]);
+const samples = ref<import('./lims-api').SampleRow[]>([]);
+const dashboard = ref<import('./lims-api').LimsDashboard | null>(null);
 const reportLabels = ref<Record<string, string>>({ draft: '待校核', checked: '待审核', reviewed: '待批准', approved: '已签发' });
 const auditRows = ref<AuditRow[]>([]);
 const auditVerify = ref<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } | null>(null);
@@ -75,8 +79,12 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    if (tab.value === 'entrusts') {
+    if (tab.value === 'dashboard') {
+      dashboard.value = await limsApi.dashboard();
+    } else if (tab.value === 'entrusts') {
       entrusts.value = (await limsApi.entrusts({ keyword: keyword.value.trim() || undefined })).rows;
+    } else if (tab.value === 'samples') {
+      samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
       tasks.value = (await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined })).rows;
     } else if (tab.value === 'reports') {
@@ -362,7 +370,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <p>{{ DESC[tab] }}</p>
       </div>
       <div class="head-actions">
-        <div v-if="tab !== 'audit'" class="search">
+        <div v-if="tab !== 'audit' && tab !== 'dashboard'" class="search">
           <span class="search-ico">⌕</span>
           <input v-model="keyword" placeholder="单号 / 客户 / 样品编号 / 项目" @keyup.enter="load" />
         </div>
@@ -387,7 +395,28 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
     </div>
 
     <!-- 任务单 -->
-    <template v-if="tab === 'entrusts'">
+    <template v-if="tab === 'dashboard'">
+      <div v-if="dashboard" class="dash-grid">
+        <div v-for="item in [
+          ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待接收样品', 'amber'],
+          ['testingTasks', '检测中任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '超标项目', 'red']
+        ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
+          <span>{{ item[1] }}</span><b>{{ dashboard.kpi[item[0]] ?? 0 }}</b><small>实时台账</small>
+        </div>
+      </div>
+      <div v-if="dashboard" class="dash-columns">
+        <section class="panel-card"><header><b>业务流程</b><span class="muted">公共 LIMS 标准链</span></header>
+          <div class="workflow"><div v-for="(w, i) in dashboard.workflow" :key="w.key" class="workflow-step"><i>{{ i + 1 }}</i><div><b>{{ w.label }}</b><small>{{ w.description }}</small></div><span v-if="i < dashboard.workflow.length - 1">→</span></div></div>
+        </section>
+        <section class="panel-card"><header><b>检测状态</b><span class="muted">检测项分布</span></header>
+          <div class="stage-list"><div v-for="s in dashboard.stages" :key="s.status"><span>{{ s.label }}</span><b>{{ s.count }}</b></div></div>
+        </section>
+      </div>
+      <section v-if="dashboard" class="panel-card recent-card"><header><b>最近操作</b><span class="muted">审计链最新记录</span></header><div v-for="r in dashboard.recent" :key="`${r.entityId}-${r.createdAt}`" class="recent-row"><span class="mono">{{ r.createdAt }}</span><b>{{ actionLabel(r.action) }}</b><span>{{ r.actor }}</span></div></section>
+    </template>
+
+    <!-- 任务单 -->
+    <template v-else-if="tab === 'entrusts'">
       <div class="cards">
         <div v-for="e in entrusts" :key="e.id" class="entrust">
           <div class="row1">
@@ -411,6 +440,18 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         </div>
         <div v-if="!entrusts.length && !loading" class="empty">还没有任务单，点右上角「新建任务单」建一张</div>
       </div>
+    </template>
+
+    <!-- 样品库 -->
+    <template v-else-if="tab === 'samples'">
+      <div class="filters">
+        <button v-for="f in [['', '全部'], ['received', '待入库'], ['stored', '在库'], ['outbound', '已领用'], ['completed', '已完成'], ['destroyed', '已销毁']]" :key="f[0]" class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
+        <span class="grow" /><span class="muted">共 {{ samples.length }} 个样品</span>
+      </div>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th>样品编号</th><th>委托单位</th><th>类别</th><th>检测进度</th><th>状态</th><th>操作</th></tr></thead><tbody>
+        <tr v-for="s in samples" :key="s.id"><td><div class="mono">{{ s.code }}</div><div class="muted sm">{{ s.name }}</div></td><td>{{ s.client }}<div class="muted sm">{{ s.entrustNo }}</div></td><td>{{ s.categoryName || '—' }}</td><td>{{ s.approvedCount }} / {{ s.taskCount }} 已批准</td><td><span class="badge" :class="s.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[s.status] || s.status }}</span></td><td class="ops"><button v-if="s.status === 'received'" class="btn mini" @click="limsApi.sampleStatus(s.id, 'stored').then(() => { say('样品已入库'); load(); }).catch((e) => say(e.message))">确认入库</button><button v-if="s.status === 'stored'" class="btn mini" @click="limsApi.sampleStatus(s.id, 'outbound').then(() => { say('样品已领用'); load(); }).catch((e) => say(e.message))">领用</button><button v-if="s.status === 'outbound'" class="btn mini ghost" @click="limsApi.sampleStatus(s.id, 'stored').then(() => { say('样品已归还'); load(); }).catch((e) => say(e.message))">归还</button></td></tr>
+        <tr v-if="!samples.length && !loading"><td colspan="6" class="empty">暂无样品记录</td></tr>
+      </tbody></table></div>
     </template>
 
     <!-- 检测任务 -->
@@ -797,6 +838,19 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, #1f8fbf, #43d3b0); }
 .empty { padding: 28px; text-align: center; color: #5f7f98; font-size: 12px; }
 
+.dash-grid { display: grid; grid-template-columns: repeat(7, minmax(100px, 1fr)); gap: 8px; }
+.dash-card { min-height: 92px; padding: 12px; border-radius: 9px; background: rgba(13, 30, 46, .78); border: 1px solid rgba(48, 88, 120, .5); display: flex; flex-direction: column; gap: 4px; }
+.dash-card span { color: #86a7be; font-size: 11px; }
+.dash-card b { font-size: 26px; color: #edf8ff; font-variant-numeric: tabular-nums; }
+.dash-card small { color: #5e819b; font-size: 10px; }
+.dash-card.tone-blue { border-top: 2px solid #4c9bff; }.dash-card.tone-cyan { border-top: 2px solid #38cde0; }.dash-card.tone-amber { border-top: 2px solid #efbf63; }.dash-card.tone-violet { border-top: 2px solid #a77cff; }.dash-card.tone-green { border-top: 2px solid #4bd6a0; }.dash-card.tone-red { border-top: 2px solid #ff8c83; }
+.dash-columns { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
+.panel-card { border: 1px solid rgba(48, 88, 120, .5); border-radius: 8px; background: rgba(11, 26, 40, .72); overflow: hidden; }
+.panel-card header { display: flex; align-items: baseline; justify-content: space-between; padding: 11px 14px; border-bottom: 1px solid rgba(48, 88, 120, .45); }.panel-card header b { color: #eaf6ff; font-size: 13px; }
+.workflow { padding: 22px 16px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }.workflow-step { display: flex; align-items: center; gap: 7px; min-width: 0; }.workflow-step i { width: 24px; height: 24px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 50%; background: rgba(38, 160, 205, .22); border: 1px solid rgba(56, 179, 224, .6); color: #9be8ff; font-style: normal; font-size: 11px; }.workflow-step div { min-width: 0; }.workflow-step b { display: block; color: #d8efff; font-size: 11px; white-space: nowrap; }.workflow-step small { display: block; color: #6f8fa8; font-size: 10px; line-height: 1.4; }.workflow-step > span { margin-left: auto; color: #467c9a; }
+.stage-list { padding: 10px 14px; }.stage-list div { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px solid rgba(48, 88, 120, .28); color: #9ec3da; font-size: 12px; }.stage-list div:last-child { border-bottom: 0; }.stage-list b { color: #eaf6ff; }
+.recent-card { margin-top: 10px; }.recent-row { display: grid; grid-template-columns: 145px 145px 1fr; gap: 12px; padding: 8px 14px; border-bottom: 1px solid rgba(48, 88, 120, .25); color: #9ec3da; font-size: 11px; }.recent-row b { color: #d9efff; font-weight: 500; }
+
 .filters { display: flex; align-items: center; gap: 6px; }
 .chip { height: 26px; padding: 0 10px; border-radius: 999px; font-size: 11px; cursor: pointer; background: rgba(14, 34, 50, .8); border: 1px solid rgba(55, 95, 128, .5); color: #9ec3da; }
 .chip.on { background: rgba(30, 140, 190, .3); border-color: #38b3e0; color: #e8f8ff; }
@@ -853,6 +907,8 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .chain-tag.bad { color: #ff9a8f; border: 1px solid rgba(220, 90, 80, .5); }
 
 .toast { position: fixed; right: 22px; bottom: 22px; max-width: 460px; padding: 10px 14px; border-radius: 8px; background: rgba(12, 46, 66, .96); border: 1px solid rgba(56, 179, 224, .6); color: #d9f4ff; font-size: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 60; }
+
+@media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(4, 1fr); } .dash-columns { grid-template-columns: 1fr; } }
 
 /* 四眼拦截的可见原因：只靠按钮置灰，人不知道是权限不够还是换人规则 */
 .block-note { margin-left: auto; margin-right: 8px; font-size: 12px; color: #ffcb6b; }
