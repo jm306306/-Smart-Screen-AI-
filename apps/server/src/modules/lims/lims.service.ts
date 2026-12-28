@@ -15,7 +15,8 @@ import { DatabaseService } from '../data-platform/db/database.service';
  *  3. 审计只追加、按哈希链串起来，任何一条被改/被删都能被 verify 检出来。
  */
 
-const TENANT = 'local-bjgd';
+// 私有化部署默认一套实例一个租户。共享 SaaS 模式将在后续把租户改为请求级上下文。
+const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 
 /** 检测项状态机：只允许沿这条线走，不允许回退或跳跃 */
 export const TASK_FLOW = ['pending', 'entered', 'crossed', 'reviewed', 'approved'] as const;
@@ -444,6 +445,7 @@ export class LimsService implements OnModuleInit {
       kpi: Object.fromEntries(Object.entries(kpi ?? {}).map(([key, value]) => [key, Number(value ?? 0)])),
       stages: stages.map((s) => ({ status: s.status, count: Number(s.count ?? 0), label: TASK_STATUS_LABEL[s.status as TaskStatus] ?? s.status })),
       recent,
+      deployment: this.deploymentStatus(),
       workflow: [
         { key: 'entrust', label: '委托受理', description: '客户、合同、样品类别和检测项目' },
         { key: 'sampling', label: '采样执行', description: '排单、现场参数、坐标、照片和样品标签' },
@@ -451,6 +453,22 @@ export class LimsService implements OnModuleInit {
         { key: 'report', label: '报告签发', description: '编制、校核、审核、批准和归档' },
       ],
     };
+  }
+
+  /**
+   * 生产就绪检查只报告配置状态，不把密钥或连接串返回给前端。
+   * demo 使用 SQLite，正式客户需要明确选择 PostgreSQL、对象存储、签章和备份策略。
+   */
+  deploymentStatus() {
+    const checks = [
+      { key: 'tenant', label: '租户标识', ok: Boolean(process.env.SSAI_TENANT_ID), value: TENANT === 'local-bjgd' ? '演示默认租户' : '已配置' },
+      { key: 'database', label: '数据库', ok: process.env.SSAI_DB_DRIVER === 'postgres', value: process.env.SSAI_DB_DRIVER || 'sqlite（演示）' },
+      { key: 'storage', label: '对象存储', ok: Boolean(process.env.SSAI_OBJECT_STORAGE_ENDPOINT), value: process.env.SSAI_OBJECT_STORAGE_ENDPOINT ? '已配置' : '未配置' },
+      { key: 'signature', label: '电子签章服务', ok: Boolean(process.env.SSAI_SIGN_PROVIDER), value: process.env.SSAI_SIGN_PROVIDER || '未配置' },
+      { key: 'backup', label: '备份策略', ok: Boolean(process.env.SSAI_BACKUP_SCHEDULE), value: process.env.SSAI_BACKUP_SCHEDULE || '未配置' },
+      { key: 'secret', label: '会话密钥', ok: Boolean(process.env.SSAI_JWT_SECRET), value: process.env.SSAI_JWT_SECRET ? '已配置' : '演示默认' },
+    ];
+    return { mode: checks.every((x) => x.ok) ? 'production-ready' : 'demo-or-staging', checks };
   }
 
   // 展示端只读聚合数据，不返回姓名、客户、检测值或签字明细。

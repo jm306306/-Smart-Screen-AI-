@@ -27,6 +27,11 @@ export class LimsController {
     return this.lims.dashboard();
   }
 
+  @Get('deployment')
+  deployment() {
+    return this.lims.deploymentStatus();
+  }
+
   @Get('board')
   board() { return this.lims.board(); }
 

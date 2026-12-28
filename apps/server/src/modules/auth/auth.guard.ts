@@ -38,7 +38,7 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/hr\/plan-imports\/[^/]+\/revert$/, 'hr:plan:import'],
   ['POST', /^\/api\/admin\/hr\/snapshots\/rebuild$/, 'hr:snapshot:rebuild'],
   // 检测实验室：读按域，写按动作；签名的步骤权限在 service 里按 step 再判一次
-  ['GET', /^\/api\/admin\/lims\/(dashboard|samples|board)$/, 'lims:entrust'],
+  ['GET', /^\/api\/admin\/lims\/(dashboard|deployment|samples|board)$/, 'lims:entrust'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
   ['GET', /^\/api\/admin\/lims\/meta$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/entrusts(\/[^/]+)?$/, 'lims:entrust'],
