@@ -76,6 +76,17 @@ export const TASK_STATUS_LABEL: Record<TaskStatus, string> = {
   approved: '已批准',
 };
 
+/** 现场派工状态机：派出去 → 接单 / 拒单；接单 → 报完成；撤回是调度侧动作，任何时候都能收 */
+export const FIELD_JOB_FLOW = ['dispatched', 'accepted', 'rejected', 'done', 'cancelled'] as const;
+export type FieldJobStatus = (typeof FIELD_JOB_FLOW)[number];
+export const FIELD_JOB_LABEL: Record<FieldJobStatus, string> = {
+  dispatched: '待接单',
+  accepted: '已接单',
+  rejected: '已拒单',
+  done: '已完成',
+  cancelled: '已撤回',
+};
+
 /**
  * 签字步骤是"配置"不是"if 堆"：
  * 客户要加一级"技术负责人复核"，只在这张表里加一行，状态机、权限校验、界面按钮都跟着走。
@@ -368,6 +379,29 @@ CREATE TABLE IF NOT EXISTS lims_env_reading (
 );
 
 CREATE INDEX IF NOT EXISTS idx_lims_env_reading ON lims_env_reading(tenant_id, point_id, recorded_at);
+
+-- 现场派工：把"现场采样"这件事从"谁有空谁去"变成"派给谁、谁接的单"。
+-- 委托是一张单，派工是这张单上的一个岗位；同一个委托可以先后派给不同人（换人留痕，不覆盖）。
+CREATE TABLE IF NOT EXISTS lims_field_job (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  assignee_id TEXT,
+  assignee TEXT NOT NULL,                   -- 派工对象的账号
+  assignee_name TEXT,
+  planned_at TEXT,                          -- 计划到场时间
+  requirement TEXT,                         -- 采样要求（容器/保存/注意事项）
+  priority TEXT NOT NULL DEFAULT 'normal',  -- normal / urgent
+  status TEXT NOT NULL DEFAULT 'dispatched',-- dispatched / accepted / rejected / done / cancelled
+  accepted_at TEXT, accept_lat REAL, accept_lng REAL, accept_addr TEXT,
+  rejected_at TEXT, rejected_reason TEXT,
+  done_at TEXT, done_note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_field_job ON lims_field_job(tenant_id, status, assignee);
 `;
 
 function now(): string {
@@ -615,17 +649,24 @@ export class LimsService implements OnModuleInit {
    * 这三个是演示账号，权限只到 LIMS 域，和 HR 的 r-hr 互不越界。
    */
   private ensureLabOrg(): void {
-    const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-lab'");
     // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard'];
-    if (!role) {
-      this.db.run(
-        'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
-        'r-lab', 'lab', '实验室', JSON.stringify(perms), 'enabled', 'all', now(),
-      );
-    } else {
-      this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify(perms), 'r-lab');
-    }
+    // lims:job（派单/撤回）单独发给主管角色，普通检测员只拿 lims:job:accept；
+    // 这样"能看全所派工"和"只能接自己的单"是两套权限，不是靠前端藏按钮。
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept'];
+    const mgrPerms = [...perms, 'lims:job'];
+    const upsertRole = (id: string, code: string, name: string, list: string[]) => {
+      const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
+      if (!row) {
+        this.db.run(
+          'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
+          id, code, name, JSON.stringify(list), 'enabled', 'all', now(),
+        );
+      } else {
+        this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify(list), id);
+      }
+    };
+    upsertRole('r-lab', 'lab', '实验室', perms);
+    upsertRole('r-lab-mgr', 'lab-mgr', '实验室主管', mgrPerms);
     const users: Array<[string, string, string, string, string]> = [
       ['u-lab01', 'lab01', '李静', '13800000031', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:enter', 'lims:env'])],
       ['u-lab02', 'lab02', '张伟', '13800000032', JSON.stringify(['lims:entrust', 'lims:task', 'lims:task:cross'])],
@@ -640,6 +681,8 @@ export class LimsService implements OnModuleInit {
         id, account, name, '实验室', phone, 'r-lab', 'enabled', null, 'd-lab', now(),
       );
     }
+    // 王建国是技术负责人，兼调度：多挂一个 r-lab-mgr 角色（登录时按 role_ids 合并 perms）
+    this.db.run("UPDATE admin_user SET role_ids = 'r-lab,r-lab-mgr' WHERE id = 'u-lab03'");
     // 密码统一由 admin 域补：这里只声明"这些账号该有密码"，不自己算哈希
     this.admin.ensureLabPasswords?.(users.map((u) => u[0]));
   }
@@ -730,8 +773,11 @@ export class LimsService implements OnModuleInit {
         (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND status IN ('entered','crossed','reviewed')) AS signingTasks,
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status <> 'void') AS reports,
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS approvedReports,
-        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND judge = 'fail') AS failedTasks`,
-      TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND judge = 'fail') AS failedTasks,
+        (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'dispatched') AS jobsDispatched,
+        (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'accepted') AS jobsAccepted,
+        (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'done' AND substr(done_at, 1, 10) = substr(?, 1, 10)) AS jobsDoneToday`,
+      TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, now(),
     );
     const stages = this.db.all<any>(
       `SELECT status, COUNT(*) AS count FROM lims_task WHERE tenant_id = ? GROUP BY status ORDER BY status`, TENANT,
@@ -747,7 +793,7 @@ export class LimsService implements OnModuleInit {
       deployment: this.deploymentStatus(),
       workflow: [
         { key: 'entrust', label: '委托受理', description: '客户、合同、样品类别和检测项目' },
-        { key: 'sampling', label: '采样执行', description: '排单、现场参数、坐标、照片和样品标签' },
+        { key: 'sampling', label: '采样执行', description: '派工接单、到场坐标、现场参数、照片和样品标签' },
         { key: 'testing', label: '检测分析', description: '接样、指派、结果、质控和原始记录' },
         { key: 'report', label: '报告签发', description: '编制、校核、审核、批准和归档' },
       ],
@@ -2219,6 +2265,178 @@ export class LimsService implements OnModuleInit {
     this.db.run('UPDATE lims_standard SET status = ?, change_log = ? WHERE tenant_id = ? AND id = ?', next, JSON.stringify(log), TENANT, id);
     this.audit('standard', id, 'standard.toggle', { code: s.code, status: next }, actor?.account ?? '-');
     return { ok: true, status: next };
+  }
+
+  // ── 现场派工 ────────────────────────────────────────────────
+
+  /**
+   * 派工列表：后台看全部，现场端只看派给自己的。
+   * 这不是"过滤参数"，是数据边界——现场端不该看到别人的单。
+   */
+  fieldJobs(q: { status?: string; assignee?: string }, actor?: { account?: string; perms?: string[] }) {
+    const where = ['j.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('j.status = ?'); params.push(q.status); }
+    const canAll = (actor?.perms ?? []).some((p) => p === '*' || p === 'lims:job');
+    if (!canAll && actor?.account) { where.push('j.assignee = ?'); params.push(actor.account); }
+    if (q.assignee) { where.push('j.assignee = ?'); params.push(q.assignee); }
+    const rows = this.db.all<any>(
+      `SELECT j.*, e.no AS entrustNo, e.client, e.biz_type AS bizType, e.due_at AS dueAt,
+              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = j.entrust_id) AS sampleCount,
+              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = j.entrust_id AND s.status = 'sampled') AS pendingReceive,
+              (SELECT MAX(s.collected_addr) FROM lims_sample s WHERE s.entrust_id = j.entrust_id) AS addr,
+              (SELECT MAX(s.cond) FROM lims_sample s WHERE s.entrust_id = j.entrust_id) AS cond
+         FROM lims_field_job j JOIN lims_entrust e ON e.id = j.entrust_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY CASE j.status WHEN 'dispatched' THEN 0 WHEN 'accepted' THEN 1 WHEN 'done' THEN 2 ELSE 3 END,
+                 CASE j.priority WHEN 'urgent' THEN 0 ELSE 1 END, j.created_at DESC`,
+      ...params,
+    );
+    const count = (st: string) => Number(this.db.get<any>(
+      `SELECT COUNT(*) AS c FROM lims_field_job WHERE tenant_id = ? AND status = ?${canAll ? '' : ' AND assignee = ?'}`,
+      ...(canAll ? [TENANT, st] : [TENANT, st, actor?.account ?? '']),
+    )?.c ?? 0);
+    return {
+      rows: rows.map((j) => ({
+        id: j.id, entrustId: j.entrust_id, entrustNo: j.entrustNo, client: j.client, bizType: j.bizType,
+        dueAt: j.dueAt, addr: j.addr, cond: j.cond, sampleCount: Number(j.sampleCount ?? 0),
+        pendingReceive: Number(j.pendingReceive ?? 0),
+        assignee: j.assignee, assigneeName: j.assignee_name, plannedAt: j.planned_at,
+        requirement: j.requirement, priority: j.priority, status: j.status,
+        acceptedAt: j.accepted_at, acceptLat: j.accept_lat, acceptLng: j.accept_lng, acceptAddr: j.accept_addr,
+        rejectedAt: j.rejected_at, rejectedReason: j.rejected_reason,
+        doneAt: j.done_at, doneNote: j.done_note, createdBy: j.created_by, createdAt: j.created_at,
+      })),
+      summary: { dispatched: count('dispatched'), accepted: count('accepted'), rejected: count('rejected'), done: count('done') },
+      staff: this.fieldStaff(),
+      labels: FIELD_JOB_LABEL,
+    };
+  }
+
+  /** 可派工的人：实验室角色且启用的账号。不让人派给一个不存在的账号，是派工这一步最低的校验 */
+  private fieldStaff() {
+    return this.db.all<any>(
+      `SELECT u.id, u.account, u.name, u.phone FROM admin_user u
+        WHERE u.status = 'enabled' AND u.role_ids LIKE '%r-lab%' ORDER BY u.account`,
+    ).map((u) => ({ id: u.id, account: u.account, name: u.name, phone: u.phone ?? null }));
+  }
+
+  dispatchFieldJob(body: any, actor: { account?: string; name?: string }) {
+    const entrustId = String(body?.entrustId ?? '').trim();
+    const assignee = String(body?.assignee ?? '').trim();
+    if (!entrustId) throw new BadRequestException('先选一张委托单');
+    if (!assignee) throw new BadRequestException('派工要指定人');
+    const entrust = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
+    if (!entrust) throw new NotFoundException('委托单不存在');
+    const staff = this.fieldStaff().find((x) => x.account === assignee);
+    if (!staff) throw new BadRequestException(`${assignee} 不是实验室的在用账号，派不了工`);
+    const open = this.db.get<any>(
+      "SELECT id, status FROM lims_field_job WHERE tenant_id = ? AND entrust_id = ? AND assignee = ? AND status IN ('dispatched','accepted')",
+      TENANT, entrustId, assignee,
+    );
+    if (open) {
+      throw new BadRequestException(`${staff.name} 手上这张单还没结束（${FIELD_JOB_LABEL[open.status as FieldJobStatus] ?? open.status}），不用重复派`);
+    }
+    const plannedAt = String(body?.plannedAt ?? '').trim() || null;
+    if (plannedAt && !/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/.test(plannedAt)) {
+      throw new BadRequestException('计划到场时间格式是 2026-12-29 09:00');
+    }
+    const priority = String(body?.priority ?? 'normal');
+    if (!['normal', 'urgent'].includes(priority)) throw new BadRequestException('优先级只能是普通/加急');
+    const requirement = String(body?.requirement ?? '').trim() || null;
+    const id = `job-${randomUUID().slice(0, 8)}`;
+    const t = now();
+    this.db.run(
+      `INSERT INTO lims_field_job (id, tenant_id, entrust_id, assignee_id, assignee, assignee_name, planned_at,
+        requirement, priority, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, entrustId, staff.id, assignee, staff.name, plannedAt, requirement, priority, 'dispatched',
+      actor?.name ?? '-', t, t,
+    );
+    this.audit('job', id, 'job.dispatch', { entrustNo: entrust.no, assignee, plannedAt, priority }, actor?.account ?? '-');
+    return { id, status: 'dispatched', assignee, assigneeName: staff.name, entrustNo: entrust.no };
+  }
+
+  acceptFieldJob(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const job = this.requireJob(id);
+    if (job.status !== 'dispatched') {
+      throw new BadRequestException(`当前是「${FIELD_JOB_LABEL[job.status as FieldJobStatus] ?? job.status}」，不是待接单`);
+    }
+    if (job.assignee !== actor?.account) throw new ForbiddenException('这张单派给别人了，接不了');
+    let lat = body?.lat === undefined ? null : Number(body.lat);
+    let lng = body?.lng === undefined ? null : Number(body.lng);
+    if ((lat !== null && Number.isNaN(lat)) || (lng !== null && Number.isNaN(lng))) {
+      throw new BadRequestException('定位坐标不合法');
+    }
+    // (0,0) 是浏览器拿不到真实定位时的默认值（几内亚湾），存下来就是假坐标。
+    // 宁可留空让审计知道"这次没定位到"，也不能在留痕里写一个不存在的位置。
+    if (lat !== null && lng !== null && Math.abs(lat) < 0.5 && Math.abs(lng) < 0.5) { lat = null; lng = null; }
+    const t = now();
+    this.db.run(
+      `UPDATE lims_field_job SET status = 'accepted', accepted_at = ?, accept_lat = ?, accept_lng = ?,
+        accept_addr = ?, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+      t, lat, lng, String(body?.addr ?? '').trim() || null, t, TENANT, id,
+    );
+    this.audit('job', id, 'job.accept', { lat, lng, addr: body?.addr ?? null }, actor?.account ?? '-');
+    return { id, status: 'accepted', acceptedAt: t, lat, lng };
+  }
+
+  rejectFieldJob(id: string, body: any, actor: { account?: string; name?: string }) {
+    const job = this.requireJob(id);
+    if (job.status !== 'dispatched') {
+      throw new BadRequestException(`当前是「${FIELD_JOB_LABEL[job.status as FieldJobStatus] ?? job.status}」，不能拒单`);
+    }
+    if (job.assignee !== actor?.account) throw new ForbiddenException('这张单不是派给你的');
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 4) throw new BadRequestException('拒单要写清楚原因（至少 4 个字），调度要据此改派');
+    const t = now();
+    this.db.run(
+      "UPDATE lims_field_job SET status = 'rejected', rejected_at = ?, rejected_reason = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
+      t, reason, t, TENANT, id,
+    );
+    this.audit('job', id, 'job.reject', { reason }, actor?.account ?? '-');
+    return { id, status: 'rejected', rejectedAt: t, reason };
+  }
+
+  finishFieldJob(id: string, body: any, actor: { account?: string; name?: string }) {
+    const job = this.requireJob(id);
+    if (job.status !== 'accepted') {
+      throw new BadRequestException(`当前是「${FIELD_JOB_LABEL[job.status as FieldJobStatus] ?? job.status}」，先接单再报完成`);
+    }
+    if (job.assignee !== actor?.account) throw new ForbiddenException('这张单不是派给你的');
+    const t = now();
+    this.db.run(
+      "UPDATE lims_field_job SET status = 'done', done_at = ?, done_note = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
+      t, String(body?.note ?? '').trim() || null, t, TENANT, id,
+    );
+    // 完成不等于"实验室收到了"：还没接样的样品照样拦录入，这里只把话说明白
+    const pending = Number(this.db.get<any>(
+      "SELECT COUNT(*) AS c FROM lims_sample WHERE tenant_id = ? AND entrust_id = ? AND status = 'sampled'",
+      TENANT, job.entrust_id,
+    )?.c ?? 0);
+    this.audit('job', id, 'job.done', { pendingReceive: pending }, actor?.account ?? '-');
+    return { id, status: 'done', doneAt: t, pendingReceive: pending };
+  }
+
+  cancelFieldJob(id: string, body: any, actor: { account?: string; name?: string }) {
+    const job = this.requireJob(id);
+    if (!['dispatched', 'accepted'].includes(job.status)) {
+      throw new BadRequestException(`当前是「${FIELD_JOB_LABEL[job.status as FieldJobStatus] ?? job.status}」，撤不了`);
+    }
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 4) throw new BadRequestException('撤回要写清楚原因（至少 4 个字）');
+    const t = now();
+    this.db.run(
+      "UPDATE lims_field_job SET status = 'cancelled', rejected_at = ?, rejected_reason = ?, updated_at = ? WHERE tenant_id = ? AND id = ?",
+      t, `撤回：${reason}`, t, TENANT, id,
+    );
+    this.audit('job', id, 'job.cancel', { reason, prev: job.status }, actor?.account ?? '-');
+    return { id, status: 'cancelled', reason };
+  }
+
+  private requireJob(id: string) {
+    const job = this.db.get<any>('SELECT * FROM lims_field_job WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!job) throw new NotFoundException('派工单不存在');
+    return job;
   }
 
   // ── 内部工具 ────────────────────────────────────────────────

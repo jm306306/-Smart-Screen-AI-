@@ -1,0 +1,387 @@
+<script setup lang="ts">
+/**
+ * 现场派工（LIMS 后台）
+ *
+ * 解决的问题：现场采样这件事之前是"谁有空谁去"，出了问题说不清是谁答应的、什么时候到的现场。
+ * 派工单把这只手写下来：派给谁、计划几点到、采样要求、接没接、为什么拒、几点完成。
+ *
+ * 产品决定：
+ *  - 派工是"岗位"不是"字段"：同一张委托可以先后派给不同人，旧单留在列表里当留痕，不覆盖
+ *  - 撤回要写原因（≥4 字）：撤回比拒单更需要解释，因为它是调度自己改主意
+ *  - 后台只做派单与看板；接单/拒单/报完成在现场端（手机），因为那是现场动作
+ */
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { limsApi, limsJobApi, type EntrustRow, type FieldJob, type FieldJobList } from './lims-api';
+
+const toast = reactive({ text: '', kind: 'info' as 'info' | 'ok' | 'err' });
+let toastTimer = 0;
+function say(text: string, kind: 'info' | 'ok' | 'err' = 'info') {
+  toast.text = text; toast.kind = kind;
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => { toast.text = ''; }, 4200);
+}
+
+const data = ref<FieldJobList | null>(null);
+const loading = ref(false);
+const statusFilter = ref('');
+
+const rows = computed(() => {
+  const list = data.value?.rows ?? [];
+  return statusFilter.value ? list.filter((r) => r.status === statusFilter.value) : list;
+});
+
+async function load() {
+  loading.value = true;
+  try { data.value = await limsJobApi.list(); }
+  catch (e) { say((e as Error).message, 'err'); }
+  finally { loading.value = false; }
+}
+
+/* ── 派单 ── */
+const entrusts = ref<EntrustRow[]>([]);
+const form = reactive({ open: false, entrustId: '', assignee: '', plannedAt: '', priority: 'normal' as 'normal' | 'urgent', requirement: '' });
+const saving = ref(false);
+
+async function openForm(preset?: FieldJob) {
+  form.open = true;
+  form.entrustId = preset?.entrustId ?? '';
+  form.assignee = '';
+  form.plannedAt = '';
+  form.priority = 'normal';
+  form.requirement = '';
+  try {
+    const res = await limsApi.entrusts();
+    // 已出报告/已完成的不再派现场；其余按到期日近的排前面，调度不用翻
+    entrusts.value = res.rows
+      .filter((e) => !e.reportNo && e.status !== 'completed')
+      .sort((a, b) => String(a.dueAt ?? '9999').localeCompare(String(b.dueAt ?? '9999')));
+  } catch (e) { say((e as Error).message, 'err'); }
+}
+
+async function submit() {
+  if (!form.entrustId) return say('先选一张委托单', 'err');
+  if (!form.assignee) return say('派工要指定人', 'err');
+  saving.value = true;
+  try {
+    const res = await limsJobApi.dispatch({
+      entrustId: form.entrustId,
+      assignee: form.assignee,
+      plannedAt: form.plannedAt || undefined,
+      requirement: form.requirement || undefined,
+      priority: form.priority,
+    });
+    say(`已派给 ${res.assigneeName} · ${res.entrustNo}，等现场接单`, 'ok');
+    form.open = false;
+    await load();
+  } catch (e) { say((e as Error).message, 'err'); }
+  finally { saving.value = false; }
+}
+
+/* ── 撤回 ── */
+const cancelForm = reactive({ open: false, job: null as FieldJob | null, reason: '' });
+function openCancel(job: FieldJob) {
+  cancelForm.open = true; cancelForm.job = job; cancelForm.reason = '';
+}
+async function submitCancel() {
+  const job = cancelForm.job;
+  if (!job) return;
+  if (cancelForm.reason.trim().length < 4) return say('撤回要写清楚原因（至少 4 个字）', 'err');
+  try {
+    await limsJobApi.cancel(job.id, cancelForm.reason.trim());
+    say(`已撤回 ${job.entrustNo} 的派工`, 'ok');
+    cancelForm.open = false;
+    await load();
+  } catch (e) { say((e as Error).message, 'err'); }
+}
+
+/* ── 时间线展开 ── */
+const expanded = ref('');
+function toggle(id: string) { expanded.value = expanded.value === id ? '' : id; }
+
+const statusMeta: Record<string, { label: string; cls: string }> = {
+  dispatched: { label: '待接单', cls: 'amber' },
+  accepted: { label: '已接单', cls: 'blue' },
+  rejected: { label: '已拒单', cls: 'red' },
+  done: { label: '已完成', cls: 'green' },
+  cancelled: { label: '已撤回', cls: 'grey' },
+};
+const statusOf = (s: string) => statusMeta[s] ?? { label: s, cls: 'grey' };
+const bizLabel = (b: string) => ({ sampling: '现场采样', sample: '送样检测', compare: '比对' } as Record<string, string>)[b] ?? b;
+const condLabel = (c: string | null) => ({ normal: '常温', cold: '冷藏', frozen: '冷冻' } as Record<string, string>)[c ?? ''] ?? '—';
+
+const kpis = computed(() => {
+  const s = data.value?.summary;
+  return [
+    { label: '待接单', value: s?.dispatched ?? 0, hint: '派出去还没人接', bad: (s?.dispatched ?? 0) > 0 },
+    { label: '已接单', value: s?.accepted ?? 0, hint: '人在路上 / 在现场' },
+    { label: '已拒单', value: s?.rejected ?? 0, hint: '需要改派', bad: (s?.rejected ?? 0) > 0 },
+    { label: '已完成', value: s?.done ?? 0, hint: '等实验室接样' },
+  ];
+});
+
+onMounted(load);
+onBeforeUnmount(() => window.clearTimeout(toastTimer));
+</script>
+
+<template>
+  <div class="page">
+    <div class="page-head">
+      <div>
+        <h2>现场派工</h2>
+        <p class="sub">
+          委托 → 采样 → 接样 → 检测 → 报告。派工是这条链的第一只手：
+          谁去、几点到、带什么容器、有没有答应，全留在单上。
+        </p>
+      </div>
+      <div class="head-ops">
+        <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
+        <button class="btn primary" @click="openForm()">＋ 派工</button>
+      </div>
+    </div>
+
+    <div v-if="toast.text" class="toast" :class="toast.kind">{{ toast.text }}</div>
+
+    <div class="kpis">
+      <div v-for="k in kpis" :key="k.label" class="kpi" :class="{ bad: k.bad }">
+        <span>{{ k.label }}</span><b>{{ k.value }}</b><small>{{ k.hint }}</small>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="seg">
+        <button class="chip" :class="{ on: statusFilter === '' }" @click="statusFilter = ''">全部</button>
+        <button v-for="(m, key) in statusMeta" :key="key" class="chip" :class="{ on: statusFilter === key }" @click="statusFilter = key">
+          {{ m.label }}
+        </button>
+      </div>
+      <span class="muted">共 {{ rows.length }} 张派工单</span>
+    </div>
+
+    <div class="job-list">
+      <div v-for="r in rows" :key="r.id" class="job-card" :class="[r.status, { urgent: r.priority === 'urgent' }]">
+        <div class="job-top">
+          <div class="job-id">
+            <i class="dot" :class="r.status === 'accepted' ? 'blue' : r.status === 'dispatched' ? 'amber' : r.status === 'done' ? 'ok' : 'idle'"></i>
+            <b class="mono">{{ r.entrustNo }}</b>
+            <span class="tag" :class="statusOf(r.status).cls">{{ statusOf(r.status).label }}</span>
+            <span v-if="r.priority === 'urgent'" class="tag red">加急</span>
+            <span class="tag grey">{{ bizLabel(r.bizType) }}</span>
+          </div>
+          <div class="job-ops">
+            <button class="btn mini ghost" @click="toggle(r.id)">{{ expanded === r.id ? '收起' : '时间线' }}</button>
+            <button v-if="r.status === 'dispatched' || r.status === 'accepted'" class="btn mini danger" @click="openCancel(r)">撤回</button>
+            <button v-if="r.status === 'rejected' || r.status === 'cancelled'" class="btn mini primary" @click="openForm(r)">改派</button>
+          </div>
+        </div>
+
+        <div class="job-body">
+          <div class="job-col">
+            <span class="k">委托单位</span><b>{{ r.client }}</b>
+            <span class="k">采样地址</span><span>{{ r.addr || '未登记（现场登记时回填）' }}</span>
+            <span class="k">样品 · 待接样</span><span>{{ r.sampleCount }} 个 · 待接 {{ r.pendingReceive }}</span>
+            <span class="k">保存条件</span><span>{{ condLabel(r.cond) }}</span>
+          </div>
+          <div class="job-col">
+            <span class="k">派给</span><b>{{ r.assigneeName }} <em class="muted">{{ r.assignee }}</em></b>
+            <span class="k">计划到场</span><span>{{ r.plannedAt || '未指定' }}</span>
+            <span class="k">委托到期</span><span>{{ r.dueAt || '-' }}</span>
+            <span class="k">派单人</span><span>{{ r.createdBy || '-' }} · {{ r.createdAt.slice(5, 16) }}</span>
+          </div>
+          <div class="job-col wide">
+            <span class="k">采样要求</span>
+            <p class="req">{{ r.requirement || '未填写（按委托单备注执行）' }}</p>
+            <div v-if="r.rejectedReason" class="note" :class="r.status === 'rejected' ? 'red' : 'grey'">
+              {{ r.status === 'rejected' ? '拒单原因' : '撤回原因' }}：{{ r.rejectedReason }}
+            </div>
+            <div v-if="r.doneNote" class="note green">现场备注：{{ r.doneNote }}</div>
+          </div>
+        </div>
+
+        <div v-if="expanded === r.id" class="tl">
+          <div class="tl-row">
+            <i class="tl-dot done"></i>
+            <div><b>派工</b><small>{{ r.createdAt }} · {{ r.createdBy }}</small></div>
+          </div>
+          <div class="tl-row" :class="{ idle: !r.acceptedAt }">
+            <i class="tl-dot" :class="r.acceptedAt ? 'done' : ''"></i>
+            <div>
+              <b>接单</b>
+              <small v-if="r.acceptedAt">{{ r.acceptedAt }} · {{ r.assigneeName }}
+                <template v-if="r.acceptAddr"> · {{ r.acceptAddr }}</template>
+                <template v-if="r.acceptLat !== null"> · {{ r.acceptLat?.toFixed(5) }},{{ r.acceptLng?.toFixed(5) }}</template>
+              </small>
+              <small v-else>未接单</small>
+            </div>
+          </div>
+          <div class="tl-row" :class="{ idle: !r.doneAt }">
+            <i class="tl-dot" :class="r.doneAt ? 'done' : ''"></i>
+            <div><b>报完成</b><small>{{ r.doneAt || '未完成' }}</small></div>
+          </div>
+          <div v-if="r.acceptLat !== null && r.acceptLng !== null" class="tl-map">
+            <a :href="`https://uri.amap.com/marker?position=${r.acceptLng},${r.acceptLat}&name=${encodeURIComponent(r.entrustNo + ' 现场位置')}`" target="_blank" rel="noreferrer">
+              在高德地图看接单位置 →
+            </a>
+          </div>
+        </div>
+      </div>
+      <div v-if="!rows.length" class="empty">
+        {{ loading ? '加载中…' : '还没有派工单。点右上角「＋ 派工」把一张委托派到人。' }}
+      </div>
+    </div>
+
+    <!-- 派工弹窗 -->
+    <div v-if="form.open" class="mask" @click.self="form.open = false">
+      <div class="dlg">
+        <header><b>派工到现场</b><button class="x" @click="form.open = false">×</button></header>
+        <div class="dlg-body">
+          <label>委托单
+            <select v-model="form.entrustId" class="sel wide">
+              <option value="">选择委托…</option>
+              <option v-for="e in entrusts" :key="e.id" :value="e.id">
+                {{ e.no }} · {{ e.client }} · {{ bizLabel(e.bizType) }} · 到期 {{ e.dueAt || '未定' }}
+              </option>
+            </select>
+          </label>
+          <div class="grid2">
+            <label>派给
+              <select v-model="form.assignee" class="sel wide">
+                <option value="">选择人员…</option>
+                <option v-for="s in data?.staff ?? []" :key="s.account" :value="s.account">{{ s.name }}（{{ s.account }}）</option>
+              </select>
+            </label>
+            <label>计划到场<input v-model="form.plannedAt" placeholder="2026-12-29 09:00" /></label>
+          </div>
+          <label>优先级
+            <div class="seg">
+              <button class="chip" :class="{ on: form.priority === 'normal' }" @click="form.priority = 'normal'">普通</button>
+              <button class="chip" :class="{ on: form.priority === 'urgent' }" @click="form.priority = 'urgent'">加急</button>
+            </div>
+          </label>
+          <label>采样要求
+            <textarea v-model="form.requirement" rows="3" placeholder="如：石油类样品用棕色玻璃瓶，现场加盐酸至 pH&lt;2，4℃ 冷藏；客户方见证人张工在场"></textarea>
+          </label>
+          <p class="hint">派给谁就只进谁的待接单列表；他拒单要写原因，你再改派——每换一次人都是一条留痕。</p>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="form.open = false">取消</button>
+          <button class="btn primary" :class="{ loading: saving }" @click="submit">派出</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 撤回弹窗 -->
+    <div v-if="cancelForm.open" class="mask" @click.self="cancelForm.open = false">
+      <div class="dlg">
+        <header><b>撤回派工 · {{ cancelForm.job?.entrustNo }}</b><button class="x" @click="cancelForm.open = false">×</button></header>
+        <div class="dlg-body">
+          <p class="code-line">{{ cancelForm.job?.assigneeName }} · 当前 {{ statusOf(cancelForm.job?.status ?? '').label }}</p>
+          <label>撤回原因
+            <textarea v-model="cancelForm.reason" rows="3" placeholder="如：客户临时改期到周五，先收回再重派"></textarea>
+          </label>
+          <p class="hint">撤回不删单：这条会留在列表里标灰，说明"派过、又收了"。</p>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="cancelForm.open = false">取消</button>
+          <button class="btn danger" @click="submitCancel">确认撤回</button>
+        </footer>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.page { padding: 4px 2px 36px; display: flex; flex-direction: column; gap: 13px; color: #183750; }
+.btn { height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #c8dcea; background: #fff; color: #126397; font-size: 12px; cursor: pointer; flex-shrink: 0; }
+.btn:hover { border-color: #38b3e0; color: #0b4f78; }
+.btn.primary { background: linear-gradient(180deg, #2b9ed0, #1477a5); border-color: #2aa6d6; color: #f4fcff; }
+.btn.ghost { background: #f6fbff; }
+.btn.danger { color: #b23b4a; border-color: #ecc6cc; background: #fff6f7; }
+.btn.mini { height: 24px; padding: 0 8px; font-size: 11px; }
+.btn:disabled, .btn.loading { opacity: .55; pointer-events: none; }
+.sel { height: 28px; border-radius: 6px; border: 1px solid #d5e5f1; background: #fff; color: #1c3f58; font-size: 12px; padding: 0 8px; }
+.sel.wide { width: 100%; }
+.toast { border-radius: 8px; padding: 9px 12px; font-size: 12.5px; border: 1px solid #b9e0f5; background: #eff9ff; color: #0d5a84; }
+.toast.ok { border-color: #bfe3cd; background: #f1fbf5; color: #1f6b45; }
+.toast.err { border-color: #f2c9cf; background: #fff5f6; color: #a83242; }
+.mask { position: fixed; inset: 0; background: #0a1c2a66; display: flex; align-items: center; justify-content: center; z-index: 60; }
+.dlg { width: 540px; max-width: 94vw; background: #fff; border-radius: 12px; box-shadow: 0 18px 48px #0b223366; overflow: hidden; }
+.dlg header { display: flex; align-items: center; padding: 13px 16px; border-bottom: 1px solid #e7eff6; }
+.dlg header b { font-size: 14px; color: #10314b; flex: 1; }
+.dlg header .x { border: 0; background: none; font-size: 20px; color: #7d9ab5; cursor: pointer; }
+.dlg-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; font-size: 12.5px; color: #33556d; }
+.dlg-body label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #4a6b83; }
+.dlg-body input, .dlg-body textarea { border-radius: 7px; border: 1px solid #d5e5f1; padding: 6px 9px; font-size: 12.5px; color: #1c3f58; font-family: inherit; }
+.dlg-body input { height: 30px; padding: 0 9px; }
+.dlg footer { display: flex; justify-content: flex-end; gap: 8px; padding: 11px 16px; border-top: 1px solid #e7eff6; background: #fbfdff; }
+.hint { margin: 0; font-size: 11.5px; color: #7d9ab5; line-height: 1.5; }
+.code-line { margin: 0; font-size: 12.5px; color: #0f5f8d; }
+.tag { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 999px; font-size: 11px; }
+
+.page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+.page-head h2 { margin: 0 0 4px; font-size: 19px; color: #1f3550; }
+.sub { margin: 0; max-width: 720px; color: #7d93a8; font-size: 12.5px; line-height: 1.7; }
+.head-ops { display: flex; gap: 8px; }
+
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 14px; }
+.kpi { background: #fff; border: 1px solid #e4edf5; border-radius: 10px; padding: 12px 14px; }
+.kpi span { display: block; color: #7d93a8; font-size: 12px; }
+.kpi b { display: block; margin: 4px 0 2px; font-size: 24px; color: #1f3550; font-weight: 650; }
+.kpi small { color: #98adc1; font-size: 11.5px; }
+.kpi.bad b { color: #d9534f; }
+
+.toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.seg { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { border: 1px solid #dfe9f2; background: #fff; color: #5b738c; border-radius: 999px; padding: 5px 12px; font-size: 12px; cursor: pointer; }
+.chip.on { background: #1f3550; border-color: #1f3550; color: #fff; }
+.muted { color: #93a8bd; font-size: 12px; }
+
+.job-list { display: flex; flex-direction: column; gap: 10px; }
+.job-card { background: #fff; border: 1px solid #e4edf5; border-radius: 12px; padding: 12px 14px; }
+.job-card.accepted { border-left: 3px solid #2a7fd4; }
+.job-card.dispatched { border-left: 3px solid #e8a317; }
+.job-card.done { border-left: 3px solid #2fa36b; }
+.job-card.rejected { border-left: 3px solid #d9534f; }
+.job-card.cancelled { border-left: 3px solid #c3d0dd; opacity: .78; }
+.job-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.job-id { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.job-id b { font-size: 13.5px; color: #1f3550; }
+.job-ops { display: flex; gap: 6px; flex-shrink: 0; }
+.job-body { display: grid; grid-template-columns: 1.02fr 1fr 1.28fr; gap: 18px; margin-top: 11px; }
+.job-col { display: grid; grid-template-columns: 88px 1fr; gap: 6px 10px; align-content: start; font-size: 12.5px; color: #33465c; }
+.job-col .k { color: #8fa6bb; white-space: nowrap; }
+.job-col b { color: #1f3550; }
+.job-col em { font-style: normal; font-size: 11.5px; }
+.job-col.wide { display: block; }
+.job-col.wide .k { display: block; margin-bottom: 4px; }
+.req { margin: 0 0 6px; color: #33465c; font-size: 12.5px; line-height: 1.65; }
+.note { font-size: 12px; padding: 6px 9px; border-radius: 7px; margin-top: 6px; }
+.note.red { background: #fdf1f0; color: #b3453f; }
+.note.green { background: #f0faf4; color: #2c7a52; }
+.note.grey { background: #f4f7fa; color: #7d93a8; }
+
+.tl { margin-top: 10px; padding: 10px 12px; background: #f8fbfe; border: 1px dashed #dbe7f1; border-radius: 9px; }
+.tl-row { display: flex; gap: 9px; align-items: flex-start; padding: 3px 0; }
+.tl-dot { width: 8px; height: 8px; border-radius: 50%; background: #d5e0ea; margin-top: 6px; flex-shrink: 0; }
+.tl-dot.done { background: #2fa36b; }
+.tl-row b { font-size: 12.5px; color: #1f3550; margin-right: 8px; }
+.tl-row small { color: #7d93a8; font-size: 11.5px; }
+.tl-row.idle b, .tl-row.idle small { color: #a8b9c9; }
+.tl-map { margin-top: 6px; font-size: 12px; }
+.tl-map a { color: #2a7fd4; text-decoration: none; }
+
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: #c3d0dd; }
+.dot.ok { background: #2fa36b; }
+.dot.blue { background: #2a7fd4; }
+.dot.amber { background: #e8a317; }
+.dot.idle { background: #c3d0dd; }
+.tag { background: #eef3f8; color: #5b738c; }
+.tag.green { background: #eaf7f0; color: #2c7a52; }
+.tag.blue { background: #eaf3fc; color: #2166ab; }
+.tag.amber { background: #fdf5e6; color: #a97708; }
+.tag.red { background: #fdeceb; color: #b3453f; }
+.tag.grey { background: #f1f5f9; color: #7d93a8; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.empty { text-align: center; color: #98adc1; font-size: 12.5px; padding: 34px 0; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+</style>

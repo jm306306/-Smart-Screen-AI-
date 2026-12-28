@@ -26,7 +26,9 @@ export class LimsController {
   /** 会话 → 业务主体：签名与审计只认这里的 id/account，前端传什么名字都不作数 */
   private who(req: any) {
     const u = req?.user ?? {};
-    return { id: u.sub, account: u.account, name: u.name };
+    // perms 一起带下来：派工这类"同一接口、两种数据边界"的查询要靠它区分
+    // 是调度（看全所）还是现场（只看自己的单），不能靠前端传什么就看什么
+    return { id: u.sub, account: u.account, name: u.name, perms: Array.isArray(u.perms) ? u.perms : [] };
   }
 
   @Get('meta')
@@ -240,6 +242,38 @@ export class LimsController {
   @Patch('env/points/:id')
   updateEnvPoint(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.updateEnvPoint(id, body, this.who(req));
+  }
+
+  // ── 现场派工 ────────────────────────────────────────────────
+
+  @Get('field-jobs')
+  fieldJobs(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    return this.lims.fieldJobs({ status: q.status, assignee: q.assignee }, this.who(req));
+  }
+
+  @Post('field-jobs')
+  dispatchFieldJob(@Body() body: any, @Req() req: any) {
+    return this.lims.dispatchFieldJob(body, this.who(req));
+  }
+
+  @Post('field-jobs/:id/accept')
+  acceptFieldJob(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.acceptFieldJob(id, body, this.who(req));
+  }
+
+  @Post('field-jobs/:id/reject')
+  rejectFieldJob(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.rejectFieldJob(id, body, this.who(req));
+  }
+
+  @Post('field-jobs/:id/done')
+  finishFieldJob(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.finishFieldJob(id, body, this.who(req));
+  }
+
+  @Post('field-jobs/:id/cancel')
+  cancelFieldJob(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.cancelFieldJob(id, body, this.who(req));
   }
 
   // ── 标准库版本 ──────────────────────────────────────────────

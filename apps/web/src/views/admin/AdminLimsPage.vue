@@ -697,6 +697,8 @@ function actionLabel(a: string) {
   const map: Record<string, string> = {
     'sample.status': '样品流转', 'report.create': '生成报告', 'report.sign.check': '报告校核', 'report.sign.review': '报告审核', 'report.sign.approve': '报告签发', 'report.void': '报告作废', 'entrust.create': '新建任务单', 'task.result': '录入结果',
     'task.sign.cross': '校核签名', 'task.sign.review': '审核签名', 'task.sign.approve': '批准签名',
+    'job.dispatch': '派出派工', 'job.accept': '现场接单', 'job.reject': '现场拒单',
+    'job.done': '现场报完成', 'job.cancel': '撤回派工',
   };
   return map[a] ?? a;
 }
@@ -751,14 +753,15 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       <div v-if="dashboard" class="dash-grid">
         <div v-for="item in [
           ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待入库样品', 'amber'],
-          ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '超标项目', 'red']
+          ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '超标项目', 'red'],
+          ['jobsDispatched', '待接单派工', 'amber'], ['jobsAccepted', '现场在办', 'cyan'], ['jobsDoneToday', '今日完成派工', 'green']
         ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
           <span>{{ item[1] }}</span><b>{{ dashboard.kpi[item[0]] ?? 0 }}</b>
         </div>
       </div>
       <div v-if="dashboard" class="dash-columns">
         <section class="panel-card"><header><b>业务流程</b><span class="muted">实验室业务路径</span></header>
-          <div class="workflow"><div v-for="(w, i) in dashboard.workflow" :key="w.key" class="workflow-step"><i>{{ i + 1 }}</i><div><b>{{ w.label }}{{ w.key === 'sampling' ? '（规划）' : '' }}</b><small>{{ w.description }}</small></div><span v-if="i < dashboard.workflow.length - 1">→</span></div></div>
+          <div class="workflow"><div v-for="(w, i) in dashboard.workflow" :key="w.key" class="workflow-step"><i>{{ i + 1 }}</i><div><b>{{ w.label }}</b><small>{{ w.description }}</small></div><span v-if="i < dashboard.workflow.length - 1">→</span></div></div>
         </section>
         <section class="panel-card"><header><b>检测状态</b><span class="muted">检测项分布</span></header>
           <div class="stage-list"><div v-for="s in dashboard.stages" :key="s.status"><span>{{ s.label }}</span><b>{{ s.count }}</b></div></div>

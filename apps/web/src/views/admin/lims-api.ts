@@ -430,3 +430,45 @@ export const limsQualityApi = {
     return res.blob();
   },
 };
+
+// ── 现场派工 ──────────────────────────────────────────────────
+
+export type FieldJobStatus = 'dispatched' | 'accepted' | 'rejected' | 'done' | 'cancelled';
+
+export interface FieldJob {
+  id: string; entrustId: string; entrustNo: string; client: string; bizType: string;
+  dueAt: string | null; addr: string | null; cond: string | null;
+  sampleCount: number; pendingReceive: number;
+  assignee: string; assigneeName: string | null; plannedAt: string | null;
+  requirement: string | null; priority: 'normal' | 'urgent'; status: FieldJobStatus;
+  acceptedAt: string | null; acceptLat: number | null; acceptLng: number | null; acceptAddr: string | null;
+  rejectedAt: string | null; rejectedReason: string | null;
+  doneAt: string | null; doneNote: string | null; createdBy: string | null; createdAt: string;
+}
+export interface FieldJobList {
+  rows: FieldJob[];
+  summary: { dispatched: number; accepted: number; rejected: number; done: number };
+  staff: Array<{ id: string; account: string; name: string; phone: string | null }>;
+  labels: Record<FieldJobStatus, string>;
+}
+
+export const limsJobApi = {
+  list: (q: { status?: string; assignee?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.status) p.set('status', q.status);
+    if (q.assignee) p.set('assignee', q.assignee);
+    return req<FieldJobList>(`/api/admin/lims/field-jobs${p.toString() ? `?${p}` : ''}`);
+  },
+  dispatch: (body: { entrustId: string; assignee: string; plannedAt?: string; requirement?: string; priority?: 'normal' | 'urgent' }) =>
+    req<{ id: string; status: FieldJobStatus; assignee: string; assigneeName: string; entrustNo: string }>(
+      '/api/admin/lims/field-jobs', { method: 'POST', body: JSON.stringify(body) },
+    ),
+  accept: (id: string, body: { lat?: number | null; lng?: number | null; addr?: string } = {}) =>
+    req<{ id: string; status: FieldJobStatus; acceptedAt: string }>(`/api/admin/lims/field-jobs/${id}/accept`, { method: 'POST', body: JSON.stringify(body) }),
+  reject: (id: string, reason: string) =>
+    req<{ id: string; status: FieldJobStatus; reason: string }>(`/api/admin/lims/field-jobs/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  done: (id: string, note = '') =>
+    req<{ id: string; status: FieldJobStatus; doneAt: string; pendingReceive: number }>(`/api/admin/lims/field-jobs/${id}/done`, { method: 'POST', body: JSON.stringify({ note }) }),
+  cancel: (id: string, reason: string) =>
+    req<{ id: string; status: FieldJobStatus; reason: string }>(`/api/admin/lims/field-jobs/${id}/cancel`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};

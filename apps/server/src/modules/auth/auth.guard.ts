@@ -75,6 +75,13 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/standards$/, 'lims:standard'],
   ['PATCH', /^\/api\/admin\/lims\/standards\/[^/]+$/, 'lims:standard'],
   ['POST', /^\/api\/admin\/lims\/standards\/[^/]+\/toggle$/, 'lims:standard'],
+  // 现场派工：调度派单要 lims:job；接单/拒单/报完成只看自己的单（数据边界在 service 里按 assignee 收口）
+  ['GET', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job|lims:job:accept'],
+  ['POST', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job'],
+  ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/accept$/, 'lims:job:accept'],
+  ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/reject$/, 'lims:job:accept'],
+  ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/done$/, 'lims:job:accept'],
+  ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/cancel$/, 'lims:job'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

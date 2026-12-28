@@ -9,8 +9,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
-  limsApi, limsMobileApi, limsQualityApi,
-  type EnvPoint, type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
+  limsApi, limsJobApi, limsMobileApi, limsQualityApi,
+  type EnvPoint, type FieldJob, type LimsMeta, type MobileHome, type MobileSample, type MobileTodoRow, type SampleRow,
 } from '../admin/lims-api';
 import { flushQueue, geoText, loadQueue, locate, newKey, saveQueue, type Geo, type QueuedOp } from './lims-offline';
 
@@ -54,6 +54,102 @@ const fieldNote = ref('');
 const qrSvg = ref('');
 const qrCode = ref('');
 const qrTarget = ref('');
+
+/* ── 现场派工（接单/拒单/报完成）──
+ * 手机上只给派给自己的单：后台派给谁就进谁的手机，这一点靠服务端收口，
+ * 前端不做过滤——藏起来的按钮不算权限。 */
+const jobs = ref<FieldJob[]>([]);
+const jobsLoading = ref(false);
+const jobBusy = ref('');
+const jobRejectId = ref('');
+const jobRejectText = ref('');
+const jobDoneId = ref('');
+const jobDoneText = ref('');
+/** tab 角标：待接单张数（不含在办/已完成） */
+const jobPending = computed(() => jobs.value.filter((j) => j.status === 'dispatched').length);
+
+let jobTimer = 0;
+/** 上一次看到的待接单张数：-1 表示首次加载，不当作"有新派工" */
+let seenDispatched = -1;
+
+/** silent=true 用于后台轮询：不闪骨架、不覆盖错误区域 */
+async function loadJobs(silent = false) {
+  if (!silent) jobsLoading.value = true;
+  try {
+    const res = await limsJobApi.list();
+    // 待接/在办全留；已完成的留最近两条，让现场报完能看见"刚交的那张单"，
+    // 而不是点完按钮卡就消失、只剩一个 4 秒的 toast
+    const active = res.rows.filter((r) => r.status === 'dispatched' || r.status === 'accepted');
+    const done = res.rows.filter((r) => r.status === 'done').slice(0, 2);
+    jobs.value = [...active, ...done];
+    const nowDispatched = active.filter((r) => r.status === 'dispatched').length;
+    // 人不在待办页时也要能被叫到：调度刚派的单，用 toast 顶一下
+    if (seenDispatched >= 0 && nowDispatched > seenDispatched && tab.value !== 'todo') {
+      showToast(`调度派了新单：${nowDispatched - seenDispatched} 张待接`, 'warn');
+    }
+    seenDispatched = nowDispatched;
+  } catch (e) { if (!silent) errMsg.value = (e as Error).message; }
+  finally { if (!silent) jobsLoading.value = false; }
+}
+
+async function acceptJob(job: FieldJob) {
+  jobBusy.value = job.id;
+  try {
+    // 接单一定带定位：调度要知道"人什么时候到哪了"，这是派工和口头通知的区别
+    let geo = gps.value;
+    if (!geo) geo = await locate();
+    // (0,0) 是浏览器未授权定位时的默认值，别把它当"我在这儿"传给后端
+    const valid = !!geo && (Math.abs(geo.lat) >= 0.5 || Math.abs(geo.lng) >= 0.5);
+    const res = await limsJobApi.accept(job.id, {
+      lat: valid ? geo!.lat : null, lng: valid ? geo!.lng : null, addr: job.addr ?? '',
+    });
+    showToast(`已接单 · ${job.entrustNo}${valid ? ` · ${geoText(geo!)}` : '（未取到有效定位，已记为空）'}`, valid ? 'ok' : 'warn');
+    if (valid) gps.value = geo;
+    await loadJobs();
+    void loadHome(true);
+    return res;
+  } catch (e) { showToast((e as Error).message, 'bad'); }
+  finally { jobBusy.value = ''; }
+}
+
+function openReject(job: FieldJob) { jobRejectId.value = job.id; jobRejectText.value = ''; }
+
+async function submitReject() {
+  const id = jobRejectId.value;
+  if (!id) return;
+  if (jobRejectText.value.trim().length < 4) return showToast('拒单要写清楚原因（至少 4 个字）', 'warn');
+  jobBusy.value = id;
+  try {
+    await limsJobApi.reject(id, jobRejectText.value.trim());
+    showToast('已拒单，调度会改派', 'ok');
+    jobRejectId.value = '';
+    await loadJobs();
+  } catch (e) { showToast((e as Error).message, 'bad'); }
+  finally { jobBusy.value = ''; }
+}
+
+function openDone(job: FieldJob) { jobDoneId.value = job.id; jobDoneText.value = ''; }
+
+async function submitDone() {
+  const id = jobDoneId.value;
+  if (!id) return;
+  jobBusy.value = id;
+  try {
+    const res = await limsJobApi.done(id, jobDoneText.value.trim());
+    showToast(res.pendingReceive > 0
+      ? `已报完成，实验室还有 ${res.pendingReceive} 件待接样`
+      : '已报完成', 'ok');
+    jobDoneId.value = '';
+    await loadJobs();
+    void loadHome(true);
+  } catch (e) { showToast((e as Error).message, 'bad'); }
+  finally { jobBusy.value = ''; }
+}
+
+function jobNav(job: FieldJob) {
+  const q = job.addr || job.client;
+  window.open(`https://uri.amap.com/search?keyword=${encodeURIComponent(q)}`, '_blank');
+}
 
 const task = ref<MobileTodoRow | null>(null);
 const drafts = ref<Record<string, string>>({});
@@ -182,11 +278,12 @@ async function loadMe() {
 }
 
 /* ── 定位 ─────────────────────────────────────────────────── */
-async function refreshGps() {
+/** silent=true 用于打开页面时的自动定位：没授权也别一进来就报警，等用户点定位或接单时再说 */
+async function refreshGps(silent = false) {
   gpsBusy.value = true;
   gps.value = await locate();
   gpsBusy.value = false;
-  if (!gps.value) showToast('没取到定位（可能没授权或没信号），可以继续，坐标会留空', 'warn');
+  if (!gps.value && !silent) showToast('没取到定位（可能没授权或没信号），可以继续，坐标会留空', 'warn');
 }
 
 /* ── 扫码 ─────────────────────────────────────────────────── */
@@ -546,16 +643,26 @@ async function onOnline() {
   void flushEnvQueue();
 }
 function onOffline() { online.value = false; showToast('已断网，写操作会先存本地', 'warn'); }
+/** 从微信/相机切回来时立刻补一次，别让现场盯着 60s 的定时器 */
+function onVisible() {
+  if (document.hidden || !online.value) return;
+  void loadJobs(true);
+}
 
 onMounted(() => {
   installed.value = window.matchMedia('(display-mode: standalone)').matches
     || (navigator as unknown as { standalone?: boolean }).standalone === true;
   window.addEventListener('beforeinstallprompt', onBeforeInstall);
+  document.addEventListener('visibilitychange', onVisible);
+  // 派工是"别人给你派活"，不轮询就只能等用户自己点进待办；60s 一次、断网时跳过。
+  // 不按 document.hidden 停表：部分手机 WebView / PWA 会误报 hidden，停表就等于收不到派工
+  jobTimer = window.setInterval(() => { if (online.value) void loadJobs(true); }, 60000);
   readCache();
   void loadHome();
   void loadSampled();
+  void loadJobs();
   void loadMe();
-  void refreshGps();
+  void refreshGps(true);
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
   if (navigator.onLine && queue.value.length) void doFlush(true);
@@ -563,12 +670,15 @@ onMounted(() => {
     if (t === 'reg') { void loadSampled(); void loadMeta(); }
     if (t === 'more') { void loadAudit(); void loadSampled(); void loadEnvPoints(); }
     if (t === 'test' || t === 'todo') void loadHome(true);
+    if (t === 'todo' || t === 'home') void loadJobs();
   }, { immediate: true });
   watch(testRows, (rows) => {
     for (const r of rows) if (drafts.value[r.id] === undefined) drafts.value[r.id] = r.result ? String(r.result) : '';
   }, { immediate: true });
 });
 onBeforeUnmount(() => {
+  window.clearInterval(jobTimer);
+  document.removeEventListener('visibilitychange', onVisible);
   window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   window.removeEventListener('online', onOnline);
   window.removeEventListener('offline', onOffline);
@@ -594,6 +704,8 @@ const actionText: Record<string, string> = {
   'report.create': '生成报告', 'report.sign': '报告签发', 'report.void': '报告作废',
   'qc.create': '质控录入', 'attach.create': '上传原始记录', 'attach.verify': '原始记录复核',
   'sign.profile.save': '保存签名档案', 'sign.profile.delete': '删除签名档案', 'audit.verify': '审计校验',
+  'job.dispatch': '派出派工', 'job.accept': '现场接单', 'job.reject': '现场拒单',
+  'job.done': '现场报完成', 'job.cancel': '撤回派工',
 };
 </script>
 
@@ -608,7 +720,7 @@ const actionText: Record<string, string> = {
         <span class="lm-hd__kicker">LIMS · 现场端</span>
         <strong>{{ ['总览', '待办', '样品登记', '检测录入', '更多'][TABS.findIndex(t => t.key === tab)] }}</strong>
       </div>
-      <button class="lm-hd__gps" type="button" :class="{ 'is-bad': !gps }" @click="refreshGps">
+      <button class="lm-hd__gps" type="button" :class="{ 'is-bad': !gps }" @click="refreshGps()">
         <span class="dot" />{{ gpsBusy ? '定位中' : gps ? `${gps.acc ? gps.acc + 'm' : 'GPS'}` : '无定位' }}
       </button>
     </header>
@@ -699,6 +811,68 @@ const actionText: Record<string, string> = {
 
       <!-- 待办 -->
       <section v-else-if="tab === 'todo'" class="lm-sec">
+        <!-- 现场派工：只在手机上有，因为接单是现场动作 -->
+        <div class="lm-card lm-card--job" v-if="jobs.length || jobsLoading">
+          <div class="lm-card__hd">
+            <h3>现场派工 <span class="lm-muted" v-if="jobs.length">· {{ jobs.length }} 张</span></h3>
+            <span class="lm-muted">{{ jobsLoading ? '同步中…' : (gps ? geoText(gps) : '未取定位') }}</span>
+          </div>
+
+          <div v-for="j in jobs" :key="j.id" class="lm-job" :class="{ 'is-accepted': j.status === 'accepted' }">
+            <div class="lm-job__top">
+              <strong>{{ j.entrustNo }}</strong>
+              <span class="lm-chip" :class="j.status === 'accepted' ? 'received' : j.status === 'done' ? 'approved' : 'sampled'">
+                {{ j.status === 'accepted' ? '已接单' : j.status === 'done' ? '已完成' : '待接单' }}
+              </span>
+              <span v-if="j.priority === 'urgent'" class="lm-chip sm" style="background:#fef2f2;color:#b91c1c">加急</span>
+            </div>
+            <p class="lm-task__sub">{{ j.client }} · {{ j.sampleCount }} 个样品</p>
+            <p class="lm-task__sub">
+              <template v-if="j.plannedAt">计划 {{ j.plannedAt }}</template>
+              <template v-else>未定到场时间</template>
+              <template v-if="j.dueAt"> · 委托到期 {{ fmt(j.dueAt) }}</template>
+            </p>
+            <p class="lm-task__sub" v-if="j.addr">地址 {{ j.addr }}</p>
+            <p class="lm-task__sub lm-job__req" v-if="j.requirement">{{ j.requirement }}</p>
+            <p class="lm-task__sub" v-if="j.acceptedAt">接单 {{ j.acceptedAt }}<template v-if="j.acceptLat !== null"> · {{ j.acceptLat?.toFixed(4) }},{{ j.acceptLng?.toFixed(4) }}</template></p>
+            <p class="lm-task__sub" v-if="j.doneAt">完成 {{ j.doneAt }}<template v-if="j.doneNote"> · {{ j.doneNote }}</template></p>
+
+            <div class="lm-job__ops">
+              <template v-if="j.status === 'dispatched'">
+                <button class="lm-btn" type="button" :disabled="jobBusy === j.id" @click="acceptJob(j)">
+                  {{ jobBusy === j.id ? '处理中…' : '接单' }}
+                </button>
+                <button class="lm-btn lm-btn--ghost danger" type="button" :disabled="jobBusy === j.id" @click="openReject(j)">拒单</button>
+                <button class="lm-btn lm-btn--ghost" type="button" @click="jobNav(j)">看地址</button>
+              </template>
+              <template v-else-if="j.status === 'accepted'">
+                <button class="lm-btn" type="button" :disabled="jobBusy === j.id" @click="openDone(j)">
+                  {{ jobBusy === j.id ? '处理中…' : '报完成' }}
+                </button>
+                <button class="lm-btn lm-btn--ghost" type="button" @click="jobNav(j)">看地址</button>
+              </template>
+              <template v-else>
+                <button class="lm-btn lm-btn--ghost" type="button" @click="tab = 'reg'">去登记采样 →</button>
+              </template>
+            </div>
+
+            <div v-if="jobRejectId === j.id" class="lm-job__sheet">
+              <input v-model="jobRejectText" class="lm-input" placeholder="拒单原因（至少 4 个字），调度要据此改派" />
+              <div class="lm-job__ops">
+                <button class="lm-btn lm-btn--ghost danger" type="button" @click="submitReject">确认拒单</button>
+                <button class="lm-btn lm-btn--ghost" type="button" @click="jobRejectId = ''">取消</button>
+              </div>
+            </div>
+            <div v-if="jobDoneId === j.id" class="lm-job__sheet">
+              <input v-model="jobDoneText" class="lm-input" placeholder="现场备注（可空）：采了几瓶、谁见证" />
+              <div class="lm-job__ops">
+                <button class="lm-btn" type="button" @click="submitDone">确认报完成</button>
+                <button class="lm-btn lm-btn--ghost" type="button" @click="jobDoneId = ''">取消</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div v-for="g in home?.todos ?? []" :key="g.key" class="lm-card">
           <div class="lm-card__hd"><h3>{{ g.label }}</h3><span class="lm-muted">{{ g.count }} 条</span></div>
           <div v-for="t in g.rows" :key="t.id" class="lm-task" @click="openTask(t)">
@@ -890,6 +1064,7 @@ const actionText: Record<string, string> = {
       <button v-for="t in TABS" :key="t.key" type="button" class="lm-tab" :class="{ 'is-on': tab === t.key }" @click="tab = t.key">
         <svg viewBox="0 0 24 24" width="22" height="22"><path :d="t.d" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" :stroke-linejoin="t.key === 'more' ? 'round' : undefined" /></svg>
         <span>{{ t.label }}</span>
+        <i v-if="t.key === 'todo' && jobPending" class="lm-tab__badge">{{ jobPending }}</i>
         <i v-if="t.key === 'test' && queue.length" class="lm-tab__dot" />
       </button>
     </nav>
@@ -1154,6 +1329,17 @@ const actionText: Record<string, string> = {
 .lm-btn--block { width: 100%; margin-top: 10px; }
 .lm-btn--ghost { background: #f1f5f9; color: #334155; }
 .lm-btn--ghost.danger { color: var(--bad); background: #fef2f2; }
+/* 现场派工卡 */
+.lm-card--job { border-color: #dbe7f5; }
+.lm-job { border: 1px solid #e6eef7; border-radius: 12px; padding: 11px 12px; margin-top: 9px; background: #fbfdff; }
+.lm-job.is-accepted { border-color: #bfe0f3; background: #f5fbff; }
+.lm-job__top { display: flex; align-items: center; gap: 7px; }
+.lm-job__top strong { font-size: 14px; color: #10233a; }
+.lm-job__top .lm-chip { margin-left: auto; }
+.lm-job__req { color: #47617a; background: #f4f8fc; border-radius: 8px; padding: 6px 8px; line-height: 1.55; }
+.lm-job__ops { display: flex; gap: 8px; margin-top: 9px; }
+.lm-job__ops .lm-btn { flex: 1; padding: 9px 10px; font-size: 13px; }
+.lm-job__sheet { margin-top: 9px; display: flex; flex-direction: column; gap: 8px; }
 .lm-actions { display: flex; gap: 8px; margin-top: 10px; }
 .lm-actions .lm-btn { flex: 1; }
 .lm-field { display: block; margin-top: 10px; }
@@ -1194,6 +1380,8 @@ const actionText: Record<string, string> = {
 .lm-tab { position: relative; border: 0; background: none; padding: 8px 0 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #94a3b8; font-size: 10.5px; }
 .lm-tab.is-on { color: var(--brand); }
 .lm-tab__dot { position: absolute; top: 7px; right: calc(50% - 15px); width: 7px; height: 7px; border-radius: 50%; background: #f59e0b; }
+/* 待接单数量常驻在 tab 上：toast 会飘走，角标不会，现场站着就能看见有几张单等接 */
+.lm-tab__badge { position: absolute; top: 4px; right: calc(50% - 22px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: #ef4444; color: #fff; font-size: 9.5px; font-style: normal; font-weight: 700; line-height: 16px; text-align: center; box-shadow: 0 1px 4px rgba(239,68,68,.4); }
 
 .lm-mask { position: fixed; inset: 0; z-index: 40; background: rgba(15,23,42,.42); }
 .lm-drawer {
