@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 
@@ -254,6 +256,22 @@ CREATE TABLE IF NOT EXISTS lims_qc (
   created_at TEXT NOT NULL
 );
 
+-- 原始记录 / 谱图 / 照片：只存哈希 + 文件落盘，报告生成时把附件摘要冻进快照。
+-- 防篡改靠"上传时算 sha256 → 复核时重算对比"，文件被替换一个字节就露馅。
+CREATE TABLE IF NOT EXISTS lims_attach (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entity TEXT NOT NULL,                    -- task / report
+  entity_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  mime TEXT,
+  size INTEGER,
+  sha256 TEXT NOT NULL,
+  note TEXT,
+  uploader TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS lims_audit (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -280,6 +298,7 @@ CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
 CREATE INDEX IF NOT EXISTS idx_lims_report_status ON lims_report(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
 CREATE INDEX IF NOT EXISTS idx_lims_qc_task ON lims_qc(tenant_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_lims_attach_entity ON lims_attach(tenant_id, entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
 `;
 
@@ -291,6 +310,10 @@ function day(): string {
 }
 function sha1(s: string): string {
   return createHash('sha1').update(s).digest('hex').slice(0, 24);
+}
+/** 附件完整性用 sha256：比 sha1 更难被碰撞，客户评审时这句能站住 */
+function sha256(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
 }
 /** 完整 40 位摘要：验真要比完整值，不能只比截断的前 24 位 */
 function sha1Full(s: string): string {
@@ -1097,6 +1120,92 @@ export class LimsService implements OnModuleInit {
     };
   }
 
+  // ── 原始记录 / 附件 ──────────────────────────────────────────
+
+  /** 附件目录跟着库走：库在哪，附件就在旁边，备份时一起打包 */
+  private attachDir(): string {
+    const dir = path.join(path.dirname(this.db.path), 'lims-attach');
+    fs.mkdirSync(dir, { recursive: true });
+    return dir;
+  }
+
+  listAttach(q: { entity?: string; entityId?: string }) {
+    const entity = String(q.entity ?? 'task').trim();
+    const entityId = String(q.entityId ?? '').trim();
+    if (!entityId) throw new BadRequestException('要指定附件挂在哪个对象上（entityId）');
+    const rows = this.db.all<any>(
+      'SELECT * FROM lims_attach WHERE tenant_id = ? AND entity = ? AND entity_id = ? ORDER BY created_at DESC, rowid DESC',
+      TENANT, entity, entityId,
+    );
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, entity: r.entity, entityId: r.entity_id, name: r.name, mime: r.mime,
+        size: r.size, sha256: r.sha256, note: r.note, uploader: r.uploader, createdAt: r.created_at,
+      })),
+    };
+  }
+
+  /**
+   * 上传走"原始字节流"：前端 fetch 直接把 File 当 body POST 过来，不套 base64、不引 multer。
+   * 好处是大文件不膨胀 33%，也不用给 express 调 body limit（octet-stream 不经 json 解析）。
+   */
+  createAttach(input: { entity?: string; entityId?: string; name?: string; mime?: string; note?: string; buf: Buffer },
+    actor: { id?: string; account?: string; name?: string }) {
+    const entity = String(input.entity ?? 'task').trim();
+    if (entity !== 'task' && entity !== 'report') throw new BadRequestException('附件只能挂在检测任务或报告上');
+    const entityId = String(input.entityId ?? '').trim();
+    if (!entityId) throw new BadRequestException('要指定附件挂在哪个对象上');
+    const table = entity === 'task' ? 'lims_task' : 'lims_report';
+    const target = this.db.get<any>(`SELECT id FROM ${table} WHERE tenant_id = ? AND id = ?`, TENANT, entityId);
+    if (!target) throw new BadRequestException(entity === 'task' ? '检测任务不存在' : '报告不存在');
+    const name = String(input.name ?? '').trim();
+    if (!name) throw new BadRequestException('文件要有名字');
+    const buf = input.buf;
+    if (!buf?.length) throw new BadRequestException('文件是空的');
+    if (buf.length > 8 * 1024 * 1024) throw new BadRequestException('单个附件不能超过 8MB，大文件请先压缩或拆分');
+    const mime = String(input.mime ?? 'application/octet-stream');
+    const id = `att-${randomUUID().slice(0, 8)}`;
+    const ext = (path.extname(name) || '').slice(0, 12).replace(/[^.\w]/g, '') || '';
+    const file = path.join(this.attachDir(), `${id}${ext}`);
+    fs.writeFileSync(file, buf);
+    const digest = sha256(buf);
+    const t = now();
+    this.db.run(
+      'INSERT INTO lims_attach (id, tenant_id, entity, entity_id, name, mime, size, sha256, note, uploader, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, entity, entityId, name, mime, buf.length, digest,
+      String(input.note ?? '').trim() || null, actor?.name ?? '-', t,
+    );
+    this.audit(entity, entityId, 'attach.create', { name, size: buf.length, sha256: digest.slice(0, 16), uploader: actor?.name }, actor?.account ?? '-');
+    return { id, name, size: buf.length, sha256: digest, createdAt: t };
+  }
+
+  /** 复核：重新读盘算哈希，跟库里那条比。文件被换过、被截断，这里立刻报不一致 */
+  verifyAttach(id: string, actor: { id?: string; account?: string; name?: string }) {
+    const row = this.db.get<any>('SELECT * FROM lims_attach WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new NotFoundException('附件不存在');
+    const dir = this.attachDir();
+    const hit = fs.readdirSync(dir).find((f) => f.startsWith(row.id));
+    if (!hit) {
+      this.audit(row.entity, row.entity_id, 'attach.verify', { name: row.name, ok: false, why: '文件缺失' }, actor?.account ?? '-');
+      return { id, ok: false, actual: null, expected: row.sha256, reason: '文件在磁盘上找不到了' };
+    }
+    const buf = fs.readFileSync(path.join(dir, hit));
+    const actual = sha256(buf);
+    const ok = actual === row.sha256;
+    this.audit(row.entity, row.entity_id, 'attach.verify', { name: row.name, ok, actual: actual.slice(0, 16) }, actor?.account ?? '-');
+    return { id, ok, actual, expected: row.sha256, size: buf.length, reason: ok ? '字节一致，未被改动' : '内容与登记时的哈希不一致' };
+  }
+
+  /** 预览/下载用：直接给二进制，前端 img/src 或 a/href 打开 */
+  readAttach(id: string): { buf: Buffer; mime: string; name: string } {
+    const row = this.db.get<any>('SELECT * FROM lims_attach WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new NotFoundException('附件不存在');
+    const dir = this.attachDir();
+    const hit = fs.readdirSync(dir).find((f) => f.startsWith(row.id));
+    if (!hit) throw new NotFoundException('附件文件缺失');
+    return { buf: fs.readFileSync(path.join(dir, hit)), mime: row.mime || 'application/octet-stream', name: row.name };
+  }
+
   // ── 报告 ────────────────────────────────────────────────────
 
   /**
@@ -1201,6 +1310,12 @@ export class LimsService implements OnModuleInit {
       samples: [...sampleMap.values()],
       stats: { total: tasks.length, pass, fail, na },
       qc: { total: qcEffective.length, pass: qcPass, fail: qcFailCount },
+      // 原始记录一起冻进快照：报告签发后，"当时附了哪些物证"不能再变
+      attachments: this.db.all<any>(
+        `SELECT a.name, a.sha256, a.size, a.created_at FROM lims_attach a
+          WHERE a.tenant_id = ? AND a.entity = 'task' AND a.entity_id IN (${tasks.map(() => '?').join(',')})
+          ORDER BY a.created_at`, TENANT, ...tasks.map((t) => t.id),
+      ).map((a) => ({ name: a.name, sha256: a.sha256, size: a.size, createdAt: a.created_at })),
     };
     const t = now();
     const no = this.nextNo('BG');

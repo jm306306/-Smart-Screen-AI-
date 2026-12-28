@@ -59,6 +59,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   // 质控：录质控的人就是做检测的人，所以跟录入同一个权限口径；报告页只读汇总
   ['GET', /^\/api\/admin\/lims\/qc(\/summary)?$/, 'lims:task'],
   ['POST', /^\/api\/admin\/lims\/qc$/, 'lims:task:enter'],
+  // 原始记录 / 附件：挂在检测任务上（读取跟随 lims:task，上传跟随录入权限）
+  ['GET', /^\/api\/admin\/lims\/attachments(\/[^/]+\/raw)?$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/attachments$/, 'lims:task:enter'],
+  ['POST', /^\/api\/admin\/lims\/attachments\/[^/]+\/verify$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

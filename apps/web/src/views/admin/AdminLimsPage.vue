@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, type AttachRow, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
@@ -201,6 +201,64 @@ async function submitQc() {
     qc.error = e?.message ?? '录质控失败';
   } finally {
     qc.saving = false;
+  }
+}
+
+// ── 原始记录 / 附件 ─────────────────────────────────────────
+/**
+ * 附件 = 防篡改的物证：上传时算 sha256 存库，复核时重新读盘再算一次。
+ * 文件落盘在库文件旁边的 lims-attach/，备份数据库时一起打包就行。
+ */
+const att = reactive({
+  open: false, busy: false, error: '', taskId: '', label: '',
+  rows: [] as AttachRow[],
+  verdicts: {} as Record<string, { ok: boolean; reason: string }>,
+});
+const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`);
+const shortHash = (h: string) => `${h.slice(0, 8)}…${h.slice(-8)}`;
+
+async function openAttach(t: TaskRow) {
+  att.open = true;
+  att.taskId = t.id;
+  att.label = `${t.sampleCode} · ${t.itemName}`;
+  att.error = '';
+  att.rows = [];
+  att.verdicts = {};
+  try {
+    att.rows = (await limsApi.attachments('task', t.id)).rows;
+  } catch (e: any) {
+    att.error = e?.message ?? '读附件失败';
+  }
+}
+
+async function onAttachFile(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  att.error = '';
+  att.busy = true;
+  try {
+    await limsApi.uploadAttach(file, 'task', att.taskId);
+    att.rows = (await limsApi.attachments('task', att.taskId)).rows;
+    say(`已归档「${file.name}」，sha256 已入库`);
+  } catch (e: any) {
+    att.error = e?.message ?? '上传失败';
+  } finally {
+    att.busy = false;
+    input.value = '';
+  }
+}
+
+async function verifyAttach(id: string) {
+  att.busy = true;
+  try {
+    const r = await limsApi.verifyAttach(id);
+    att.verdicts[id] = { ok: r.ok, reason: r.reason };
+    say(r.ok ? '复核通过：文件字节与登记时完全一致' : `复核不通过：${r.reason}`);
+  } catch (e: any) {
+    att.error = e?.message ?? '复核失败';
+  } finally {
+    att.busy = false;
   }
 }
 
@@ -746,6 +804,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'review', '审核')">审核签名</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
+                <button class="btn mini ghost" @click="openAttach(t)">附件</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名</button>
               </td>
             </tr>
@@ -846,6 +905,41 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         </table>
       </div>
     </template>
+
+    <!-- 原始记录 / 附件 -->
+      <div v-if="att.open" class="mask" @click.self="att.open = false">
+      <div class="modal att-modal">
+        <header><b>原始记录 / 附件</b><span class="muted sm">{{ att.label }}</span><span class="grow" /><button class="x" @click="att.open = false">×</button></header>
+        <div class="att-body">
+          <div class="att-tip">谱图、滴定原始记录、现场照片都可以传；单个 ≤ 8MB。上传即算 sha256，复核时重算对比，改一个字节都对不上。</div>
+          <p v-if="att.error" class="err">{{ att.error }}</p>
+          <div class="att-actions">
+            <label class="btn mini" :class="{ disabled: att.busy }">
+              选择文件上传
+              <input type="file" hidden :disabled="att.busy" @change="onAttachFile" />
+            </label>
+            <span v-if="att.busy" class="muted sm">处理中…</span>
+            <span class="grow" />
+            <span class="muted sm">{{ att.rows.length }} 件</span>
+          </div>
+          <div v-if="!att.rows.length" class="empty sm">这件任务还没有附件</div>
+          <div v-for="a in att.rows" :key="a.id" class="att-row">
+            <div class="att-main">
+              <b>{{ a.name }}</b>
+              <div class="muted sm">{{ kb(a.size) }} · {{ a.uploader }} · {{ a.createdAt }}<span v-if="a.note"> · {{ a.note }}</span></div>
+              <div class="mono sm att-hash" :title="a.sha256">sha256 {{ shortHash(a.sha256) }}</div>
+            </div>
+            <div class="att-ops">
+              <a class="btn mini ghost" :href="limsApi.attachUrl(a.id)" target="_blank" rel="noopener">查看</a>
+              <button class="btn mini" :disabled="att.busy" @click="verifyAttach(a.id)">复核哈希</button>
+            </div>
+            <div v-if="att.verdicts[a.id]" class="att-verdict" :class="{ bad: !att.verdicts[a.id].ok }">
+              {{ att.verdicts[a.id].ok ? '✓ 一致' : '✗ 不一致' }} · {{ att.verdicts[a.id].reason }}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- 质控录入 -->
     <div v-if="qc.open" class="mask" @click.self="qc.open = false">
@@ -980,6 +1074,15 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                   </tr>
                 </tbody>
               </table>
+            </div>
+
+            <div v-if="rpt.data.snapshot.attachments?.length" class="p-attach">
+              <b>原始记录（{{ rpt.data.snapshot.attachments.length }} 件，生成报告时已冻结）</b>
+              <div v-for="a in rpt.data.snapshot.attachments" :key="a.sha256 + a.name" class="p-attach-row">
+                <span>{{ a.name }}</span>
+                <span class="mono">{{ a.sha256.slice(0, 16) }}…</span>
+                <span>{{ (a.size / 1024).toFixed(1) }} KB</span>
+              </div>
             </div>
 
             <div class="p-conclusion"><b>结论：</b>{{ rpt.data.conclusion }}</div>
@@ -1426,6 +1529,21 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .qc-banner .dot-bad{width:8px;height:8px;border-radius:50%;background:#d93025;flex:none}
 .qc-banner b{font-size:13px}
 .qc-modal{width:740px}
+.att-modal{width:660px}
+.att-modal header{gap:10px}
+.att-body{max-height:60vh;overflow:auto;padding:2px 2px 8px}
+.att-tip{font-size:12px;color:#5b6b7b;background:#eef4f8;border-radius:6px;padding:8px 10px;margin-bottom:10px;line-height:1.6}
+.att-actions{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.att-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:9px 10px;border:1px solid #dde6ee;border-radius:8px;margin-bottom:8px}
+.att-main b{font-size:13px}
+.att-hash{color:#7c8ea0;word-break:break-all}
+.att-ops{display:flex;gap:6px}
+.btn.disabled{opacity:.55;pointer-events:none}
+.att-verdict{grid-column:1/-1;font-size:11.5px;color:#2f8a63}
+.att-verdict.bad{color:#b3261e;font-weight:600}
+.p-attach{margin-top:12px;padding:8px 10px;border:1px dashed #c3d1dc;font-size:10.5px;color:#5b6b7b}
+.p-attach b{display:block;font-size:11px;color:#1b2a3a;margin-bottom:4px}
+.p-attach-row{display:grid;grid-template-columns:1fr auto auto;gap:8px;line-height:1.6}
 .qc-kinds{display:flex;gap:8px;flex-wrap:wrap}
 .qc-kind{padding:6px 14px;border-radius:999px;border:1px solid rgba(120,170,210,.4);background:transparent;
   color:#b8d4ea;font-size:12px;cursor:pointer}

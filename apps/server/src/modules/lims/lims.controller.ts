@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { LimsService } from './lims.service';
 
 /**
@@ -7,6 +7,18 @@ import { LimsService } from './lims.service';
  * 所有写操作的主体都取自会话（AuthGuard 注入 req.user），前端传什么名字都不作数——
  * 签名是要担责的，不能让调用方自己填"谁签的"。
  */
+/** 收原始请求体：超过上限立刻停，别把内存吃满 */
+async function readStream(req: any, max: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > max) throw new BadRequestException('单个附件不能超过 8MB');
+    chunks.push(Buffer.from(c));
+  }
+  return Buffer.concat(chunks);
+}
+
 @Controller('admin/lims')
 export class LimsController {
   constructor(private readonly lims: LimsService) {}
@@ -167,5 +179,40 @@ export class LimsController {
   @Post('qc')
   createQc(@Body() body: any, @Req() req: any) {
     return this.lims.createQc(body, this.who(req));
+  }
+
+  // ── 原始记录 / 附件 ───────────────────────────────────────────
+  // 附件上传后立刻算 sha256 入库，复核时重算对比 —— 这就是"防篡改"最硬的物证
+
+  @Get('attachments')
+  attachments(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listAttach({ entity: q.entity, entityId: q.entityId });
+  }
+
+  /** 原始字节上传：Content-Type 用 application/octet-stream，文件名/挂在谁身上走 query */
+  @Post('attachments')
+  async uploadAttach(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    const buf = await readStream(req, 8 * 1024 * 1024);
+    const raw = String(q.name ?? '').trim();
+    return this.lims.createAttach({
+      entity: q.entity, entityId: q.entityId,
+      name: raw ? decodeURIComponent(raw) : 'attachment.bin',
+      mime: req.headers['content-type'], note: q.note, buf,
+    }, this.who(req));
+  }
+
+  @Post('attachments/:id/verify')
+  verifyAttach(@Param('id') id: string, @Req() req: any) {
+    return this.lims.verifyAttach(id, this.who(req));
+  }
+
+  /** 直接吐二进制：前端用 `<img src>` / `<a href>` 就能看，不用转 base64 */
+  @Get('attachments/:id/raw')
+  rawAttach(@Param('id') id: string, @Res() res: any) {
+    const f = this.lims.readAttach(id);
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.name)}`);
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.send(f.buf);
   }
 }

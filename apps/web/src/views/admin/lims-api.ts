@@ -95,9 +95,16 @@ export interface ReportRow {
   voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
   stats: { total: number; pass: number; fail: number; na: number } | null;
 }
+export interface AttachRow {
+  id: string; entity: 'task' | 'report'; entityId: string; name: string; mime: string | null;
+  size: number; sha256: string; note: string | null; uploader: string | null; createdAt: string;
+}
 export interface ReportSnapshot {
   entrustNo: string; client: string; contractNo: string | null; bizType: string; dueAt: string | null;
   categoryName: string; standardCode: string; stats: { total: number; pass: number; fail: number; na: number };
+  /** 生成报告时冻进快照的原始记录清单（之后再加附件也不会改写已签发报告） */
+  attachments?: Array<{ name: string; sha256: string; size: number; createdAt: string }>;
+  qc?: { total: number; pass: number; fail: number };
   samples: Array<{
     code: string; name: string; kind: string;
     rows: Array<{ itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
@@ -214,6 +221,32 @@ export const limsApi = {
     req<{ id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
       '/api/admin/lims/qc', { method: 'POST', body: JSON.stringify(body) },
     ),
+  // ── 原始记录 / 附件 ──
+  attachments: (entity: 'task' | 'report', entityId: string) => {
+    const p = new URLSearchParams({ entity, entityId });
+    return req<{ rows: AttachRow[] }>(`/api/admin/lims/attachments?${p}`);
+  },
+  /** 直接把 File 当 body 发（octet-stream），不套 base64，8MB 以内都行 */
+  uploadAttach: async (file: File, entity: 'task' | 'report', entityId: string, note?: string) => {
+    const p = new URLSearchParams({ entity, entityId, name: file.name });
+    if (note) p.set('note', note);
+    const res = await fetch(`/api/admin/lims/attachments?${p}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
+      body: file,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const b = await res.json(); msg = b.message ?? b.error ?? msg; } catch { /* 忽略非 JSON */ }
+      throw new Error(msg);
+    }
+    return (await res.json()) as { id: string; name: string; size: number; sha256: string; createdAt: string };
+  },
+  verifyAttach: (id: string) =>
+    req<{ id: string; ok: boolean; actual: string | null; expected: string; size?: number; reason: string }>(
+      `/api/admin/lims/attachments/${id}/verify`, { method: 'POST', body: '{}' },
+    ),
+  attachUrl: (id: string) => `/api/admin/lims/attachments/${id}/raw`,
 };
 
 export interface QcKind { key: string; label: string; hint: string }
