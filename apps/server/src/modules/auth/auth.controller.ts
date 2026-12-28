@@ -67,6 +67,11 @@ export class AuthController {
   }
 
   private cookieOptions() {
-    return { httpOnly: true, sameSite: 'lax' as const, path: '/', maxAge: 8 * 3600 * 1000, secure: false };
+    // 生产走 HTTPS 时置 SSAI_COOKIE_SECURE=1，会话 cookie 只走加密信道。
+    // 默认 false 是为了本地 http://localhost 开发能登录——上生产必须显式打开。
+    return {
+      httpOnly: true, sameSite: 'lax' as const, path: '/', maxAge: 8 * 3600 * 1000,
+      secure: process.env.SSAI_COOKIE_SECURE === '1',
+    };
   }
 }

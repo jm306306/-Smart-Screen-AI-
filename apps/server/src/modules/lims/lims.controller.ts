@@ -330,7 +330,9 @@ export class LimsController {
   @Post('attachments')
   async uploadAttach(@Query() q: Record<string, string | undefined>, @Req() req: any) {
     const buf = await readStream(req, 8 * 1024 * 1024);
-    const raw = String(q.name ?? '').trim();
+    // 两个上传口（附件 / 仪器文件）历史上一个用 name 一个用 filename，
+    // 客户端很容易写错；这里两个都认，少一个"文件名变成 attachment.bin"的坑。
+    const raw = String(q.name ?? q.filename ?? '').trim();
     return this.lims.createAttach({
       entity: q.entity, entityId: q.entityId,
       name: raw ? decodeURIComponent(raw) : 'attachment.bin',

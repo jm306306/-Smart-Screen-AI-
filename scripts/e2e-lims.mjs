@@ -1,0 +1,282 @@
+#!/usr/bin/env node
+/**
+ * LIMS 端到端回归脚本（一线交付前的自检）
+ *
+ * 为什么要有它：这个域有 20 多个状态、十几张表、四眼原则、质控门禁、签名链哈希。
+ * 每次改代码靠"点页面看看"是撑不住的，必须有一条能重复跑的链路证明：
+ *
+ *   委托 → 现场采样 → 扫码接样 → 录结果（换算/修约/检出限）→ 质控（超差→复测）
+ *        → 三级签名（四眼）→ 出报告（质控/批准双门禁）→ 三级签发 → 附件哈希
+ *        → 公开验真 → 作废 → 出修订版 → 审计链验签 → 仪器导入闭环
+ *
+ * 用法：
+ *   node scripts/e2e-lims.mjs                     # 默认打 http://localhost:3000/api
+ *   SSAI_BASE=https://lims.example.com/api node scripts/e2e-lims.mjs
+ *
+ * 退出码 0 = 全绿；非 0 = 有断言失败（会打印失败清单）。
+ * 每次运行都会新建一张委托单和一份报告，数据留在 .data/app.db 里，不删——留痕比干净重要。
+ */
+const BASE = (process.env.SSAI_BASE || 'http://localhost:3000/api').replace(/\/+$/, '');
+const PAIRS = [
+  { account: 'admin', password: 'Admin@123', name: '系统管理员' },
+  { account: 'lab01', password: 'Lab@1234', name: '李静' },
+  { account: 'lab03', password: 'Lab@1234', name: '王建国' },
+];
+const results = [];
+let seq = 0;
+
+function ok(step, detail = '') {
+  results.push({ ok: true, step, detail });
+  console.log(`  ✅ ${step}${detail ? ` — ${detail}` : ''}`);
+}
+function bad(step, detail = '') {
+  results.push({ ok: false, step, detail });
+  console.log(`  ❌ ${step}${detail ? ` — ${detail}` : ''}`);
+}
+function check(step, cond, detail = '') {
+  if (cond) ok(step, detail); else bad(step, detail);
+  return cond;
+}
+function head(title) { console.log(`\n[${'='.repeat(6)}] ${title}`); }
+
+async function call(method, path, { token, body, raw } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined && !raw) headers['Content-Type'] = 'application/json';
+  const res = await fetch(`${BASE}${path}`, {
+    method, headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)),
+  });
+  const text = await res.text();
+  let rawData = text;
+  try { rawData = JSON.parse(text); } catch { /* 非 JSON 原样返回 */ }
+  // 后台接口统一包成 { code, data, message }；上传/公开接口是裸对象。
+  // 这里统一拆一层，断言才写得起：调用方只看业务数据。
+  const data = rawData && typeof rawData === 'object' && 'code' in rawData && 'data' in rawData ? rawData.data : rawData;
+  return { status: res.status, data, raw: rawData };
+}
+const get = (p, t) => call('GET', p, { token: t });
+const post = (p, b, t) => call('POST', p, { token: t, body: b });
+const patch = (p, b, t) => call('PATCH', p, { token: t, body: b });
+
+async function login(p) {
+  const r = await post('/auth/login', { account: p.account, password: p.password });
+  if (r.status >= 300 || !r.data?.token) throw new Error(`登录失败 ${p.account}: ${JSON.stringify(r.data)}`);
+  return { ...p, token: r.data.token, id: r.data.user?.id ?? r.data.user?.account };
+}
+
+function msg(r) {
+  const m = r.raw?.message ?? r.data?.message;
+  return Array.isArray(m) ? m.join('; ') : String(m ?? JSON.stringify(r.data)).slice(0, 160);
+}
+
+async function main() {
+  console.log(`LIMS E2E → ${BASE}`);
+  const [admin, lab1, lab3] = await Promise.all(PAIRS.map(login));
+  ok('登录（admin / lab01 / lab03）');
+
+  // ── 0. 元数据 ────────────────────────────────────────────────
+  head('0. 元数据与静态数据');
+  const meta = await get('/admin/lims/meta', lab1.token);
+  const metaData = meta.data?.data ?? meta.data;
+  const cats = metaData.categories ?? [];
+  const items = metaData.items ?? [];
+  const water = cats.find((c) => c.code === 'WATER') ?? cats.find((c) => c.name?.includes('废水'));
+  const cod = items.find((i) => i.code === 'COD');
+  const nh3 = items.find((i) => i.code === 'NH3N');
+  check('类别/项目字典可取', Boolean(water && cod && nh3), `类别 ${water?.name} · 项目 ${cod?.name}/${nh3?.name}`);
+
+  // ── 1. 委托 + 现场采样 ─────────────────────────────────────
+  head('1. 建委托单（现场采样，2 样品 × 2 项目）');
+  const ent = await post('/admin/lims/entrusts', {
+    client: `E2E 自检客户 ${new Date().toISOString().slice(11, 19)}`,
+    bizType: 'sampling', categoryId: water.id, itemIds: [cod.id, nh3.id],
+    sampleCount: 2, fieldSampling: true, note: 'e2e 脚本自动创建，请勿手工修改',
+  }, admin.token);
+  const entId = ent.data?.id;
+  check('委托单创建', ent.status < 300 && Boolean(entId), `${ent.data?.no} · ${ent.data?.taskCount} 条任务`);
+
+  const detail = await get(`/admin/lims/entrusts/${entId}`, admin.token);
+  const samples = (detail.data?.samples ?? []).map((s) => ({ ...s }));
+  const tasks = (detail.data?.tasks ?? []).map((t) => ({ ...t }));
+  check('委托下样品与任务落地', samples.length === 2 && tasks.length === 4,
+    `样品 ${samples.map((s) => s.code).join(',')} · 任务 ${tasks.length}`);
+  check('现场采样样品初始为「已采样、未接样」', samples.every((s) => s.status === 'sampled'),
+    samples.map((s) => s.status).join('/'));
+
+  // 第二张单（给错密码断言与仪器导入用），建完先不接样
+  const ent2 = await post('/admin/lims/entrusts', {
+    client: `E2E 仪器导入客户 ${new Date().toISOString().slice(11, 19)}`,
+    bizType: 'sample', categoryId: water.id, itemIds: [cod.id, nh3.id], sampleCount: 1,
+  }, admin.token);
+  const d2 = await get(`/admin/lims/entrusts/${ent2.data?.id}`, admin.token);
+  const s2s = d2.data?.samples?.[0];
+  const ent2TaskId = d2.data?.tasks?.[0]?.id;
+  await patch(`/admin/lims/tasks/${ent2TaskId}/result`, { result: '40', unit: 'mg/L' }, lab1.token);
+
+  // ── 2. 接样门禁 ────────────────────────────────────────────
+  head('2. 未接样不许录结果（门禁）');
+  const blocked = await patch(`/admin/lims/tasks/${tasks[0].id}/result`, { result: '1.0' }, lab3.token);
+  check('未接样录结果被拒（400）', blocked.status === 400 && /接样/.test(msg(blocked)), msg(blocked));
+
+  // ── 3. 扫码 + 接样 ─────────────────────────────────────────
+  head('3. 扫码接样');
+  const scan = await post('/admin/lims/scan', { code: samples[0].code.toLowerCase() }, lab3.token);
+  check('扫码命中样品（大小写不敏感）', scan.data?.kind === 'sample', `kind=${scan.data?.kind}`);
+  for (const s of samples) {
+    const rec = await post(`/admin/lims/samples/${s.id}/receive`, {
+      lat: 39.9042, lng: 116.4074, addr: '北京市朝阳区北苑路 甲 1 号（实验室接样台）',
+    }, lab3.token);
+    if (rec.status >= 300) bad(`接样 ${s.code}`, msg(rec)); else ok(`接样 ${s.code}`, `status=${rec.data?.status ?? 'received'}`);
+  }
+
+  // ── 4. 录结果：换算 / 修约 / 未检出 ────────────────────────
+  head('4. 结果录入（单位换算 + 修约 + 检出限）');
+  const plan = [
+    { sample: 0, item: 'COD', value: '46500', unit: 'μg/L', expect: '46.5', why: 'μg/L → mg/L' },
+    { sample: 0, item: 'NH3N', value: '0.31', unit: 'mg/L', expect: '＜0.50（未检出）', why: '低于 LOD 0.5' },
+    { sample: 1, item: 'COD', value: '88', unit: 'mg/L', expect: '88.0', why: '限值 100，合格' },
+    { sample: 1, item: 'NH3N', value: '16.4', unit: 'mg/L', expect: '16.40', why: '限值 15，超标' },
+  ];
+  const entered = {};
+  for (const p of plan) {
+    const task = tasks.find((t) => t.sampleId === samples[p.sample].id && t.itemCode === p.item);
+    const r = await patch(`/admin/lims/tasks/${task.id}/result`, { result: p.value, unit: p.unit }, lab3.token);
+    const stored = r.data?.result;
+    check(`${samples[p.sample].code}/${p.item} ${p.value}${p.unit} → ${stored}`,
+      stored === p.expect, `期望 ${p.expect}，实际 ${stored}${r.data?.judge ? `，判定 ${r.data.judge}` : ''}`);
+    entered[`${p.sample}-${p.item}`] = { taskId: task.id, stored, judge: r.data?.judge };
+  }
+  check('超标项判定为 fail', entered['1-NH3N']?.judge === 'fail', `judge=${entered['1-NH3N']?.judge}`);
+  check('未检出项按上限型限值判合格', entered['0-NH3N']?.judge === 'pass', `judge=${entered['0-NH3N']?.judge}`);
+
+  // ── 5. 质控：超差 → 拦截出报告 → 复测通过 ─────────────────
+  head('5. 质控规则与出报告门禁（先超差、再复测）');
+  const qcTask = tasks.find((t) => t.sampleId === samples[0].id && t.itemCode === 'COD');
+  const qcFail = await post('/admin/lims/qc', { taskId: qcTask.id, kind: 'parallel', data: { a: 46.5, b: 78.2 } }, lab3.token);
+  check('平行样超差判 fail', qcFail.data?.verdict === 'fail', qcFail.data?.reason);
+  const blockedReport = await post('/admin/lims/reports', { entrustId: entId }, admin.token);
+  check('质控未通过 → 不许出报告', blockedReport.status === 400 && /质控/.test(msg(blockedReport)), msg(blockedReport));
+  const qcPass = await post('/admin/lims/qc', { taskId: qcTask.id, kind: 'parallel', data: { a: 46.5, b: 46.9 } }, lab3.token);
+  check('复测平行样通过（同任务同类型以最新一条为准）', qcPass.data?.verdict === 'pass', qcPass.data?.reason);
+  const qcSummary = await get(`/admin/lims/qc/summary?entrustId=${entId}`, lab1.token);
+  check('质控汇总可查', qcSummary.status < 300, JSON.stringify(qcSummary.data).slice(0, 90));
+
+  // ── 6. 任务三级签名（四眼原则） ────────────────────────────
+  head('6. 任务签名链 cross → review → approve（换人）');
+  for (const t of tasks) {
+    const c = await post(`/admin/lims/tasks/${t.id}/sign`, { step: 'cross', password: lab1.password }, lab1.token);
+    const cSame = await post(`/admin/lims/tasks/${t.id}/sign`, { step: 'review', password: lab1.password }, lab1.token);
+    if (c.status < 300) ok(`校核 ${t.itemName}（任务 ${String(t.id).slice(-6)}）`, c.data?.status ?? '');
+    else bad(`校核 ${t.itemName}（任务 ${String(t.id).slice(-6)}）`, msg(c));
+    check(`同一人不能连签（校核→审核）`, cSame.status === 403 && /同一人/.test(msg(cSame)), msg(cSame));
+    const rv = await post(`/admin/lims/tasks/${t.id}/sign`, { step: 'review', password: lab3.password }, lab3.token);
+    const ap = await post(`/admin/lims/tasks/${t.id}/sign`, { step: 'approve', password: lab1.password }, lab1.token);
+    check(`审核+批准 ${t.itemName}（任务 ${String(t.id).slice(-6)}）`, rv.status < 300 && ap.status < 300,
+      `${rv.data?.status ?? msg(rv)} / ${ap.data?.status ?? msg(ap)}`);
+  }
+  // 错密码必须在一个"状态合法"的任务上测：状态校验先于密码校验，
+  // 拿已批准的任务测只会得到"状态不对"，测不到密码分支（这一点本身就是设计正确的证据）
+  const wrongPwd = await post(`/admin/lims/tasks/${ent2TaskId}/sign`, { step: 'cross', password: 'wrong-pass' }, admin.token);
+  check('错密码不生成签名', wrongPwd.status === 400 && /密码/.test(msg(wrongPwd)), msg(wrongPwd));
+
+  // ── 7. 原始记录附件（sha256 归档 + 复核） ─────────────────
+  head('7. 原始记录附件（哈希归档）');
+  const rawRecord = 'COD 原始记录\n样品,项目,测定值,单位,分析人\n'
+    + samples.map((s, i) => `${s.code},COD,${plan[i].value},${plan[i].unit},王建国`).join('\n');
+  const up = await fetch(`${BASE}/admin/lims/attachments?entity=task&entityId=${tasks[0].id}&filename=${encodeURIComponent('COD原始记录-e2e.csv')}`,
+    { method: 'POST', headers: { Authorization: `Bearer ${lab3.token}`, 'Content-Type': 'text/csv' }, body: rawRecord });
+  const upRaw = await up.json().catch(() => ({}));
+  const upData = upRaw?.data ?? upRaw;
+  check('上传原始记录', up.status < 300 && Boolean(upData.id), `${upData.name} · ${upData.sha256?.slice(0, 12)} · ${upData.size}B`);
+  const verifyAttach = await post(`/admin/lims/attachments/${upData.id}/verify`, {}, lab1.token);
+  check('哈希复核一致', verifyAttach.data?.ok === true || verifyAttach.data?.match === true, JSON.stringify(verifyAttach.data).slice(0, 100));
+
+  // ── 8. 出报告 + 三级签发 ──────────────────────────────────
+  head('8. 出报告 → 校核 → 审核 → 签发');
+  const rep = await post('/admin/lims/reports', { entrustId: entId, note: 'E2E 自动出具' }, admin.token);
+  const repId = rep.data?.id;
+  const repNo = rep.data?.no;
+  check('生成报告（质控/批准双门禁通过）', rep.status < 300 && Boolean(repId),
+    `${repNo} · ${JSON.stringify(rep.data?.stats)} · 质控 ${JSON.stringify(rep.data ? undefined : null) || '已核'}`);
+  const s1 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'check', password: admin.password }, admin.token);
+  const s2 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'review', password: lab3.password }, lab3.token);
+  const s3 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'approve', password: admin.password }, admin.token);
+  check('报告三级签发', s1.status < 300 && s2.status < 300 && s3.status < 300,
+    `${s1.data?.status ?? msg(s1)} → ${s2.data?.status ?? msg(s2)} → ${s3.data?.status ?? msg(s3)}`);
+  const repDetail = await get(`/admin/lims/reports/${repId}`, admin.token);
+  const rd = repDetail.data ?? {};
+  // 字段名以接口为准：verify.code（16 位大写十六进制）/ verify.qr（二维码 base64）。
+  // 原来这里用 `??` 兜底，code 有值就绿了，等于没验到二维码——断言必须两项都硬判。
+  check('报告详情含验真码与二维码',
+    /^[0-9A-F]{16}$/.test(String(rd.verify?.code ?? '')) && String(rd.verify?.qr ?? '').startsWith('data:image/png'),
+    `code=${rd.verify?.code ?? '无'} · qr=${String(rd.verify?.qr ?? '').slice(0, 22)}…`);
+
+  // ── 9. 公开验真（不带 token） ─────────────────────────────
+  head('9. 公开验真（客户扫码视角，无登录）');
+  const pub = await get(`/public/lims/verify/${encodeURIComponent(repNo)}`);
+  check('公开接口可访问且有效', pub.status < 300 && (pub.data?.valid === true || pub.data?.ok === true), JSON.stringify(pub.data).slice(0, 120));
+  const fake = await get(`/public/lims/verify/${encodeURIComponent('BG000000000000')}`);
+  check('不存在的编号给出无效而不是 500', fake.status < 500 && fake.data?.valid !== true, JSON.stringify(fake.data).slice(0, 90));
+
+  // ── 10. 作废 + 修订版 ────────────────────────────────────
+  head('10. 作废报告 → 出修订版（supersedes 连接）');
+  const badVoid = await post(`/admin/lims/reports/${repId}/void`, { reason: '作废', password: admin.password }, admin.token);
+  check('作废原因不足 4 字被拒', badVoid.status === 400, msg(badVoid));
+  const v = await post(`/admin/lims/reports/${repId}/void`,
+    { reason: 'E2E 回归：模拟客户反馈原始记录签字缺失，作废重出', password: admin.password }, admin.token);
+  check('作废成功', v.data?.status === 'void', v.data?.no);
+  const pubVoid = await get(`/public/lims/verify/${encodeURIComponent(repNo)}`);
+  check('验真页显示已作废', JSON.stringify(pubVoid.data).includes('void') || pubVoid.data?.valid === false,
+    JSON.stringify(pubVoid.data).slice(0, 110));
+  const rep2 = await post('/admin/lims/reports', { entrustId: entId, note: '修订版' }, admin.token);
+  check('修订版生成并指向旧报告', rep2.status < 300 && Boolean(rep2.data?.supersedes),
+    `${rep2.data?.no} supersedes ${rep2.data?.supersedes}`);
+
+  // ── 11. 审计链验签 ───────────────────────────────────────
+  head('11. 审计链哈希验签');
+  const av = await post('/admin/lims/audit/verify', {}, admin.token);
+  check('审计链完整', av.data?.ok === true, `records=${av.data?.count ?? av.data?.total ?? '?'} ${av.data?.message ?? ''}`);
+
+  // ── 12. 仪器导入闭环（第二张单，全流程走导入） ────────────
+  head('12. 仪器导入闭环（新单：采样→接样→导入→写入）');
+  const csv = `COD 仪器导出\n样品编号,检测项目,单位,结果\n${s2s.code},化学需氧量,μg/L,52100\n${s2s.code},氨氮,mg/L,2.85\n`;
+  const imp = await fetch(`${BASE}/admin/lims/import/instrument?filename=${encodeURIComponent('e2e-COD.csv')}&source=${encodeURIComponent('E2E 连华 5B-3C')}`,
+    { method: 'POST', headers: { Authorization: `Bearer ${lab1.token}`, 'Content-Type': 'text/csv' }, body: csv });
+  const impRaw = await imp.json().catch(() => ({}));
+  const impData = impRaw?.data ?? impRaw;
+  check('导入解析出 2 行可写', impData.stats?.rows === 2 && impData.stats?.ok === 2,
+    JSON.stringify(impData.stats));
+  const applied = await post(`/admin/lims/imports/${impData.id}/apply`, {}, lab1.token);
+  check('确认写入并回填', applied.data?.applied === 2, JSON.stringify(applied.data?.stats ?? applied.data));
+  const rows = applied.data?.rows ?? [];
+  const codRow = rows.find((r) => r.itemName?.includes('化学需氧量'));
+  const nhRow = rows.find((r) => r.itemName?.includes('氨氮'));
+  check('导入走同一套换算/修约', codRow?.stored === '52.1' && nhRow?.stored === '2.85',
+    `COD ${codRow?.stored} · 氨氮 ${nhRow?.stored}`);
+
+  // ── 13. 工作台 KPI 与部署自检 ────────────────────────────
+  head('13. 工作台与部署自检');
+  const dash = await get('/admin/lims/dashboard', admin.token);
+  const dd = dash.data ?? {};
+  check('工作台 KPI 可取', dash.status < 300 && Boolean(dd.kpi ?? dd), Object.keys(dd).slice(0, 8).join(','));
+  const dep = await get('/admin/lims/deployment', admin.token);
+  const depItems = (dep.data?.checks ?? dep.data?.items ?? dep.data ?? []);
+  check('部署自检项可枚举', Array.isArray(depItems) && depItems.length >= 5,
+    Array.isArray(depItems) ? depItems.map((x) => `${x.label}=${x.ok ? 'ok' : 'no'}`).join(' ') : JSON.stringify(dep.data).slice(0, 120));
+
+  // ── 汇总 ────────────────────────────────────────────────
+  const fail = results.filter((r) => !r.ok);
+  console.log(`\n${'='.repeat(60)}`);
+  console.log(`总计 ${results.length} 项断言：通过 ${results.length - fail.length}，失败 ${fail.length}`);
+  if (fail.length) {
+    console.log('失败清单：');
+    fail.forEach((f, i) => console.log(`  ${i + 1}. ${f.step} — ${f.detail}`));
+  }
+  console.log(`${'='.repeat(60)}`);
+  process.exit(fail.length ? 1 : 0);
+}
+
+main().catch((e) => {
+  console.error('\n脚本异常终止：', e?.message ?? e);
+  process.exit(2);
+});

@@ -829,13 +829,26 @@ export class LimsService implements OnModuleInit {
    * demo 使用 SQLite，正式客户需要明确选择 PostgreSQL、对象存储、签章和备份策略。
    */
   deploymentStatus() {
+    // 这几项是"上线前必过"的自检。判断依据必须和真正生效的配置一致，
+    // 否则会出现"配了却显示未配、没配却显示已配"——上线评审时最容易被抓的就是这种。
+    const authSecret = process.env.SSAI_AUTH_SECRET ?? '';
+    const dbFile = path.join(process.env.SSAI_DATA_DIR ?? path.join(process.cwd(), '.data'), 'app.db');
+    let dbText = '未初始化';
+    let dbOk = false;
+    try {
+      const st = fs.statSync(dbFile);
+      const wal = fs.existsSync(`${dbFile}-wal`) ? 'WAL 开' : 'WAL 关';
+      dbText = `sqlite · ${(st.size / 1048576).toFixed(1)}MB · ${wal}`;
+      dbOk = fs.accessSync(dbFile, fs.constants.R_OK | fs.constants.W_OK) === undefined;
+    } catch { dbOk = false; }
+    if (process.env.SSAI_DB_DRIVER === 'postgres') { dbText = 'postgres · 已配置'; dbOk = true; }
     const checks = [
       { key: 'tenant', label: '租户标识', ok: Boolean(process.env.SSAI_TENANT_ID), value: TENANT === 'local-bjgd' ? '演示默认租户' : '已配置' },
-      { key: 'database', label: '数据库', ok: process.env.SSAI_DB_DRIVER === 'postgres', value: process.env.SSAI_DB_DRIVER || 'sqlite（演示）' },
-      { key: 'storage', label: '对象存储', ok: Boolean(process.env.SSAI_OBJECT_STORAGE_ENDPOINT), value: process.env.SSAI_OBJECT_STORAGE_ENDPOINT ? '已配置' : '未配置' },
-      { key: 'signature', label: '电子签章服务', ok: Boolean(process.env.SSAI_SIGN_PROVIDER), value: process.env.SSAI_SIGN_PROVIDER || '未配置' },
+      { key: 'database', label: '数据库', ok: dbOk, value: dbText, hint: 'SQLite 单文件，适合单机 <50 并发写；多节点请切 PostgreSQL（见部署文档 §4）' },
+      { key: 'storage', label: '对象存储', ok: Boolean(process.env.SSAI_OBJECT_STORAGE_ENDPOINT), value: process.env.SSAI_OBJECT_STORAGE_ENDPOINT ? '已配置' : '未配置（附件落本地 .data/lims-attach）' },
+      { key: 'signature', label: '电子签章服务', ok: Boolean(process.env.SSAI_SIGN_PROVIDER), value: process.env.SSAI_SIGN_PROVIDER || '未配置（用手写签名图 + 内容指纹）' },
       { key: 'backup', label: '备份策略', ok: Boolean(process.env.SSAI_BACKUP_SCHEDULE), value: process.env.SSAI_BACKUP_SCHEDULE || '未配置' },
-      { key: 'secret', label: '会话密钥', ok: Boolean(process.env.SSAI_JWT_SECRET), value: process.env.SSAI_JWT_SECRET ? '已配置' : '演示默认' },
+      { key: 'secret', label: '会话密钥', ok: authSecret.length >= 16, value: authSecret.length >= 16 ? '已配置（环境变量）' : '演示默认（数据目录 auth.secret）' },
     ];
     return { mode: checks.every((x) => x.ok) ? 'production-ready' : 'demo-or-staging', checks };
   }

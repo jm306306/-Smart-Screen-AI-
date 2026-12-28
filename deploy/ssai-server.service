@@ -1,0 +1,29 @@
+[Unit]
+Description=Smart-Screen-AI LIMS server (NestJS)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ssai
+Group=ssai
+WorkingDirectory=/opt/ssai
+EnvironmentFile=/etc/ssai/ssai.env
+# 构建产物：apps/server/dist/main.js（pnpm --filter @ssai/server build 的输出）
+ExecStart=/usr/bin/node apps/server/dist/main.js
+# SIGTERM 后 Nest 会走 onModuleDestroy；sqlite WAL 会自动 checkpoint
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=always
+RestartSec=3
+
+# 一线机器的基本自律：日志进 journald，崩了自己起来，不越权、不多看文件
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/ssai
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

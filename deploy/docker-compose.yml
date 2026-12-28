@@ -1,0 +1,56 @@
+# Smart-Screen-AI · 内网单机一键起（server + nginx）
+#
+# 前提：先在宿主机把前端构建出来，nginx 直接 bind mount 这些静态文件
+#   pnpm --filter @ssai/web build
+# 起：
+#   docker compose -f deploy/docker-compose.yml up -d --build
+# 看：
+#   docker compose -f deploy/docker-compose.yml logs -f server
+#
+# TLS 不在这里做：公网部署让云负载均衡/宿主机 nginx 终止 HTTPS，
+# 这个 compose 是"内网 + 一台机器 + 一个客户"的形态，最省事也最不容易配错。
+
+services:
+  server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: ssai-server:1.0
+    container_name: ssai-server
+    env_file:
+      - ./ssai.env            # 从 ssai.env.example 复制后填值
+    environment:
+      SSAI_DATA_DIR: /var/lib/ssai
+    volumes:
+      # 库 + 附件 + 配置全在这一个卷里；备份脚本也读它
+      - ssai-data:/var/lib/ssai
+    ports:
+      - "127.0.0.1:3000:3000"  # 只绑回环，外面只能通过 nginx 进来
+    restart: unless-stopped
+    # sqlite 写入是单连接顺序写，给 2 核足够；真正吃内存的是 PDF/Excel 导出
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+          memory: 2g
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
+  web:
+    image: nginx:1.27-alpine
+    container_name: ssai-web
+    depends_on:
+      - server
+    volumes:
+      - ../apps/web/dist:/usr/share/nginx/html:ro
+      - ./nginx-docker.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "8080:80"
+    restart: unless-stopped
+
+volumes:
+  ssai-data:
+    name: ssai-data
