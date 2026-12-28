@@ -140,6 +140,8 @@ export interface ReportDetail {
   labels: Record<string, string>; steps: LimsSignStep[];
   /** 纸面验真块：短码给人念、二维码给扫码、URL 给复制 */
   verify: { code: string; digest: string; url: string; qr: string | null };
+  /** 机构签章（本地 HMAC 或 CA）。签发时未启用则为空值 */
+  seal?: { provider: string | null; value: string | null; at: string | null };
 }
 export interface AuditRow {
   id: string; entity: string; entityId: string | null; action: string;
@@ -292,6 +294,8 @@ export interface VerifyResult {
   status?: string; statusLabel?: string; issuedAt?: string | null;
   voidedAt?: string | null; voidReason?: string | null; supersedesNo?: string | null;
   conclusion?: string | null; digest?: string; digestMatch?: boolean | null;
+  /** 机构签章：本地 HMAC 或 CA；ok=null 表示这份报告签发时还没启用签章 */
+  seal?: { provider: string; value: string | null; ok: boolean | null };
   signs?: Array<{ step: string; label: string; name: string; at: string; hash: string }>;
   chainOk?: boolean;
 }

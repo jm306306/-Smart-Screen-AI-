@@ -28,7 +28,7 @@ log() { printf '[%s] %s\n' "$(date '+%F %T')" "$*"; }
 die() { log "失败：$*"; exit 1; }
 
 command -v sqlite3 >/dev/null || die "没装 sqlite3（apt install sqlite3）"
-[ -f "$DB" ] || die "找不到数据库 $DB（检查 SSAI_DATA_DIR）"
+[ -f "$DB" ] || die "找不到数据库 ${DB}（检查 SSAI_DATA_DIR）"
 mkdir -p "$DEST"
 
 # 1) 数据库一致快照

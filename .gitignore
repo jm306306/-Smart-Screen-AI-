@@ -48,3 +48,9 @@ package-lock.json
 .data/
 apps/web/public/cesium/
 apps/web/public/models/
+
+# 本机部署密钥（launchd 注入用，绝不入库）
+deploy/ssai.local.env
+
+# 本机备份目录
+.backups/

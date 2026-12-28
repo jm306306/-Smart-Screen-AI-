@@ -1347,6 +1347,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <span class="mono">{{ verifyBase(rpt.data.verify.url) }}</span>
                 <span>编号 <b class="mono">{{ rpt.data.no }}</b>　验真码 <b class="mono">{{ fmtCode(rpt.data.verify.code) }}</b></span>
                 <span class="mono">内容指纹 SHA-1 {{ rpt.data.verify.digest }}</span>
+                <span v-if="rpt.data.seal?.value" class="mono">机构签章 {{ rpt.data.seal.provider }} · {{ rpt.data.seal.value.slice(0, 16) }}…</span>
               </div>
             </div>
             <div class="p-foot">

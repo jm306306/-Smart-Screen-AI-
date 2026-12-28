@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { ObjectStore } from '../../common/object-store';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as XLSX from 'xlsx';
@@ -440,6 +441,19 @@ function sha1(s: string): string {
 function sha256(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
 }
+
+/**
+ * 机构签章（本地密钥版）。
+ * 口径必须说清楚：这不是 CA 数字证书，是"出具方服务端私钥对报告三要素做 HMAC"，
+ * 能证明"这份报告是我们系统签发、内容没被改"，但举证责任仍在本机构。
+ * 接第三方 CA 时把这里换成 CA 的 sign 接口即可，存储字段不用动。
+ */
+function sealOf(no: string, digest: string, issuedAt: string): { value: string; provider: string } | null {
+  const key = process.env.SSAI_SIGN_KEY ?? '';
+  if (key.length < 32) return null;
+  const value = createHmac('sha256', key).update([no, digest, issuedAt].join('|')).digest('hex');
+  return { value, provider: process.env.SSAI_SIGN_PROVIDER || 'local-hmac' };
+}
 /** 完整 40 位摘要：验真要比完整值，不能只比截断的前 24 位 */
 function sha1Full(s: string): string {
   return createHash('sha1').update(s).digest('hex');
@@ -474,6 +488,10 @@ export class LimsService implements OnModuleInit {
       ['voided_at', 'TEXT'],
       ['voided_by', 'TEXT'],
       ['void_reason', 'TEXT'],
+      // 机构签章：批准签发时用服务端密钥对"报告号+内容摘要+签发时间"做 HMAC，
+      // 换掉快照里的一个字节就对不上。没有 CA 证书，但能证明"这份是我们系统签发的、没被改"
+      ['seal', 'TEXT'],
+      ['seal_provider', 'TEXT'],
     ];
     for (const [name, ddl] of add) if (!cols.has(name)) this.db.exec(`ALTER TABLE lims_report ADD COLUMN ${name} ${ddl}`);
 
@@ -828,11 +846,12 @@ export class LimsService implements OnModuleInit {
    * 生产就绪检查只报告配置状态，不把密钥或连接串返回给前端。
    * demo 使用 SQLite，正式客户需要明确选择 PostgreSQL、对象存储、签章和备份策略。
    */
-  deploymentStatus() {
-    // 这几项是"上线前必过"的自检。判断依据必须和真正生效的配置一致，
-    // 否则会出现"配了却显示未配、没配却显示已配"——上线评审时最容易被抓的就是这种。
+  async deploymentStatus() {
+    // 这几项是"上线前必过"的自检。判断依据必须是**真跑一次**，不是"环境变量有没有"——
+    // 配了对象存储但密钥错、配了备份但目录没写权限，这类问题只有探针能抓出来。
     const authSecret = process.env.SSAI_AUTH_SECRET ?? '';
-    const dbFile = path.join(process.env.SSAI_DATA_DIR ?? path.join(process.cwd(), '.data'), 'app.db');
+    const dataDir = process.env.SSAI_DATA_DIR ?? path.join(process.cwd(), '.data');
+    const dbFile = path.join(dataDir, 'app.db');
     let dbText = '未初始化';
     let dbOk = false;
     try {
@@ -842,15 +861,91 @@ export class LimsService implements OnModuleInit {
       dbOk = fs.accessSync(dbFile, fs.constants.R_OK | fs.constants.W_OK) === undefined;
     } catch { dbOk = false; }
     if (process.env.SSAI_DB_DRIVER === 'postgres') { dbText = 'postgres · 已配置'; dbOk = true; }
+
+    const storage = await this.store().probe();
+    const backup = this.backupProbe(dataDir);
+    const signer = this.signerProbe();
+
     const checks = [
-      { key: 'tenant', label: '租户标识', ok: Boolean(process.env.SSAI_TENANT_ID), value: TENANT === 'local-bjgd' ? '演示默认租户' : '已配置' },
-      { key: 'database', label: '数据库', ok: dbOk, value: dbText, hint: 'SQLite 单文件，适合单机 <50 并发写；多节点请切 PostgreSQL（见部署文档 §4）' },
-      { key: 'storage', label: '对象存储', ok: Boolean(process.env.SSAI_OBJECT_STORAGE_ENDPOINT), value: process.env.SSAI_OBJECT_STORAGE_ENDPOINT ? '已配置' : '未配置（附件落本地 .data/lims-attach）' },
-      { key: 'signature', label: '电子签章服务', ok: Boolean(process.env.SSAI_SIGN_PROVIDER), value: process.env.SSAI_SIGN_PROVIDER || '未配置（用手写签名图 + 内容指纹）' },
-      { key: 'backup', label: '备份策略', ok: Boolean(process.env.SSAI_BACKUP_SCHEDULE), value: process.env.SSAI_BACKUP_SCHEDULE || '未配置' },
-      { key: 'secret', label: '会话密钥', ok: authSecret.length >= 16, value: authSecret.length >= 16 ? '已配置（环境变量）' : '演示默认（数据目录 auth.secret）' },
+      {
+        key: 'tenant', label: '租户标识', required: true, ok: Boolean(process.env.SSAI_TENANT_ID),
+        value: process.env.SSAI_TENANT_ID ? `已配置（${TENANT}）` : '演示默认租户',
+        hint: '一家客户一个值，所有业务表按它隔离；上线后不要再改',
+      },
+      {
+        key: 'database', label: '数据库', required: true, ok: dbOk, value: dbText,
+        hint: 'SQLite 单文件，适合单机 <50 并发写；多节点请切 PostgreSQL（见部署文档 §4）',
+      },
+      {
+        key: 'storage', label: '对象存储', required: true, ok: storage.ok,
+        value: `${storage.driver === 's3' ? 'S3 兼容' : '本地目录'} · ${storage.detail} · ${storage.ms}ms`,
+        hint: '探针会真写 1KB、读回逐字节比对再删；配了 S3 还会核对镜像是否真写进去',
+      },
+      {
+        key: 'signature', label: '电子签章服务', required: false, ok: signer.ok, value: signer.detail,
+        hint: '本地 HMAC 签章能证明"本系统签发、内容未改"，但没有 CA 法律效力；接 CA 只换实现',
+      },
+      {
+        key: 'backup', label: '备份策略', required: true, ok: backup.ok, value: backup.detail,
+        hint: '看最近一次备份的时间、清单和库完整性；超过 26 小时算过期',
+      },
+      {
+        key: 'secret', label: '会话密钥', required: true, ok: authSecret.length >= 16,
+        value: authSecret.length >= 16 ? '已配置（环境变量）' : '演示默认（数据目录 auth.secret）',
+        hint: '多节点/重建容器必须用环境变量，否则会话会丢',
+      },
     ];
-    return { mode: checks.every((x) => x.ok) ? 'production-ready' : 'demo-or-staging', checks };
+    const blocking = checks.filter((c) => c.required && !c.ok).map((c) => c.label);
+    return { mode: blocking.length ? 'demo-or-staging' : 'production-ready', blocking, checks, checkedAt: now() };
+  }
+
+  /** 备份探针：最近一次备份在不在、多久以前、清单与库完整性能不能过 */
+  private backupProbe(dataDir: string): { ok: boolean; detail: string } {
+    const root = process.env.SSAI_BACKUP_DIR || path.join(dataDir, '..', 'backups');
+    try {
+      if (!fs.existsSync(root)) return { ok: false, detail: `备份目录不存在（${root}），先跑 deploy/backup.sh` };
+      const dirs = fs.readdirSync(root).filter((d) => /^20\d{6}-\d{6}$/.test(d)).sort();
+      if (!dirs.length) return { ok: false, detail: '没有任何备份批次，先跑 deploy/backup.sh' };
+      const latest = dirs[dirs.length - 1];
+      const full = path.join(root, latest);
+      const stat = fs.statSync(full);
+      const ageH = (Date.now() - stat.mtimeMs) / 3600000;
+      const hasSums = fs.existsSync(path.join(full, 'SHA256SUMS'));
+      const dbPath = path.join(full, 'app.db');
+      const size = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
+      // 库文件至少要能读出 sqlite 头，否则就是"备了个空壳"
+      let header = false;
+      try {
+        const fd = fs.openSync(dbPath, 'r');
+        const buf = Buffer.alloc(16);
+        fs.readSync(fd, buf, 0, 16, 0);
+        fs.closeSync(fd);
+        header = buf.toString('utf8', 0, 15) === 'SQLite format 3';
+      } catch { header = false; }
+      const ok = hasSums && header && size > 0 && ageH <= 26;
+      const parts = [
+        `最近 ${latest}`,
+        `${ageH.toFixed(1)}h 前`,
+        `${(size / 1048576).toFixed(1)}MB`,
+        header ? '库头正常' : '库文件异常',
+        hasSums ? '清单齐全' : '缺 SHA256SUMS',
+      ];
+      if (ageH > 26) parts.push('已过期（>26h）');
+      return { ok, detail: parts.join(' · ') };
+    } catch (e) {
+      return { ok: false, detail: `备份检查失败：${e instanceof Error ? e.message : String(e)}` };
+    }
+  }
+
+  /** 签章探针：密钥够长、算法能跑出确定结果，才算"能用"，不是"配了" */
+  private signerProbe(): { ok: boolean; detail: string } {
+    const key = process.env.SSAI_SIGN_KEY ?? '';
+    const provider = process.env.SSAI_SIGN_PROVIDER || 'local-hmac';
+    if (!key) return { ok: false, detail: '未配置 SSAI_SIGN_KEY（当前只用手写签名图 + 内容指纹）' };
+    if (key.length < 32) return { ok: false, detail: `SSAI_SIGN_KEY 太短（${key.length} 位，至少 32）` };
+    const probe = createHmac('sha256', key).update('seal-probe').digest('hex');
+    if (probe.length !== 64) return { ok: false, detail: 'HMAC 计算异常' };
+    return { ok: true, detail: `${provider} · HMAC-SHA256 探针通过（${probe.slice(0, 8)}…）` };
   }
 
   // 展示端只读聚合数据，不返回姓名、客户、检测值或签字明细。
@@ -1516,6 +1611,23 @@ export class LimsService implements OnModuleInit {
     return dir;
   }
 
+  /** 存储适配层：默认本地；配了 S3 端点+密钥就镜像到对象存储 */
+  private storeInst?: ObjectStore;
+  private store(): ObjectStore {
+    if (!this.storeInst) {
+      this.storeInst = new ObjectStore({
+        root: this.attachDir(),
+        endpoint: process.env.SSAI_OBJECT_STORAGE_ENDPOINT,
+        bucket: process.env.SSAI_OBJECT_STORAGE_BUCKET,
+        accessKey: process.env.SSAI_OBJECT_STORAGE_KEY,
+        secretKey: process.env.SSAI_OBJECT_STORAGE_SECRET,
+        region: process.env.SSAI_OBJECT_STORAGE_REGION,
+        prefix: process.env.SSAI_OBJECT_STORAGE_PREFIX,
+      });
+    }
+    return this.storeInst;
+  }
+
   listAttach(q: { entity?: string; entityId?: string }) {
     const entity = String(q.entity ?? 'task').trim();
     const entityId = String(q.entityId ?? '').trim();
@@ -1553,8 +1665,8 @@ export class LimsService implements OnModuleInit {
     const mime = String(input.mime ?? 'application/octet-stream');
     const id = `att-${randomUUID().slice(0, 8)}`;
     const ext = (path.extname(name) || '').slice(0, 12).replace(/[^.\w]/g, '') || '';
-    const file = path.join(this.attachDir(), `${id}${ext}`);
-    fs.writeFileSync(file, buf);
+    // 走存储适配层：本地照旧（同目录同名），配了 S3 会同时镜像一份
+    this.store().put(`${id}${ext}`, buf);
     const digest = sha256(buf);
     const t = now();
     this.db.run(
@@ -1572,11 +1684,11 @@ export class LimsService implements OnModuleInit {
     if (!row) throw new NotFoundException('附件不存在');
     const dir = this.attachDir();
     const hit = fs.readdirSync(dir).find((f) => f.startsWith(row.id));
-    if (!hit) {
+    const buf = hit ? this.store().get(hit) : null;
+    if (!buf) {
       this.audit(row.entity, row.entity_id, 'attach.verify', { name: row.name, ok: false, why: '文件缺失' }, actor?.account ?? '-');
       return { id, ok: false, actual: null, expected: row.sha256, reason: '文件在磁盘上找不到了' };
     }
-    const buf = fs.readFileSync(path.join(dir, hit));
     const actual = sha256(buf);
     const ok = actual === row.sha256;
     this.audit(row.entity, row.entity_id, 'attach.verify', { name: row.name, ok, actual: actual.slice(0, 16) }, actor?.account ?? '-');
@@ -1589,8 +1701,9 @@ export class LimsService implements OnModuleInit {
     if (!row) throw new NotFoundException('附件不存在');
     const dir = this.attachDir();
     const hit = fs.readdirSync(dir).find((f) => f.startsWith(row.id));
-    if (!hit) throw new NotFoundException('附件文件缺失');
-    return { buf: fs.readFileSync(path.join(dir, hit)), mime: row.mime || 'application/octet-stream', name: row.name };
+    const buf = hit ? this.store().get(hit) : null;
+    if (!buf) throw new NotFoundException('附件文件缺失');
+    return { buf, mime: row.mime || 'application/octet-stream', name: row.name };
   }
 
   // ── 报告 ────────────────────────────────────────────────────
@@ -1808,6 +1921,8 @@ export class LimsService implements OnModuleInit {
       steps: REPORT_STEPS,
       /** 纸面右下角的验真块：短码给人念，二维码给扫码，URL 给点不开二维码的邮件客户端 */
       verify: { code, digest: digest.slice(0, 16), url, qr: await this.qrDataUrl(url) },
+      // 纸面上也要能看到"这份盖了机构章没有"，客户拿到纸第一眼就找得到
+      seal: { provider: r.seal_provider ?? null, value: r.seal ?? null, at: r.issued_at ?? null },
     };
   }
 
@@ -1837,6 +1952,13 @@ export class LimsService implements OnModuleInit {
     }));
     const status = r.status as ReportStatus;
     const reasons: string[] = [];
+    // 机构签章复核：库里三要素重算一遍，和签发时存的那条比
+    let sealCheck: { provider: string; value: string | null; ok: boolean | null } = { provider: r.seal_provider ?? '', value: r.seal ?? null, ok: null };
+    if (r.seal && r.issued_at) {
+      const expect = sealOf(r.no, digest.slice(0, 16), r.issued_at);
+      if (expect) sealCheck.ok = expect.value === r.seal;
+      if (sealCheck.ok === false) reasons.push('机构签章校验不通过：签发时间或内容摘要与签章不符');
+    }
     if (digestMatch === false) reasons.push('内容指纹与二维码不一致：这份文件被改动过，不是本系统签发的原件');
     if (status === 'void') reasons.push('这份报告已作废，内容仍可查，但不能再作为有效报告使用');
     if (status !== 'approved' && status !== 'void') reasons.push(`报告尚未签发（当前：${REPORT_STATUS_LABEL[status] ?? status}）`);
@@ -1860,6 +1982,7 @@ export class LimsService implements OnModuleInit {
       conclusion: r.conclusion,
       digest,
       digestMatch,
+      seal: sealCheck,
       signs,
       chainOk: this.signs(r.id, 'report').chainOk,
     };
@@ -1902,13 +2025,16 @@ export class LimsService implements OnModuleInit {
         `sig-${randomUUID().slice(0, 8)}`, TENANT, 'report', id, stepKey, actor.id ?? '-', actor.account ?? '-',
         actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t, image,
       );
+      const issuedAt = rule.to === 'approved' ? t : null;
+      const seal = issuedAt ? sealOf(r.no, sha1Full(r.snapshot).slice(0, 16), issuedAt) : null;
       this.db.run(
-        'UPDATE lims_report SET status = ?, issued_at = ?, updated_at = ? WHERE id = ?',
-        rule.to, rule.to === 'approved' ? t : null, t, id,
+        'UPDATE lims_report SET status = ?, issued_at = ?, updated_at = ?, seal = COALESCE(?, seal), seal_provider = COALESCE(?, seal_provider) WHERE id = ?',
+        rule.to, issuedAt, t, seal?.value ?? null, seal?.provider ?? null, id,
       );
     });
     this.audit('report', id, `report.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor?.account ?? '-');
-    return { id, step: stepKey, status: rule.to, hash };
+    const sealed = this.db.get<any>('SELECT seal, seal_provider FROM lims_report WHERE id = ?', id);
+    return { id, step: stepKey, status: rule.to, hash, seal: sealed?.seal ?? null, sealProvider: sealed?.seal_provider ?? null };
   }
 
   /**

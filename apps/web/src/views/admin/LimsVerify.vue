@@ -103,6 +103,12 @@ onMounted(() => { if (no.value.trim()) lookup(); });
             <span>签名链</span>
             <b>{{ result.chainOk ? '完整' : '不完整，请立即联系出具机构' }}</b>
           </div>
+          <div>
+            <span>机构签章</span>
+            <b v-if="result.seal?.ok === true">已签章 · {{ result.seal.provider }}</b>
+            <b v-else-if="result.seal?.ok === false">签章不符，勿采信</b>
+            <b v-else>未启用（仅手写签名 + 指纹）</b>
+          </div>
         </div>
 
         <div class="v-signs">
@@ -155,7 +161,7 @@ onMounted(() => { if (no.value.trim()) lookup(); });
 .v-meta div { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; border-bottom: 1px dashed #e3ebf3; }
 .v-meta dt { font-size: 11px; color: #7c92a8; }
 .v-meta dd { margin: 0; font-size: 13px; font-weight: 600; }
-.v-digest { margin: 10px 18px 0; padding: 12px 14px; display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 12px; background: #f6f9fc; border-radius: 8px; }
+.v-digest { margin: 10px 18px 0; padding: 12px 14px; display: grid; grid-template-columns: 1.3fr 1fr 1fr 1.3fr; gap: 12px; background: #f6f9fc; border-radius: 8px; }
 .v-digest div { display: flex; flex-direction: column; gap: 3px; }
 .v-digest span { font-size: 11px; color: #7c92a8; }
 .v-digest b { font-size: 13px; }

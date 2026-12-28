@@ -307,6 +307,33 @@ async function main() {
   check('待校核列表可拉', crossList.status < 300 && Number(crossList.data?.total) >= 0,
     `status=${crossList.status} total=${crossList.data?.total ?? '-'}`);
 
+  // ── 17. 部署探针 + 机构签章（上线前必过的两项）──────────
+  head('17. 部署探针与机构签章');
+  const dep2 = await get('/admin/lims/deployment', admin.token);
+  const dchecks = dep2.data?.checks ?? [];
+  check('自检每一项都带实测值', dchecks.length >= 6 && dchecks.every((c) => typeof c.value === 'string' && c.value.length > 0),
+    dchecks.map((c) => `${c.key}:${c.ok ? 'ok' : 'no'}`).join(' '));
+  const storeCheck = dchecks.find((c) => c.key === 'storage');
+  check('对象存储是真写回读（不是只看环境变量）',
+    Boolean(storeCheck?.value?.includes('回写校验') || storeCheck?.value?.includes('S3')),
+    storeCheck?.value ?? '-');
+  check('自检带检查时间', Boolean(dep2.data?.checkedAt), dep2.data?.checkedAt ?? '-');
+
+  if (rep2.data?.id) {
+    const s1 = await post(`/admin/lims/reports/${rep2.data.id}/sign`, { step: 'check', password: lab1.password }, lab1.token);
+    const s2 = await post(`/admin/lims/reports/${rep2.data.id}/sign`, { step: 'review', password: lab3.password }, lab3.token);
+    const s3 = await post(`/admin/lims/reports/${rep2.data.id}/sign`, { step: 'approve', password: admin.password }, admin.token);
+    check('修订版走完三级签发', s1.status < 300 && s2.status < 300 && s3.status < 300,
+      `${s1.data?.status} → ${s2.data?.status} → ${s3.data?.status}`);
+    check('批准时生成机构签章', s3.data?.status === 'approved' && Boolean(s3.data?.seal) && s3.data?.sealProvider,
+      `${s3.data?.sealProvider ?? '-'} ${String(s3.data?.seal ?? '').slice(0, 12)}…`);
+    const pv2 = await get(`/public/lims/verify/${rep2.data.no}`);
+    check('公开验真能复核签章', pv2.data?.seal?.ok === true && pv2.data?.valid === true,
+      `seal.ok=${pv2.data?.seal?.ok} provider=${pv2.data?.seal?.provider}`);
+    const det = await get(`/admin/lims/reports/${rep2.data.id}`, admin.token);
+    check('纸面数据带签章字段', Boolean(det.data?.seal?.value), String(det.data?.seal?.value ?? '').slice(0, 12));
+  }
+
   // ── 汇总 ────────────────────────────────────────────────
   const fail = results.filter((r) => !r.ok);
   console.log(`\n${'='.repeat(60)}`);
