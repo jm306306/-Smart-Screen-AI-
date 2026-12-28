@@ -61,8 +61,32 @@ export class LimsController {
   }
 
   @Get('signs')
-  signs(@Query('targetId') targetId: string) {
-    return this.lims.signs(String(targetId ?? ''));
+  signs(@Query('targetId') targetId: string, @Query('targetType') targetType?: string) {
+    return this.lims.signs(String(targetId ?? ''), targetType === 'report' ? 'report' : 'task');
+  }
+
+  @Get('reports')
+  reports(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listReports({ status: q.status, keyword: q.keyword, limit: q.limit });
+  }
+
+  @Post('reports')
+  createReport(@Body() body: any, @Req() req: any) {
+    return this.lims.createReport(body, this.who(req));
+  }
+
+  @Get('reports/:id')
+  reportDetail(@Param('id') id: string) {
+    return this.lims.reportDetail(id);
+  }
+
+  @Post('reports/:id/sign')
+  signReport(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.signReport(id, body, {
+      id: u.sub, account: u.account, name: u.name,
+      perms: u.role === 'admin' ? ['*'] : u.perms,
+    });
   }
 
   @Get('audit')

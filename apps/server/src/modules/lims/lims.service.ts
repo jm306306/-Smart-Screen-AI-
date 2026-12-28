@@ -41,8 +41,30 @@ export const SIGN_STEPS: Array<{
   { step: 'approve', label: '批准', perm: 'lims:task:approve', from: 'reviewed', to: 'approved' },
 ];
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS lims_standard (
+/** 报告状态机：编制（本系统里"编制"就是生成）→ 校核 → 审核 → 签发 */
+export const REPORT_FLOW = ['draft', 'checked', 'reviewed', 'approved'] as const;
+export type ReportStatus = (typeof REPORT_FLOW)[number];
+
+export const REPORT_STATUS_LABEL: Record<ReportStatus, string> = {
+  draft: '待校核',
+  checked: '待审核',
+  reviewed: '待批准',
+  approved: '已签发',
+};
+
+/**
+ * 报告签字步骤。和检测任务分表配置，因为报告签字看的是一整份"结果集合"，
+ * 而且客户常要求"报告必须由授权签字人批"，权限口径和数据签字不一样。
+ */
+export const REPORT_STEPS: Array<{
+  step: string; label: string; perm: string; from: ReportStatus; to: ReportStatus;
+}> = [
+  { step: 'check', label: '校核', perm: 'lims:report:check', from: 'draft', to: 'checked' },
+  { step: 'review', label: '审核', perm: 'lims:report:review', from: 'checked', to: 'reviewed' },
+  { step: 'approve', label: '批准', perm: 'lims:report:approve', from: 'reviewed', to: 'approved' },
+];
+
+const SCHEMA = `CREATE TABLE IF NOT EXISTS lims_standard (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
   code TEXT NOT NULL,
@@ -134,6 +156,28 @@ CREATE TABLE IF NOT EXISTS lims_task (
   updated_at TEXT NOT NULL
 );
 
+-- 报告：签发时把当时的样品与结果"拍平"进 snapshot。
+-- 之后再改检测数据，报告仍然是客户手上那一版（这是报告和任务表必须分开的原因）。
+CREATE TABLE IF NOT EXISTS lims_report (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  no TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  client TEXT NOT NULL,
+  contract_no TEXT,
+  category_name TEXT,
+  standard_code TEXT,
+  status TEXT NOT NULL DEFAULT 'draft',    -- draft / checked / reviewed / approved
+  conclusion TEXT,
+  note TEXT,
+  snapshot TEXT NOT NULL,                  -- 冻结的样品+结果 JSON
+  issued_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS lims_sign (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -173,6 +217,7 @@ CREATE TABLE IF NOT EXISTS lims_seq (
 
 CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
+CREATE INDEX IF NOT EXISTS idx_lims_report_status ON lims_report(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
 CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
 `;
@@ -272,7 +317,7 @@ export class LimsService implements OnModuleInit {
   private ensureLabOrg(): void {
     const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-lab'");
     // admin:console 是"能不能进后台"的开关（/api/admin/bootstrap 要它），其余是实验室域菜单与动作权限
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:audit'];
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit'];
     if (!role) {
       this.db.run(
         'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
@@ -348,8 +393,10 @@ export class LimsService implements OnModuleInit {
     const counts = this.db.get<any>(
       `SELECT (SELECT COUNT(*) FROM lims_entrust WHERE tenant_id = ?) AS entrusts,
               (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ?) AS samples,
-              (SELECT COUNT(*) FROM lims_sign WHERE tenant_id = ?) AS signs`,
-      TENANT, TENANT, TENANT,
+              (SELECT COUNT(*) FROM lims_sign WHERE tenant_id = ?) AS signs,
+              (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ?) AS reports,
+              (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS reportsApproved`,
+      TENANT, TENANT, TENANT, TENANT, TENANT,
     );
     return {
       categories, items,
@@ -373,7 +420,11 @@ export class LimsService implements OnModuleInit {
               (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS sampleCount,
               (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id) AS taskCount,
               (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id AND t.status = 'approved') AS approvedCount,
-              (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id AND t.judge = 'fail') AS failCount
+              (SELECT COUNT(*) FROM lims_task t WHERE t.entrust_id = e.id AND t.judge = 'fail') AS failCount,
+              (SELECT r.no FROM lims_report r WHERE r.entrust_id = e.id AND r.status <> 'void'
+                ORDER BY r.created_at DESC LIMIT 1) AS reportNo,
+              (SELECT r.status FROM lims_report r WHERE r.entrust_id = e.id AND r.status <> 'void'
+                ORDER BY r.created_at DESC LIMIT 1) AS reportStatus
          FROM lims_entrust e
         WHERE ${where.join(' AND ')}
         ORDER BY e.created_at DESC LIMIT ${limit}`, ...params,
@@ -383,6 +434,8 @@ export class LimsService implements OnModuleInit {
         id: r.id, no: r.no, client: r.client, contractNo: r.contract_no, bizType: r.biz_type,
         status: r.status, dueAt: r.due_at, note: r.note, createdAt: r.created_at,
         sampleCount: r.sampleCount, taskCount: r.taskCount, approvedCount: r.approvedCount, failCount: r.failCount,
+        // 已经有报告的单子不能再选：不然点进去才被 400 拦下来
+        reportNo: r.reportNo ?? null, reportStatus: r.reportStatus ?? null,
       })),
     };
   }
@@ -454,9 +507,9 @@ export class LimsService implements OnModuleInit {
     };
   }
 
-  signs(targetId: string) {
+  signs(targetId: string, targetType = 'task') {
     const rows = this.db.all<any>(
-      `SELECT * FROM lims_sign WHERE tenant_id = ? AND target_type = 'task' AND target_id = ? ORDER BY signed_at`, TENANT, targetId,
+      `SELECT * FROM lims_sign WHERE tenant_id = ? AND target_type = ? AND target_id = ? ORDER BY signed_at`, TENANT, targetType, targetId,
     );
     let prev = '';
     let ok = true;
@@ -640,6 +693,182 @@ export class LimsService implements OnModuleInit {
     });
     this.audit('task', taskId, `task.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor.account ?? '-');
     return { id: taskId, step: stepKey, status: rule.to, payloadHash, hash };
+  }
+
+  // ── 报告 ────────────────────────────────────────────────────
+
+  /**
+   * 生成报告 = 把任务单下的样品与结果"拍平"成快照。
+   *
+   * 为什么必须冻结：客户拿到的报告是纸/PDF，它描述的是"签发那一刻的数据"。
+   * 如果报告页每次实时去查任务表，等哪天真走了变更申请，老报告会跟着变——
+   * 那客户手里的那份就对不上了。所以 snapshot 存 JSON，签发后不再回查。
+   */
+  createReport(body: any, actor: { id?: string; account?: string; name?: string }) {
+    const entrustId = String(body?.entrustId ?? '').trim();
+    const entrust = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
+    if (!entrust) throw new BadRequestException('任务单不存在');
+    const tasks = this.db.all<any>(
+      `SELECT t.*, s.code AS sampleCode, s.name AS sampleName, s.kind AS sampleKind,
+              i.code AS itemCode, i.name AS itemName, i.unit AS itemUnit,
+              i.limit_op AS limitOp, i.limit_value AS limitValue,
+              m.code AS methodCode, m.name AS methodName,
+              c.name AS categoryName, st.code AS standardCode
+         FROM lims_task t
+         JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_item i ON i.id = t.item_id
+         LEFT JOIN lims_method m ON m.id = i.method_id
+         LEFT JOIN lims_category c ON c.id = i.category_id
+         LEFT JOIN lims_standard st ON st.id = c.standard_id
+        WHERE t.entrust_id = ? ORDER BY s.code, i.sort`, entrustId,
+    );
+    if (!tasks.length) throw new BadRequestException('这个任务单下没有检测任务');
+    // 一张单只能有一份有效报告：再出就是"修订版"，得先把旧的作废，否则客户手里会同时有两份内容不同的正式报告
+    const exist = this.db.get<any>(
+      "SELECT no, status FROM lims_report WHERE tenant_id = ? AND entrust_id = ? AND status <> 'void' ORDER BY created_at DESC LIMIT 1",
+      TENANT, entrustId,
+    );
+    if (exist) {
+      throw new BadRequestException(`这张单已经有报告 ${exist.no}（${exist.status === 'approved' ? '已签发' : '在签'}），同一张单不能出第二份；要重出先作废旧报告`);
+    }
+    const notApproved = tasks.filter((t) => t.status !== 'approved');
+    if (notApproved.length) {
+      throw new BadRequestException(
+        `还有 ${notApproved.length} 条检测任务未批准（${notApproved.slice(0, 3).map((t) => `${t.sampleCode}/${t.itemName}`).join('、')}${notApproved.length > 3 ? ' 等' : ''}），报告不能先于数据签发`,
+      );
+    }
+    const sampleMap = new Map<string, any>();
+    for (const t of tasks) {
+      if (!sampleMap.has(t.sample_id)) {
+        sampleMap.set(t.sample_id, { code: t.sampleCode, name: t.sampleName, kind: t.sampleKind, rows: [] });
+      }
+      sampleMap.get(t.sample_id).rows.push({
+        itemCode: t.itemCode, itemName: t.itemName, methodCode: t.methodCode, methodName: t.methodName,
+        unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
+        result: t.result, judge: t.judge, analyst: t.analyst,
+      });
+    }
+    const pass = tasks.filter((t) => t.judge === 'pass').length;
+    const fail = tasks.filter((t) => t.judge === 'fail').length;
+    const na = tasks.length - pass - fail;
+    const conclusion = `共检 ${tasks.length} 项：合格 ${pass} 项${fail ? `，超标 ${fail} 项` : ''}${na ? `，未判定 ${na} 项` : ''}。`
+      + (fail ? '超标项见结果表，建议按合同约定启动复检或整改。' : '所检项目均符合所依据标准的限值要求。');
+    const snapshot = {
+      entrustNo: entrust.no,
+      client: entrust.client,
+      contractNo: entrust.contract_no,
+      bizType: entrust.biz_type,
+      dueAt: entrust.due_at,
+      categoryName: tasks[0].categoryName,
+      standardCode: tasks[0].standardCode,
+      samples: [...sampleMap.values()],
+      stats: { total: tasks.length, pass, fail, na },
+    };
+    const t = now();
+    const no = this.nextNo('BG');
+    const id = `rpt-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      'INSERT INTO lims_report (id, tenant_id, no, entrust_id, title, client, contract_no, category_name, standard_code, status, conclusion, note, snapshot, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, no, entrustId, `${entrust.client} 检测报告`, entrust.client, entrust.contract_no,
+      snapshot.categoryName, snapshot.standardCode, 'draft', conclusion,
+      String(body?.note ?? '').trim() || null, JSON.stringify(snapshot), actor?.name ?? '-', t, t,
+    );
+    this.audit('report', id, 'report.create', { no, entrustNo: entrust.no, client: entrust.client, total: tasks.length, fail }, actor?.account ?? '-');
+    return { id, no, conclusion, stats: snapshot.stats };
+  }
+
+  listReports(q: { status?: string; keyword?: string; limit?: string }) {
+    const where = ['r.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('r.status = ?'); params.push(q.status); }
+    if (q.keyword) {
+      where.push('(r.no LIKE ? OR r.client LIKE ? OR r.contract_no LIKE ? OR e.no LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k, k);
+    }
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
+    const rows = this.db.all<any>(
+      `SELECT r.*, e.no AS entrustNo,
+              (SELECT COUNT(*) FROM lims_sign g WHERE g.target_type = 'report' AND g.target_id = r.id) AS signCount,
+              (SELECT g.signer_name FROM lims_sign g WHERE g.target_type = 'report' AND g.target_id = r.id ORDER BY g.signed_at DESC LIMIT 1) AS lastSigner
+         FROM lims_report r LEFT JOIN lims_entrust e ON e.id = r.entrust_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY r.created_at DESC LIMIT ${limit}`, ...params,
+    );
+    return {
+      rows: rows.map((r) => {
+        const snap = JSON.parse(r.snapshot || '{}');
+        return {
+          id: r.id, no: r.no, entrustId: r.entrust_id, entrustNo: r.entrustNo,
+          title: r.title, client: r.client, contractNo: r.contract_no,
+          categoryName: r.category_name, standardCode: r.standard_code,
+          status: r.status, conclusion: r.conclusion, issuedAt: r.issued_at,
+          createdAt: r.created_at, signCount: r.signCount, lastSigner: r.lastSigner,
+          stats: snap.stats ?? null,
+        };
+      }),
+      labels: REPORT_STATUS_LABEL,
+      steps: REPORT_STEPS,
+    };
+  }
+
+  reportDetail(id: string) {
+    const r = this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!r) throw new NotFoundException('报告不存在');
+    return {
+      id: r.id, no: r.no, entrustId: r.entrust_id, title: r.title, client: r.client,
+      contractNo: r.contract_no, categoryName: r.category_name, standardCode: r.standard_code,
+      status: r.status, conclusion: r.conclusion, note: r.note,
+      issuedAt: r.issued_at, createdAt: r.created_at, createdBy: r.created_by,
+      snapshot: JSON.parse(r.snapshot || '{}'),
+      signs: this.signs(id, 'report').rows,
+      labels: REPORT_STATUS_LABEL,
+      steps: REPORT_STEPS,
+    };
+  }
+
+  /** 报告签名：与任务签名同一套规矩（重输密码 + 四眼 + 内容绑定），只是绑的是整份快照 */
+  signReport(id: string, body: any, actor: { id?: string; account?: string; name?: string; perms?: string[] }) {
+    const stepKey = String(body?.step ?? '');
+    const rule = REPORT_STEPS.find((s) => s.step === stepKey);
+    if (!rule) throw new BadRequestException('未知的报告签字步骤');
+    const isAdmin = Array.isArray(actor?.perms) && actor!.perms!.includes('*');
+    if (!isAdmin && actor?.perms && !actor.perms.includes(rule.perm)) {
+      throw new ForbiddenException(`没有「${rule.label}」权限`);
+    }
+    const r = this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!r) throw new NotFoundException('报告不存在');
+    if (r.status !== rule.from) {
+      throw new BadRequestException(`当前状态是「${REPORT_STATUS_LABEL[r.status as ReportStatus]}」，${rule.label}要求先到「${REPORT_STATUS_LABEL[rule.from]}」`);
+    }
+    const last = this.db.get<any>(
+      "SELECT * FROM lims_sign WHERE target_type = 'report' AND target_id = ? ORDER BY signed_at DESC LIMIT 1", id,
+    );
+    if (last && actor?.id && last.signer_id === actor.id) {
+      const lastLabel = REPORT_STEPS.find((x) => x.step === last.step)?.label ?? last.step;
+      throw new ForbiddenException(`「${lastLabel}」和「${rule.label}」不能由同一人签（四眼原则）`);
+    }
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
+
+    const t = now();
+    const payloadHash = sha1(JSON.stringify({ reportId: id, step: stepKey, snapshot: sha1(r.snapshot) }));
+    const prevHash = last?.hash ?? '';
+    const hash = sha1([prevHash, payloadHash, actor.id, t].join('|'));
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        `sig-${randomUUID().slice(0, 8)}`, TENANT, 'report', id, stepKey, actor.id ?? '-', actor.account ?? '-',
+        actor.name ?? '-', String(body?.reason ?? '').trim() || null, payloadHash, prevHash, hash, t,
+      );
+      this.db.run(
+        'UPDATE lims_report SET status = ?, issued_at = ?, updated_at = ? WHERE id = ?',
+        rule.to, rule.to === 'approved' ? t : null, t, id,
+      );
+    });
+    this.audit('report', id, `report.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor?.account ?? '-');
+    return { id, step: stepKey, status: rule.to, hash };
   }
 
   // ── 内部工具 ────────────────────────────────────────────────

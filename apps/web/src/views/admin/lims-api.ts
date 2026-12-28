@@ -50,6 +50,8 @@ export interface EntrustRow {
   id: string; no: string; client: string; contractNo: string | null; bizType: string;
   status: string; dueAt: string | null; note: string | null; createdAt: string;
   sampleCount: number; taskCount: number; approvedCount: number; failCount: number;
+  /** 已存在有效报告时回填单号，前端据此禁掉"再出一份" */
+  reportNo?: string | null; reportStatus?: string | null;
 }
 
 export interface TaskRow {
@@ -67,6 +69,28 @@ export interface SignRow {
   reason: string | null; payloadHash: string; hash: string; signedAt: string;
 }
 
+export interface ReportRow {
+  id: string; no: string; entrustId: string; entrustNo: string; title: string;
+  client: string; contractNo: string | null; categoryName: string | null; standardCode: string | null;
+  status: string; conclusion: string | null; issuedAt: string | null; createdAt: string;
+  signCount: number; lastSigner: string | null;
+  stats: { total: number; pass: number; fail: number; na: number } | null;
+}
+export interface ReportSnapshot {
+  entrustNo: string; client: string; contractNo: string | null; bizType: string; dueAt: string | null;
+  categoryName: string; standardCode: string; stats: { total: number; pass: number; fail: number; na: number };
+  samples: Array<{
+    code: string; name: string; kind: string;
+    rows: Array<{ itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
+  }>;
+}
+export interface ReportDetail {
+  id: string; no: string; entrustId: string; title: string; client: string; contractNo: string | null;
+  categoryName: string | null; standardCode: string | null; status: string; conclusion: string | null;
+  note: string | null; issuedAt: string | null; createdAt: string; createdBy: string | null;
+  snapshot: ReportSnapshot; signs: SignRow[];
+  labels: Record<string, string>; steps: LimsSignStep[];
+}
 export interface AuditRow {
   id: string; entity: string; entityId: string | null; action: string;
   detail: string | null; actor: string | null; createdAt: string; hash: string;
@@ -109,6 +133,23 @@ export const limsApi = {
       `/api/admin/lims/audit?${p}`,
     );
   },
+  reports: (q: { status?: string; keyword?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.status) p.set('status', q.status);
+    if (q.keyword) p.set('keyword', q.keyword);
+    return req<{ rows: ReportRow[]; labels: Record<string, string>; steps: LimsSignStep[] }>(
+      `/api/admin/lims/reports${p.toString() ? `?${p}` : ''}`,
+    );
+  },
+  createReport: (body: { entrustId: string; note?: string }) =>
+    req<{ id: string; no: string; conclusion: string; stats: { total: number; pass: number; fail: number } }>(
+      '/api/admin/lims/reports', { method: 'POST', body: JSON.stringify(body) },
+    ),
+  reportDetail: (id: string) => req<ReportDetail>(`/api/admin/lims/reports/${id}`),
+  signReport: (id: string, step: string, password: string, reason: string) =>
+    req<{ step: string; status: string; hash: string }>(`/api/admin/lims/reports/${id}/sign`, {
+      method: 'POST', body: JSON.stringify({ step, password, reason }),
+    }),
   verifyAudit: () => req<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number }>(
     '/api/admin/lims/audit/verify', { method: 'POST' },
   ),

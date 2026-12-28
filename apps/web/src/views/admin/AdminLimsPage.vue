@@ -15,19 +15,20 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
-type Tab = 'entrusts' | 'tasks' | 'audit';
+type Tab = 'entrusts' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
 const tab = computed<Tab>(() => {
   const seg = route.path.split('/').pop() ?? 'entrusts';
-  return (['entrusts', 'tasks', 'audit'].includes(seg) ? seg : 'entrusts') as Tab;
+  return (['entrusts', 'tasks', 'reports', 'audit'].includes(seg) ? seg : 'entrusts') as Tab;
 });
 
-const TITLE: Record<Tab, string> = { entrusts: '委托任务单', tasks: '检测任务', audit: '审计与签名' };
+const TITLE: Record<Tab, string> = { entrusts: '委托任务单', tasks: '检测任务', reports: '报告管理', audit: '审计与签名' };
 const DESC: Record<Tab, string> = {
   entrusts: '一个任务单 = 一批样品 × 一组检测项。样品编号、任务单号按编号规则自动生成，不手填。',
   tasks: '录入结果 → 校核 → 审核 → 批准。每一步签名都要重新输自己的登录密码，且必须是不同的人。',
+  reports: '数据全部批准后才能生成报告；报告生成时冻结快照，之后数据再怎么变，客户手上这份不变。',
   audit: '所有写操作只追加、按哈希链串起来；签名单独绑"签名时点的结果内容"，事后改数会被验出来。',
 };
 
@@ -37,6 +38,8 @@ const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
 const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
+const reports = ref<ReportRow[]>([]);
+const reportLabels = ref<Record<string, string>>({ draft: '待校核', checked: '待审核', reviewed: '待批准', approved: '已签发' });
 const auditRows = ref<AuditRow[]>([]);
 const auditVerify = ref<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } | null>(null);
 const loading = ref(false);
@@ -58,6 +61,7 @@ const statsLine = computed(() => {
     { label: '待录入', value: s.pending },
     { label: '待签', value: (s.entered ?? 0) + (s.crossed ?? 0) + (s.reviewed ?? 0) },
     { label: '已批准', value: s.approved },
+    { label: '报告', value: (s as any).reports ?? 0 },
     { label: '超标', value: s.fail, tone: s.fail ? 'st-alarm' : '' },
   ];
 });
@@ -75,6 +79,10 @@ async function load() {
       entrusts.value = (await limsApi.entrusts({ keyword: keyword.value.trim() || undefined })).rows;
     } else if (tab.value === 'tasks') {
       tasks.value = (await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined })).rows;
+    } else if (tab.value === 'reports') {
+      const res = await limsApi.reports({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
+      reports.value = res.rows;
+      reportLabels.value = res.labels;
     } else {
       const res = await limsApi.audit({ action: actionFilter.value || undefined, limit: 200 });
       auditRows.value = res.rows;
@@ -152,25 +160,123 @@ async function saveResult(t: TaskRow) {
   }
 }
 
+// ── 报告 ────────────────────────────────────────────────────
+const gen = reactive({ open: false, error: '', saving: false, entrustId: '', note: '', options: [] as EntrustRow[] });
+async function openGen() {
+  gen.open = true; gen.error = ''; gen.saving = false; gen.entrustId = ''; gen.note = '';
+  try {
+    // 只有"检测项全部批准"的单子能出报告——列表里先把不能出的置灰，别让人点了才报错
+    gen.options = (await limsApi.entrusts({})).rows;
+    // 默认选中第一张能出报告的单子：不然点"生成"只回一句"先选一张"，人还得自己找哪张能选
+    gen.entrustId = gen.options.find((e) => !e.reportNo && e.approvedCount === e.taskCount)?.id ?? '';
+  } catch (e: any) {
+    gen.error = e?.message ?? '任务单加载失败';
+  }
+}
+async function submitGen() {
+  if (!gen.entrustId) {
+    gen.error = !gen.options.length
+      ? '还没有任务单，先去建一张'
+      : gen.options.every((e) => e.reportNo) ? '这些单都已经有报告了，要重出先作废旧报告'
+        : '没有可出报告的单：检测项还没全部批准，或已经出过报告';
+    return;
+  }
+  gen.saving = true; gen.error = '';
+  try {
+    const res = await limsApi.createReport({ entrustId: gen.entrustId, note: gen.note.trim() });
+    gen.open = false;
+    say(`报告 ${res.no} 已生成：${res.stats.total} 项、合格 ${res.stats.pass} 项${res.stats.fail ? `、超标 ${res.stats.fail} 项` : ''}`);
+    await reloadAll();
+    await openReport({ id: res.id } as ReportRow);
+  } catch (e: any) {
+    gen.error = e?.message ?? '生成失败';
+  } finally {
+    gen.saving = false;
+  }
+}
+const rpt = reactive({ open: false, loading: false, data: null as ReportDetail | null });
+async function openReport(row: ReportRow) {
+  rpt.open = true; rpt.loading = true; rpt.data = null;
+  try {
+    rpt.data = await limsApi.reportDetail(row.id);
+  } catch (e: any) {
+    say(e?.message ?? '报告加载失败');
+    rpt.open = false;
+  } finally {
+    rpt.loading = false;
+  }
+}
+function signOf(step: string) {
+  return rpt.data?.signs.find((x) => x.step === step) ?? null;
+}
+/**
+ * 打印走一个独立 iframe，而不是 window.print()：
+ * 后台页面是深色壳 + 固定定位弹窗，直接打印会把壳的布局带进纸张，
+ * 794px 的纸放到 A4 可打印区里必被裁右边。iframe 里只有这一张纸，宽高就是 A4。
+ */
+function printReport() {
+  const el = document.querySelector('.paper');
+  if (!el || !rpt.data) return;
+  const css = [...document.styleSheets].map((sheet) => {
+    try { return [...sheet.cssRules].map((r) => r.cssText).join('\n'); } catch { return ''; }
+  }).join('\n');
+  const f = document.createElement('iframe');
+  f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:794px;height:1123px;border:0;opacity:0;pointer-events:none;';
+  document.body.appendChild(f);
+  const d = f.contentDocument;
+  if (!d) { f.remove(); say('打印失败：拿不到打印文档'); return; }
+  d.open();
+  d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${rpt.data.no}</title><style>${css}
+    @page { size: A4; margin: 0 }
+    html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
+    .paper { width: 794px !important; box-sizing: border-box !important; margin: 0 !important;
+      box-shadow: none !important; padding: 46px 52px 36px !important; }
+  </style></head><body>${el.outerHTML}</body></html>`);
+  d.close();
+  const win = f.contentWindow;
+  if (!win) { f.remove(); say('打印失败：拿不到打印窗口'); return; }
+  setTimeout(() => {
+    win.focus();
+    win.print();
+    // 打印对话框关掉之后 iframe 里还留着整张报告，等一会儿再收
+    setTimeout(() => f.remove(), 60000);
+  }, 300);
+}
+
 // ── 签名 ────────────────────────────────────────────────────
 const sign = reactive({
   open: false, error: '', saving: false, password: '', reason: '',
-  task: null as TaskRow | null, step: '', label: '',
+  kind: 'task' as 'task' | 'report',
+  task: null as TaskRow | null, report: null as ReportDetail | null, step: '', label: '',
 });
 function openSign(t: TaskRow, step: string, label: string) {
   sign.open = true; sign.error = ''; sign.password = ''; sign.reason = '';
-  sign.task = t; sign.step = step; sign.label = label;
+  sign.kind = 'task'; sign.task = t; sign.report = null; sign.step = step; sign.label = label;
+}
+function openReportSign(step: string, label: string) {
+  sign.open = true; sign.error = ''; sign.password = ''; sign.reason = '';
+  sign.kind = 'report'; sign.task = null; sign.report = rpt.data; sign.step = step; sign.label = label;
 }
 async function submitSign() {
-  if (!sign.task) return;
+  if (sign.kind === 'task' ? !sign.task : !sign.report) return;
   sign.error = '';
   if (!sign.password) { sign.error = '请输入登录密码'; return; }
   sign.saving = true;
   try {
-    const res = await limsApi.sign(sign.task.id, sign.step, sign.password, sign.reason.trim());
-    sign.open = false;
-    say(`${sign.label}完成，状态：${labels.value[res.status] ?? res.status}（签名 ${res.hash.slice(0, 8)}…）`);
-    await reloadAll();
+    if (sign.kind === 'report') {
+      const res = await limsApi.signReport(sign.report!.id, sign.step, sign.password, sign.reason.trim());
+      sign.open = false;
+      say(`报告${sign.label}完成，状态：${reportLabels.value[res.status] ?? res.status}`);
+      await reloadAll();
+      await openReport({ id: sign.report!.id } as ReportRow);
+    } else {
+      const res = await limsApi.sign(sign.task!.id, sign.step, sign.password, sign.reason.trim());
+      sign.open = false;
+      say(`${sign.label}完成，状态：${labels.value[res.status] ?? res.status}（签名 ${res.hash.slice(0, 8)}…）`);
+      await reloadAll();
+      if (rpt.open && rpt.data) await openReport({ id: rpt.data.id } as ReportRow);
+    }
   } catch (e: any) {
     sign.error = e?.message ?? '签名失败';
   } finally {
@@ -182,6 +288,13 @@ async function submitSign() {
 function blockedReason(t: TaskRow) {
   if (!t.lastSigner) return '';
   return t.lastSigner === me.name ? `上一步是「${t.lastSigner}」签的，四眼原则要求换人` : '';
+}
+/** 报告也走同一条四眼规则：上一步是本人签的，下一步按钮就置灰 */
+function reportBlocked() {
+  // 已签发就没有下一步了，别把"换人"提示留在页脚
+  if (!rpt.data || rpt.data.status === 'approved') return '';
+  const last = rpt.data?.signs[rpt.data.signs.length - 1];
+  return last && last.signerName === me.name ? `上一步是「${last.signerName}」签的，四眼原则要求换人` : '';
 }
 
 // ── 签名链 / 审计 ───────────────────────────────────────────
@@ -255,6 +368,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         </div>
         <button class="btn ghost" :class="{ loading }" @click="reloadAll">刷新</button>
         <button v-if="tab === 'entrusts' && can('lims:entrust:create')" class="btn primary" @click="openCreate">＋ 新建任务单</button>
+        <button v-if="tab === 'reports' && can('lims:report:create')" class="btn primary" @click="openGen">＋ 生成报告</button>
         <button v-if="tab === 'audit'" class="btn ghost" :class="{ loading: verifying }" @click="verifyChain">校验审计链</button>
       </div>
     </div>
@@ -360,6 +474,53 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       </div>
     </template>
 
+    <!-- 报告 -->
+    <template v-else-if="tab === 'reports'">
+      <div class="filters">
+        <button v-for="f in [['', '全部'], ['draft', '待校核'], ['checked', '待审核'], ['reviewed', '待批准'], ['approved', '已签发']]" :key="f[0]"
+          class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
+        <span class="grow" />
+        <span class="muted">共 {{ reports.length }} 份</span>
+      </div>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th style="width: 150px">报告编号</th>
+              <th style="width: 200px">委托单位</th>
+              <th style="width: 150px">任务单 / 合同</th>
+              <th style="width: 108px">类别 / 标准</th>
+              <th style="width: 132px">项目</th>
+              <th style="width: 96px">状态</th>
+              <th style="width: 96px">签发</th>
+              <th style="width: 150px">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in reports" :key="r.id">
+              <td class="mono sm">{{ r.no }}</td>
+              <td>
+                <div class="sub" :title="r.client">{{ r.client }}</div>
+                <div class="muted sm">{{ r.contractNo || '无合同号' }}</div>
+              </td>
+              <td class="sm muted">{{ r.entrustNo }}</td>
+              <td class="sm">{{ r.categoryName || '—' }}<div class="muted sm">{{ r.standardCode || '—' }}</div></td>
+              <td class="sm">
+                {{ r.stats?.total ?? '—' }} 项
+                <span v-if="r.stats?.fail" class="st-alarm"> · 超标 {{ r.stats.fail }}</span>
+              </td>
+              <td><span class="badge" :class="r.status === 'approved' ? 'st-ok' : 'st-warn'">{{ reportLabels[r.status] ?? r.status }}</span></td>
+              <td class="sm muted">{{ r.issuedAt || '—' }}</td>
+              <td class="ops">
+                <button class="btn mini" @click="openReport(r)">查看 / 打印</button>
+              </td>
+            </tr>
+            <tr v-if="!reports.length && !loading"><td colspan="8" class="empty">还没有报告。数据全部批准后点「生成报告」</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </template>
+
     <!-- 审计 -->
     <template v-else>
       <div class="verify" :class="auditVerify?.ok ? 'good' : 'bad'">
@@ -393,6 +554,107 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         </table>
       </div>
     </template>
+
+    <!-- 生成报告 -->
+    <div v-if="gen.open" class="mask" @click.self="gen.open = false">
+      <div class="modal sm">
+        <header><b>生成检测报告</b><button class="x" @click="gen.open = false">×</button></header>
+        <div class="body">
+          <div v-if="gen.error" class="err sm"><span>{{ gen.error }}</span></div>
+          <div class="field">
+            <span>任务单 *（只有检测项全部批准的单子能出报告）</span>
+            <div class="gen-list">
+              <button v-for="e in gen.options" :key="e.id" class="gen-item"
+                :class="{ on: gen.entrustId === e.id, off: !!e.reportNo || e.approvedCount < e.taskCount }"
+                :disabled="!!e.reportNo || e.approvedCount < e.taskCount"
+                :title="e.reportNo ? `已有报告 ${e.reportNo}，一张单不能出第二份`
+                  : e.approvedCount < e.taskCount ? `还有 ${e.taskCount - e.approvedCount} 条检测项未批准，不能出报告` : '可以生成报告'"
+                @click="gen.entrustId = e.id">
+                <span class="mono">{{ e.no }}</span>
+                <span class="gen-cli">{{ e.client }}</span>
+                <span v-if="e.reportNo" class="gen-cnt rep">已有 {{ e.reportNo }}</span>
+                <span v-else class="gen-cnt" :class="e.approvedCount === e.taskCount ? 'ok' : ''">{{ e.approvedCount }}/{{ e.taskCount }} 已批准</span>
+              </button>
+            </div>
+          </div>
+          <label class="field"><span>备注（会印在报告上）</span><input v-model="gen.note" class="inp" placeholder="仅出具检测结果，不做评价 …" /></label>
+          <div class="hint-line">生成时会把样品与结果冻结成快照：之后即使走了变更申请，这份报告的内容也不会跟着变。</div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="gen.open = false">取消</button>
+          <button class="btn primary" :class="{ loading: gen.saving }" @click="submitGen">生成</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 报告详情（A4 预览 + 打印） -->
+    <div v-if="rpt.open" class="mask rpt-mask" @click.self="rpt.open = false">
+      <div class="rpt-shell">
+        <header class="rpt-head">
+          <b>{{ rpt.data?.no || '报告' }}</b>
+          <span v-if="rpt.data" class="badge" :class="rpt.data.status === 'approved' ? 'st-ok' : 'st-warn'">{{ reportLabels[rpt.data.status] }}</span>
+          <span class="grow" />
+          <button class="btn ghost" @click="printReport">打印 / 导出 PDF</button>
+          <button class="btn ghost" @click="rpt.open = false">关闭</button>
+        </header>
+        <div v-if="rpt.loading" class="rpt-loading">加载中…</div>
+        <div v-else-if="rpt.data" class="paper-scroll">
+          <div class="paper print-area">
+            <div class="p-title">{{ rpt.data.title }}</div>
+            <div class="p-no mono">报告编号：{{ rpt.data.no }}</div>
+            <div class="p-meta">
+              <span>委托单位</span><b>{{ rpt.data.client }}</b>
+              <span>合同编号</span><b>{{ rpt.data.contractNo || '—' }}</b>
+              <span>样品类别</span><b>{{ rpt.data.categoryName || '—' }}</b>
+              <span>执行标准</span><b>{{ rpt.data.standardCode || '—' }}</b>
+              <span>任务单号</span><b>{{ rpt.data.snapshot.entrustNo }}</b>
+              <span>签发日期</span><b>{{ rpt.data.issuedAt || '待签发' }}</b>
+            </div>
+
+            <div v-for="(s, si) in rpt.data.snapshot.samples" :key="s.code" class="p-sample">
+              <div class="p-sample-title">样品 {{ si + 1 }}：<b>{{ s.code }}</b>（{{ s.name }}）</div>
+              <table class="p-table">
+                <thead>
+                  <tr><th>检测项目</th><th>分析方法</th><th>限值</th><th>结果</th><th>单项判定</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="row in s.rows" :key="row.itemCode">
+                    <td>{{ row.itemName }}<span class="p-code">{{ row.itemCode }}</span></td>
+                    <td>{{ row.methodCode || '—' }}</td>
+                    <td>{{ row.limitOp }} {{ row.limitValue }} {{ row.unit }}</td>
+                    <td class="p-result">{{ row.result }} {{ row.unit }}</td>
+                    <td :class="row.judge === 'fail' ? 'p-fail' : ''">{{ row.judge === 'pass' ? '合格' : row.judge === 'fail' ? '超标' : '不判定' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="p-conclusion"><b>结论：</b>{{ rpt.data.conclusion }}</div>
+            <div v-if="rpt.data.note" class="p-note">备注：{{ rpt.data.note }}</div>
+
+            <div class="p-signs">
+              <div class="p-sign"><span>编制</span><b>{{ rpt.data.createdBy }}</b><i>{{ rpt.data.createdAt }}</i></div>
+              <div class="p-sign"><span>校核</span><b>{{ signOf('check')?.signerName || '—' }}</b><i>{{ signOf('check')?.signedAt || '未签' }}</i></div>
+              <div class="p-sign"><span>审核</span><b>{{ signOf('review')?.signerName || '—' }}</b><i>{{ signOf('review')?.signedAt || '未签' }}</i></div>
+              <div class="p-sign"><span>批准</span><b>{{ signOf('approve')?.signerName || '—' }}</b><i>{{ signOf('approve')?.signedAt || '未签' }}</i></div>
+            </div>
+            <div class="p-foot">
+              <span>本报告仅对来样负责；未经签发人书面同意不得部分复制。</span>
+              <span class="mono">报告签名链 {{ rpt.data.signs.map((x) => x.hash.slice(0, 6)).join(' → ') || '未签' }}</span>
+            </div>
+          </div>
+        </div>
+        <footer v-if="rpt.data" class="rpt-actions">
+          <span class="muted sm">签发顺序：编制 → 校核 → 审核 → 批准；每步重输密码，且不能同一人连签</span>
+          <span v-if="reportBlocked()" class="block-note">{{ reportBlocked() }}</span>
+          <span class="grow" />
+          <button v-if="rpt.data.status === 'draft' && can('lims:report:check')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('check', '校核')">校核签名</button>
+          <button v-if="rpt.data.status === 'checked' && can('lims:report:review')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('review', '审核')">审核签名</button>
+          <button v-if="rpt.data.status === 'reviewed' && can('lims:report:approve')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('approve', '批准')">批准签发</button>
+          <button v-if="rpt.data.status === 'approved'" class="btn ghost" @click="printReport">再次打印</button>
+        </footer>
+      </div>
+    </div>
 
     <!-- 新建任务单 -->
     <div v-if="create.open" class="mask" @click.self="create.open = false">
@@ -440,7 +702,13 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <header><b>{{ sign.label }}签名</b><button class="x" @click="sign.open = false">×</button></header>
         <div class="body">
           <div v-if="sign.error" class="err sm"><span>{{ sign.error }}</span></div>
-          <div class="kv">
+          <div v-if="sign.kind === 'report'" class="kv">
+            <span>报告编号</span><b class="mono">{{ sign.report?.no }}</b>
+            <span>委托单位</span><b>{{ sign.report?.client }}</b>
+            <span>项目 / 超标</span><b>{{ sign.report?.snapshot.stats.total }} 项 / {{ sign.report?.snapshot.stats.fail }} 项</b>
+            <span>签名人</span><b>{{ me.name }}</b>
+          </div>
+          <div v-else class="kv">
             <span>样品 / 项目</span><b>{{ sign.task?.sampleCode }} · {{ sign.task?.itemName }}</b>
             <span>结果</span><b class="mono">{{ sign.task?.result }} {{ sign.task?.unit }}</b>
             <span>判定</span><b>{{ sign.task?.judge === 'pass' ? '合格' : sign.task?.judge === 'fail' ? '超标' : '不判定' }}</b>
@@ -448,7 +716,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           </div>
           <label class="field"><span>登录密码 *（签名不认会话，必须本人再输一次）</span><input v-model="sign.password" class="inp" type="password" placeholder="输入你的登录密码" @keyup.enter="submitSign" /></label>
           <label class="field"><span>意见</span><input v-model="sign.reason" class="inp" placeholder="数据与原始记录一致 / 方法与限值核对无误 …" /></label>
-          <div class="hint-line">签名会绑定当前结果的哈希：签完之后这条数据就锁死，改数需要走变更申请。</div>
+          <div class="hint-line">{{ sign.kind === 'report' ? '报告签名绑定整份快照的哈希：签发后再改任何检测数据，这份报告的签名都对不上。' : '签名会绑定当前结果的哈希：签完之后这条数据就锁死，改数需要走变更申请。' }}</div>
         </div>
         <footer>
           <button class="btn ghost" @click="sign.open = false">取消</button>
@@ -585,4 +853,55 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .chain-tag.bad { color: #ff9a8f; border: 1px solid rgba(220, 90, 80, .5); }
 
 .toast { position: fixed; right: 22px; bottom: 22px; max-width: 460px; padding: 10px 14px; border-radius: 8px; background: rgba(12, 46, 66, .96); border: 1px solid rgba(56, 179, 224, .6); color: #d9f4ff; font-size: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 60; }
+
+/* 四眼拦截的可见原因：只靠按钮置灰，人不知道是权限不够还是换人规则 */
+.block-note { margin-left: auto; margin-right: 8px; font-size: 12px; color: #ffcb6b; }
+
+/* ── 生成报告弹窗 ── */
+.gen-list { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; max-height: 230px; overflow: auto; }
+.gen-item { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 6px; text-align: left;
+  background: rgba(10, 26, 40, .8); border: 1px solid rgba(55, 100, 135, .5); color: #cfe3fa; font-size: 12px; cursor: pointer; }
+.gen-item.on { border-color: #38b3e0; background: rgba(24, 80, 110, .55); }
+.gen-item.off { opacity: .45; cursor: not-allowed; }
+.gen-cli { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e4f3ff; }
+.gen-cnt { font-size: 11px; color: #ffcb6b; }
+.gen-cnt.ok { color: #4bd6a0; }
+.gen-cnt.rep { color: #8fb6d6; }
+
+/* ── 报告详情 / A4 纸 ── */
+.rpt-mask { align-items: stretch; padding: 20px; }
+.rpt-shell { display: flex; flex-direction: column; width: 100%; max-width: 1100px; margin: 0 auto;
+  border-radius: 10px; background: #0c1a26; border: 1px solid rgba(60, 120, 160, .45); overflow: hidden; }
+.rpt-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid rgba(48, 88, 120, .5); }
+.rpt-head b { font-size: 14px; color: #eaf6ff; }
+.rpt-loading { padding: 60px; text-align: center; color: #7fa3bd; }
+.paper-scroll { flex: 1; overflow: auto; padding: 24px; background: #0a141d; }
+.paper { box-sizing: border-box; width: 794px; margin: 0 auto; padding: 44px 52px 32px; background: #fff; color: #1c2733;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, .45); font-size: 12px; line-height: 1.6; }
+.p-title { text-align: center; font-size: 22px; font-weight: 700; letter-spacing: .08em; color: #0f1d2b; }
+.p-no { text-align: center; margin: 6px 0 18px; font-size: 12px; color: #55677a; }
+.p-meta { display: grid; grid-template-columns: 84px 1fr 84px 1fr; gap: 4px 10px; padding: 10px 12px;
+  border-top: 2px solid #1c2733; border-bottom: 1px solid #b6c4d0; font-size: 11.5px; }
+.p-meta span { color: #5b6d80; }
+.p-meta b { font-weight: 500; color: #1c2733; }
+.p-sample { margin-top: 18px; }
+.p-sample-title { font-size: 12.5px; margin-bottom: 6px; color: #1c2733; }
+.p-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.p-table th { background: #eef3f7; border: 1px solid #9fb3c4; padding: 6px 8px; font-weight: 600; text-align: left; }
+.p-table td { border: 1px solid #c3d1dc; padding: 6px 8px; }
+.p-code { margin-left: 6px; color: #7c8ea0; font-size: 10.5px; }
+.p-result { font-weight: 600; }
+.p-fail { color: #c0392b; font-weight: 700; }
+.p-conclusion { margin-top: 16px; padding: 10px 12px; background: #f5f8fb; border-left: 3px solid #2b7fb8; }
+.p-note { margin-top: 8px; color: #55677a; }
+.p-signs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 28px; }
+.p-sign { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid #c3d1dc; }
+.p-sign span { font-size: 10.5px; color: #7c8ea0; }
+.p-sign b { font-size: 13px; }
+.p-sign i { font-style: normal; font-size: 10px; color: #7c8ea0; }
+.p-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 8px;
+  border-top: 1px solid #d6e0e8; font-size: 10px; color: #7c8ea0; }
+.rpt-actions { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid rgba(48, 88, 120, .5); }
+
+@page { size: A4; margin: 0 }
 </style>

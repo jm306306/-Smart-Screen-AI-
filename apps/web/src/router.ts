@@ -37,6 +37,7 @@ const router = createRouter({
         { path: 'hr/snapshots', name: 'admin-hr-snapshots', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '历史快照' } },
         { path: 'lims/entrusts', name: 'admin-lims-entrusts', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '委托任务单' } },
         { path: 'lims/tasks', name: 'admin-lims-tasks', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '检测任务' } },
+        { path: 'lims/reports', name: 'admin-lims-reports', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '报告管理' } },
         { path: 'lims/audit', name: 'admin-lims-audit', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '审计与签名' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },
