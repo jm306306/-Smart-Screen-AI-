@@ -336,18 +336,99 @@ async function runCalc() {
   }
 }
 
-async function saveResult(t: TaskRow) {
+/**
+ * 录入一条结果。
+ *
+ * 这里刻意不再 reloadAll：检测员一天要录几十条，每存一条就整表重拉会让页面闪、
+ * 焦点丢、滚动条回顶——"每录一条都要重新找下一行"是最伤效率的那种小摩擦。
+ * 改成用接口返回的 result/judge/status 就地更新这一行，再把焦点交给下一条待录入。
+ */
+async function saveResult(t: TaskRow, silent = false): Promise<boolean> {
   const value = (draft[t.id] ?? '').trim();
-  if (!value) { say('先填结果再保存'); return; }
+  if (!value) { if (!silent) say('先填结果再保存'); return false; }
   try {
     const res = await limsApi.enterResult(t.id, value);
-    draft[t.id] = '';
-    const tail = res.calc?.steps?.length ? ` · ${res.calc.steps[res.calc.steps.length - 1]}` : '';
-    say(`已录入 ${t.sampleCode} / ${t.itemName}：${res.result}（${res.judge === 'pass' ? '合格' : res.judge === 'fail' ? '超标' : '不判定'}）${tail}`);
-    await reloadAll();
+    // 存完把回填值留在框里，而不是清空：清空后这一行看起来像"没录进去"，
+    // 而且再按一次回车就会把空值当新值提交（校验挡住，但白跑一次）。
+    draft[t.id] = res.result ?? value;
+    t.result = res.result;
+    t.judge = res.judge;
+    t.status = res.status;
+    t.enteredAt = new Date().toISOString();
+    if (!silent) {
+      const tail = res.calc?.steps?.length ? ` · ${res.calc.steps[res.calc.steps.length - 1]}` : '';
+      say(`已录入 ${t.sampleCode} / ${t.itemName}：${res.result}（${res.judge === 'pass' ? '合格' : res.judge === 'fail' ? '超标' : '不判定'}）${tail}`);
+      void focusNext(t.id);
+    }
+    return true;
   } catch (e: any) {
-    say(e?.message ?? '保存失败');
+    if (!silent) say(e?.message ?? '保存失败');
+    else throw e;
+    return false;
   }
+}
+
+/** 回车存完自动跳到下一条待录入，键盘不用离开输入区 */
+async function focusNext(id: string) {
+  await nextTick();
+  const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('input[data-tid]'));
+  const at = inputs.findIndex((el) => el.dataset.tid === id);
+  if (at < 0) return;
+  const next = inputs.slice(at + 1).find((el) => !el.value) ?? inputs[at + 1];
+  next?.focus();
+}
+
+/** 本页填了值、且和库里存的**不一样**的行（已录入但没改的不算，避免"保存本页"把整页又提交一遍） */
+const draftIds = computed(() => tasks.value
+  .filter((t) => (t.status === 'pending' || t.status === 'entered')
+    && (draft[t.id] ?? '').trim()
+    && (draft[t.id] ?? '').trim() !== String(t.result ?? '').trim())
+  .map((t) => t.id));
+
+/** 批量保存：一次把本页填好的都提交，失败的不影响其他行，最后统一说结果 */
+async function saveMany() {
+  const ids = [...draftIds.value];
+  if (!ids.length) { say('本页没有待保存的结果'); return; }
+  let ok = 0; const errs: string[] = [];
+  for (const id of ids) {
+    const t = tasks.value.find((x) => x.id === id);
+    if (!t) continue;
+    try { if (await saveResult(t, true)) ok++; } catch (e: any) {
+      errs.push(`${t.sampleCode}/${t.itemName}：${e?.message ?? '失败'}`);
+    }
+  }
+  say(`本页录入 ${ok} 条${errs.length ? `，${errs.length} 条失败——${errs[0]}` : '，全部按同一套换算与判定入库'}`);
+  if (errs.length) await load();
+}
+
+/**
+ * 粘贴一整列：从仪器软件/Excel 复制一列结果，粘到某一行，按**同一检测项目**往下填。
+ *
+ * 为什么只填同一项目：任务表是"样品为主序"的（样品1-COD、样品1-氨氮、样品2-COD…），
+ * 如果按视觉上的下一行连续填，一列 COD 数据会被灌进氨氮行——这是会写错报告的那种错。
+ * 仪器一次出一列通常就是"某个项目的一批样品"，所以按 itemId 过滤既符合真实操作，
+ * 也保证"粘错位置"最多是填不满，不会张冠李戴。单值粘贴不拦，交回浏览器默认行为。
+ */
+function onPasteColumn(t: TaskRow, ev: ClipboardEvent) {
+  const text = ev.clipboardData?.getData('text') ?? '';
+  const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+  if (lines.length < 2) return;
+  ev.preventDefault();
+  const editable = tasks.value.filter((x) =>
+    (x.status === 'pending' || x.status === 'entered') && x.itemId === t.itemId);
+  const start = editable.findIndex((x) => x.id === t.id);
+  if (start < 0) return;
+  let n = 0;
+  let last = t.sampleCode;
+  for (let i = 0; i < lines.length; i++) {
+    const row = editable[start + i];
+    if (!row) break;
+    draft[row.id] = lines[i];
+    last = row.sampleCode;
+    n++;
+  }
+  const rest = lines.length - n;
+  say(`已把 ${n} 行数据填进「${t.itemName}」（${t.sampleCode} → ${last}）${rest > 0 ? `，还有 ${rest} 个值没地方放——是不是筛选条件太窄了` : ''}；核对后点「保存本页」`);
 }
 
 // ── 报告 ────────────────────────────────────────────────────
@@ -816,20 +897,21 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <button v-for="f in [['', '全部'], ['pending', '待录入'], ['entered', '待校核'], ['crossed', '待审核'], ['reviewed', '待批准'], ['approved', '已批准']]" :key="f[0]"
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
         <span class="grow" />
-        <span class="muted">共 {{ tasks.length }} 条</span>
+        <button v-if="draftIds.length" class="btn mini primary" @click="saveMany">保存本页 {{ draftIds.length }} 条</button>
+        <span class="muted">共 {{ tasks.length }} 条<span v-if="draftIds.length"> · 回车逐条存，可粘贴整列</span></span>
       </div>
       <div class="tbl-wrap">
         <table class="tbl">
           <thead>
             <tr>
-              <th style="width: 178px">样品编号</th>
-              <th style="width: 120px">检测项目</th>
-              <th style="width: 128px">限值</th>
-              <th style="width: 120px">结果</th>
-              <th style="width: 62px">判定</th>
-              <th style="width: 84px">状态</th>
-              <th>链条</th>
-              <th style="width: 246px">操作</th>
+              <th style="width: 158px">样品编号</th>
+              <th style="width: 104px">检测项目</th>
+              <th style="width: 112px">限值</th>
+              <th style="width: 116px">结果</th>
+              <th style="width: 60px">判定</th>
+              <th style="width: 80px">状态</th>
+              <th style="width: 112px">链条</th>
+              <th style="width: 300px">操作</th>
             </tr>
           </thead>
           <tbody>
@@ -844,7 +926,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               </td>
               <td class="mono sm">{{ t.limitOp }} {{ t.limitValue }} {{ t.unit }}</td>
               <td>
-                <input v-if="t.status === 'pending' || t.status === 'entered'" v-model="draft[t.id]" class="inp sm" :placeholder="t.result || '填结果'" @keyup.enter="saveResult(t)" />
+                <input v-if="t.status === 'pending' || t.status === 'entered'" v-model="draft[t.id]" class="inp sm" :data-tid="t.id" :placeholder="t.result || '填结果'" @keyup.enter="saveResult(t)" @paste="onPasteColumn(t, $event)" />
                 <span v-else class="mono">{{ t.result }}</span>
               </td>
               <td>
@@ -853,7 +935,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <span v-else class="muted">—</span>
               </td>
               <td><span class="badge" :class="STATUS_TONE[t.status]">{{ labels[t.status] }}</span></td>
-              <td class="sm">
+              <td class="sm chain-cell">
                 <span v-if="!t.signCount" class="muted">未签名</span>
                 <span v-else class="dim">{{ t.signCount }} 签 · 末签 {{ t.lastSigner }}</span>
                 <div v-if="qcOf(t.id)" class="qc-line" :class="{ bad: qcOf(t.id).fail }">
@@ -862,14 +944,15 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <div v-else class="qc-line muted">未做质控</div>
               </td>
               <td class="ops">
-                <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter')" class="btn mini" @click="saveResult(t)">保存结果</button>
+                <!-- 已录入但没改值的行不显示"保存"，避免同一条结果被重复提交进审计链 -->
+                <button v-if="(t.status === 'pending' || (t.status === 'entered' && (draft[t.id] ?? '').trim() !== String(t.result ?? '').trim())) && can('lims:task:enter')" class="btn mini" @click="saveResult(t)">保存</button>
                 <button v-if="t.status === 'entered' && can('lims:task:cross')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'cross', '校核')">校核签名</button>
                 <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'review', '审核')">审核签名</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
                 <button class="btn mini ghost" @click="openAttach(t)">附件</button>
-                <button class="btn mini ghost" @click="openSigns(t)">签名</button>
+                <button class="btn mini ghost" @click="openSigns(t)">签名链</button>
               </td>
             </tr>
             <tr v-if="!tasks.length && !loading"><td colspan="8" class="empty">这个筛选下没有任务</td></tr>
@@ -1480,7 +1563,9 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .tbl td { padding: 8px 10px; border-bottom: 1px solid rgba(38, 70, 96, .45); vertical-align: middle; }
 .tbl tr:hover td { background: rgba(20, 48, 70, .4); }
 .detail { color: #9fc0d6; max-width: 520px; word-break: break-all; }
-.ops { display: flex; gap: 4px; flex-wrap: wrap; }
+.ops { display: flex; gap: 4px; flex-wrap: nowrap; }
+.chain-cell { white-space: nowrap; }
+.chain-cell .qc-line { font-size: 11px; line-height: 1.5; }
 .sub { max-width: 168px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .badge { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: 11px; border: 1px solid transparent; }
