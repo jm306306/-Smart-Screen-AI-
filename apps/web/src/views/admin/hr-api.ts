@@ -76,6 +76,34 @@ export interface PlanVersionRow {
   note: string; operator: string; createdAt: string;
 }
 
+/** 批量导入的一行（行号指回文件，方便用户按行改） */
+export interface PlanImportRowInput {
+  line: number;
+  dept: string;
+  effectiveDay: string;
+  plan: number | string;
+  note?: string;
+}
+
+export interface PlanImportItem {
+  line: number;
+  dept: string;
+  effectiveDay: string;
+  note: string;
+  deptId?: string; deptName?: string; plan?: number;
+  action: 'insert' | 'update' | 'same' | 'duplicate' | 'error';
+  message?: string;
+}
+
+export interface PlanImportPreview {
+  items: PlanImportItem[];
+  summary: {
+    total: number; insert: number; update: number; same: number;
+    duplicate: number; error: number;
+    minDay: string | null; maxDay: string | null;
+  };
+}
+
 export const hrApi = {
   meta: () => req<HrMeta>('/api/admin/hr/meta'),
 
@@ -113,6 +141,14 @@ export const hrApi = {
     req<{ rows: PlanVersionRow[] }>(`/api/admin/hr/plan-versions${deptId ? `?deptId=${encodeURIComponent(deptId)}` : ''}`),
   createPlanVersion: (body: Record<string, unknown>) =>
     req<{ ok: boolean; row: PlanVersionRow }>('/api/admin/hr/plan-versions', { method: 'POST', body: JSON.stringify(body) }),
+
+  /** 批量导入：dryRun 只试算（不写库），用于"先给我看错误清单" */
+  previewPlanImport: (rows: PlanImportRowInput[], fileName: string) =>
+    req<{ ok: boolean; dryRun: true; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
+      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: true }) }),
+  importPlanVersions: (rows: PlanImportRowInput[], fileName: string) =>
+    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
+      { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false }) }),
 
   jobs: (params: Record<string, string | undefined> = {}) => {
     const q = new URLSearchParams();

@@ -60,6 +60,43 @@ export interface PlanOnDay {
   src: 'version' | 'current';
 }
 
+/** 批量导入的一行（来自 CSV / Excel，行号用于把错误指回文件） */
+export interface PlanImportRow {
+  line: number;
+  dept: string;
+  effectiveDay: string;
+  plan: number | string;
+  note?: string;
+}
+
+export type PlanImportAction = 'insert' | 'update' | 'same' | 'duplicate' | 'error';
+
+export interface PlanImportItem {
+  line: number;
+  dept: string;
+  deptId?: string;
+  deptName?: string;
+  effectiveDay: string;
+  plan?: number;
+  note: string;
+  action: PlanImportAction;
+  message?: string;
+}
+
+export interface PlanImportPreview {
+  items: PlanImportItem[];
+  summary: {
+    total: number;
+    insert: number;
+    update: number;
+    same: number;
+    duplicate: number;
+    error: number;
+    minDay: string | null;
+    maxDay: string | null;
+  };
+}
+
 @Injectable()
 export class HrPlanService {
   private readonly logger = new Logger(HrPlanService.name);
@@ -206,6 +243,149 @@ export class HrPlanService {
       operator: input.operator ?? 'system',
       createdAt: ts,
     };
+  }
+
+  /* ============================== 批量导入 ============================== */
+
+  /**
+   * 客户上线第一件事就是把历史编制表导进来。
+   * 这里把"校验"和"写入"分开：preview 是纯函数式的试算（不写库），导入前前端先跑一遍，
+   * 用户能看到哪一行错、哪一行会覆盖旧值，确认后再写——避免导错一次要手工回滚几十行。
+   */
+  private normDeptKey(s: string): string {
+    return String(s ?? '').replace(/[\s\u3000]/g, '').replace(/[（(]/g, '(').replace(/[）)]/g, ')');
+  }
+
+  /** 部门解析：先按 id，再按名称；全角空格/括号先归一，客户给的 Excel 常常带看不见的空格 */
+  private resolveDept(key: string): { id: string; name: string } | null {
+    const raw = String(key ?? '').trim();
+    if (!raw) return null;
+    const byId = this.db.get<{ id: string; name: string }>(
+      'SELECT id, name FROM hr_department WHERE tenant_id = ? AND id = ?', TENANT, raw,
+    );
+    if (byId) return byId;
+    const target = this.normDeptKey(raw);
+    const all = this.db.all<{ id: string; name: string }>(
+      'SELECT id, name FROM hr_department WHERE tenant_id = ?', TENANT,
+    );
+    return all.find((d) => this.normDeptKey(d.name) === target) ?? null;
+  }
+
+  private validateDay(day: string): string | null {
+    const d = String(day ?? '').trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return '生效日期格式应为 YYYY-MM-DD';
+    // 允许 2026/1/5 这种手填格式：转成标准的
+    if (Number.isNaN(new Date(`${d}T00:00:00`).getTime())) return `生效日期不存在：${d}`;
+    if (d > this.today()) return '生效日期不能晚于今天';
+    return null;
+  }
+
+  /** 宽松日期：2026/1/5、2026.1.5、20260105 都认，统一成 YYYY-MM-DD */
+  private normalizeDay(day: string): string {
+    const s = String(day ?? '').trim();
+    const plain = s.replace(/[年./]/g, '-').replace(/[月]/g, '-').replace(/日/g, '');
+    const m = plain.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    if (/^\d{8}$/.test(plain)) return `${plain.slice(0, 4)}-${plain.slice(4, 6)}-${plain.slice(6, 8)}`;
+    return s.slice(0, 10);
+  }
+
+  previewImport(rows: PlanImportRow[]): PlanImportPreview {
+    this.ensure();
+    const versions = this.db.all<{ dept_id: string; effective_day: string; plan: number; note: string }>(
+      'SELECT dept_id, effective_day, plan, note FROM hr_plan_version WHERE tenant_id = ?', TENANT,
+    );
+    const existing = new Map(versions.map((v) => [`${v.dept_id}@${v.effective_day}`, { plan: Number(v.plan), note: v.note ?? '' }]));
+
+    const items: PlanImportItem[] = [];
+    const seen = new Map<string, number>(); // key → items 下标，用于"同批次重复按最后一行"
+    for (const r of rows) {
+      const line = Number(r.line) || items.length + 2;
+      const dept = this.resolveDept(r.dept);
+      const day = this.normalizeDay(String(r.effectiveDay ?? ''));
+      const note = String(r.note ?? '').trim().slice(0, 80);
+      const rawPlan = String(r.plan ?? '').trim();
+      const plan = Math.round(Number(rawPlan));
+
+      const item: PlanImportItem = {
+        line, dept: String(r.dept ?? '').trim(), effectiveDay: day, note, action: 'insert',
+        ...(dept ? { deptId: dept.id, deptName: dept.name } : {}),
+        ...(Number.isFinite(plan) ? { plan } : {}),
+      };
+
+      if (!dept) item.action = 'error', item.message = `部门不存在：${item.dept || '(空)'}`;
+      else if (!rawPlan) item.action = 'error', item.message = '编制人数为空';
+      else if (!Number.isFinite(plan) || plan < 0 || plan > 9999) item.action = 'error', item.message = '编制人数应为 0~9999 的整数';
+      else {
+        const bad = this.validateDay(day);
+        if (bad) item.action = 'error', item.message = bad;
+      }
+
+      if (item.action !== 'error') {
+        const key = `${item.deptId}@${item.effectiveDay}`;
+        const prev = seen.get(key);
+        if (prev !== undefined) {
+          // 同部门同生效日出现两次：前一条作废，后一条为准（客户表里常有一行手改过的重复行）
+          items[prev].action = 'duplicate';
+          items[prev].message = `同批次重复：以第 ${line} 行为准`;
+        }
+        seen.set(key, items.length);
+        const old = existing.get(key);
+        if (old) item.action = old.plan === plan && old.note === note ? 'same' : 'update';
+      }
+      items.push(item);
+    }
+
+    const days = items.filter((i) => i.action !== 'error').map((i) => i.effectiveDay).sort();
+    return {
+      items,
+      summary: {
+        total: items.length,
+        insert: items.filter((i) => i.action === 'insert').length,
+        update: items.filter((i) => i.action === 'update').length,
+        same: items.filter((i) => i.action === 'same').length,
+        duplicate: items.filter((i) => i.action === 'duplicate').length,
+        error: items.filter((i) => i.action === 'error').length,
+        minDay: days[0] ?? null,
+        maxDay: days[days.length - 1] ?? null,
+      },
+    };
+  }
+
+  /** 真正落库：只写 insert/update，整批一个事务；随后把受影响部门的当前编制同步成最新版本值 */
+  importBatch(rows: PlanImportRow[], operator: string): PlanImportPreview {
+    const preview = this.previewImport(rows);
+    const writable = preview.items.filter((i) => i.action === 'insert' || i.action === 'update');
+    if (!writable.length) return preview;
+    const ts = new Date().toISOString();
+    this.db.transaction(() => {
+      for (const i of writable) {
+        this.db.run(
+          `INSERT INTO hr_plan_version (tenant_id, dept_id, effective_day, plan, note, operator, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(tenant_id, dept_id, effective_day) DO UPDATE SET
+             plan = excluded.plan, note = excluded.note, operator = excluded.operator`,
+          TENANT, i.deptId, i.effectiveDay, i.plan, i.note, operator, ts,
+        );
+      }
+      // 补齐"部门当前编制"：一批导入可能改了某部门最新一条历史版本
+      const depts = new Set(writable.map((i) => String(i.deptId)));
+      for (const deptId of depts) {
+        const latest = this.db.get<{ plan: number }>(
+          `SELECT plan FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day <= ?
+            ORDER BY effective_day DESC LIMIT 1`,
+          TENANT, deptId, this.today(),
+        );
+        if (latest) {
+          this.db.run(
+            'UPDATE hr_department SET headcount_plan = ? WHERE id = ? AND tenant_id = ?',
+            Number(latest.plan), deptId, TENANT,
+          );
+        }
+      }
+    });
+    this.logger.log(`编制批量导入：${writable.length} 行（operator=${operator}）`);
+    return preview;
   }
 
   /** 某部门（或全部）的版本序列，新的在前 */

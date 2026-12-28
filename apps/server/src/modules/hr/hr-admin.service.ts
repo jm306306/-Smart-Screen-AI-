@@ -525,6 +525,52 @@ export class HrAdminService {
     return { ok: true, row };
   }
 
+  /**
+   * 批量导入历史编制。
+   *
+   * 一个客户的历史表通常是几百行（部门 × 生效日 × 编制），逐条走 createPlanVersion 会：
+   * 每行一次事务 + 一次快照重算，几百行就是几百次回填。所以这里整批一个事务，
+   * 最后按"最早生效日"合并成一个重算区间，只重算一次。
+   *
+   * dryRun：只回试算结果，不写库、不重算、不审计——前端点"导入"之前先看错误清单。
+   */
+  importPlanVersions(body: Record<string, unknown>, req?: any) {
+    const raw = Array.isArray(body.rows) ? (body.rows as Array<Record<string, unknown>>) : [];
+    if (!raw.length) throw new BadRequestException('没有可导入的行');
+    if (raw.length > 2000) throw new BadRequestException('单次最多 2000 行，请拆分文件后分批导入');
+    const rows = raw.map((r, idx) => ({
+      line: Number(r.line ?? idx + 2),
+      dept: String(r.dept ?? ''),
+      effectiveDay: String(r.effectiveDay ?? ''),
+      plan: r.plan as number | string,
+      note: String(r.note ?? ''),
+    }));
+    const actor = this.actorOf(req);
+    const dryRun = body.dryRun === true || body.dryRun === 'true';
+    const fileName = this.text(body.fileName ?? '', '文件名', 0, 120, false) || '';
+    const preview = dryRun ? this.planSvc.previewImport(rows) : this.planSvc.importBatch(rows, actor);
+    if (dryRun) return { ok: true, dryRun: true, preview };
+
+    const { summary } = preview;
+    if (summary.insert + summary.update > 0) {
+      // 合并区间：一批里最早的生效日到最后一行，只重算一次
+      if (summary.minDay && summary.minDay < todayStr()) {
+        try {
+          this.snap.rebuildFrom(summary.minDay);
+        } catch {
+          // 重算失败不回滚已导入的版本：数据是对的，只是历史行还停在旧口径，重启后 ensure 会再修正
+          console.warn('[hr] 编制导入后重算历史快照失败');
+        }
+      }
+      this.record(
+        actor, 'hr.plan.import', 'hr_plan_version', fileName || 'manual',
+        { insert: summary.insert, update: summary.update, same: summary.same, error: summary.error, range: [summary.minDay, summary.maxDay] },
+        'ok', this.ipOf(req),
+      );
+    }
+    return { ok: true, dryRun: false, preview };
+  }
+
   removeDepartment(id: string, req?: any) {
     const cur = this.db.get<{ id: string; name: string }>('SELECT id, name FROM hr_department WHERE id = ? AND tenant_id = ?', id, TENANT);
     if (!cur) throw new NotFoundException(`部门不存在：${id}`);

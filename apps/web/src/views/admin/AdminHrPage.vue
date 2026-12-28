@@ -12,7 +12,8 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
+import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
+import { parseSheetFile, templateCsv } from './plan-import';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
 type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
@@ -102,6 +103,91 @@ async function loadPlanHistory() {
   }
 }
 
+/**
+ * 批量导入：文件 → 行 → 试算 → 导入。
+ * 关键产品决定：试算和导入走同一个后端入口（dryRun 开关），
+ * 保证"预览会写什么"和"实际写了什么"是同一套判定，不会预览说 3 行、导入却写 5 行。
+ */
+const imp = reactive({
+  open: false,
+  fileName: '',
+  rows: [] as PlanImportRowInput[],
+  preview: null as PlanImportPreview | null,
+  parsing: false,
+  importing: false,
+  error: '',
+  note: '',
+});
+
+const IMP_TEXT: Record<string, string> = {
+  insert: '新增', update: '覆盖', same: '无变化', duplicate: '重复跳过', error: '错误',
+};
+const IMP_CLASS: Record<string, string> = {
+  insert: 'st-ok', update: 'st-warn', same: 'st-idle', duplicate: 'st-offline', error: 'st-alarm',
+};
+
+function downloadTemplate() {
+  const csv = templateCsv(deptRows.value.map((d) => ({ name: d.name, plan: d.headcountPlan })));
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '编制历史导入模板.csv';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function onPickFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  imp.parsing = true;
+  imp.error = '';
+  imp.preview = null;
+  imp.fileName = file.name;
+  try {
+    const parsed = await parseSheetFile(file);
+    if (!parsed.ok) throw new Error(parsed.message ?? '文件解析失败');
+    const rows: PlanImportRowInput[] = parsed.rows.map((r) => ({
+      line: Number(r[0]) || 0,
+      dept: String(r[1] ?? '').trim(),
+      effectiveDay: String(r[2] ?? '').trim(),
+      plan: String(r[3] ?? '').trim(),
+      note: String(r[4] ?? '').trim(),
+    })).filter((r) => r.dept || r.effectiveDay || String(r.plan));
+    if (!rows.length) throw new Error('没解析出数据行（检查表头是否包含 部门 / 生效日 / 编制）');
+    imp.rows = rows;
+    imp.preview = (await hrApi.previewPlanImport(rows, file.name)).preview;
+  } catch (err: any) {
+    imp.error = err?.message ?? '解析失败';
+    imp.rows = [];
+    imp.preview = null;
+  } finally {
+    imp.parsing = false;
+    input.value = ''; // 允许重复选同一个文件
+  }
+}
+
+async function commitImport() {
+  if (!imp.preview) return;
+  imp.importing = true;
+  imp.error = '';
+  try {
+    const res = await hrApi.importPlanVersions(imp.rows, imp.fileName || '粘贴导入');
+    const s = res.preview.summary;
+    toast.value = `导入完成：新增 ${s.insert} 行、覆盖 ${s.update} 行${s.error ? `，跳过 ${s.error} 行错误` : ''}`;
+    setTimeout(() => { toast.value = ''; }, 4200);
+    imp.open = false;
+    imp.preview = null;
+    imp.rows = [];
+    // 编制变了，顶部「编制 / 缺口 / 达成率」也得跟着变——只 reload 表格会留下一个过期的汇总条
+    await Promise.all([loadMeta(), load()]);
+  } catch (err: any) {
+    imp.error = err?.message ?? '导入失败';
+  } finally {
+    imp.importing = false;
+  }
+}
+
 async function submitPlan() {
   planDlg.error = '';
   planDlg.saving = true;
@@ -114,7 +200,7 @@ async function submitPlan() {
     });
     toast.value = `${planDlg.deptName} 编制自 ${res.row.effectiveDay} 起为 ${res.row.plan} 人`;
     setTimeout(() => { toast.value = ''; }, 3200);
-    await load();
+    await Promise.all([loadMeta(), load()]);
     await loadPlanHistory();
   } catch (e: any) {
     planDlg.error = e?.message ?? '保存失败';
@@ -572,6 +658,9 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
           <button v-if="keyword" class="clear" title="清空" @click="keyword = ''; applyFilter()">×</button>
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
+        <button v-if="resource === 'departments'" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
+          批量导入编制
+        </button>
         <button v-if="resource !== 'snapshots'" class="btn primary" @click="openCreate">＋ 新增</button>
       </div>
     </div>
@@ -852,6 +941,79 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       </div>
     </div>
 
+    <!-- 批量导入编制历史 -->
+    <div v-if="imp.open" class="dlg-mask" @click.self="imp.open = false">
+      <div class="dlg dlg-wide">
+        <div class="dlg-h">
+          <div>
+            <b>批量导入编制历史</b>
+            <small>支持 .xlsx / .csv，需含「部门 / 生效日 / 编制」三列；先试算，看清会写什么再落库</small>
+          </div>
+          <button class="dlg-close" @click="imp.open = false">×</button>
+        </div>
+        <div class="dlg-body">
+          <div v-if="imp.error" class="form-err">{{ imp.error }}</div>
+          <div class="imp-bar">
+            <label class="btn primary file-btn">
+              {{ imp.parsing ? '解析中…' : '选择文件（.xlsx / .csv）' }}
+              <input type="file" accept=".xlsx,.csv,.txt" hidden @change="onPickFile" />
+            </label>
+            <button class="btn ghost" @click="downloadTemplate">下载模板</button>
+            <span class="imp-file">{{ imp.fileName || '未选择文件' }}</span>
+          </div>
+          <p class="imp-hint">
+            生效日支持 <code>2026-06-01</code> / <code>2026/6/1</code> / <code>20260601</code>；部门可填名称或 id；
+            同部门同生效日重复出现时，以最后一行生效。
+          </p>
+
+          <template v-if="imp.preview">
+            <div class="imp-sum">
+              <span class="badge st-ok">新增 {{ imp.preview.summary.insert }}</span>
+              <span class="badge st-warn">覆盖 {{ imp.preview.summary.update }}</span>
+              <span class="badge st-idle">无变化 {{ imp.preview.summary.same }}</span>
+              <span class="badge st-offline" v-if="imp.preview.summary.duplicate">重复 {{ imp.preview.summary.duplicate }}</span>
+              <span class="badge st-alarm" v-if="imp.preview.summary.error">错误 {{ imp.preview.summary.error }}</span>
+              <span class="muted" v-if="imp.preview.summary.minDay">
+                影响 {{ imp.preview.summary.minDay }} ~ {{ imp.preview.summary.maxDay }}，导入后只重算一次这段历史快照
+              </span>
+            </div>
+            <div class="imp-tbl-wrap">
+              <table class="tbl imp-tbl">
+                <thead>
+                  <tr><th>行</th><th>部门</th><th>生效日</th><th>编制</th><th>备注</th><th>结果</th></tr>
+                </thead>
+                <tbody>
+                  <tr v-for="it in imp.preview.items" :key="it.line" :class="`imp-row-${it.action}`">
+                    <td class="mono dim">{{ it.line }}</td>
+                    <td>{{ it.deptName || it.dept || '—' }}</td>
+                    <td class="mono">{{ it.effectiveDay }}</td>
+                    <td class="num">{{ it.plan ?? '—' }}</td>
+                    <td class="dim">{{ it.note || '—' }}</td>
+                    <td>
+                      <span class="badge" :class="IMP_CLASS[it.action]">{{ IMP_TEXT[it.action] }}</span>
+                      <i v-if="it.message" class="imp-msg">{{ it.message }}</i>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </template>
+          <div v-else class="imp-empty">还没有文件。点「下载模板」拿到表头，填好另存为 .xlsx 或 CSV 再上传。</div>
+        </div>
+        <div class="dlg-f">
+          <span class="dlg-note">导入会写审计（hr.plan.import），并按最早生效日重算一次历史快照。</span>
+          <button class="btn ghost" @click="imp.open = false">取消</button>
+          <button
+            class="btn primary"
+            :disabled="!imp.preview || imp.importing || (imp.preview.summary.insert + imp.preview.summary.update) === 0"
+            @click="commitImport"
+          >
+            {{ imp.importing ? '导入中…' : imp.preview ? `导入 ${imp.preview.summary.insert + imp.preview.summary.update} 行并重算` : '导入' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- 编制变更史（追加版本，不是改数） -->
     <div v-if="planDlg.open" class="dlg-mask" @click.self="planDlg.open = false">
       <div class="dlg dlg-wide">
@@ -1039,6 +1201,28 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
   margin: 8px 0 0;
   font-size: 10.5px;
   line-height: 1.8;
+  color: #7d9dc4;
+}
+
+/* 批量导入 */
+.imp-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.file-btn { position: relative; display: inline-flex; align-items: center; height: 30px; padding: 0 14px; cursor: pointer; }
+.imp-file { font-size: 11px; color: #8fb0cf; }
+.imp-hint { margin: 0 0 12px; font-size: 10.5px; line-height: 1.9; color: #7d9dc4; }
+.imp-hint code { padding: 1px 4px; border-radius: 2px; background: rgba(57, 214, 246, 0.1); color: #7fe3ff; font-size: 10px; }
+.imp-sum { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.imp-sum .muted { font-size: 11px; }
+.imp-tbl-wrap { max-height: 320px; overflow: auto; border: 1px solid rgba(80, 130, 200, 0.18); }
+.imp-tbl { margin: 0; }
+.imp-tbl td { font-size: 11.5px; vertical-align: top; }
+.imp-msg { display: block; margin-top: 3px; font-style: normal; font-size: 10px; color: #ffb0a8; }
+.imp-row-error { background: rgba(255, 90, 110, 0.06); }
+.imp-row-duplicate td { opacity: 0.55; }
+.imp-empty {
+  padding: 26px 14px;
+  border: 1px dashed rgba(80, 130, 200, 0.28);
+  text-align: center;
+  font-size: 11.5px;
   color: #7d9dc4;
 }
 </style>

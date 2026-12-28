@@ -99,6 +99,15 @@ export class HrAdminController {
     return this.hr.createPlanVersion(body, req);
   }
 
+  /**
+   * 批量导入历史编制（CSV / Excel 解析在前端做，这里收的是结构化行）。
+   * dryRun=true 只试算不写库：客户表里几乎总有几行脏数据，先给他看错误清单再导。
+   */
+  @Post('plan-versions/import')
+  importPlanVersions(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.importPlanVersions(body, req);
+  }
+
   /* ---------- 招聘岗位 ---------- */
 
   @Get('jobs')
