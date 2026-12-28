@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
 const route = useRoute();
@@ -87,10 +87,12 @@ async function load() {
       samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
       tasks.value = (await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined })).rows;
+      await loadQcMap();
     } else if (tab.value === 'reports') {
       const res = await limsApi.reports({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
       reports.value = res.rows;
       reportLabels.value = res.labels;
+      await loadQcMap();
     } else {
       const res = await limsApi.audit({ action: actionFilter.value || undefined, limit: 200 });
       auditRows.value = res.rows;
@@ -112,6 +114,94 @@ const toast = ref('');
 function say(msg: string) {
   toast.value = msg;
   setTimeout(() => { toast.value = ''; }, 4200);
+}
+
+// ── 质控 ────────────────────────────────────────────────────
+/**
+ * 质控是"这批数据能不能出报告"的前置条件，所以挂在检测任务上：
+ *  - 任务行上直接显示"质控 2/2 通过"或"1 条未通过"，不用点开才知道
+ *  - 报告页在生成前就把未通过的批次标红并禁用，别等提交了才 400
+ */
+const qcMap = ref<Record<string, { total: number; pass: number; fail: number }>>({});
+const qcByEntrust = ref<Record<string, { total: number; pass: number; fail: number }>>({});
+const qcFailTotal = computed(() => Object.values(qcByEntrust.value).reduce((n, x) => n + x.fail, 0));
+
+async function loadQcMap() {
+  const res = await limsApi.qc({});
+  const byTask: Record<string, { total: number; pass: number; fail: number }> = {};
+  const byEntrust: Record<string, { total: number; pass: number; fail: number }> = {};
+  const seen = new Set<string>();
+  const bump = (m: Record<string, { total: number; pass: number; fail: number }>, k: string, ok: boolean) => {
+    m[k] ??= { total: 0, pass: 0, fail: 0 };
+    m[k].total += 1;
+    if (ok) m[k].pass += 1; else m[k].fail += 1;
+  };
+  for (const q of res.rows) {
+    // 同一任务同一类型以最新一条为准（服务端已按时间倒序）：复测通过后不再算"未通过"，但记录仍留档
+    const key = `${q.taskId}|${q.kind}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ok = q.verdict === 'pass';
+    bump(byTask, q.taskId, ok);
+    if (q.entrustId) bump(byEntrust, q.entrustId, ok);
+  }
+  qcMap.value = byTask;
+  qcByEntrust.value = byEntrust;
+}
+const qcOf = (taskId: string) => qcMap.value[taskId];
+const qcFailOfEntrust = (entrustId: string) => qcByEntrust.value[entrustId]?.fail ?? 0;
+
+const QC_KINDS = [
+  { key: 'blank', label: '空白样', hint: '空白测定值应低于方法检出限（未维护检出限时按限值 1/10 估算）' },
+  { key: 'parallel', label: '平行样', hint: '两次平行测定，相对偏差 RPD 应 ≤ 20%' },
+  { key: 'spike', label: '加标回收', hint: '回收率应在 80%–120% 之间' },
+  { key: 'curve', label: '标准曲线', hint: '相关系数 r 应 ≥ 0.999' },
+];
+const qc = reactive({
+  open: false, saving: false, error: '', taskId: '', taskLabel: '', kind: 'blank',
+  rows: [] as QcRow[],
+  form: { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '' },
+  result: null as { verdict: 'pass' | 'fail'; reason: string; metric: number } | null,
+});
+const qcKindHint = computed(() => QC_KINDS.find((k) => k.key === qc.kind)?.hint ?? '');
+
+function openQc(t: TaskRow) {
+  qc.open = true;
+  qc.taskId = t.id;
+  qc.taskLabel = `${t.sampleCode} · ${t.itemName}`;
+  qc.kind = 'blank';
+  qc.form = { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '' };
+  qc.result = null;
+  qc.error = '';
+  qc.rows = [];
+  limsApi.qc({ taskId: t.id }).then((r) => { qc.rows = r.rows; }).catch(() => { /* 读历史失败不影响录新的 */ });
+}
+
+async function submitQc() {
+  qc.error = '';
+  // input[type=number] 的 v-model 会直接给 number，这里统一按"可能为空、可能是数字串"处理
+  const numOr = (v: string | number, label: string) => {
+    const x = v === '' || v === null || v === undefined ? NaN : Number(v);
+    if (!Number.isFinite(x)) throw new Error(`填一下${label}`);
+    return x;
+  };
+  try {
+    let data: Record<string, number>;
+    if (qc.kind === 'blank') data = { value: numOr(qc.form.value, '空白样测定值') };
+    else if (qc.kind === 'parallel') data = { a: numOr(qc.form.a, '平行 A 值'), b: numOr(qc.form.b, '平行 B 值') };
+    else if (qc.kind === 'spike') data = { base: numOr(qc.form.base, '本底值'), spiked: numOr(qc.form.spiked, '加标后测定值'), added: numOr(qc.form.added, '加标量') };
+    else data = { r: numOr(qc.form.r, '相关系数 r') };
+    qc.saving = true;
+    const res = await limsApi.createQc({ taskId: qc.taskId, kind: qc.kind, data });
+    qc.result = { verdict: res.verdict, reason: res.reason, metric: res.metric };
+    qc.rows = (await limsApi.qc({ taskId: qc.taskId })).rows;
+    await loadQcMap();
+    say(res.verdict === 'pass' ? '质控通过，这批数据可以出报告' : '质控未通过：数据不可用，报告生成会被拦截');
+  } catch (e: any) {
+    qc.error = e?.message ?? '录质控失败';
+  } finally {
+    qc.saving = false;
+  }
 }
 
 // ── 新建任务单 ──────────────────────────────────────────────
@@ -187,6 +277,10 @@ async function submitGen() {
       ? '还没有任务单，先去建一张'
       : gen.options.every((e) => e.reportNo) ? '这些单都已经有报告了，要重出先作废旧报告'
         : '没有可出报告的单：检测项还没全部批准，或已经出过报告';
+    return;
+  }
+  if (qcFailOfEntrust(gen.entrustId)) {
+    gen.error = `这张单有 ${qcFailOfEntrust(gen.entrustId)} 条质控未通过，数据不可用；先复测并在任务行补一条质控记录`;
     return;
   }
   gen.saving = true; gen.error = '';
@@ -641,12 +735,17 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <td class="sm">
                 <span v-if="!t.signCount" class="muted">未签名</span>
                 <span v-else class="dim">{{ t.signCount }} 签 · 末签 {{ t.lastSigner }}</span>
+                <div v-if="qcOf(t.id)" class="qc-line" :class="{ bad: qcOf(t.id).fail }">
+                  质控 {{ qcOf(t.id).pass }}/{{ qcOf(t.id).total }} 通过<span v-if="qcOf(t.id).fail"> · {{ qcOf(t.id).fail }} 未通过</span>
+                </div>
+                <div v-else class="qc-line muted">未做质控</div>
               </td>
               <td class="ops">
                 <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter')" class="btn mini" @click="saveResult(t)">保存结果</button>
                 <button v-if="t.status === 'entered' && can('lims:task:cross')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'cross', '校核')">校核签名</button>
                 <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'review', '审核')">审核签名</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'approve', '批准')">批准签名</button>
+                <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名</button>
               </td>
             </tr>
@@ -658,6 +757,11 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 
     <!-- 报告 -->
     <template v-else-if="tab === 'reports'">
+      <div v-if="qcFailTotal" class="qc-banner">
+        <span class="dot-bad" />
+        <b>质控异常 {{ qcFailTotal }} 条</b>
+        <span>未通过质控的批次按规则不能生成报告；去「检测任务」的「质控」里复测并补记录。</span>
+      </div>
       <div class="filters">
         <button v-for="f in [['', '全部'], ['draft', '待校核'], ['checked', '待审核'], ['reviewed', '待批准'], ['approved', '已签发'], ['void', '已作废']]" :key="f[0]"
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
@@ -743,6 +847,54 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       </div>
     </template>
 
+    <!-- 质控录入 -->
+    <div v-if="qc.open" class="mask" @click.self="qc.open = false">
+      <div class="modal qc-modal">
+        <header><b>质控 · {{ qc.taskLabel }}</b><button class="x" @click="qc.open = false">×</button></header>
+        <div class="body">
+          <div v-if="qc.error" class="err sm"><span>{{ qc.error }}</span></div>
+          <div class="qc-kinds">
+            <button v-for="k in QC_KINDS" :key="k.key" class="qc-kind" :class="{ on: qc.kind === k.key }"
+              @click="qc.kind = k.key; qc.result = null; qc.error = ''">{{ k.label }}</button>
+          </div>
+          <div class="hint-line">{{ qcKindHint }}</div>
+          <div class="qc-form">
+            <label v-if="qc.kind === 'blank'" class="field"><span>空白样测定值</span>
+              <input v-model="qc.form.value" class="inp" type="number" placeholder="例如 0.5" /></label>
+            <template v-else-if="qc.kind === 'parallel'">
+              <label class="field"><span>平行 A 测定值</span><input v-model="qc.form.a" class="inp" type="number" placeholder="例如 10.0" /></label>
+              <label class="field"><span>平行 B 测定值</span><input v-model="qc.form.b" class="inp" type="number" placeholder="例如 10.1" /></label>
+            </template>
+            <template v-else-if="qc.kind === 'spike'">
+              <label class="field"><span>本底值</span><input v-model="qc.form.base" class="inp" type="number" placeholder="例如 10" /></label>
+              <label class="field"><span>加标后测定值</span><input v-model="qc.form.spiked" class="inp" type="number" placeholder="例如 19" /></label>
+              <label class="field"><span>加标量</span><input v-model="qc.form.added" class="inp" type="number" placeholder="例如 10" /></label>
+            </template>
+            <label v-else class="field"><span>标准曲线相关系数 r</span>
+              <input v-model="qc.form.r" class="inp" type="number" step="0.0001" placeholder="例如 0.9996" /></label>
+          </div>
+          <div v-if="qc.result" class="qc-result" :class="qc.result.verdict === 'pass' ? 'ok' : 'bad'">
+            <b>{{ qc.result.verdict === 'pass' ? '质控通过' : '质控未通过' }}</b>
+            <span>{{ qc.result.reason }}</span>
+          </div>
+          <div class="qc-hist">
+            <div class="qc-hist-head"><b>这个任务的历史质控</b><span class="muted sm">只追加：复测补一条新记录，旧记录留着给评审看</span></div>
+            <div v-if="!qc.rows.length" class="muted sm">还没有质控记录</div>
+            <div v-for="r in qc.rows" :key="r.id" class="qc-hist-row">
+              <span class="badge" :class="r.verdict === 'pass' ? 'st-ok' : 'st-alarm'">{{ r.verdict === 'pass' ? '通过' : '未通过' }}</span>
+              <span class="sm">{{ r.kindLabel }}</span>
+              <span class="sm dim grow">{{ r.reason }}</span>
+              <span class="muted sm mono">{{ r.createdAt }}</span>
+            </div>
+          </div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="qc.open = false">关闭</button>
+          <button class="btn primary" :class="{ loading: qc.saving }" @click="submitQc">判定并保存</button>
+        </footer>
+      </div>
+    </div>
+
     <!-- 生成报告 -->
     <div v-if="gen.open" class="mask" @click.self="gen.open = false">
       <div class="modal sm">
@@ -753,14 +905,16 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             <span>任务单 *（只有检测项全部批准的单子能出报告）</span>
             <div class="gen-list">
               <button v-for="e in gen.options" :key="e.id" class="gen-item"
-                :class="{ on: gen.entrustId === e.id, off: !!e.reportNo || e.approvedCount < e.taskCount }"
-                :disabled="!!e.reportNo || e.approvedCount < e.taskCount"
+                :class="{ on: gen.entrustId === e.id, off: !!e.reportNo || e.approvedCount < e.taskCount || qcFailOfEntrust(e.id) > 0 }"
+                :disabled="!!e.reportNo || e.approvedCount < e.taskCount || qcFailOfEntrust(e.id) > 0"
                 :title="e.reportNo ? `已有报告 ${e.reportNo}，一张单不能出第二份`
+                  : qcFailOfEntrust(e.id) ? `质控有 ${qcFailOfEntrust(e.id)} 条未通过，数据不可用，不能出报告`
                   : e.approvedCount < e.taskCount ? `还有 ${e.taskCount - e.approvedCount} 条检测项未批准，不能出报告` : '可以生成报告'"
                 @click="gen.entrustId = e.id">
                 <span class="mono">{{ e.no }}</span>
                 <span class="gen-cli">{{ e.client }}</span>
                 <span v-if="e.reportNo" class="gen-cnt rep">已有 {{ e.reportNo }}</span>
+                <span v-else-if="qcFailOfEntrust(e.id)" class="gen-cnt rep">质控 {{ qcFailOfEntrust(e.id) }} 未通过</span>
                 <span v-else class="gen-cnt" :class="e.approvedCount === e.taskCount ? 'ok' : ''">{{ e.approvedCount }}/{{ e.taskCount }} 已批准</span>
               </button>
             </div>
@@ -1263,4 +1417,26 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .page .tbl .inp{background:#f5faff;color:#143450}
 .page .tbl{min-width:840px}
 @media(max-width:900px){.page .dash-grid,.page .workflow{grid-template-columns:1fr 1fr}}
+
+/* ── 质控 ── */
+.qc-line{font-size:11px;margin-top:3px;color:#2f8a63}
+.qc-line.bad{color:#b3261e;font-weight:600}
+.qc-banner{display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:9px 12px;border-radius:8px;
+  background:#fff4f2;border:1px solid #f0c2bb;color:#8a1f14;font-size:13px}
+.qc-banner .dot-bad{width:8px;height:8px;border-radius:50%;background:#d93025;flex:none}
+.qc-banner b{font-size:13px}
+.qc-modal{width:740px}
+.qc-kinds{display:flex;gap:8px;flex-wrap:wrap}
+.qc-kind{padding:6px 14px;border-radius:999px;border:1px solid rgba(120,170,210,.4);background:transparent;
+  color:#b8d4ea;font-size:12px;cursor:pointer}
+.qc-kind.on{background:#1d6f9c;border-color:#3fa7d6;color:#fff}
+.qc-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.qc-form .field{margin:0}
+.qc-result{display:flex;flex-direction:column;gap:2px;padding:9px 12px;border-radius:8px;font-size:12px;line-height:1.55}
+.qc-result.ok{background:rgba(20,120,80,.22);border:1px solid #2f8a63;color:#b7f0d6}
+.qc-result.bad{background:rgba(150,30,20,.22);border:1px solid #b3453a;color:#ffcdc7}
+.qc-result b{font-size:13px}
+.qc-hist{border-top:1px dashed rgba(120,170,210,.35);padding-top:10px;display:flex;flex-direction:column;gap:6px}
+.qc-hist-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cfe3fa}
+.qc-hist-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
 </style>

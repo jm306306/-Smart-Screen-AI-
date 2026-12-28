@@ -56,6 +56,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
   ['PUT', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
   ['DELETE', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
+  // 质控：录质控的人就是做检测的人，所以跟录入同一个权限口径；报告页只读汇总
+  ['GET', /^\/api\/admin\/lims\/qc(\/summary)?$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/qc$/, 'lims:task:enter'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

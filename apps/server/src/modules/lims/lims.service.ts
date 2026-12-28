@@ -49,6 +49,26 @@ export const SIGN_STEPS: Array<{
   { step: 'approve', label: '批准', perm: 'lims:task:approve', from: 'reviewed', to: 'approved' },
 ];
 
+/**
+ * 质控规则：阈值是"配置"不是"硬编码"，客户评审时最常问的就是"你这个 20% 哪来的"。
+ * 现在集中在这一张表里，改口径只改这里 + 审计里留版本号。
+ */
+export const QC_KINDS: Array<{ key: string; label: string; hint: string }> = [
+  { key: 'blank', label: '空白样', hint: '空白测定值应低于方法检出限（未维护检出限时按限值 1/10 估算）' },
+  { key: 'parallel', label: '平行样', hint: '两次平行测定，相对偏差 RPD 应 ≤ 20%' },
+  { key: 'spike', label: '加标回收', hint: '回收率应在 80%–120% 之间' },
+  { key: 'curve', label: '标准曲线', hint: '相关系数 r 应 ≥ 0.999' },
+];
+
+export const QC_RULES = {
+  parallelMaxRpd: 20,
+  spikeLow: 80,
+  spikeHigh: 120,
+  curveMinR: 0.999,
+  /** 未维护检出限时，空白样按"限值的 1/10"作硬上限（并在 reason 里写明是估算） */
+  blankLimitRatio: 0.1,
+};
+
 /** 报告状态机：编制（本系统里"编制"就是生成）→ 校核 → 审核 → 签发 */
 export const REPORT_FLOW = ['draft', 'checked', 'reviewed', 'approved'] as const;
 export type ReportStatus = (typeof REPORT_FLOW)[number] | 'void';
@@ -218,6 +238,22 @@ CREATE TABLE IF NOT EXISTS lims_sign_profile (
   PRIMARY KEY (tenant_id, account)
 );
 
+-- 质控：一个检测任务可以挂多条（空白/平行/加标回收/曲线），判定结果决定这批数据能不能出报告。
+-- 只追加不删除：判错了补一条新的，历史留在库里给评审看。
+CREATE TABLE IF NOT EXISTS lims_qc (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  kind TEXT NOT NULL,                      -- blank / parallel / spike / curve
+  data TEXT,                               -- 原始输入 JSON（复核用）
+  metric REAL,                             -- 关键指标：空白测定值 / 平行 RPD% / 加标回收率% / 曲线 r
+  verdict TEXT NOT NULL,                   -- pass / fail
+  reason TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS lims_audit (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -243,6 +279,7 @@ CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
 CREATE INDEX IF NOT EXISTS idx_lims_report_status ON lims_report(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
+CREATE INDEX IF NOT EXISTS idx_lims_qc_task ON lims_qc(tenant_id, task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
 `;
 
@@ -295,6 +332,10 @@ export class LimsService implements OnModuleInit {
     // 签名图快照：签的时候长什么样就存什么样，之后改档案不会改写历史签名
     const signCols = has('lims_sign');
     if (!signCols.has('signer_image')) this.db.exec('ALTER TABLE lims_sign ADD COLUMN signer_image TEXT');
+
+    // 方法检出限：空白样判定要用（空白测定值应低于检出限），客户没维护就退化为限值的 1/10
+    const itemCols = has('lims_item');
+    if (!itemCols.has('lod')) this.db.exec('ALTER TABLE lims_item ADD COLUMN lod REAL');
   }
 
   // ── 基础数据 ────────────────────────────────────────────────
@@ -904,6 +945,158 @@ export class LimsService implements OnModuleInit {
     return { id: taskId, step: stepKey, status: rule.to, payloadHash, hash };
   }
 
+  // ── 质控 ────────────────────────────────────────────────────
+
+  /**
+   * 质控是"数据能不能用"的前置判断，不是报告里的一张附表：
+   * 空白超标 → 整批作废；平行超差 → 复测；加标回收超范围 → 方法失效；曲线 r 不够 → 重做曲线。
+   * 所以它挂在任务上，而不是挂在报告上——报告生成时只看"有没有未通过的质控"。
+   */
+  listQc(q: { taskId?: string; entrustId?: string; verdict?: string; limit?: string }) {
+    const where = ['q.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.taskId) { where.push('q.task_id = ?'); params.push(q.taskId); }
+    if (q.entrustId) { where.push('t.entrust_id = ?'); params.push(q.entrustId); }
+    if (q.verdict) { where.push('q.verdict = ?'); params.push(q.verdict); }
+    const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
+    const rows = this.db.all<any>(
+      `SELECT q.*, s.code AS sampleCode, s.name AS sampleName, i.name AS itemName, i.unit AS unit, t.entrust_id AS entrustId
+         FROM lims_qc q
+         JOIN lims_task t ON t.id = q.task_id
+         JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_item i ON i.id = q.item_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY q.created_at DESC, q.rowid DESC LIMIT ${limit}`, ...params,
+    );
+    return {
+      rows: rows.map((r) => ({
+        id: r.id, taskId: r.task_id, entrustId: r.entrustId, sampleCode: r.sampleCode, sampleName: r.sampleName,
+        itemName: r.itemName, unit: r.unit ?? '', kind: r.kind,
+        kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
+        metric: r.metric, verdict: r.verdict, reason: r.reason,
+        data: r.data ? JSON.parse(r.data) : null, createdBy: r.created_by, createdAt: r.created_at,
+      })),
+      kinds: QC_KINDS,
+      rules: QC_RULES,
+    };
+  }
+
+  /** 报告页要显示的那一句"为什么点不了生成报告"。
+   *  口径：同一任务 + 同一质控类型，**以最新一条为准**（超差复测后补一条通过记录，旧记录留档但不影响判定）。
+   */
+  qcSummary(entrustId?: string) {
+    const where = ['q.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (entrustId) { where.push('t.entrust_id = ?'); params.push(entrustId); }
+    const rows = this.db.all<any>(
+      `SELECT q.*, s.code AS sampleCode, i.name AS itemName
+         FROM lims_qc q JOIN lims_task t ON t.id = q.task_id
+         JOIN lims_sample s ON s.id = t.sample_id JOIN lims_item i ON i.id = q.item_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY q.created_at DESC, q.rowid DESC`, ...params,
+    );
+    const latest = new Map<string, any>();
+    for (const r of rows) {
+      const key = `${r.task_id}|${r.kind}`;
+      if (!latest.has(key)) latest.set(key, r);   // 已按时间倒序，第一条就是最新
+    }
+    const effective = [...latest.values()];
+    const fails = effective.filter((r) => r.verdict === 'fail').map((r) => ({
+      id: r.id, taskId: r.task_id, sampleCode: r.sampleCode, itemName: r.itemName,
+      kind: r.kind, kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
+      metric: r.metric, reason: r.reason, createdAt: r.created_at,
+    }));
+    return {
+      total: effective.length,
+      pass: effective.filter((r) => r.verdict === 'pass').length,
+      fail: fails.length,
+      fails,
+      records: rows.length,
+    };
+  }
+
+  createQc(body: any, actor: { id?: string; account?: string; name?: string }) {
+    const taskId = String(body?.taskId ?? '').trim();
+    const task = this.db.get<any>(
+      `SELECT t.*, i.name AS itemName, i.unit AS unit, i.limit_op AS limitOp, i.limit_value AS limitValue, i.lod AS lod,
+              s.code AS sampleCode
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id JOIN lims_sample s ON s.id = t.sample_id
+        WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+    );
+    if (!task) throw new BadRequestException('检测任务不存在');
+    const kind = String(body?.kind ?? '').trim();
+    if (!QC_KINDS.some((k) => k.key === kind)) throw new BadRequestException('质控类型只能是 空白样 / 平行样 / 加标回收 / 标准曲线');
+    const data = (body?.data ?? {}) as Record<string, unknown>;
+    const { metric, verdict, reason } = this.evaluateQc(kind, data, task);
+    const t = now();
+    const id = `qc-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      'INSERT INTO lims_qc (id, tenant_id, task_id, item_id, kind, data, metric, verdict, reason, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, taskId, task.item_id, kind, JSON.stringify(data), metric, verdict, reason, actor?.name ?? '-', t,
+    );
+    this.audit('task', taskId, 'qc.create', { kind, metric, verdict, reason, sample: task.sampleCode, item: task.itemName }, actor?.account ?? '-');
+    return { id, kind, metric, verdict, reason, createdAt: t };
+  }
+
+  /** 四类规则集中在这里：阈值来自 QC_RULES，判定理由写成人话，别让客户猜 */
+  private evaluateQc(kind: string, data: Record<string, unknown>, item: any): { metric: number; verdict: 'pass' | 'fail'; reason: string } {
+    const unit = item.unit ?? '';
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    if (kind === 'blank') {
+      const v = num(data.value);
+      if (v === null) throw new BadRequestException('填一下空白样的测定值');
+      const lod = num(item.lod);
+      const estimated = lod === null;
+      const threshold = estimated
+        ? (num(item.limitValue) === null ? null : r2(Number(item.limitValue) * QC_RULES.blankLimitRatio))
+        : lod;
+      if (threshold === null) {
+        throw new BadRequestException('这个项目既没维护检出限也没限值，空白样没有判定依据；先在静态数据里补检出限');
+      }
+      const pass = v <= Number(threshold);
+      return {
+        metric: v,
+        verdict: pass ? 'pass' : 'fail',
+        reason: `空白测定值 ${v}${unit} ${pass ? '≤' : '＞'} ${estimated ? '估算检出限' : '检出限'} ${threshold}${unit}${estimated ? '（按限值 1/10 估算，建议维护真实检出限）' : ''}${pass ? '' : '，本批次结果不可用'}`,
+      };
+    }
+    if (kind === 'parallel') {
+      const a = num(data.a); const b = num(data.b);
+      if (a === null || b === null) throw new BadRequestException('平行样要填两次测定值');
+      const mean = (a + b) / 2;
+      if (mean === 0) throw new BadRequestException('两次平行值平均为 0，无法计算相对偏差；请核对数据');
+      const rpd = r2((Math.abs(a - b) / Math.abs(mean)) * 100);
+      const pass = rpd <= QC_RULES.parallelMaxRpd;
+      return {
+        metric: rpd,
+        verdict: pass ? 'pass' : 'fail',
+        reason: `平行测定 ${a} / ${b}${unit}，相对偏差 RPD ${rpd}% ${pass ? '≤' : '＞'} ${QC_RULES.parallelMaxRpd}%${pass ? '' : '，超差需复测'}`,
+      };
+    }
+    if (kind === 'spike') {
+      const base = num(data.base); const spiked = num(data.spiked); const added = num(data.added);
+      if (base === null || spiked === null || added === null) throw new BadRequestException('加标回收要填本底值、加标后测定值、加标量');
+      if (added <= 0) throw new BadRequestException('加标量必须大于 0');
+      const recovery = r2(((spiked - base) / added) * 100);
+      const pass = recovery >= QC_RULES.spikeLow && recovery <= QC_RULES.spikeHigh;
+      return {
+        metric: recovery,
+        verdict: pass ? 'pass' : 'fail',
+        reason: `本底 ${base}、加标后 ${spiked}、加标量 ${added}${unit}，回收率 ${recovery}%（合格区间 ${QC_RULES.spikeLow}–${QC_RULES.spikeHigh}%）${pass ? '' : '，方法回收异常'}`,
+      };
+    }
+    // curve
+    const r = num(data.r);
+    if (r === null) throw new BadRequestException('填标准曲线的相关系数 r');
+    if (r < 0 || r > 1) throw new BadRequestException('相关系数 r 的取值应在 0–1 之间');
+    const pass = r >= QC_RULES.curveMinR;
+    return {
+      metric: r,
+      verdict: pass ? 'pass' : 'fail',
+      reason: `标准曲线相关系数 r = ${r} ${pass ? '≥' : '＜'} ${QC_RULES.curveMinR}${pass ? '' : '，曲线不可用，需重做'}`,
+    };
+  }
+
   // ── 报告 ────────────────────────────────────────────────────
 
   /**
@@ -940,6 +1133,28 @@ export class LimsService implements OnModuleInit {
     if (exist) {
       throw new BadRequestException(`这张单已经有报告 ${exist.no}（${exist.status === 'approved' ? '已签发' : '在签'}），同一张单不能出第二份；要重出先作废旧报告`);
     }
+    // 质控不过 -> 数据不可用 -> 不许出报告。这条比"批准"更硬：批准是人对了，质控是数对了。
+    // 先查质控再查批准：数据本身不成立的话，讨论"谁批的"没有意义。
+    // 判定按"同任务同类型最新一条"算，超差复测后补的通过记录可以把这条挡住。
+    const qcRowsAll = this.db.all<any>(
+      `SELECT q.kind, q.metric, q.reason, q.task_id, q.verdict, s.code AS sampleCode, i.name AS itemName
+         FROM lims_qc q
+         JOIN lims_task t ON t.id = q.task_id
+         JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_item i ON i.id = q.item_id
+        WHERE t.entrust_id = ?
+        ORDER BY q.created_at DESC, q.rowid DESC`, entrustId,
+    );
+    const latestQc = new Map<string, any>();
+    for (const q of qcRowsAll) {
+      const key = `${q.task_id}|${q.kind}`;
+      if (!latestQc.has(key)) latestQc.set(key, q);
+    }
+    const qcFail = [...latestQc.values()].filter((q) => q.verdict === 'fail');
+    if (qcFail.length) {
+      const brief = qcFail.slice(0, 3).map((q) => `${q.sampleCode}/${q.itemName} ${QC_KINDS.find((k) => k.key === q.kind)?.label ?? q.kind}未通过`).join('、');
+      throw new BadRequestException(`有 ${qcFail.length} 条质控未通过（${brief}${qcFail.length > 3 ? ' 等' : ''}），按质控规则这批数据不能出报告`);
+    }
     const notApproved = tasks.filter((t) => t.status !== 'approved');
     if (notApproved.length) {
       throw new BadRequestException(
@@ -960,6 +1175,19 @@ export class LimsService implements OnModuleInit {
     const pass = tasks.filter((t) => t.judge === 'pass').length;
     const fail = tasks.filter((t) => t.judge === 'fail').length;
     const na = tasks.length - pass - fail;
+    // 质控结论也进快照：报告签发后，客户看到的"这批数据做过哪些质控"不能再变
+    const qcAll = this.db.all<any>(
+      `SELECT q.kind, q.metric, q.verdict, q.task_id FROM lims_qc q JOIN lims_task t ON t.id = q.task_id
+        WHERE t.entrust_id = ? ORDER BY q.created_at DESC, q.rowid DESC`, entrustId,
+    );
+    const qcLatest = new Map<string, any>();
+    for (const q of qcAll) {
+      const key = `${q.task_id}|${q.kind}`;
+      if (!qcLatest.has(key)) qcLatest.set(key, q);
+    }
+    const qcEffective = [...qcLatest.values()];
+    const qcPass = qcEffective.filter((q) => q.verdict === 'pass').length;
+    const qcFailCount = qcEffective.filter((q) => q.verdict === 'fail').length;
     const conclusion = `共检 ${tasks.length} 项：合格 ${pass} 项${fail ? `，超标 ${fail} 项` : ''}${na ? `，未判定 ${na} 项` : ''}。`
       + (fail ? '超标项见结果表，建议按合同约定启动复检或整改。' : na ? '存在未判定项目，详见结果表。' : '所检项目均符合所依据标准的限值要求。');
     const snapshot = {
@@ -972,6 +1200,7 @@ export class LimsService implements OnModuleInit {
       standardCode: tasks[0].standardCode,
       samples: [...sampleMap.values()],
       stats: { total: tasks.length, pass, fail, na },
+      qc: { total: qcEffective.length, pass: qcPass, fail: qcFailCount },
     };
     const t = now();
     const no = this.nextNo('BG');

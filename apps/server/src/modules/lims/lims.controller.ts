@@ -151,4 +151,21 @@ export class LimsController {
     const u = req?.user ?? {};
     return this.lims.clearSignature({ account: u.account, name: u.name });
   }
+
+  // ── 质控 ──────────────────────────────────────────────────────
+
+  @Get('qc')
+  qc(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listQc({ taskId: q.taskId, entrustId: q.entrustId, verdict: q.verdict, limit: q.limit });
+  }
+
+  @Get('qc/summary')
+  qcSummary(@Query() q: Record<string, string | undefined>) {
+    return this.lims.qcSummary(q.entrustId);
+  }
+
+  @Post('qc')
+  createQc(@Body() body: any, @Req() req: any) {
+    return this.lims.createQc(body, this.who(req));
+  }
 }

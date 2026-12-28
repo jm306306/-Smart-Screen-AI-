@@ -198,7 +198,32 @@ export const limsApi = {
       method: 'PUT', body: JSON.stringify({ image }),
     }),
   clearSignature: () => req<{ has: boolean; image: null; updatedAt: null }>('/api/admin/lims/signature', { method: 'DELETE' }),
+  // ── 质控 ──
+  qc: (q: { taskId?: string; entrustId?: string; verdict?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.taskId) p.set('taskId', q.taskId);
+    if (q.entrustId) p.set('entrustId', q.entrustId);
+    if (q.verdict) p.set('verdict', q.verdict);
+    return req<{ rows: QcRow[]; kinds: QcKind[]; rules: QcRules }>(`/api/admin/lims/qc${p.toString() ? `?${p}` : ''}`);
+  },
+  qcSummary: (entrustId?: string) =>
+    req<{ total: number; pass: number; fail: number; fails: QcRow[] }>(
+      `/api/admin/lims/qc/summary${entrustId ? `?entrustId=${encodeURIComponent(entrustId)}` : ''}`,
+    ),
+  createQc: (body: { taskId: string; kind: string; data: Record<string, number> }) =>
+    req<{ id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
+      '/api/admin/lims/qc', { method: 'POST', body: JSON.stringify(body) },
+    ),
 };
+
+export interface QcKind { key: string; label: string; hint: string }
+export interface QcRules { parallelMaxRpd: number; spikeLow: number; spikeHigh: number; curveMinR: number; blankLimitRatio: number }
+export interface QcRow {
+  id: string; taskId: string; entrustId?: string; sampleCode?: string; sampleName?: string;
+  itemName?: string; unit?: string; kind: string; kindLabel?: string;
+  metric: number; verdict: 'pass' | 'fail'; reason: string;
+  data?: Record<string, number> | null; createdBy?: string; createdAt: string;
+}
 
 export interface VerifyResult {
   found: boolean;
