@@ -14,6 +14,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { hrApi, type DepartmentRow, type EmployeeRow, type HrMeta, type JobRow, type PlanImportBatch, type PlanImportItem, type PlanImportPreview, type PlanImportRowInput, type PlanRequest, type PlanRequestSummary, type PlanVersionRow, type SnapshotOverview, type TrainingRow } from './hr-api';
 import { parseSheetFile, templateCsv } from './plan-import';
+import { getBootstrap } from './admin-api';
 
 type Resource = 'employees' | 'departments' | 'jobs' | 'trainings' | 'snapshots';
 type FieldType = 'text' | 'number' | 'date' | 'select' | 'textarea';
@@ -30,6 +31,19 @@ interface FieldDef {
 }
 
 const route = useRoute();
+
+/**
+ * 会话权限：页面上的按钮跟着权限项走，别让 HR 专员点了才被 403。
+ * 真正的拦截在后端（AuthGuard 的 PERM_RULES），这里只负责"别画出来"。
+ */
+const me = reactive<{ role: string; perms: string[] }>({ role: '', perms: [] });
+const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
+const RES_PERM: Record<string, string> = {
+  employees: 'hr:employee', departments: 'hr:department', jobs: 'hr:job', trainings: 'hr:training',
+};
+const canCreate = computed(() => !!RES_PERM[resource.value] && can(RES_PERM[resource.value] + ':create'));
+const canUpdate = computed(() => !!RES_PERM[resource.value] && can(RES_PERM[resource.value] + ':update'));
+const canDelete = computed(() => !!RES_PERM[resource.value] && can(RES_PERM[resource.value] + ':delete'));
 const resource = computed<Resource>(() => {
   const seg = route.path.split('/').pop() ?? 'employees';
   return (['employees', 'departments', 'jobs', 'trainings', 'snapshots'].includes(seg) ? seg : 'employees') as Resource;
@@ -769,6 +783,14 @@ async function loadMeta() {
 }
 
 onMounted(async () => {
+  try {
+    const boot = await getBootstrap();
+    me.role = boot.user.role;
+    me.perms = boot.user.perms ?? [];
+  } catch {
+    // 拿不到 bootstrap 就当作没有任何动作权限：页面只读，总比误触后一堆 403 好
+    me.perms = [];
+  }
   await loadMeta();
   await load();
   // 待审角标：进页面就让他知道有多少单在等着批
@@ -1018,10 +1040,10 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <button v-if="resource === 'departments'" class="btn ghost" @click="openBatches">
           导入记录
         </button>
-        <button v-if="resource === 'departments'" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
+        <button v-if="resource === 'departments' && can('hr:plan:import')" class="btn ghost" @click="imp.open = true; imp.error = ''; imp.preview = null">
           批量导入编制
         </button>
-        <button v-if="resource !== 'snapshots'" class="btn primary" @click="openCreate">＋ 新增</button>
+        <button v-if="resource !== 'snapshots' && canCreate" class="btn primary" @click="openCreate">＋ 新增</button>
       </div>
     </div>
 
@@ -1035,7 +1057,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
       <span class="sep" />
       <span class="muted">租户 {{ meta?.stats.tenantId ?? '—' }}</span>
       <span class="grow" />
-      <button v-if="resource === 'employees'" class="btn mini ghost" :class="{ on: revealSalary }" @click="toggleSalary">
+      <button v-if="resource === 'employees' && can('hr:employee:salary')" class="btn mini ghost" :class="{ on: revealSalary }" @click="toggleSalary">
         {{ revealSalary ? '隐藏薪资档位' : '显示薪资档位' }}
       </button>
       <button v-if="resource === 'snapshots'" class="btn mini ghost" @click="exportSnapCsv">导出 CSV</button>
@@ -1105,8 +1127,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               <span v-else>第 {{ r.salaryBand }} 档</span>
             </td>
             <td class="ops">
-              <button class="op" @click="openEdit(r)">编辑</button>
-              <button class="op danger" :disabled="r.status !== 'resigned'" :title="r.status !== 'resigned' ? '在册员工不允许删除，请先改状态为已离职' : ''" @click="confirmDelete(r)">删除</button>
+              <button v-if="canUpdate" class="op" @click="openEdit(r)">编辑</button>
+              <button v-if="canDelete" class="op danger" :disabled="r.status !== 'resigned'" :title="r.status !== 'resigned' ? '在册员工不允许删除，请先改状态为已离职' : ''" @click="confirmDelete(r)">删除</button>
             </td>
           </tr>
         </tbody>
@@ -1129,8 +1151,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <td class="dim">{{ r.jobOpen }}</td>
             <td class="ops">
               <button class="op" @click="openPlanHistory(r)">变更史</button>
-              <button class="op" @click="openEdit(r)">编辑</button>
-              <button class="op danger" @click="confirmDelete(r)">删除</button>
+              <button v-if="canUpdate" class="op" @click="openEdit(r)">编辑</button>
+              <button v-if="canDelete" class="op danger" @click="confirmDelete(r)">删除</button>
             </td>
           </tr>
         </tbody>
@@ -1157,8 +1179,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <td class="num">{{ r.onboarded }}</td>
             <td class="dim">{{ r.fillPct }}%</td>
             <td class="ops">
-              <button class="op" @click="openEdit(r)">编辑</button>
-              <button class="op danger" @click="confirmDelete(r)">删除</button>
+              <button v-if="canUpdate" class="op" @click="openEdit(r)">编辑</button>
+              <button v-if="canDelete" class="op danger" @click="confirmDelete(r)">删除</button>
             </td>
           </tr>
         </tbody>
@@ -1241,8 +1263,8 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
             <td class="mono dim">{{ r.startDay }} ~ {{ r.endDay }}</td>
             <td><span class="badge" :class="trainStatusTone(r.status)">{{ trainStatusLabel[r.status] ?? r.status }}</span></td>
             <td class="ops">
-              <button class="op" @click="openEdit(r)">编辑</button>
-              <button class="op danger" @click="confirmDelete(r)">删除</button>
+              <button v-if="canUpdate" class="op" @click="openEdit(r)">编辑</button>
+              <button v-if="canDelete" class="op danger" @click="confirmDelete(r)">删除</button>
             </td>
           </tr>
         </tbody>

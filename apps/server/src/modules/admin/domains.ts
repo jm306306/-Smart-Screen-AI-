@@ -560,6 +560,8 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['hr:employee:update', '编辑员工'],
   ['hr:employee:delete', '删除员工'],
   ['hr:snapshot', '查看历史快照'],
+  ['hr:snapshot:rebuild', '重算历史快照（运维）'],
+  ['hr:plan:import', '批量导入 / 回退编制历史'],
   ['hr:employee:salary', '查看薪资档位'],
   ['hr:department', '组织编制（查看）'],
   ['hr:department:create', '新增部门'],

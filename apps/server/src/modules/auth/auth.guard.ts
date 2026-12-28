@@ -19,6 +19,43 @@ const ADMIN_PREFIXES = ['/api/admin/', '/api/agent/', '/api/v1/device-keys'];
 /** 读放开、写要管理端：页面配置、项目管理、数据平台、资源、安防 */
 const ADMIN_WRITE_PREFIXES = ['/api/configs/', '/api/studio/', '/api/projects/', '/api/data-platform/', '/api/assets/', '/api/security/', '/api/basemap/', '/api/v1/'];
 
+/** 方法 + 路径 → 所需权限项；admin 角色不查表 */
+const PERM_RULES: Array<[string, RegExp, string]> = [
+  ['POST', /^\/api\/admin\/hr\/employees$/, 'hr:employee:create'],
+  ['PATCH', /^\/api\/admin\/hr\/employees\/[^/]+$/, 'hr:employee:update'],
+  ['DELETE', /^\/api\/admin\/hr\/employees\/[^/]+$/, 'hr:employee:delete'],
+  ['POST', /^\/api\/admin\/hr\/employees\/reveal-salary$/, 'hr:employee:salary'],
+  ['POST', /^\/api\/admin\/hr\/departments$/, 'hr:department:create'],
+  ['PATCH', /^\/api\/admin\/hr\/departments\/[^/]+$/, 'hr:department:update'],
+  ['DELETE', /^\/api\/admin\/hr\/departments\/[^/]+$/, 'hr:department:delete'],
+  ['POST', /^\/api\/admin\/hr\/plan-versions\/import$/, 'hr:plan:import'],
+  ['POST', /^\/api\/admin\/hr\/plan-imports\/[^/]+\/revert$/, 'hr:plan:import'],
+  ['POST', /^\/api\/admin\/hr\/snapshots\/rebuild$/, 'hr:snapshot:rebuild'],
+  ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],
+  ['PATCH', /^\/api\/admin\/hr\/jobs\/[^/]+$/, 'hr:job:update'],
+  ['DELETE', /^\/api\/admin\/hr\/jobs\/[^/]+$/, 'hr:job:delete'],
+  ['POST', /^\/api\/admin\/hr\/trainings$/, 'hr:training:create'],
+  ['PATCH', /^\/api\/admin\/hr\/trainings\/[^/]+$/, 'hr:training:update'],
+  ['DELETE', /^\/api\/admin\/hr\/trainings\/[^/]+$/, 'hr:training:delete'],
+  ['GET', /^\/api\/admin\/audit$/, 'system:audit'],
+  ['GET', /^\/api\/admin\/users$/, 'system:user'],
+  ['POST', /^\/api\/admin\/users$/, 'system:user:create'],
+  ['PATCH', /^\/api\/admin\/users\/[^/]+$/, 'system:user:update'],
+  ['DELETE', /^\/api\/admin\/users\/[^/]+$/, 'system:user:delete'],
+  ['POST', /^\/api\/admin\/users\/[^/]+\/reset-password$/, 'system:user:reset'],
+  ['GET', /^\/api\/admin\/roles$/, 'system:role'],
+  ['GET', /^\/api\/admin\/permissions$/, 'system:role'],
+  ['POST', /^\/api\/admin\/roles$/, 'system:role:create'],
+  ['PATCH', /^\/api\/admin\/roles\/[^/]+$/, 'system:role:update'],
+  ['DELETE', /^\/api\/admin\/roles\/[^/]+$/, 'system:role:delete'],
+  ['GET', /^\/api\/admin\/dicts$/, 'system:dict'],
+  ['POST', /^\/api\/admin\/dicts$/, 'system:dict:create'],
+  ['PATCH', /^\/api\/admin\/dicts\/[^/]+$/, 'system:dict:update'],
+  ['DELETE', /^\/api\/admin\/dicts\/[^/]+$/, 'system:dict:delete'],
+  ['GET', /^\/api\/admin\/configs$/, 'system:config'],
+  ['PATCH', /^\/api\/admin\/configs\/[^/]+$/, 'system:config:update'],
+];
+
 /**
  * 全局会话守卫（APP_GUARD）。
  *
@@ -56,8 +93,11 @@ export class AuthGuard implements CanActivate {
     }
 
     req.user = user;
-    // HR 专员能进后台，但只到 HR 域：具体某个写操作还要看权限项（见 HrPlanRequestController）
-    if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) return this.require(user.role, res, ['admin', 'hr'], path);
+    // HR 专员能进后台，但只到 HR 域：具体某个写操作再按 PERM_RULES 收口
+    if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) {
+      this.require(user.role, res, ['admin', 'hr'], path);
+      return this.requirePerm(user, path, method, req);
+    }
     if (ADMIN_WRITE_PREFIXES.some((p) => path.startsWith(p))) {
       if (method === 'GET' || method === 'HEAD') return true;
       return this.require(user.role, res, ['admin'], path);
@@ -80,6 +120,32 @@ export class AuthGuard implements CanActivate {
     if (method === 'POST' && /^\/api\/v1\/(points\/[^/]+\/reading|ingest\/[^/]+)$/.test(path)) return true;
     if (method === 'GET' && path === '/api/v1/ingest/whoami') return true;
     return false;
+  }
+
+  /**
+   * 接口层权限（不是只把按钮藏起来）。
+   *
+   * 规则用「方法 + 路径」匹配，命中就要求会话里有对应权限项；
+   * admin 角色直接放行（超级管理员语义），hr 等受限角色必须逐项命中。
+   * 这张表故意集中在一个地方：权限散落在十几个 controller 里，改一次漏一次。
+   */
+  private requirePerm(user: { role: Role; perms?: string[] }, path: string, method: string, req: any): boolean {
+    if (user.role === 'admin') return true;
+
+    // 单独一条：按 id 看员工详情时，显式展开薪资要薪资权限（列表里 salaryBand 是脱敏的）
+    if (method === 'GET' && /^\/api\/admin\/hr\/employees\/[^/]+$/.test(path) && String(req?.query?.revealSalary ?? '') === '1') {
+      return this.assertPerm(user, 'hr:employee:salary', path);
+    }
+
+    const hit = PERM_RULES.find(([m, re]) => m === method && re.test(path));
+    if (!hit) return true;
+    return this.assertPerm(user, hit[2], path);
+  }
+
+  private assertPerm(user: { role: Role; perms?: string[] }, perm: string, path: string): boolean {
+    const perms = Array.isArray(user.perms) ? user.perms : [];
+    if (perms.includes(perm)) return true;
+    throw new ForbiddenException({ code: 403, message: `没有权限：${perm}（访问 ${path}）` });
   }
 
   private require(role: Role, res: any, allowed: Role[], path: string): boolean {

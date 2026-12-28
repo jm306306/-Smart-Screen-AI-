@@ -172,8 +172,11 @@ export class AdminService implements OnModuleInit {
    */
   private ensureHrRole(): void {
     const perms = JSON.stringify([
-      'hr:employee', 'hr:employee:create', 'hr:employee:update', 'hr:department',
-      'hr:job', 'hr:training', 'hr:snapshot', 'hr:plan:submit',
+      'hr:employee', 'hr:employee:create', 'hr:employee:update', 'hr:employee:delete',
+      'hr:department', 'hr:department:create', 'hr:department:update', 'hr:department:delete',
+      'hr:job', 'hr:job:create', 'hr:job:update', 'hr:job:delete',
+      'hr:training', 'hr:training:create', 'hr:training:update', 'hr:training:delete',
+      'hr:snapshot', 'hr:plan:submit',
     ]);
     const exists = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-hr'");
     if (exists) {
