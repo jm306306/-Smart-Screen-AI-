@@ -43,7 +43,7 @@ const tasks = ref<TaskRow[]>([]);
 const reports = ref<ReportRow[]>([]);
 const samples = ref<import('./lims-api').SampleRow[]>([]);
 const dashboard = ref<import('./lims-api').LimsDashboard | null>(null);
-const reportLabels = ref<Record<string, string>>({ draft: '待校核', checked: '待审核', reviewed: '待批准', approved: '已签发' });
+const reportLabels = ref<Record<string, string>>({ draft: '待校核', checked: '待审核', reviewed: '待批准', approved: '已签发', void: '已作废' });
 const auditRows = ref<AuditRow[]>([]);
 const auditVerify = ref<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } | null>(null);
 const loading = ref(false);
@@ -252,6 +252,33 @@ function printReport() {
   }, 300);
 }
 
+// ── 作废 / 修订版 ───────────────────────────────────────────
+/**
+ * 作废不是"撤销"，是留痕：报告已经签发过、客户手里可能已经有纸了。
+ * 所以这里强制写原因 + 重输密码，作废后原报告留在库里只读，重出的那份记 supersedes 指向它。
+ */
+const voidRpt = reactive({ open: false, error: '', saving: false, reason: '', password: '' });
+function openVoid() {
+  voidRpt.open = true; voidRpt.error = ''; voidRpt.saving = false; voidRpt.reason = ''; voidRpt.password = '';
+}
+async function submitVoid() {
+  if (!rpt.data) return;
+  if (voidRpt.reason.trim().length < 4) { voidRpt.error = '写清楚作废原因（至少 4 个字），这条会进审计'; return; }
+  if (!voidRpt.password) { voidRpt.error = '请输入登录密码'; return; }
+  voidRpt.saving = true; voidRpt.error = '';
+  try {
+    const res = await limsApi.voidReport(rpt.data.id, voidRpt.reason.trim(), voidRpt.password);
+    voidRpt.open = false;
+    say(`报告 ${res.no} 已作废，原因已进审计；同一张单可以重新生成修订版`);
+    await reloadAll();
+    await openReport({ id: rpt.data.id } as ReportRow);
+  } catch (e: any) {
+    voidRpt.error = e?.message ?? '作废失败';
+  } finally {
+    voidRpt.saving = false;
+  }
+}
+
 // ── 签名 ────────────────────────────────────────────────────
 const sign = reactive({
   open: false, error: '', saving: false, password: '', reason: '',
@@ -299,8 +326,8 @@ function blockedReason(t: TaskRow) {
 }
 /** 报告也走同一条四眼规则：上一步是本人签的，下一步按钮就置灰 */
 function reportBlocked() {
-  // 已签发就没有下一步了，别把"换人"提示留在页脚
-  if (!rpt.data || rpt.data.status === 'approved') return '';
+  // 已签发 / 已作废都没有下一步，别把"换人"提示留在页脚
+  if (!rpt.data || rpt.data.status === 'approved' || rpt.data.status === 'void') return '';
   const last = rpt.data?.signs[rpt.data.signs.length - 1];
   return last && last.signerName === me.name ? `上一步是「${last.signerName}」签的，四眼原则要求换人` : '';
 }
@@ -335,6 +362,11 @@ function formatDetail(a: AuditRow) {
   if (!a.detail) return '—';
   try {
     const d = JSON.parse(a.detail);
+    if (a.action === 'report.void') return `作废 ${d.no} · 原因「${d.reason}」· 作废人 ${d.by ?? a.actor ?? '—'} · 原签发 ${d.issuedAt ?? '—'}`;
+    if (a.action === 'report.create') {
+      return `报告 ${d.no} · 任务单 ${d.entrustNo} · ${d.client} · ${d.total} 项 / 超标 ${d.fail ?? 0}` +
+        (d.supersedes ? ` · 修订版，替代 ${d.supersedes}` : '');
+    }
     if (d.from || d.to) return `${labels.value[d.from] ?? d.from} → ${labels.value[d.to] ?? d.to}${d.signer ? ` · 签名人 ${d.signer}` : ''}${d.reason ? ` · 意见「${d.reason}」` : ''}`;
     if (d.no) return `单号 ${d.no} · ${d.client} · ${d.sampleCount} 样品 / ${(d.items ?? []).join('、')}`;
     if (d.result !== undefined) return `结果 ${d.result} · 判定 ${d.judge === 'pass' ? '合格' : d.judge === 'fail' ? '超标' : '不判定'}`;
@@ -345,7 +377,7 @@ function formatDetail(a: AuditRow) {
 }
 function actionLabel(a: string) {
   const map: Record<string, string> = {
-    'sample.status': '样品流转', 'report.create': '生成报告', 'report.sign.check': '报告校核', 'report.sign.review': '报告审核', 'report.sign.approve': '报告签发', 'entrust.create': '新建任务单', 'task.result': '录入结果',
+    'sample.status': '样品流转', 'report.create': '生成报告', 'report.sign.check': '报告校核', 'report.sign.review': '报告审核', 'report.sign.approve': '报告签发', 'report.void': '报告作废', 'entrust.create': '新建任务单', 'task.result': '录入结果',
     'task.sign.cross': '校核签名', 'task.sign.review': '审核签名', 'task.sign.approve': '批准签名',
   };
   return map[a] ?? a;
@@ -518,7 +550,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
     <!-- 报告 -->
     <template v-else-if="tab === 'reports'">
       <div class="filters">
-        <button v-for="f in [['', '全部'], ['draft', '待校核'], ['checked', '待审核'], ['reviewed', '待批准'], ['approved', '已签发']]" :key="f[0]"
+        <button v-for="f in [['', '全部'], ['draft', '待校核'], ['checked', '待审核'], ['reviewed', '待批准'], ['approved', '已签发'], ['void', '已作废']]" :key="f[0]"
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
         <span class="grow" />
         <span class="muted">共 {{ reports.length }} 份</span>
@@ -539,7 +571,10 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           </thead>
           <tbody>
             <tr v-for="r in reports" :key="r.id">
-              <td class="mono sm">{{ r.no }}</td>
+              <td class="mono sm">
+                {{ r.no }}
+                <div v-if="r.supersedesNo" class="rev-tag" :title="`替代已作废的 ${r.supersedesNo}`">修订版</div>
+              </td>
               <td>
                 <div class="sub" :title="r.client">{{ r.client }}</div>
                 <div class="muted sm">{{ r.contractNo || '无合同号' }}</div>
@@ -550,8 +585,11 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 {{ r.stats?.total ?? '—' }} 项
                 <span v-if="r.stats?.fail" class="st-alarm"> · 超标 {{ r.stats.fail }}</span>
               </td>
-              <td><span class="badge" :class="r.status === 'approved' ? 'st-ok' : 'st-warn'">{{ reportLabels[r.status] ?? r.status }}</span></td>
-              <td class="sm muted">{{ r.issuedAt || '—' }}</td>
+              <td><span class="badge" :class="r.status === 'approved' ? 'st-ok' : r.status === 'void' ? 'st-void' : 'st-warn'">{{ reportLabels[r.status] ?? r.status }}</span></td>
+              <td class="sm muted">
+                <template v-if="r.status === 'void'">作废 {{ r.voidedAt }}</template>
+                <template v-else>{{ r.issuedAt || '—' }}</template>
+              </td>
               <td class="ops">
                 <button class="btn mini" @click="openReport(r)">查看 / 打印</button>
               </td>
@@ -633,14 +671,22 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       <div class="rpt-shell">
         <header class="rpt-head">
           <b>{{ rpt.data?.no || '报告' }}</b>
-          <span v-if="rpt.data" class="badge" :class="rpt.data.status === 'approved' ? 'st-ok' : 'st-warn'">{{ reportLabels[rpt.data.status] }}</span>
+          <span v-if="rpt.data?.supersedesNo" class="rev-tag" :title="`替代已作废的 ${rpt.data.supersedesNo}`">修订版</span>
+          <span v-if="rpt.data" class="badge" :class="rpt.data.status === 'approved' ? 'st-ok' : rpt.data.status === 'void' ? 'st-void' : 'st-warn'">{{ reportLabels[rpt.data.status] }}</span>
           <span class="grow" />
           <button class="btn ghost" @click="printReport">打印 / 导出 PDF</button>
           <button class="btn ghost" @click="rpt.open = false">关闭</button>
         </header>
+        <div v-if="rpt.data?.status === 'void'" class="void-banner">
+          <b>这份报告已作废</b>
+          <span>原因：{{ rpt.data.voidReason || '—' }}</span>
+          <span class="muted sm">{{ rpt.data.voidedAt }} · {{ rpt.data.voidedBy }}</span>
+          <span class="muted sm">原报告留档只读；重出的修订版会在报告链里指向这一份。</span>
+        </div>
         <div v-if="rpt.loading" class="rpt-loading">加载中…</div>
         <div v-else-if="rpt.data" class="paper-scroll">
           <div class="paper print-area">
+            <div v-if="rpt.data.status === 'void'" class="p-void"><span>已作废</span></div>
             <div class="p-title">{{ rpt.data.title }}</div>
             <div class="p-no mono">报告编号：{{ rpt.data.no }}</div>
             <div class="p-meta">
@@ -650,6 +696,9 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <span>执行标准</span><b>{{ rpt.data.standardCode || '—' }}</b>
               <span>任务单号</span><b>{{ rpt.data.snapshot.entrustNo }}</b>
               <span>签发日期</span><b>{{ rpt.data.issuedAt || '待签发' }}</b>
+              <template v-if="rpt.data.supersedesNo">
+                <span>报告版本</span><b>修订版 · 替代已作废的 {{ rpt.data.supersedesNo }}</b>
+              </template>
             </div>
 
             <div v-for="(s, si) in rpt.data.snapshot.samples" :key="s.code" class="p-sample">
@@ -686,13 +735,43 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           </div>
         </div>
         <footer v-if="rpt.data" class="rpt-actions">
-          <span class="muted sm">签发顺序：编制 → 校核 → 审核 → 批准；每步重输密码，且不能同一人连签</span>
+          <span v-if="rpt.data.status !== 'approved' && rpt.data.status !== 'void'" class="muted sm">签发顺序：编制 → 校核 → 审核 → 批准；每步重输密码，且不能同一人连签</span>
+          <span v-else-if="rpt.data.status === 'void'" class="muted sm">已作废留档；要出新的，回到报告列表点「生成报告」出修订版</span>
+          <span v-else class="muted sm">已签发。如需更正，作废后重出修订版；原报告与其签名链永久留档</span>
           <span v-if="reportBlocked()" class="block-note">{{ reportBlocked() }}</span>
           <span class="grow" />
           <button v-if="rpt.data.status === 'draft' && can('lims:report:check')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('check', '校核')">校核签名</button>
           <button v-if="rpt.data.status === 'checked' && can('lims:report:review')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('review', '审核')">审核签名</button>
           <button v-if="rpt.data.status === 'reviewed' && can('lims:report:approve')" class="btn primary" :disabled="!!reportBlocked()" :title="reportBlocked()" @click="openReportSign('approve', '批准')">批准签发</button>
           <button v-if="rpt.data.status === 'approved'" class="btn ghost" @click="printReport">再次打印</button>
+          <button v-if="rpt.data.status === 'approved' && can('lims:report:void')" class="btn danger" title="作废后原报告留档只读，同一张单可重新生成修订版" @click="openVoid">作废报告</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 作废报告 -->
+    <div v-if="voidRpt.open" class="mask" @click.self="voidRpt.open = false">
+      <div class="modal sm">
+        <header><b>作废报告 {{ rpt.data?.no }}</b><button class="x" @click="voidRpt.open = false">×</button></header>
+        <div class="body">
+          <div v-if="voidRpt.error" class="err sm"><span>{{ voidRpt.error }}</span></div>
+          <div class="kv">
+            <span>报告编号</span><b class="mono">{{ rpt.data?.no }}</b>
+            <span>委托单位</span><b>{{ rpt.data?.client }}</b>
+            <span>签发时间</span><b>{{ rpt.data?.issuedAt || '—' }}</b>
+            <span>作废人</span><b>{{ me.name }}</b>
+          </div>
+          <label class="field"><span>作废原因 *（至少 4 个字，会写进审计和报告留档）</span>
+            <textarea v-model="voidRpt.reason" class="inp" rows="3" placeholder="示例：客户来函要求更换采样点位，原报告作废后重新出具"></textarea>
+          </label>
+          <label class="field"><span>登录密码 *（作废需本人确认）</span>
+            <input v-model="voidRpt.password" class="inp" type="password" autocomplete="new-password" placeholder="输入你的登录密码" @keyup.enter="submitVoid" />
+          </label>
+          <div class="hint-line">作废不会删数据：原报告保留只读，已签名的哈希链不动；之后同一张单重新生成的那份会自动记成「修订版」并指向本份。</div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="voidRpt.open = false">取消</button>
+          <button class="btn danger" :class="{ loading: voidRpt.saving }" @click="submitVoid">确认作废</button>
         </footer>
       </div>
     </div>
@@ -809,6 +888,8 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .btn.primary { background: linear-gradient(180deg, #1f8fbf, #14688f); border-color: #2aa6d6; color: #f2fbff; }
 .btn.mini { height: 24px; padding: 0 8px; font-size: 11px; }
 .btn.ghost { background: rgba(12, 30, 46, .6); }
+.btn.danger { color: #ff8f9a; border-color: rgba(190, 70, 90, .55); background: rgba(90, 20, 34, .5); }
+.btn.danger:hover { background: rgba(120, 26, 44, .6); }
 .btn:disabled { opacity: .38; cursor: not-allowed; }
 .btn.loading { opacity: .7; pointer-events: none; }
 .err { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 6px; background: rgba(120, 30, 30, .28); border: 1px solid rgba(255, 120, 110, .45); color: #ffc9c3; font-size: 12px; }
@@ -869,6 +950,15 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .st-idle { color: #9fb6c8; background: rgba(90, 120, 145, .15); border-color: rgba(110, 140, 165, .35); }
 .st-warn { color: #ffcb6b; background: rgba(140, 100, 20, .18); border-color: rgba(200, 160, 60, .4); }
 .st-ok { color: #4bd6a0; background: rgba(20, 110, 80, .2); border-color: rgba(60, 190, 140, .4); }
+.st-void { color: #a9b6c4; background: rgba(120, 130, 145, .16); border-color: rgba(140, 155, 170, .4); text-decoration: line-through; }
+.rev-tag { display: inline-block; margin-top: 3px; padding: 1px 7px; border-radius: 3px;
+  font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-size: 11px; font-weight: 600; letter-spacing: 0; line-height: 15px; white-space: nowrap;
+  color: #1f6fb0; border: 1px solid rgba(70, 150, 215, .45); background: rgba(52, 140, 205, .12); }
+.void-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 18px 10px;
+  padding: 10px 14px; border-radius: 6px; font-size: 12px;
+  color: #ffb3bb; border: 1px solid rgba(190, 70, 90, .5); background: rgba(110, 22, 36, .45); }
+.void-banner b { font-size: 13px; color: #ff8f9a; }
 .st-alarm { color: #ff9a8f; background: rgba(140, 40, 35, .22); border-color: rgba(220, 90, 80, .45); }
 
 .verify { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 8px; font-size: 12px; }
@@ -932,8 +1022,13 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .rpt-head b { font-size: 14px; color: #eaf6ff; }
 .rpt-loading { padding: 60px; text-align: center; color: #7fa3bd; }
 .paper-scroll { flex: 1; overflow: auto; padding: 24px; background: #0a141d; }
-.paper { box-sizing: border-box; width: 794px; margin: 0 auto; padding: 44px 52px 32px; background: #fff; color: #1c2733;
+.paper { position: relative; box-sizing: border-box; width: 794px; margin: 0 auto; padding: 44px 52px 32px; background: #fff; color: #1c2733;
   box-shadow: 0 8px 30px rgba(0, 0, 0, .45); font-size: 12px; line-height: 1.6; }
+.p-void { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  pointer-events: none; z-index: 2; }
+.p-void span { font-size: 132px; font-weight: 800; letter-spacing: 18px; color: rgba(190, 40, 60, .13);
+  border: 10px solid rgba(190, 40, 60, .12); border-radius: 12px; padding: 8px 26px 8px 44px;
+  transform: rotate(-24deg); white-space: nowrap; }
 .p-title { text-align: center; font-size: 22px; font-weight: 700; letter-spacing: .08em; color: #0f1d2b; }
 .p-no { text-align: center; margin: 6px 0 18px; font-size: 12px; color: #55677a; }
 .p-meta { display: grid; grid-template-columns: 84px 1fr 84px 1fr; gap: 4px 10px; padding: 10px 12px;

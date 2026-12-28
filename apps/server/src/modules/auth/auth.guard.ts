@@ -50,6 +50,7 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/reports(\/[^/]+)?$/, 'lims:report'],
   ['POST', /^\/api\/admin\/lims\/reports$/, 'lims:report:create'],
   ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/sign$/, 'lims:report'],
+  ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/void$/, 'lims:report:void'],
   ['GET', /^\/api\/admin\/lims\/audit$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/lims\/audit\/verify$/, 'lims:audit'],
   ['POST', /^\/api\/admin\/hr\/jobs$/, 'hr:job:create'],

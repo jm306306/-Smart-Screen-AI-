@@ -112,6 +112,15 @@ export class LimsController {
     });
   }
 
+  @Post('reports/:id/void')
+  voidReport(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    const u = req?.user ?? {};
+    return this.lims.voidReport(id, body, {
+      id: u.sub, account: u.account, name: u.name,
+      perms: u.role === 'admin' ? ['*'] : u.perms,
+    });
+  }
+
   @Get('audit')
   audit(@Query() q: Record<string, string | undefined>) {
     return this.lims.listAudit({ entityId: q.entityId, action: q.action, limit: q.limit });

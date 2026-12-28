@@ -88,6 +88,9 @@ export interface ReportRow {
   client: string; contractNo: string | null; categoryName: string | null; standardCode: string | null;
   status: string; conclusion: string | null; issuedAt: string | null; createdAt: string;
   signCount: number; lastSigner: string | null;
+  /** 本份是修订版时，指向被替代的那份报告（作废后重出才会有） */
+  supersedes: string | null; supersedesNo: string | null;
+  voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
   stats: { total: number; pass: number; fail: number; na: number } | null;
 }
 export interface ReportSnapshot {
@@ -102,6 +105,8 @@ export interface ReportDetail {
   id: string; no: string; entrustId: string; title: string; client: string; contractNo: string | null;
   categoryName: string | null; standardCode: string | null; status: string; conclusion: string | null;
   note: string | null; issuedAt: string | null; createdAt: string; createdBy: string | null;
+  supersedes: string | null; supersedesNo: string | null;
+  voidedAt: string | null; voidedBy: string | null; voidReason: string | null;
   snapshot: ReportSnapshot; signs: SignRow[];
   labels: Record<string, string>; steps: LimsSignStep[];
 }
@@ -166,7 +171,7 @@ export const limsApi = {
     );
   },
   createReport: (body: { entrustId: string; note?: string }) =>
-    req<{ id: string; no: string; conclusion: string; stats: { total: number; pass: number; fail: number } }>(
+    req<{ id: string; no: string; conclusion: string; supersedes: string | null; stats: { total: number; pass: number; fail: number } }>(
       '/api/admin/lims/reports', { method: 'POST', body: JSON.stringify(body) },
     ),
   reportDetail: (id: string) => req<ReportDetail>(`/api/admin/lims/reports/${id}`),
@@ -174,6 +179,11 @@ export const limsApi = {
     req<{ step: string; status: string; hash: string }>(`/api/admin/lims/reports/${id}/sign`, {
       method: 'POST', body: JSON.stringify({ step, password, reason }),
     }),
+  /** 作废已签发的报告：必须写原因 + 重输密码，作废后原报告只读留档 */
+  voidReport: (id: string, reason: string, password: string) =>
+    req<{ id: string; status: string; no: string; voidedAt: string; voidedBy: string; reason: string }>(
+      `/api/admin/lims/reports/${id}/void`, { method: 'POST', body: JSON.stringify({ reason, password }) },
+    ),
   verifyAudit: () => req<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number }>(
     '/api/admin/lims/audit/verify', { method: 'POST' },
   ),

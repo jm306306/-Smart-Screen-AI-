@@ -595,6 +595,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:report:check', '报告校核签名'],
   ['lims:report:review', '报告审核签名'],
   ['lims:report:approve', '报告批准签发'],
+  ['lims:report:void', '报告作废（需写原因并重输密码）'],
   ['lims:audit', '审计链与签名记录（查看 / 校验）'],
   ['project:create', '一键创建项目'],
   ['project:binding:update', '修改页面数据源'],

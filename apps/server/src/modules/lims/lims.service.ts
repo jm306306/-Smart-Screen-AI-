@@ -44,13 +44,14 @@ export const SIGN_STEPS: Array<{
 
 /** 报告状态机：编制（本系统里"编制"就是生成）→ 校核 → 审核 → 签发 */
 export const REPORT_FLOW = ['draft', 'checked', 'reviewed', 'approved'] as const;
-export type ReportStatus = (typeof REPORT_FLOW)[number];
+export type ReportStatus = (typeof REPORT_FLOW)[number] | 'void';
 
 export const REPORT_STATUS_LABEL: Record<ReportStatus, string> = {
   draft: '待校核',
   checked: '待审核',
   reviewed: '待批准',
   approved: '已签发',
+  void: '已作废',
 };
 
 /**
@@ -175,6 +176,11 @@ CREATE TABLE IF NOT EXISTS lims_report (
   snapshot TEXT NOT NULL,                  -- 冻结的样品+结果 JSON
   issued_at TEXT,
   created_by TEXT,
+  -- 作废与修订：签出去的报告只能是"作废 + 出修订版"，不能在原报告上改数
+  supersedes TEXT,                          -- 本报告替代的旧报告 id（修订版才有）
+  voided_at TEXT,
+  voided_by TEXT,
+  void_reason TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -244,9 +250,26 @@ export class LimsService implements OnModuleInit {
 
   onModuleInit(): void {
     this.db.exec(SCHEMA);
+    this.migrate();
     this.seedStatic();
     this.ensureLabOrg();
     this.seedDemo();
+  }
+
+  /**
+   * 老库补列。node:sqlite 没有 "ADD COLUMN IF NOT EXISTS"，
+   * 演示库是长期在用的，直接改 CREATE TABLE 只对新库生效。
+   */
+  private migrate(): void {
+    const has = (t: string) => new Set((this.db.all<any>(`PRAGMA table_info(${t})`) ?? []).map((c) => c.name));
+    const cols = has('lims_report');
+    const add: Array<[string, string]> = [
+      ['supersedes', 'TEXT'],
+      ['voided_at', 'TEXT'],
+      ['voided_by', 'TEXT'],
+      ['void_reason', 'TEXT'],
+    ];
+    for (const [name, ddl] of add) if (!cols.has(name)) this.db.exec(`ALTER TABLE lims_report ADD COLUMN ${name} ${ddl}`);
   }
 
   // ── 基础数据 ────────────────────────────────────────────────
@@ -395,7 +418,7 @@ export class LimsService implements OnModuleInit {
       `SELECT (SELECT COUNT(*) FROM lims_entrust WHERE tenant_id = ?) AS entrusts,
               (SELECT COUNT(*) FROM lims_sample WHERE tenant_id = ?) AS samples,
               (SELECT COUNT(*) FROM lims_sign WHERE tenant_id = ?) AS signs,
-              (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ?) AS reports,
+              (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status <> 'void') AS reports,
               (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS reportsApproved`,
       TENANT, TENANT, TENANT, TENANT, TENANT,
     );
@@ -892,14 +915,19 @@ export class LimsService implements OnModuleInit {
     const t = now();
     const no = this.nextNo('BG');
     const id = `rpt-${randomUUID().slice(0, 8)}`;
-    this.db.run(
-      'INSERT INTO lims_report (id, tenant_id, no, entrust_id, title, client, contract_no, category_name, standard_code, status, conclusion, note, snapshot, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, TENANT, no, entrustId, `${entrust.client} 检测报告`, entrust.client, entrust.contract_no,
-      snapshot.categoryName, snapshot.standardCode, 'draft', conclusion,
-      String(body?.note ?? '').trim() || null, JSON.stringify(snapshot), actor?.name ?? '-', t, t,
+    // 这张单历史上作废过报告 → 这一份是修订版，记下被替代的那一份，报告链才连得起来
+    const prev = this.db.get<any>(
+      "SELECT id, no FROM lims_report WHERE tenant_id = ? AND entrust_id = ? AND status = 'void' ORDER BY created_at DESC LIMIT 1",
+      TENANT, entrustId,
     );
-    this.audit('report', id, 'report.create', { no, entrustNo: entrust.no, client: entrust.client, total: tasks.length, fail }, actor?.account ?? '-');
-    return { id, no, conclusion, stats: snapshot.stats };
+    this.db.run(
+      'INSERT INTO lims_report (id, tenant_id, no, entrust_id, title, client, contract_no, category_name, standard_code, status, conclusion, note, snapshot, supersedes, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, no, entrustId, `${entrust.client} 检测报告${prev ? '（修订版）' : ''}`, entrust.client, entrust.contract_no,
+      snapshot.categoryName, snapshot.standardCode, 'draft', conclusion,
+      String(body?.note ?? '').trim() || null, JSON.stringify(snapshot), prev?.id ?? null, actor?.name ?? '-', t, t,
+    );
+    this.audit('report', id, 'report.create', { no, entrustNo: entrust.no, client: entrust.client, total: tasks.length, fail, supersedes: prev?.no ?? null }, actor?.account ?? '-');
+    return { id, no, conclusion, stats: snapshot.stats, supersedes: prev?.no ?? null };
   }
 
   listReports(q: { status?: string; keyword?: string; limit?: string }) {
@@ -922,12 +950,16 @@ export class LimsService implements OnModuleInit {
     return {
       rows: rows.map((r) => {
         const snap = JSON.parse(r.snapshot || '{}');
+        const supersedesNo = r.supersedes ? (this.db.get<any>('SELECT no FROM lims_report WHERE id = ?', r.supersedes)?.no ?? null) : null;
         return {
           id: r.id, no: r.no, entrustId: r.entrust_id, entrustNo: r.entrustNo,
           title: r.title, client: r.client, contractNo: r.contract_no,
           categoryName: r.category_name, standardCode: r.standard_code,
           status: r.status, conclusion: r.conclusion, issuedAt: r.issued_at,
           createdAt: r.created_at, signCount: r.signCount, lastSigner: r.lastSigner,
+          supersedes: r.supersedes ?? null,
+          supersedesNo,
+          voidedAt: r.voided_at ?? null, voidedBy: r.voided_by ?? null, voidReason: r.void_reason ?? null,
           stats: snap.stats ?? null,
         };
       }),
@@ -944,6 +976,9 @@ export class LimsService implements OnModuleInit {
       contractNo: r.contract_no, categoryName: r.category_name, standardCode: r.standard_code,
       status: r.status, conclusion: r.conclusion, note: r.note,
       issuedAt: r.issued_at, createdAt: r.created_at, createdBy: r.created_by,
+      supersedes: r.supersedes ?? null,
+      supersedesNo: r.supersedes ? (this.db.get<any>('SELECT no FROM lims_report WHERE id = ?', r.supersedes)?.no ?? null) : null,
+      voidedAt: r.voided_at ?? null, voidedBy: r.voided_by ?? null, voidReason: r.void_reason ?? null,
       snapshot: JSON.parse(r.snapshot || '{}'),
       signs: this.signs(id, 'report').rows,
       labels: REPORT_STATUS_LABEL,
@@ -994,6 +1029,43 @@ export class LimsService implements OnModuleInit {
     });
     this.audit('report', id, `report.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor?.account ?? '-');
     return { id, step: stepKey, status: rule.to, hash };
+  }
+
+  /**
+   * 作废已签发的报告。
+   *
+   * 报告出纸之后只有两条路：作废重出，或者不改。绝不允许在原报告上改数——
+   * 客户手上那一份和系统里那一份必须是同一份。所以作废单独一个动作：
+   * 要写原因（进审计）、要重输密码（认人），作废后原报告只读保留，供追溯。
+   */
+  voidReport(id: string, body: any, actor: { id?: string; account?: string; name?: string; perms?: string[] }) {
+    const isAdmin = Array.isArray(actor?.perms) && actor!.perms!.includes('*');
+    if (!isAdmin && actor?.perms && !actor.perms.includes('lims:report:void')) {
+      throw new ForbiddenException('没有「报告作废」权限');
+    }
+    const r = this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!r) throw new NotFoundException('报告不存在');
+    if (r.status === 'void') throw new BadRequestException('这份报告已经作废过了');
+    if (r.status !== 'approved') {
+      throw new BadRequestException(
+        `只有已签发的报告需要作废；当前是「${REPORT_STATUS_LABEL[r.status as ReportStatus]}」，` +
+        '还在流程里的话直接作废会留下一份没走完的报告，请先签完再作废',
+      );
+    }
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 4) throw new BadRequestException('作废要写清楚原因（至少 4 个字），这条会进审计');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('作废需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，报告未作废');
+
+    const t = now();
+    this.db.run(
+      "UPDATE lims_report SET status = 'void', voided_at = ?, voided_by = ?, void_reason = ?, updated_at = ? WHERE id = ?",
+      t, actor.name ?? '-', reason, t, id,
+    );
+    this.audit('report', id, 'report.void', { no: r.no, reason, issuedAt: r.issued_at, by: actor.name }, actor?.account ?? '-');
+    return { id, status: 'void', no: r.no, voidedAt: t, voidedBy: actor.name ?? '-', reason };
   }
 
   // ── 内部工具 ────────────────────────────────────────────────
