@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { AdminService } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
@@ -60,6 +60,19 @@ CREATE TABLE IF NOT EXISTS hr_plan_request_item (
   note TEXT,
   PRIMARY KEY (request_id, seq)
 );
+
+-- 审批链：一张单据有几个审批环节，逐个留痕（谁在哪一级、什么时候、什么意见）
+CREATE TABLE IF NOT EXISTS hr_plan_request_step (
+  request_id TEXT NOT NULL,
+  level INTEGER NOT NULL,
+  perm TEXT NOT NULL,                       -- 这一级需要什么权限项
+  role_label TEXT,                          -- 这一步在人话里叫什么角色
+  status TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
+  reviewer TEXT,
+  review_note TEXT,
+  review_at TEXT,
+  PRIMARY KEY (request_id, level)
+);
 `;
 
 export type PlanRequestKind = 'adjust' | 'revert';
@@ -73,6 +86,16 @@ export interface PlanRequestItemRow {
   oldPlan: number | null;
   newPlan: number | null;
   note: string;
+}
+
+export interface PlanRequestStepRow {
+  level: number;
+  perm: string;
+  roleLabel: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewer: string | null;
+  reviewNote: string | null;
+  reviewAt: string | null;
 }
 
 export interface PlanRequestRow {
@@ -93,6 +116,12 @@ export interface PlanRequestRow {
   /** 当前会话能不能审这一单（提交人不能自审；由 controller 按会话填） */
   canReview?: boolean;
   isMine?: boolean;
+  /** 审批链：1 级是 HR 负责人，2 级是总经理（大额变更才需要） */
+  steps: PlanRequestStepRow[];
+  /** 现在卡在第几级（已通过/驳回的单据为 null） */
+  currentStep: PlanRequestStepRow | null;
+  /** 为什么这么分级，写给人看 */
+  chainNote: string;
   items: PlanRequestItemRow[];
 }
 
@@ -132,7 +161,8 @@ export class HrPlanRequestService {
     return `PR${Date.now().toString(36).toUpperCase()}${randomBytes(2).toString('hex').toUpperCase()}`;
   }
 
-  private row(r: any, items: PlanRequestItemRow[] = []): PlanRequestRow {
+  private row(r: any, items: PlanRequestItemRow[] = [], steps: PlanRequestStepRow[] = []): PlanRequestRow {
+    const current = steps.find((s) => s.status === 'pending') ?? null;
     return {
       id: r.id,
       kind: r.kind as PlanRequestKind,
@@ -149,11 +179,80 @@ export class HrPlanRequestService {
       batchId: r.batch_id ?? null,
       picks: r.picks ? (this.safeJson(r.picks) as unknown as PlanImportPick[]) : null,
       items,
+      steps,
+      currentStep: current,
+      chainNote: this.chainNoteOf(steps, items),
     };
   }
 
   private safeJson(s: string): any {
     try { return JSON.parse(s); } catch { return null; }
+  }
+
+  private loadSteps(requestId: string): PlanRequestStepRow[] {
+    return this.db.all<any>(
+      `SELECT level, perm, role_label, status, reviewer, review_note, review_at
+         FROM hr_plan_request_step WHERE request_id = ? ORDER BY level`,
+      requestId,
+    ).map((s) => ({
+      level: Number(s.level),
+      perm: String(s.perm ?? ''),
+      roleLabel: String(s.role_label ?? ''),
+      status: (s.status ?? 'pending') as PlanRequestStepRow['status'],
+      reviewer: s.reviewer ?? null,
+      reviewNote: s.review_note ?? null,
+      reviewAt: s.review_at ?? null,
+    }));
+  }
+
+  /**
+   * 分级规则（写死但可解释，不搞"配置中心"这种半成品）：
+   *  - 一级：HR 负责人（hr:plan:approve）—— 小改动，一个人签字即可；
+   *  - 二级：总经理 / 平台管理员（hr:plan:approve:final）—— 单部门一次增减 ≥3 人、
+   *    或一单合计增减 ≥5 人、或整批回退 ≥5 行时，必须再过一道手。
+   * 阈值是业务口径，不是技术限制；客户要改就改这三个数字。
+   */
+  private chainFor(
+    kind: PlanRequestKind,
+    items: Array<{ oldPlan: number | null; newPlan: number | null }>,
+    picks: PlanImportPick[] | null,
+  ): Array<{ level: number; perm: string; roleLabel: string }> {
+    const deltas = items.map((i) =>
+      i.oldPlan === null || i.newPlan === null ? 0 : Math.abs(Number(i.newPlan) - Number(i.oldPlan)),
+    );
+    const maxDelta = deltas.length ? Math.max(...deltas) : 0;
+    const totalDelta = deltas.reduce((a, b) => a + b, 0);
+    const revertRows = picks && picks.length ? picks.length : items.length;
+    const needFinal =
+      maxDelta >= 3 || totalDelta >= 5 || (kind === 'revert' && revertRows >= 5);
+    const chain: Array<{ level: number; perm: string; roleLabel: string }> = [
+      { level: 1, perm: 'hr:plan:approve', roleLabel: 'HR 负责人' },
+    ];
+    if (needFinal) chain.push({ level: 2, perm: 'hr:plan:approve:final', roleLabel: '总经理 / 管理员' });
+    return chain;
+  }
+
+  private chainNoteOf(steps: PlanRequestStepRow[], items: PlanRequestItemRow[]): string {
+    if (!steps.length) return '';
+    const deltas = items.map((i) =>
+      i.oldPlan === null || i.newPlan === null ? 0 : Math.abs(Number(i.newPlan) - Number(i.oldPlan)),
+    );
+    const maxDelta = deltas.length ? Math.max(...deltas) : 0;
+    const totalDelta = deltas.reduce((a, b) => a + b, 0);
+    if (steps.length >= 2) {
+      return `本次变动合计 ${totalDelta} 人（单部门最大 ${maxDelta} 人），超过一级审批阈值，需 HR 负责人 + 总经理两级签字`;
+    }
+    return `本次变动合计 ${totalDelta} 人（单部门最大 ${maxDelta} 人），未超阈（单部门 ≥3 或合计 ≥5），一级审批即可生效`;
+  }
+
+  private writeSteps(requestId: string, chain: Array<{ level: number; perm: string; roleLabel: string }>): void {
+    for (const c of chain) {
+      this.db.run(
+        `INSERT INTO hr_plan_request_step (request_id, level, perm, role_label, status)
+         VALUES (?, ?, ?, ?, 'pending')`,
+        requestId, c.level, c.perm, c.roleLabel,
+      );
+    }
   }
 
   private loadItems(requestId: string): PlanRequestItemRow[] {
@@ -189,6 +288,8 @@ export class HrPlanRequestService {
     items?: Array<{ deptId?: string; effectiveDay?: string; plan?: number | string; note?: string }>;
     batchId?: string;
     picks?: PlanImportPick[] | null;
+    /** 会话数据范围：部门主管只能给本部门提报 */
+    scope?: { dataScope?: string; deptId?: string; deptName?: string };
   }): PlanRequestRow {
     this.ensure();
     const operator = String(input.operator || 'unknown');
@@ -202,7 +303,11 @@ export class HrPlanRequestService {
   }
 
   private submitAdjust(
-    input: { items?: Array<{ deptId?: string; effectiveDay?: string; plan?: number | string; note?: string }>; title?: string },
+    input: {
+      items?: Array<{ deptId?: string; effectiveDay?: string; plan?: number | string; note?: string }>;
+      title?: string;
+      scope?: { dataScope?: string; deptId?: string; deptName?: string };
+    },
     operator: string,
     reason: string,
   ): PlanRequestRow {
@@ -218,11 +323,16 @@ export class HrPlanRequestService {
     );
     const seen = new Set<string>();
     const items: PlanRequestItemRow[] = [];
+    const scopedDept = input.scope?.dataScope === 'dept' ? String(input.scope?.deptId ?? '') : '';
 
     for (const it of raw) {
       const deptId = String(it.deptId ?? '');
       const deptName = depts.get(deptId);
       if (!deptName) throw new BadRequestException(`部门不存在：${deptId || '(空)'}`);
+      // 部门主管只能为自己部门提报：范围在服务端判，不指望前端不下发别人的 deptId
+      if (scopedDept && deptId !== scopedDept) {
+        throw new ForbiddenException(`你的数据范围只有「${input.scope?.deptName || scopedDept}」，不能为「${deptName}」提报编制`);
+      }
       const day = String(it.effectiveDay ?? '').slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new BadRequestException(`${deptName}：生效日期格式应为 YYYY-MM-DD`);
       if (day > today) throw new BadRequestException(`${deptName}：生效日期不能晚于今天（还没到那天，编制也没生效）`);
@@ -268,6 +378,7 @@ export class HrPlanRequestService {
           it.oldPlan ?? null, it.newPlan ?? null, it.note,
         );
       });
+      this.writeSteps(id, this.chainFor('adjust', items, null));
     });
 
     this.audit(operator, 'hr.plan.request.submit', id, {
@@ -320,6 +431,14 @@ export class HrPlanRequestService {
           it.newPlan, it.oldPlan, `回退 ${batch.fileName}`.slice(0, 80),
         );
       });
+      this.writeSteps(
+        id,
+        this.chainFor(
+          'revert',
+          target.map((it) => ({ oldPlan: it.newPlan ?? null, newPlan: it.oldPlan ?? null })),
+          picks,
+        ),
+      );
     });
 
     this.audit(operator, 'hr.plan.request.submit', id, {
@@ -333,7 +452,7 @@ export class HrPlanRequestService {
   get(id: string): PlanRequestRow | null {
     this.ensure();
     const r = this.db.get<any>('SELECT * FROM hr_plan_request WHERE id = ? AND tenant_id = ?', id, TENANT);
-    return r ? this.row(r, this.loadItems(id)) : null;
+    return r ? this.row(r, this.loadItems(id), this.loadSteps(id)) : null;
   }
 
   list(status: string | undefined, limit = 30): PlanRequestRow[] {
@@ -347,7 +466,7 @@ export class HrPlanRequestService {
       : this.db.all<any>(
         'SELECT * FROM hr_plan_request WHERE tenant_id = ? ORDER BY submit_at DESC LIMIT ?', TENANT, lim,
       );
-    return rows.map((r) => this.row(r, this.loadItems(r.id)));
+    return rows.map((r) => this.row(r, this.loadItems(r.id), this.loadSteps(r.id)));
   }
 
   summary(operator: string): PlanRequestSummary {
@@ -374,7 +493,13 @@ export class HrPlanRequestService {
    * 如果等待期间这一天已经被别的单据改过，直接覆盖等于悄悄抹掉别人的结果 —— 必须让审批人
    * 明确知道并选择是否覆盖（force=true）。
    */
-  approve(id: string, reviewer: string, note?: string, force = false): PlanRequestRow {
+  approve(
+    id: string,
+    reviewer: string,
+    note?: string,
+    force = false,
+    ctx?: { role?: string; perms?: string[] },
+  ): PlanRequestRow {
     this.ensure();
     const req = this.get(id);
     if (!req) throw new BadRequestException('单据不存在');
@@ -383,7 +508,36 @@ export class HrPlanRequestService {
       throw new BadRequestException('提交人不能审批自己的单据：请由另一位有权限的账号审核');
     }
 
+    const cur = req.steps.find((st) => st.status === 'pending') ?? null;
+    if (!cur) throw new BadRequestException('这一单没有待处理的审批环节');
+    if (!this.hasPerm(cur.perm, ctx)) {
+      throw new ForbiddenException({
+        code: 403,
+        message: `当前是第 ${cur.level} 级（${cur.roleLabel}），需要权限：${cur.perm}`,
+      });
+    }
+    const prevApproved = req.steps.filter((st) => st.status === 'approved').sort((a, b) => b.level - a.level)[0];
+    if (prevApproved && prevApproved.reviewer === reviewer) {
+      throw new BadRequestException('同一人不能连续审批两级：第二级需要另一位账号签字');
+    }
+
     const reviewNote = String(note ?? '').trim().slice(0, 200);
+    const remaining = req.steps.filter((st) => st.status === 'pending');
+
+    // 不是最后一级：只往前走一格，单据仍然待审，不写版本、不动快照
+    if (remaining.length > 1) {
+      const ts0 = new Date().toISOString();
+      this.db.run(
+        `UPDATE hr_plan_request_step SET status = 'approved', reviewer = ?, review_note = ?, review_at = ?
+          WHERE request_id = ? AND level = ? AND status = 'pending'`,
+        reviewer, reviewNote, ts0, id, cur.level,
+      );
+      this.audit(reviewer, 'hr.plan.request.approve.step', id, {
+        level: cur.level, perm: cur.perm, reviewer, note: reviewNote,
+        nextLevel: cur.level + 1,
+      });
+      return this.get(id)!;
+    }
     let result: Record<string, unknown> = {};
     const minDay = req.items.reduce<string | null>(
       (acc, i) => (acc === null || i.effectiveDay < acc ? i.effectiveDay : acc), null,
@@ -447,6 +601,11 @@ export class HrPlanRequestService {
       reviewer, ts, reviewNote, ts, JSON.stringify(result), id, TENANT,
     );
 
+    this.db.run(
+      `UPDATE hr_plan_request_step SET status = 'approved', reviewer = ?, review_note = ?, review_at = ?
+        WHERE request_id = ? AND level = ? AND status = 'pending'`,
+      reviewer, reviewNote, ts, id, cur.level,
+    );
     this.audit(reviewer, 'hr.plan.request.approve', id, {
       force: force === true,
       submitBy: req.submitBy, kind: req.kind, rows: req.items.length, note: reviewNote, result,
@@ -454,16 +613,29 @@ export class HrPlanRequestService {
     return this.get(id)!;
   }
 
-  reject(id: string, reviewer: string, note: string): PlanRequestRow {
+  reject(id: string, reviewer: string, note: string, ctx?: { role?: string; perms?: string[] }): PlanRequestRow {
     this.ensure();
     const req = this.get(id);
     if (!req) throw new BadRequestException('单据不存在');
     if (req.status !== 'pending') throw new BadRequestException(`这一单已经处理过（${this.statusText(req.status)}），不能再驳回`);
     if (req.submitBy === reviewer) throw new BadRequestException('提交人不能审批自己的单据：请由另一位有权限的账号驳回');
+    const cur = req.steps.find((st) => st.status === 'pending') ?? null;
+    if (!cur) throw new BadRequestException('这一单没有待处理的审批环节');
+    if (!this.hasPerm(cur.perm, ctx)) {
+      throw new ForbiddenException({
+        code: 403,
+        message: `当前是第 ${cur.level} 级（${cur.roleLabel}），需要权限：${cur.perm}`,
+      });
+    }
     const reviewNote = String(note ?? '').trim();
     if (reviewNote.length < 4) throw new BadRequestException('驳回必须写明原因（至少 4 个字）');
 
     const ts = new Date().toISOString();
+    this.db.run(
+      `UPDATE hr_plan_request_step SET status = 'rejected', reviewer = ?, review_note = ?, review_at = ?
+        WHERE request_id = ? AND level = ? AND status = 'pending'`,
+      reviewer, reviewNote.slice(0, 200), ts, id, cur.level,
+    );
     this.db.run(
       `UPDATE hr_plan_request SET status = 'rejected', review_by = ?, review_at = ?, review_note = ?
         WHERE id = ? AND tenant_id = ? AND status = 'pending'`,
@@ -487,6 +659,12 @@ export class HrPlanRequestService {
     );
     this.audit(operator, 'hr.plan.request.cancel', id, { kind: req.kind });
     return this.get(id)!;
+  }
+
+  private hasPerm(perm: string, ctx?: { role?: string; perms?: string[] }): boolean {
+    if (!perm) return true;
+    if (ctx?.role === 'admin') return true;
+    return Array.isArray(ctx?.perms) && ctx!.perms!.includes(perm);
   }
 
   private statusText(s: PlanRequestStatus): string {

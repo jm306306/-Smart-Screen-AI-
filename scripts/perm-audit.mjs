@@ -102,7 +102,9 @@ for (const ru of rules) {
 const permsSrc = readFileSync(join(SRC, 'modules/admin/domains.ts'), 'utf8');
 const permsBlock = permsSrc.slice(permsSrc.indexOf('export const SYSTEM_PERMS'), permsSrc.indexOf('];', permsSrc.indexOf('export const SYSTEM_PERMS')));
 const known = new Set([...permsBlock.matchAll(/\['([a-z]+:[a-z:]+)'/g)].map((m) => m[1]));
-const badPerms = [...new Set(rules.map((r) => r.perm))].filter((p) => !known.has(p));
+// 规则里的权限项支持 "a|b" 表示二者其一（两级审批就是这种），逐个校验
+const badPerms = [...new Set(rules.flatMap((r) => String(r.perm).split('|').map((p) => p.trim())))]
+  .filter((p) => p && !known.has(p));
 if (badPerms.length) fail(`权限项不存在（拼写错？）：${badPerms.join(', ')}`);
 else console.log(`  ✓ 规则引用的权限项全部在 SYSTEM_PERMS 里（${new Set(rules.map((r) => r.perm)).size} 项）`);
 
@@ -176,7 +178,8 @@ const CASES = [
   ['GET', '/api/admin/hr/meta', { mgr: 'allow', admin: 'allow' }],
   ['POST', '/api/admin/hr/employees', { mgr: 'deny', admin: 'allow' }],
   ['PATCH', '/api/admin/hr/employees/emp-audit-nope', { mgr: 'deny', admin: 'allow' }],
-  ['POST', '/api/admin/hr/plan-requests', { mgr: 'deny', admin: 'allow' }],
+  // 部门主管现在有 hr:plan:submit：能为"本部门"提报（跨部门由 service 按 dataScope 拦，属业务 403 不是权限缺失）
+  ['POST', '/api/admin/hr/plan-requests', { mgr: 'allow', admin: 'allow' }],
   ['GET', '/api/admin/audit', { hr: 'deny', mgr: 'deny', duty: 'deny', admin: 'allow' }],
   ['GET', '/api/admin/users', { hr: 'deny', admin: 'allow' }],
   ['POST', '/api/admin/users', { hr: 'deny', admin: 'allow' }],
@@ -269,10 +272,15 @@ if (!mgrSession || !adminSession) {
     if (r2.status === 200) console.log(`  ✓ 本部门详情 200（${own.name}）`);
     else fail(`本部门详情应 200，实得 ${r2.status}`);
   }
+  // meta 不写死数字：编制会随审批流变化，断言"和本部门那一行一致"才是真的口径一致
   const meta = await (await fetch(`${BASE}/api/admin/hr/meta`, { headers: mh })).json();
   const st = meta.stats ?? {};
-  if (st.headcountPlan === 72 && st.onDuty === 67) console.log(`  ✓ meta 也按部门算：编制 ${st.headcountPlan} / 在岗 ${st.onDuty} / 达成 ${st.achievePct}%`);
-  else fail(`meta 未按部门收口：编制 ${st.headcountPlan} 在岗 ${st.onDuty}`);
+  const row0 = (dep.rows ?? [])[0] ?? {};
+  if (st.headcountPlan === row0.headcountPlan && st.onDuty === row0.onDuty) {
+    console.log(`  ✓ meta 与部门行同口径：编制 ${st.headcountPlan} / 在岗 ${st.onDuty} / 达成 ${st.achievePct}%`);
+  } else {
+    fail(`meta 与本部门行不一致：meta ${st.headcountPlan}/${st.onDuty} vs 部门行 ${row0.headcountPlan}/${row0.onDuty}`);
+  }
 }
 
 console.log(`\n${fails ? `✗ 失败 ${fails} 项` : `✓ 全部通过：静态 ${adminWrites.length} 个写口 + 在线 ${cells} 格`}`);

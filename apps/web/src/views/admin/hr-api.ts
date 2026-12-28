@@ -134,10 +134,24 @@ export interface PlanRequest {
   result: Record<string, unknown> | null;
   batchId: string | null;
   picks: Array<{ deptId: string; effectiveDay: string }> | null;
-  /** 当前会话能否审批（提交人不能自审） */
+  /** 当前会话能否审批（提交人不能自审，且要有"当前这一级"的权限） */
   canReview?: boolean;
   canApprove?: boolean;
   isMine?: boolean;
+  /** 审批链：一级 HR 负责人，二级总经理（大额变更） */
+  steps: Array<{
+    level: number;
+    perm: string;
+    roleLabel: string;
+    status: 'pending' | 'approved' | 'rejected';
+    reviewer: string | null;
+    reviewNote: string | null;
+    reviewAt: string | null;
+  }>;
+  currentStep: {
+    level: number; perm: string; roleLabel: string; status: 'pending' | 'approved' | 'rejected';
+  } | null;
+  chainNote: string;
   items: Array<{
     deptId: string; deptName: string; effectiveDay: string;
     action: 'insert' | 'update' | 'delete';

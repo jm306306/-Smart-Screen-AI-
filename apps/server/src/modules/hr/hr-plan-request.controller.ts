@@ -31,6 +31,13 @@ export class HrPlanRequestController {
     }
   }
 
+  /** 两级审批的入口权限：具体是哪一级由 service 按单据当前环节再判一次 */
+  private needAny(req: any, perms: string[]): void {
+    if (!perms.some((p) => this.can(req, p))) {
+      throw new ForbiddenException({ code: 403, message: `没有权限：${perms.join(' 或 ')}` });
+    }
+  }
+
   /** 待审数量角标 + 我提过的单量 */
   @Get('summary')
   summary(@Req() req?: any) {
@@ -41,14 +48,17 @@ export class HrPlanRequestController {
   @Get()
   list(@Query() q: Record<string, string>, @Req() req?: any) {
     const operator = this.actorOf(req);
-    const rows = this.svc.list(q.status, Number(q.limit ?? 30)).map((r) => ({
-      ...r,
-      // 前端据此把"通过/驳回"置灰：自己不批自己的单，不用等后端报错才知道
-      // 三个条件缺一不可：待审、不是自己提的、并且真的有审批权
-      canApprove: this.can(req, 'hr:plan:approve'),
-      canReview: r.status === 'pending' && r.submitBy !== operator && this.can(req, 'hr:plan:approve'),
-      isMine: r.submitBy === operator,
-    }));
+    const rows = this.svc.list(q.status, Number(q.limit ?? 30)).map((r) => {
+      // 审批权是按"当前这一步"判的：一级要 hr:plan:approve，二级要 hr:plan:approve:final。
+      // 三个条件缺一不可：待审、不是自己提的、并且真的有这一级的权限。
+      const canStep = r.currentStep ? this.can(req, r.currentStep.perm) : false;
+      return {
+        ...r,
+        canApprove: canStep,
+        canReview: r.status === 'pending' && r.submitBy !== operator && canStep,
+        isMine: r.submitBy === operator,
+      };
+    });
     return { rows, summary: this.svc.summary(operator) };
   }
 
@@ -75,25 +85,33 @@ export class HrPlanRequestController {
       items: Array.isArray(body.items) ? (body.items as any[]) : undefined,
       batchId: body.batchId === undefined ? undefined : String(body.batchId),
       picks: Array.isArray(body.picks) ? (body.picks as any[]) : null,
+      scope: {
+        dataScope: req?.user?.dataScope,
+        deptId: req?.user?.deptId,
+        deptName: req?.user?.deptName,
+      },
     });
   }
 
   /** 通过并生效：写版本 / 执行回退，然后按最早生效日重算快照 */
   @Post(':id/approve')
   approve(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
-    this.need(req, 'hr:plan:approve');
+    this.needAny(req, ['hr:plan:approve', 'hr:plan:approve:final']);
     return this.svc.approve(
       id, this.actorOf(req),
       body.note === undefined ? '' : String(body.note),
       body.force === true,
+      { role: req?.user?.role, perms: req?.user?.perms },
     );
   }
 
   /** 驳回：必须写原因 */
   @Post(':id/reject')
   reject(@Param('id') id: string, @Body() body: Record<string, unknown>, @Req() req?: any) {
-    this.need(req, 'hr:plan:approve');
-    return this.svc.reject(id, this.actorOf(req), String(body.note ?? ''));
+    this.needAny(req, ['hr:plan:approve', 'hr:plan:approve:final']);
+    return this.svc.reject(id, this.actorOf(req), String(body.note ?? ''), {
+      role: req?.user?.role, perms: req?.user?.perms,
+    });
   }
 
   /** 撤销：只能撤自己的、且仍在待审的单 */

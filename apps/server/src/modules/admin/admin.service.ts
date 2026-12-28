@@ -143,6 +143,7 @@ export class AdminService implements OnModuleInit {
     this.ensureApprovalUser();
     this.ensureHrRole();
     this.ensureDeptManager();
+    this.ensureGm();
     this.ensureStationRoles();
     // 新增权限项后，管理员角色要跟着长：否则"角色管理"里看不到 hr:plan:approve 这类新权限
     this.db.run("UPDATE admin_role SET perms = ? WHERE id = 'r-admin'", JSON.stringify(allPerms()));
@@ -198,12 +199,48 @@ export class AdminService implements OnModuleInit {
 
   /** 内置管理员始终拥有全部权限；其余角色保持自定义结果 */
   /**
+   * 总经理：两级审批里的第二级签字人。
+   *
+   * 为什么必须有这张脸：一级（HR 负责人）和二级（总经理）不能是同一个人，
+   * 否则"两级审批"只是让同一个人点两次按钮，等于自欺欺人。
+   * 所以演示库里 admin 当 HR 负责人、gm01 当总经理，两个账号才能真正走完链路。
+   */
+  private ensureGm(): void {
+    const perms = JSON.stringify([
+      'admin:console', 'hr:employee', 'hr:department', 'hr:job', 'hr:snapshot',
+      'hr:plan:history', 'hr:plan:approve:final',
+    ]);
+    const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-gm'");
+    if (role) {
+      this.db.run("UPDATE admin_role SET perms = ?, data_scope = 'all' WHERE id = 'r-gm'", perms);
+    } else {
+      this.db.run(
+        'INSERT INTO admin_role (id, code, name, perms, status, created_at) VALUES (?,?,?,?,?,?)',
+        'r-gm', 'gm', '总经理', perms, 'enabled', nowDb(),
+      );
+    }
+    const user = this.db.get<{ id: string }>("SELECT id FROM admin_user WHERE id = 'u-gm01'");
+    if (!user) {
+      this.db.run(
+        `INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, dept_id, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        'u-gm01', 'gm01', '陈建国', '总经理办公室', '13800000006', 'r-gm', 'enabled',
+        hashPassword('Gm@12345'), 'd-gm', nowDb(),
+      );
+    }
+  }
+
+  /**
    * 部门主管：只读自己部门的台账。
    * 「只看本部门」不是前端筛一下就算，data_scope='dept' 会进 token，
    * 服务端每个读接口都按 dept_id 收口——看不见的部门，连详情接口都 404。
    */
   private ensureDeptManager(): void {
-    const perms = JSON.stringify(['admin:console', 'hr:employee', 'hr:department', 'hr:job', 'hr:training', 'hr:snapshot']);
+    const perms = JSON.stringify([
+      'admin:console', 'hr:employee', 'hr:department', 'hr:job', 'hr:training', 'hr:snapshot',
+      // 主管能提报本部门编制调整，但批不了（批是 HR 负责人 / 总经理的事）
+      'hr:plan:submit', 'hr:plan:history',
+    ]);
     const role = this.db.get<{ id: string }>("SELECT id FROM admin_role WHERE id = 'r-deptmgr'");
     if (role) {
       this.db.run("UPDATE admin_role SET perms = ?, data_scope = 'dept' WHERE id = 'r-deptmgr'", perms);
@@ -380,7 +417,7 @@ export class AdminService implements OnModuleInit {
    */
   verifyCredentials(account: string, password: string): {
     id: string; account: string; name: string;
-    role: 'admin' | 'hr' | 'deptmgr' | 'operator';
+    role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator';
     perms: string[];
     dataScope: 'all' | 'dept';
     deptId?: string;
@@ -410,13 +447,15 @@ export class AdminService implements OnModuleInit {
     // 角色决定会话能进哪个域。这里必须显式白名单：
     // 旧写法是「不是 r-hr 就当 admin」，等于把 r-duty / r-hse / r-shift 这些站点角色
     // 全部升格成超级管理员——值班员能删员工、能看审计，这是售卖前必须堵的洞。
-    const role: 'admin' | 'hr' | 'deptmgr' | 'operator' = roleIds.includes('r-admin')
+    const role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator' = roleIds.includes('r-admin')
       ? 'admin'
       : roleIds.includes('r-hr')
         ? 'hr'
         : roleIds.includes('r-deptmgr')
           ? 'deptmgr'
-          : 'operator';
+          : roleIds.includes('r-gm')
+            ? 'gm'
+            : 'operator';
     const deptId = dataScope === 'dept' ? (row.dept_id ?? '__none__') : undefined;
     const deptName = deptId
       ? (this.db.get<{ name: string }>('SELECT name FROM hr_department WHERE id = ?', deptId)?.name ?? '未绑定部门')

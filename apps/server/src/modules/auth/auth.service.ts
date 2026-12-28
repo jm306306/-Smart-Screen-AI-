@@ -12,7 +12,7 @@ import { AdminService } from '../admin/admin.service';
  *  - doctor  医生端工作台
  *  - patient 患者端 H5
  */
-export type Role = 'admin' | 'hr' | 'deptmgr' | 'operator' | 'inner' | 'doctor' | 'patient';
+export type Role = 'admin' | 'hr' | 'deptmgr' | 'gm' | 'operator' | 'inner' | 'doctor' | 'patient';
 
 export interface SessionUser {
   sub: string;
@@ -125,7 +125,7 @@ export class AuthService {
     try {
       const user = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionUser;
       if (!user?.exp || user.exp < Math.floor(Date.now() / 1000)) return null;
-      if (!['admin', 'hr', 'deptmgr', 'operator', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
+      if (!['admin', 'hr', 'deptmgr', 'gm', 'operator', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
       return user;
     } catch {
       return null;

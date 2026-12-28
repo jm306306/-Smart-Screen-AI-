@@ -62,13 +62,16 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/hr\/snapshots$/, 'hr:snapshot'],
   ['GET', /^\/api\/admin\/hr\/plan-versions$/, 'hr:plan:history'],
   ['GET', /^\/api\/admin\/hr\/plan-imports$/, 'hr:plan:history'],
-  ['GET', /^\/api\/admin\/hr\/plan-requests(\/[^/]+)?$/, 'hr:plan:submit'],
+  // 看单据列表/详情：能提、能审一级、能审二级的人都得看得到（否则审批人打开审批中心是空的）
+  ['GET', /^\/api\/admin\/hr\/plan-requests(\/[^/]+)?$/, 'hr:plan:submit|hr:plan:approve|hr:plan:approve:final'],
   ['POST', /^\/api\/admin\/alarms\/[^/]+\/action$/, 'alarm:handle'],
   ['PATCH', /^\/api\/admin\/video\/cameras\/[^/]+\/streams$/, 'video:stream:update'],
   ['POST', /^\/api\/admin\/hr\/plan-versions$/, 'hr:plan:import'],
   ['POST', /^\/api\/admin\/hr\/plan-requests$/, 'hr:plan:submit'],
-  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/approve$/, 'hr:plan:approve'],
-  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/reject$/, 'hr:plan:approve'],
+  // 审批链分两级：一级 hr:plan:approve，二级 hr:plan:approve:final，用 | 表示"二者其一"，
+  // 具体卡哪一级由单据当前环节判（service 层），守卫只保证"有资格站到这张单前"
+  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/approve$/, 'hr:plan:approve|hr:plan:approve:final'],
+  ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/reject$/, 'hr:plan:approve|hr:plan:approve:final'],
   ['POST', /^\/api\/admin\/hr\/plan-requests\/[^/]+\/cancel$/, 'hr:plan:submit'],
   ['GET', /^\/api\/admin\/configs$/, 'system:config'],
   ['PATCH', /^\/api\/admin\/configs\/[^/]+$/, 'system:config:update'],
@@ -113,7 +116,7 @@ export class AuthGuard implements CanActivate {
     req.user = user;
     // HR 专员能进后台，但只到 HR 域：具体某个写操作再按 PERM_RULES 收口
     if (ADMIN_PREFIXES.some((p) => path.startsWith(p))) {
-      this.require(user.role, res, ['admin', 'hr', 'deptmgr'], path);
+      this.require(user.role, res, ['admin', 'hr', 'deptmgr', 'gm'], path);
       return this.requirePerm(user, path, method, req);
     }
     // 大屏报警处置：站点角色（operator）靠 alarm:handle 放行，admin 直通。
@@ -173,7 +176,8 @@ export class AuthGuard implements CanActivate {
 
   private assertPerm(user: { role: Role; perms?: string[] }, perm: string, path: string): boolean {
     const perms = Array.isArray(user.perms) ? user.perms : [];
-    if (perms.includes(perm)) return true;
+    const any = perm.split('|').map((p) => p.trim()).filter(Boolean);
+    if (any.some((p) => perms.includes(p))) return true;
     throw new ForbiddenException({ code: 403, message: `没有权限：${perm}（访问 ${path}）` });
   }
 

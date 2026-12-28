@@ -36,8 +36,8 @@ const route = useRoute();
  * 会话权限：页面上的按钮跟着权限项走，别让 HR 专员点了才被 403。
  * 真正的拦截在后端（AuthGuard 的 PERM_RULES），这里只负责"别画出来"。
  */
-const me = reactive<{ role: string; perms: string[]; dataScope: 'all' | 'dept'; deptName: string }>({
-  role: '', perms: [], dataScope: 'all', deptName: '',
+const me = reactive<{ role: string; perms: string[]; dataScope: 'all' | 'dept'; deptName: string; name: string }>({
+  role: '', perms: [], dataScope: 'all', deptName: '', name: '',
 });
 /** 部门主管：数据在服务端已按部门收口，这里只负责别让筛选器假装能跨部门 */
 const scoped = computed(() => me.dataScope === 'dept');
@@ -530,6 +530,28 @@ const REQ_STATUS: Record<PlanRequest['status'], string> = {
 const REQ_BADGE: Record<PlanRequest['status'], string> = {
   pending: 'st-warn', approved: 'st-ok', rejected: 'st-offline', cancelled: 'st-offline',
 };
+function stepHint(r: PlanRequest): string {
+  if (r.status !== 'pending') return '';
+  const cur = r.currentStep;
+  if (!cur) return '';
+  if (r.isMine) return `这是你自己提的单：现在卡在第 ${cur.level} 级（${cur.roleLabel}），等该级负责人处理。`;
+  if (!r.canApprove) return `当前是第 ${cur.level} 级（${cur.roleLabel}）：需要 ${cur.perm} 权限才能审这一单。`;
+  const prev = (r.steps || []).filter((st) => st.status === 'approved').slice(-1)[0];
+  if (prev && prev.reviewer && prev.reviewer === me.name && cur.level > 1) {
+    return `第 ${cur.level - 1} 级已由你签字：同一人不能连审两级，第二级要换另一位账号。`;
+  }
+  return '';
+}
+
+/** 真正能点"通过/驳回"：有这一级权限 + 不是自己提的 + 不是刚签过上一级的那个人 */
+function canAct(r: PlanRequest): boolean {
+  if (r.status !== 'pending' || !r.canReview) return false;
+  const cur = r.currentStep;
+  if (!cur) return false;
+  const prev = (r.steps || []).filter((st) => st.status === 'approved').slice(-1)[0];
+  return !(prev && prev.reviewer && prev.reviewer === me.name && cur.level > 1);
+}
+
 function reqKind(r: PlanRequest): string {
   return r.kind === 'adjust' ? '编制调整' : '回退导入';
 }
@@ -790,6 +812,7 @@ onMounted(async () => {
   try {
     const boot = await getBootstrap();
     me.role = boot.user.role;
+    me.name = boot.user.name ?? '';
     me.perms = boot.user.perms ?? [];
     me.dataScope = boot.user.dataScope === 'dept' ? 'dept' : 'all';
     me.deptName = boot.user.deptName ?? '';
@@ -1040,7 +1063,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
         <button
-          v-if="can('hr:plan:approve') || can('hr:plan:submit')"
+          v-if="can('hr:plan:approve') || can('hr:plan:approve:final') || can('hr:plan:submit')"
           class="btn ghost appr-btn"
           @click="openApprovals"
         >
@@ -1647,7 +1670,7 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
         <div class="dlg-h">
           <div>
             <b>编制变更审批</b>
-            <small>审批要 hr:plan:approve 权限，且提交人不能批自己的单据；提交后同一天被别人改过会先报冲突</small>
+            <small>两级审批：一级 hr:plan:approve（HR 负责人），变更 ≥3 人或合计 ≥5 人时加签二级 hr:plan:approve:final（总经理）；提交人不能自审，同一人不能连审两级</small>
           </div>
           <button class="dlg-close" @click="appr.open = false">×</button>
         </div>
@@ -1675,13 +1698,13 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               </div>
               <div class="appr-a">
                 <button
-                  v-if="r.status === 'pending' && r.canReview"
+                  v-if="canAct(r)"
                   class="btn ghost"
                   :disabled="appr.busy === r.id"
                   @click="doReject(r)"
                 >{{ appr.rejecting === r.id ? '确认驳回' : '驳回' }}</button>
                 <button
-                  v-if="r.status === 'pending' && r.canReview"
+                  v-if="canAct(r)"
                   class="btn primary"
                   :disabled="appr.busy === r.id"
                   @click="doApprove(r)"
@@ -1701,10 +1724,24 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
               <span v-if="r.batchId" class="bat-link">批次 <code>#{{ r.batchId }}</code></span>
               <span v-if="r.reviewBy" class="dim">{{ r.reviewBy }} {{ (r.reviewAt || '').slice(0, 16).replace('T', ' ') }} · {{ REQ_STATUS[r.status] }}</span>
             </div>
+            <div class="appr-chain">
+              <span
+                v-for="st in r.steps"
+                :key="st.level"
+                class="appr-step"
+                :class="[`is-${st.status}`, { cur: r.status === 'pending' && r.currentStep?.level === st.level }]"
+              >
+                <b>{{ st.level }}级 · {{ st.roleLabel }}</b>
+                <span v-if="st.status === 'approved'">{{ st.reviewer }} 已签</span>
+                <span v-else-if="st.status === 'rejected'">{{ st.reviewer }} 驳回</span>
+                <span v-else-if="r.currentStep?.level === st.level">待签（{{ st.perm }}）</span>
+                <span v-else>待签</span>
+              </span>
+              <span class="appr-chain-note">{{ r.chainNote }}</span>
+            </div>
             <p class="appr-reason"><span class="appr-k">原因</span>{{ r.reason }}</p>
             <p v-if="r.reviewNote" class="appr-reason appr-review"><span class="appr-k">审批意见</span>{{ r.reviewNote }}</p>
-            <p v-if="r.status === 'pending' && !r.canApprove" class="appr-self">当前账号没有审批权限（hr:plan:approve）：可以提报和跟踪，不能拍板。</p>
-            <p v-else-if="r.status === 'pending' && !r.canReview" class="appr-self">这是你自己提的单：换一位账号审批，或等负责人处理。</p>
+            <p v-if="r.status === 'pending' && stepHint(r)" class="appr-self">{{ stepHint(r) }}</p>
             <div v-if="appr.conflict.id === r.id" class="appr-conflict">
               <b>并发冲突：这单提交后已被改动</b>
               <p>{{ appr.conflict.message }}</p>
@@ -1793,6 +1830,23 @@ const trainStatusTone = (v: string) => (v === 'done' ? 'st-ok' : v === 'running'
   background: rgba(120,180,255,.14); color: #8fb6dd; font-size: 11px;
 }
 .appr-review .appr-k { background: rgba(217,117,31,.18); color: #e0a76a; }
+.appr-chain {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin: 6px 0 8px; padding: 8px 10px;
+  border: 1px solid rgba(88, 132, 190, .22); border-radius: 6px;
+  background: rgba(16, 30, 48, .45);
+}
+.appr-step {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 8px; border-radius: 4px; font-size: 12px;
+  border: 1px solid rgba(120, 150, 190, .28); color: #a8bdd6;
+}
+.appr-step b { font-weight: 600; }
+.appr-step.is-approved { border-color: rgba(60, 190, 140, .45); color: #5fd3a1; }
+.appr-step.is-rejected { border-color: rgba(210, 90, 90, .5); color: #e4797b; }
+.appr-step.cur { border-color: rgba(240, 190, 80, .7); color: #f2c65a; box-shadow: 0 0 0 1px rgba(240, 190, 80, .18) inset; }
+.appr-chain-note { font-size: 12px; color: #7d93ad; }
+
 .appr-self { font-size: 11px; color: #d9a441; margin: 4px 0; }
 .appr-conflict {
   margin: 8px 0 4px; padding: 10px 12px; border-radius: 6px;
