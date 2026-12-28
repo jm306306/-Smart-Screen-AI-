@@ -29,6 +29,15 @@ export class HrAdminController {
     return this.snap.overview(Number.isFinite(n) ? n : 30, deptId || '');
   }
 
+  /**
+   * 运维入口：从某天起重算历史快照。
+   * 正常流程由导入/回退/补录自动触发，这个入口只给"数据被线下改过、要对齐"的场景用。
+   */
+  @Post('snapshots/rebuild')
+  rebuildSnapshots(@Body() body: Record<string, unknown>, @Req() req?: any) {
+    return this.hr.rebuildSnapshots(body, req);
+  }
+
   /* ---------- 员工 ---------- */
 
   @Get('employees')
@@ -106,6 +115,20 @@ export class HrAdminController {
   @Post('plan-versions/import')
   importPlanVersions(@Body() body: Record<string, unknown>, @Req() req?: any) {
     return this.hr.importPlanVersions(body, req);
+  }
+
+  /* ---------- 导入批次（回退） ---------- */
+
+  /** 最近的导入批次，带状态与明细，用于"导错了 → 一键退回" */
+  @Get('plan-imports')
+  planImports(@Query() q: Record<string, string>) {
+    return this.hr.listPlanImportBatches(q);
+  }
+
+  /** 整批回退；已被后续修改覆盖的行会跳过并在 skipped 里说明原因 */
+  @Post('plan-imports/:id/revert')
+  revertPlanImport(@Param('id') id: string, @Req() req?: any) {
+    return this.hr.revertPlanImportBatch(id, req);
   }
 
   /* ---------- 招聘岗位 ---------- */

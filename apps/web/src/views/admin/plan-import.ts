@@ -141,8 +141,13 @@ export async function parseXlsx(file: File): Promise<string[][]> {
   if (!sheetName) throw new Error('xlsx 里没有工作表');
   const sheetXml = files.get(sheetName)!;
   const doc = new DOMParser().parseFromString(sheetXml, 'application/xml');
-  const rows: string[][] = [];
+
+  // 按真实行号建表：合并单元格是按坐标（A2:A6）描述的，一旦丢掉 r 属性就没法对位
+  const byRow = new Map<number, string[]>();
+  let fallbackRow = 0;
   for (const rowEl of Array.from(doc.getElementsByTagName('row'))) {
+    fallbackRow += 1;
+    const rowNo = Number(rowEl.getAttribute('r') ?? fallbackRow) || fallbackRow;
     const cells: string[] = [];
     for (const c of Array.from(rowEl.getElementsByTagName('c'))) {
       const idx = colIndex(c.getAttribute('r') ?? 'A1');
@@ -159,9 +164,38 @@ export async function parseXlsx(file: File): Promise<string[][]> {
       }
       cells[idx] = val;
     }
-    if (cells.some((v) => String(v ?? '').trim() !== '')) {
-      rows.push(Array.from(cells, (v) => String(v ?? '')));
+    byRow.set(rowNo, cells);
+  }
+
+  /**
+   * 合并单元格：客户表最常见的形态是"部门名只写一次，往下合并 5 行"。
+   * 不展开合并区域，下面 4 行就是空部门 → 全部判"部门不存在"，客户会以为系统坏了。
+   * 规范行为是按左上角的值填充整个合并区（Excel 里肉眼看到的也是这样）。
+   */
+  for (const m of Array.from(doc.getElementsByTagName('mergeCell'))) {
+    const ref = m.getAttribute('ref') ?? '';
+    const parts = ref.split(':');
+    if (parts.length !== 2) continue;
+    const r1 = Number(parts[0].replace(/^[A-Z]+/, ''));
+    const c1 = colIndex(parts[0]);
+    const r2 = Number(parts[1].replace(/^[A-Z]+/, ''));
+    const c2 = colIndex(parts[1]);
+    if (!r1 || !r2 || r2 < r1) continue;
+    const anchor = byRow.get(r1)?.[c1] ?? '';
+    if (String(anchor).trim() === '') continue;
+    for (let r = r1; r <= r2; r += 1) {
+      const line = byRow.get(r) ?? [];
+      for (let c = c1; c <= c2; c += 1) {
+        if (String(line[c] ?? '').trim() === '') line[c] = anchor;
+      }
+      byRow.set(r, line);
     }
+  }
+
+  const rows: string[][] = [];
+  for (const rowNo of Array.from(byRow.keys()).sort((a, b) => a - b)) {
+    const cells = byRow.get(rowNo)!;
+    if (cells.some((v) => String(v ?? '').trim() !== '')) rows.push(Array.from(cells, (v) => String(v ?? '')));
   }
   return rows;
 }

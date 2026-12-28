@@ -548,8 +548,10 @@ export class HrAdminService {
     const actor = this.actorOf(req);
     const dryRun = body.dryRun === true || body.dryRun === 'true';
     const fileName = this.text(body.fileName ?? '', '文件名', 0, 120, false) || '';
-    const preview = dryRun ? this.planSvc.previewImport(rows) : this.planSvc.importBatch(rows, actor);
-    if (dryRun) return { ok: true, dryRun: true, preview };
+    if (dryRun) {
+      return { ok: true, dryRun: true, preview: this.planSvc.previewImport(rows), batchId: null };
+    }
+    const { preview, batchId } = this.planSvc.importBatch(rows, actor, fileName);
 
     const { summary } = preview;
     if (summary.insert + summary.update > 0) {
@@ -563,12 +565,60 @@ export class HrAdminService {
         }
       }
       this.record(
-        actor, 'hr.plan.import', 'hr_plan_version', fileName || 'manual',
-        { insert: summary.insert, update: summary.update, same: summary.same, error: summary.error, range: [summary.minDay, summary.maxDay] },
+        actor, 'hr.plan.import', 'hr_plan_import_batch', batchId ?? 'none',
+        {
+          file: fileName || 'manual', insert: summary.insert, update: summary.update,
+          same: summary.same, error: summary.error, range: [summary.minDay, summary.maxDay],
+        },
         'ok', this.ipOf(req),
       );
     }
-    return { ok: true, dryRun: false, preview };
+    return { ok: true, dryRun: false, preview, batchId };
+  }
+
+  /**
+   * 从某天起重算历史快照（运维入口）。
+   * 导入/回退/补录都会自动触发重算；这个入口只给"库被线下改过、或改完发现口径没对齐"的场景。
+   */
+  rebuildSnapshots(body: Record<string, unknown>, req?: any) {
+    const from = this.text(body.from, '起始日', 8, 10) || '2025-12-01';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) throw new BadRequestException('起始日格式应为 YYYY-MM-DD');
+    const rows = this.snap.rebuildFrom(from);
+    const actor = this.actorOf(req);
+    this.record(actor, 'hr.snapshot.rebuild', 'hr_snapshot', from, { from, rows }, 'ok', this.ipOf(req));
+    return { ok: true, from, rows };
+  }
+
+  listPlanImportBatches(q: Record<string, string | undefined>) {    const limit = Number(q.limit ?? 20);
+    return { rows: this.planSvc.listImportBatches(Number.isFinite(limit) ? limit : 20) };
+  }
+
+  /**
+   * 整批回退导入。
+   * 「导错了」是客户一定会发生的事（选错文件、旧模板、少了一列），所以撤销必须是产品能力，
+   * 而不是让我们 DBA 去 DELETE 几行。回退后同样重算历史快照，否则曲线还停在错的口径上。
+   */
+  revertPlanImportBatch(id: string, req?: any) {
+    const actor = this.actorOf(req);
+    let res: { deleted: number; restored: number; skipped: string[]; minDay: string | null };
+    try {
+      res = this.planSvc.revertImportBatch(id, actor);
+    } catch (e: any) {
+      throw new BadRequestException(e?.message ?? '回退失败');
+    }
+    if (res.minDay && res.minDay < todayStr()) {
+      try {
+        this.snap.rebuildFrom(res.minDay);
+      } catch {
+        console.warn('[hr] 导入回退后重算历史快照失败');
+      }
+    }
+    this.record(
+      actor, 'hr.plan.revert', 'hr_plan_import_batch', id,
+      { deleted: res.deleted, restored: res.restored, skipped: res.skipped.length, from: res.minDay },
+      'ok', this.ipOf(req),
+    );
+    return { ok: true, ...res };
   }
 
   removeDepartment(id: string, req?: any) {

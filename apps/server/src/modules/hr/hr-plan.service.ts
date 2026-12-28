@@ -32,6 +32,39 @@ CREATE TABLE IF NOT EXISTS hr_plan_version (
   PRIMARY KEY (tenant_id, dept_id, effective_day)
 );
 CREATE INDEX IF NOT EXISTS idx_hr_plan_dept ON hr_plan_version(dept_id, effective_day);
+
+-- 导入批次：一次导入是一件事，不是几百件小事。要能整批退回去，就得先把它记成一件事。
+CREATE TABLE IF NOT EXISTS hr_plan_import_batch (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  file_name TEXT,
+  operator TEXT,
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'applied',   -- applied | reverted
+  revert_at TEXT,
+  revert_by TEXT,
+  row_total INTEGER NOT NULL DEFAULT 0,
+  row_insert INTEGER NOT NULL DEFAULT 0,
+  row_update INTEGER NOT NULL DEFAULT 0,
+  min_day TEXT,
+  max_day TEXT,
+  skipped TEXT                              -- 回退时被后续修改覆盖、因而没动的行（JSON 数组）
+);
+CREATE INDEX IF NOT EXISTS idx_hr_plan_batch_time ON hr_plan_import_batch(tenant_id, created_at);
+
+-- 批次明细带 before 值：回退不是"重导旧数"，是"把这次写过的位置按原样放回去"
+CREATE TABLE IF NOT EXISTS hr_plan_import_item (
+  batch_id TEXT NOT NULL,
+  dept_id TEXT NOT NULL,
+  dept_name TEXT,
+  effective_day TEXT NOT NULL,
+  action TEXT NOT NULL,                     -- insert | update
+  old_plan INTEGER,                         -- NULL = 导入前该日没有版本（回退就删掉）
+  old_note TEXT,
+  new_plan INTEGER,
+  new_note TEXT,
+  PRIMARY KEY (batch_id, dept_id, effective_day)
+);
 `;
 
 /**
@@ -81,6 +114,44 @@ export interface PlanImportItem {
   note: string;
   action: PlanImportAction;
   message?: string;
+  /**
+   * 差异对照：该部门在"这一天的编制"原本是多少。
+   * 客户经理看一行 `10 → 8` 就知道这条会改什么，只看"覆盖 1 行"等于没告诉他要改什么。
+   */
+  oldPlan?: number | null;
+  oldNote?: string;
+  /** oldPlan 的出处：exact=当天已有一条版本；before=取的是更早的那条；none=这天之前没有任何版本 */
+  oldSrc?: 'exact' | 'before' | 'none';
+}
+
+export interface PlanImportBatchRow {
+  id: string;
+  fileName: string;
+  operator: string;
+  createdAt: string;
+  status: 'applied' | 'reverted';
+  total: number;
+  insert: number;
+  update: number;
+  minDay: string | null;
+  maxDay: string | null;
+  revertAt: string | null;
+  revertBy: string | null;
+  skipped: string[];
+  /** 明细（列表接口只带前 3 条，够前端预览"这批动了谁"） */
+  items: Array<{
+    deptId: string; deptName: string; effectiveDay: string; action: string;
+    oldPlan: number | null; newPlan: number | null;
+  }>;
+}
+
+export interface PlanImportRevertResult {
+  ok: boolean;
+  batchId: string;
+  deleted: number;
+  restored: number;
+  skipped: string[];
+  minDay: string | null;
 }
 
 export interface PlanImportPreview {
@@ -293,9 +364,24 @@ export class HrPlanService {
   previewImport(rows: PlanImportRow[]): PlanImportPreview {
     this.ensure();
     const versions = this.db.all<{ dept_id: string; effective_day: string; plan: number; note: string }>(
-      'SELECT dept_id, effective_day, plan, note FROM hr_plan_version WHERE tenant_id = ?', TENANT,
+      'SELECT dept_id, effective_day, plan, note FROM hr_plan_version WHERE tenant_id = ? ORDER BY dept_id, effective_day',
+      TENANT,
     );
     const existing = new Map(versions.map((v) => [`${v.dept_id}@${v.effective_day}`, { plan: Number(v.plan), note: v.note ?? '' }]));
+    // 按部门归集，一次扫完内存里做"某天生效哪一版"，不要每行一条 SQL（几百行就是几百条）
+    const byDept = new Map<string, Array<{ day: string; plan: number; note: string }>>();
+    for (const v of versions) {
+      const list = byDept.get(v.dept_id) ?? [];
+      list.push({ day: v.effective_day, plan: Number(v.plan), note: v.note ?? '' });
+      byDept.set(v.dept_id, list);
+    }
+    const inEffect = (deptId: string, day: string) => {
+      const list = byDept.get(deptId);
+      if (!list) return null;
+      let hit: { day: string; plan: number; note: string } | null = null;
+      for (const v of list) { if (v.day <= day) hit = v; else break; }
+      return hit;
+    };
 
     const items: PlanImportItem[] = [];
     const seen = new Map<string, number>(); // key → items 下标，用于"同批次重复按最后一行"
@@ -331,7 +417,19 @@ export class HrPlanService {
         }
         seen.set(key, items.length);
         const old = existing.get(key);
-        if (old) item.action = old.plan === plan && old.note === note ? 'same' : 'update';
+        if (old) {
+          item.oldPlan = old.plan;
+          item.oldNote = old.note;
+          item.oldSrc = 'exact';
+          item.action = old.plan === plan && old.note === note ? 'same' : 'update';
+        } else {
+          // 这一天没有版本，但"那天生效的编制"仍有个确定值——来自更早的那条版本。
+          // 客户看到的"原来 72 → 74"用的就是这个数，而不是今天的 72 或某个空白。
+          const eff = inEffect(String(item.deptId), item.effectiveDay);
+          item.oldPlan = eff ? eff.plan : null;
+          item.oldNote = eff?.note ?? '';
+          item.oldSrc = eff ? 'before' : 'none';
+        }
       }
       items.push(item);
     }
@@ -352,13 +450,31 @@ export class HrPlanService {
     };
   }
 
-  /** 真正落库：只写 insert/update，整批一个事务；随后把受影响部门的当前编制同步成最新版本值 */
-  importBatch(rows: PlanImportRow[], operator: string): PlanImportPreview {
+  /**
+   * 真正落库：只写 insert/update，整批一个事务；随后把受影响部门的当前编制同步成最新版本值。
+   *
+   * 同时落一条"批次"和逐行 before 值：客户导错一次，要能一键整批退回去。
+   * 没有 before 值的导入，回退只能靠"再导一遍旧数"——而旧数在客户手里往往已经没有了。
+   */
+  importBatch(
+    rows: PlanImportRow[],
+    operator: string,
+    fileName = '',
+  ): { preview: PlanImportPreview; batchId: string | null } {
     const preview = this.previewImport(rows);
     const writable = preview.items.filter((i) => i.action === 'insert' || i.action === 'update');
-    if (!writable.length) return preview;
+    if (!writable.length) return { preview, batchId: null };
     const ts = new Date().toISOString();
+    const batchId = `IB${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO hr_plan_import_batch
+           (id, tenant_id, file_name, operator, created_at, status, row_total, row_insert, row_update, min_day, max_day)
+         VALUES (?, ?, ?, ?, ?, 'applied', ?, ?, ?, ?, ?)`,
+        batchId, TENANT, fileName || 'manual', operator, ts,
+        preview.summary.total, preview.summary.insert, preview.summary.update,
+        preview.summary.minDay, preview.summary.maxDay,
+      );
       for (const i of writable) {
         this.db.run(
           `INSERT INTO hr_plan_version (tenant_id, dept_id, effective_day, plan, note, operator, created_at)
@@ -367,25 +483,150 @@ export class HrPlanService {
              plan = excluded.plan, note = excluded.note, operator = excluded.operator`,
           TENANT, i.deptId, i.effectiveDay, i.plan, i.note, operator, ts,
         );
+        // 只有 update 才有"原来那一行"；insert 的 old_plan 必须留 NULL，回退时才知道该删而不是该还原
+        const hadRow = i.action === 'update';
+        this.db.run(
+          `INSERT INTO hr_plan_import_item
+             (batch_id, dept_id, dept_name, effective_day, action, old_plan, old_note, new_plan, new_note)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          batchId, i.deptId, i.deptName ?? '', i.effectiveDay, i.action,
+          hadRow ? i.oldPlan ?? null : null, hadRow ? i.oldNote ?? '' : null,
+          i.plan, i.note,
+        );
       }
       // 补齐"部门当前编制"：一批导入可能改了某部门最新一条历史版本
-      const depts = new Set(writable.map((i) => String(i.deptId)));
-      for (const deptId of depts) {
-        const latest = this.db.get<{ plan: number }>(
-          `SELECT plan FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day <= ?
-            ORDER BY effective_day DESC LIMIT 1`,
-          TENANT, deptId, this.today(),
-        );
-        if (latest) {
-          this.db.run(
-            'UPDATE hr_department SET headcount_plan = ? WHERE id = ? AND tenant_id = ?',
-            Number(latest.plan), deptId, TENANT,
-          );
-        }
+      for (const deptId of new Set(writable.map((i) => String(i.deptId)))) {
+        this.syncDeptPlan(deptId);
       }
     });
-    this.logger.log(`编制批量导入：${writable.length} 行（operator=${operator}）`);
-    return preview;
+    this.logger.log(`编制批量导入：${writable.length} 行（operator=${operator}，batch=${batchId}）`);
+    return { preview, batchId };
+  }
+
+  /** 部门当前编制 = 最新一条 ≤ 今天的版本 */
+  private syncDeptPlan(deptId: string): void {
+    const latest = this.db.get<{ plan: number }>(
+      `SELECT plan FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day <= ?
+        ORDER BY effective_day DESC LIMIT 1`,
+      TENANT, deptId, this.today(),
+    );
+    if (!latest) return; // 一条版本都不剩（回退把基线也删了）→ 保持部门现值不动
+    this.db.run(
+      'UPDATE hr_department SET headcount_plan = ? WHERE id = ? AND tenant_id = ?',
+      Number(latest.plan), deptId, TENANT,
+    );
+  }
+
+  /* ============================== 导入批次与回退 ============================== */
+
+  listImportBatches(limit = 20): PlanImportBatchRow[] {
+    this.ensure();
+    const rows = this.db.all<any>(
+      `SELECT * FROM hr_plan_import_batch WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?`,
+      TENANT, Math.min(Math.max(limit, 1), 100),
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      fileName: r.file_name ?? '',
+      operator: r.operator ?? '',
+      createdAt: r.created_at,
+      status: r.status,
+      total: Number(r.row_total ?? 0),
+      insert: Number(r.row_insert ?? 0),
+      update: Number(r.row_update ?? 0),
+      minDay: r.min_day ?? null,
+      maxDay: r.max_day ?? null,
+      revertAt: r.revert_at ?? null,
+      revertBy: r.revert_by ?? null,
+      skipped: this.parseSkipped(r.skipped),
+      items: this.db.all<any>(
+        `SELECT dept_id, dept_name, effective_day, action, old_plan, new_plan
+           FROM hr_plan_import_item WHERE batch_id = ? ORDER BY effective_day, dept_name LIMIT 40`,
+        r.id,
+      ).map((it) => ({
+        deptId: it.dept_id,
+        deptName: it.dept_name ?? '',
+        effectiveDay: it.effective_day,
+        action: it.action,
+        oldPlan: it.old_plan === null ? null : Number(it.old_plan),
+        newPlan: it.new_plan === null ? null : Number(it.new_plan),
+      })),
+    }));
+  }
+
+  private parseSkipped(raw: unknown): string[] {
+    if (!raw) return [];
+    try {
+      const v = JSON.parse(String(raw));
+      return Array.isArray(v) ? v.map((x) => String(x)) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 整批回退。
+   *
+   * 两条规矩，决定了它不能是"把库改回去"这么简单：
+   *  1. 只退这次写过、且**之后没人再改过**的行。同一 (部门, 生效日) 若已被后续导入/补录覆盖，
+   *     说明有人在这之后做过决定，回退不能把别人的修改一起抹掉 → 记为 skipped 并向用户报告。
+   *  2. 回退要重算快照。否则版本退了、历史曲线还停在错的口径上，比不回退更糟。
+   */
+  revertImportBatch(batchId: string, operator: string): PlanImportRevertResult {
+    this.ensure();
+    const batch = this.db.get<any>(
+      'SELECT * FROM hr_plan_import_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId,
+    );
+    if (!batch) throw new Error(`导入批次不存在：${batchId}`);
+    if (String(batch.status) === 'reverted') throw new Error('该批次已经回退过了，不能重复回退');
+    const items = this.db.all<any>('SELECT * FROM hr_plan_import_item WHERE batch_id = ?', batchId);
+
+    let deleted = 0;
+    let restored = 0;
+    const skipped: string[] = [];
+    const days: string[] = [];
+    const touchedDepts = new Set<string>();
+    const ts = new Date().toISOString();
+
+    this.db.transaction(() => {
+      for (const it of items) {
+        const label = `${it.dept_name || it.dept_id} ${it.effective_day}`;
+        const cur = this.db.get<{ plan: number; note: string }>(
+          'SELECT plan, note FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day = ?',
+          TENANT, it.dept_id, it.effective_day,
+        );
+        if (!cur) { skipped.push(`${label}：该版本已被删除`); continue; }
+        if (Number(cur.plan) !== Number(it.new_plan) || (cur.note ?? '') !== (it.new_note ?? '')) {
+          skipped.push(`${label}：已被后续修改（现为 ${Number(cur.plan)}），未动`);
+          continue;
+        }
+        if (it.old_plan === null || it.old_plan === undefined) {
+          this.db.run(
+            'DELETE FROM hr_plan_version WHERE tenant_id = ? AND dept_id = ? AND effective_day = ?',
+            TENANT, it.dept_id, it.effective_day,
+          );
+          deleted += 1;
+        } else {
+          this.db.run(
+            'UPDATE hr_plan_version SET plan = ?, note = ?, operator = ?, created_at = ? WHERE tenant_id = ? AND dept_id = ? AND effective_day = ?',
+            Number(it.old_plan), it.old_note ?? '', operator, ts,
+            TENANT, it.dept_id, it.effective_day,
+          );
+          restored += 1;
+        }
+        days.push(it.effective_day);
+        touchedDepts.add(it.dept_id);
+      }
+      for (const deptId of touchedDepts) this.syncDeptPlan(deptId);
+      this.db.run(
+        `UPDATE hr_plan_import_batch SET status = 'reverted', revert_at = ?, revert_by = ?, skipped = ? WHERE id = ?`,
+        ts, operator, JSON.stringify(skipped), batchId,
+      );
+    });
+
+    const minDay = days.length ? days.slice().sort()[0] : null;
+    this.logger.log(`编制导入回退：batch=${batchId} 删 ${deleted} 还原 ${restored} 跳过 ${skipped.length}`);
+    return { ok: true, batchId, deleted, restored, skipped, minDay };
   }
 
   /** 某部门（或全部）的版本序列，新的在前 */

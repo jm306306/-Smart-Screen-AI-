@@ -93,6 +93,10 @@ export interface PlanImportItem {
   deptId?: string; deptName?: string; plan?: number;
   action: 'insert' | 'update' | 'same' | 'duplicate' | 'error';
   message?: string;
+  /** 差异对照：这天原本生效的编制（exact=当天有版本；before=取更早版本；none=之前没有） */
+  oldPlan?: number | null;
+  oldNote?: string;
+  oldSrc?: 'exact' | 'before' | 'none';
 }
 
 export interface PlanImportPreview {
@@ -102,6 +106,23 @@ export interface PlanImportPreview {
     duplicate: number; error: number;
     minDay: string | null; maxDay: string | null;
   };
+}
+
+/** 一次导入 = 一个批次，可整批回退 */
+export interface PlanImportBatch {
+  id: string;
+  fileName: string;
+  operator: string;
+  createdAt: string;
+  status: 'applied' | 'reverted';
+  total: number; insert: number; update: number;
+  minDay: string | null; maxDay: string | null;
+  revertAt: string | null; revertBy: string | null;
+  skipped: string[];
+  items: Array<{
+    deptId: string; deptName: string; effectiveDay: string; action: string;
+    oldPlan: number | null; newPlan: number | null;
+  }>;
 }
 
 export const hrApi = {
@@ -147,8 +168,15 @@ export const hrApi = {
     req<{ ok: boolean; dryRun: true; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: true }) }),
   importPlanVersions: (rows: PlanImportRowInput[], fileName: string) =>
-    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview }>('/api/admin/hr/plan-versions/import',
+    req<{ ok: boolean; dryRun: false; preview: PlanImportPreview; batchId: string | null }>('/api/admin/hr/plan-versions/import',
       { method: 'POST', body: JSON.stringify({ rows, fileName, dryRun: false }) }),
+
+  /** 导入批次：新的在前，用于"导错了 → 整批退回" */
+  planImports: (limit = 20) => req<{ rows: PlanImportBatch[] }>(`/api/admin/hr/plan-imports?limit=${limit}`),
+  revertPlanImport: (id: string) =>
+    req<{ ok: boolean; batchId: string; deleted: number; restored: number; skipped: string[]; minDay: string | null }>(
+      `/api/admin/hr/plan-imports/${encodeURIComponent(id)}/revert`, { method: 'POST' },
+    ),
 
   jobs: (params: Record<string, string | undefined> = {}) => {
     const q = new URLSearchParams();
