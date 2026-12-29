@@ -38,7 +38,10 @@
             </label>
           </div>
         </div>
-        <p v-if="saveMsg" class="save-msg">{{ saveMsg }}</p>
+        <p v-if="saveMsg" class="save-msg">
+          {{ saveMsg }}
+          <a v-if="saveMsg.includes('变更申请')" class="save-link" :href="`#/admin/lims/entrusts?entrust=${e?.id ?? ''}&tab=review`">去「评审与变更」发起变更申请 →</a>
+        </p>
       </section>
 
       <!-- 打印纸面 -->
@@ -403,6 +406,8 @@ onMounted(load);
 .ep-page .inp option { background: #fff; color: #0f172a; }
 .ep-page textarea.inp { height: auto; padding: 8px 10px; resize: vertical; font-family: inherit; }
 .save-msg { margin: 14px 0 0; color: #047857; font-size: 13px; }
+.save-link { margin-left: 8px; color: #0b5cad; font-weight: 600; text-decoration: none; }
+.save-link:hover { text-decoration: underline; }
 
 .sheet { display: flex; justify-content: center; }
 .paper { width: 900px; min-height: 1100px; background: #fff; padding: 46px 52px; box-shadow: 0 10px 34px rgba(15,23,42,.12); border-radius: 4px; }

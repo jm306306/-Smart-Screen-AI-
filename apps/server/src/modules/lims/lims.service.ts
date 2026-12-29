@@ -818,6 +818,46 @@ CREATE TABLE IF NOT EXISTS lims_import (
 CREATE INDEX IF NOT EXISTS idx_lims_import ON lims_import(tenant_id, created_at DESC);
 `;
 
+const REVIEW_LABEL: Record<string, string> = { pending: '待提交评审', reviewing: '评审中', approved: '评审通过' };
+// 变更申请允许改的字段：只开放商务/联系类，样品与检测项走各自模块
+const ENTRUST_CHANGE_COLS: Record<string, string> = {
+  client: 'client', contact: 'contact', phone: 'phone', email: 'email', address: 'address', salesperson: 'salesperson',
+  dueAt: 'due_at', amount: 'amount', invoiceTitle: 'invoice_title', taxNo: 'tax_no', invoiceStatus: 'invoice_status',
+  paidStatus: 'paid_status', subcontract: 'subcontract', subcontractOrg: 'subcontract_org',
+  residualSample: 'residual_sample', preservation: 'preservation', agreement: 'agreement',
+  reportDelivery: 'report_delivery', reportCopies: 'report_copies',
+};
+const ENTRUST_FIELD_LABEL: Record<string, string> = {
+  client: '委托单位', contact: '联系人', phone: '联系电话', email: '邮箱', address: '地址', salesperson: '业务员',
+  dueAt: '交期', amount: '金额', invoiceTitle: '发票抬头', taxNo: '税号', invoiceStatus: '发票状态',
+  paidStatus: '付款状态', subcontract: '分包', subcontractOrg: '分包机构', residualSample: '余样处理',
+  preservation: '保存条件', agreement: '约定条款', reportDelivery: '报告传递', reportCopies: '报告份数',
+};
+const COMMERCIAL_CHANGE_FIELDS = new Set(['client', 'amount', 'invoiceTitle', 'taxNo', 'agreement', 'subcontract', 'subcontractOrg', 'preservation', 'residualSample', 'reportCopies']);
+const ENTRUST_ENUMS: Record<string, string[]> = {
+  invoiceStatus: ['none', 'issued'], paidStatus: ['unpaid', 'partial', 'paid'],
+  subcontract: ['none', 'partial', 'full'], residualSample: ['return', 'destroy', 'storage'],
+  reportDelivery: ['pickup', 'email', 'mail'],
+};
+function normalizeEntrustChange(field: string, v: unknown): unknown {
+  if (v === null || v === undefined || v === '') return null;
+  if (field === 'amount') {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n < 0) return undefined;
+    return Math.round(n * 100) / 100;
+  }
+  if (field === 'reportCopies') {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 99) return undefined;
+    return n;
+  }
+  const s = String(v).trim();
+  const enumVals = ENTRUST_ENUMS[field];
+  if (enumVals && !enumVals.includes(s)) return undefined;
+  if (field === 'dueAt' && !/^\d{4}-\d{2}-\d{2}$/.test(s)) return undefined;
+  return s || null;
+}
+
 function now(): string {
   return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -1062,6 +1102,32 @@ export class LimsService implements OnModuleInit {
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS idx_lims_sign_entrust ON lims_sign(target_type, target_id, signed_at)');
 
+    // 委托评审：合同签署解决"对外效力"，评审解决"对内放行"。
+    // review_status 与受理 status、签署 sign_status 三条线分开：评审通过前不允许排采样/派检测。
+    // 历史单（迁移前已存在）直接视为 approved，否则上线第一天所有老委托都卡在待评审。
+    const reviewCols = has('lims_entrust');
+    const reviewAdd: Array<[string, string]> = [
+      ['review_status', "TEXT DEFAULT 'approved'"], ['review_submitted_at', 'TEXT'], ['review_approved_at', 'TEXT'],
+      ['review_reject_reason', 'TEXT'], ['change_status', "TEXT DEFAULT 'none'"],
+    ];
+    for (const [name, ddl] of reviewAdd) if (!reviewCols.has(name)) this.db.exec(`ALTER TABLE lims_entrust ADD COLUMN ${name} ${ddl}`);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS lims_entrust_review (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        entrust_id TEXT NOT NULL,
+        kind TEXT NOT NULL,              -- review=合同/任务单评审, change=变更申请, change_review=变更审核
+        round INTEGER NOT NULL DEFAULT 1,
+        verdict TEXT NOT NULL,           -- submit / approve / reject / withdraw
+        opinion TEXT,
+        changes TEXT,                    -- 变更申请的 before/after JSON
+        signer_id TEXT, signer_account TEXT, signer_name TEXT,
+        sign_id TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_lims_entrust_review ON lims_entrust_review(tenant_id, entrust_id, created_at);
+    `);
+
     this.seedEnv();
   }
 
@@ -1207,7 +1273,7 @@ export class LimsService implements OnModuleInit {
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
     // lims:curve 是"能看曲线、能用曲线反算"，lims:curve:manage 才是"能建/能启停"——曲线是受控文件，
     // 检测员天天要用，但不能自己改尺子。
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:entrust:review', 'lims:entrust:review:decide', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1731,6 +1797,7 @@ export class LimsService implements OnModuleInit {
     const entrustId = String(body?.entrustId ?? '').trim();
     const entrust = this.db.get<any>("SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ? AND biz_type = 'sampling'", TENANT, entrustId);
     if (!entrust) throw new BadRequestException('采样计划必须关联采样类委托单');
+    this.assertEntrustApprovedForSampling(entrust);
     const planDate = String(body?.planDate ?? '').trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(planDate)) throw new BadRequestException('采样日期格式应为 yyyy-MM-dd');
     const leaderId = String(body?.leaderId ?? '').trim();
@@ -2115,6 +2182,7 @@ export class LimsService implements OnModuleInit {
         status: r.status, dueAt: r.due_at, note: r.note, createdAt: r.created_at,
         sampleCount: r.sampleCount, taskCount: r.taskCount, approvedCount: r.approvedCount, failCount: r.failCount,
         signStatus: r.sign_status ?? 'none', signedAt: r.signed_at ?? null,
+        reviewStatus: r.review_status ?? 'approved', changeStatus: r.change_status ?? 'none',
         // 已经有报告的单子不能再选：不然点进去才被 400 拦下来
         reportNo: r.reportNo ?? null, reportStatus: r.reportStatus ?? null,
       })),
@@ -2165,6 +2233,9 @@ export class LimsService implements OnModuleInit {
       residualSample: e.residual_sample ?? 'destroy', preservation: e.preservation ?? '', agreement: e.agreement ?? '',
       signStatus: e.sign_status ?? 'none', signSentAt: e.sign_sent_at ?? null, signedAt: e.signed_at ?? null,
       signVoidReason: e.sign_void_reason ?? null,
+      reviewStatus: e.review_status ?? 'approved', reviewSubmittedAt: e.review_submitted_at ?? null,
+      reviewApprovedAt: e.review_approved_at ?? null, reviewRejectReason: e.review_reject_reason ?? null,
+      changeStatus: e.change_status ?? 'none',
     };
   }
 
@@ -2178,6 +2249,16 @@ export class LimsService implements OnModuleInit {
     if (['pending_client', 'pending_lab', 'signed'].includes(signState)) {
       const label = signState === 'signed' ? '已签署' : '签署流程中';
       throw new BadRequestException(`该委托单${label}，商务信息已锁定；如确需修改，请先作废签署再改并重新发起`);
+    }
+    // 评审通过后商务/联系字段同样锁定：改这些等于改已评审的委托，必须走"变更申请 → 审批"。
+    // 历史单 review_status 默认 approved，所以老单子也走变更流程，保持口径一致。
+    if ((existing.review_status ?? 'approved') === 'approved') {
+      const locked = Object.keys(body ?? {}).filter((k) => k in ENTRUST_CHANGE_COLS);
+      if (locked.length) {
+        throw new BadRequestException(
+          `该委托已通过评审，${locked.map((k) => ENTRUST_FIELD_LABEL[k] ?? k).join('、')} 已锁定；请在"评审与变更"页签发起变更申请`,
+        );
+      }
     }
 
     const textFields: Array<[string, string]> = [
@@ -2304,6 +2385,245 @@ export class LimsService implements OnModuleInit {
     return `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '').slice(0, 16)}`;
   }
 
+  // ───────────────────────── 委托评审 / 变更申请 ─────────────────────────
+  // 评审线：pending →(提交) reviewing →(通过) approved / (驳回) pending。
+  // 评审通过后关键字段锁定，要改必须走"变更申请 → 审批生效"，并留 before/after 快照。
+  // 与合同签署线（none→pending_client→pending_lab→signed）正交：签了合同不等于内部放行。
+
+  private requireEntrust(id: string) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('任务单不存在');
+    return e;
+  }
+
+  /** 评审与变更时间线：按时间正序，附每条记录的签名哈希 */
+  entrustReviewTimeline(id: string) {
+    const e = this.requireEntrust(id);
+    const rows = this.db.all<any>(
+      'SELECT * FROM lims_entrust_review WHERE tenant_id = ? AND entrust_id = ? ORDER BY created_at, rowid', TENANT, id,
+    );
+    const signIds = rows.map((r) => r.sign_id).filter(Boolean) as string[];
+    const signs = signIds.length
+      ? this.db.all<any>(`SELECT * FROM lims_sign WHERE id IN (${signIds.map(() => '?').join(',')})`, ...signIds)
+      : [];
+    const signMap = new Map(signs.map((s) => [s.id, s]));
+    return {
+      reviewStatus: e.review_status ?? 'approved',
+      changeStatus: e.change_status ?? 'none',
+      submittedAt: e.review_submitted_at ?? null,
+      approvedAt: e.review_approved_at ?? null,
+      rejectReason: e.review_reject_reason ?? null,
+      timeline: rows.map((r) => ({
+        id: r.id, kind: r.kind, round: Number(r.round), verdict: r.verdict, opinion: r.opinion ?? '',
+        changes: r.changes ? JSON.parse(r.changes) : null,
+        signerName: r.signer_name ?? '', signerAccount: r.signer_account ?? '', createdAt: r.created_at,
+        hash: signMap.get(r.sign_id)?.hash ?? null,
+      })),
+    };
+  }
+
+  /** 提交评审：pending → reviewing。提交不签名，审核签名才落证据。 */
+  submitEntrustReview(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const e = this.requireEntrust(id);
+    const st = e.review_status ?? 'approved';
+    if (st === 'reviewing') throw new BadRequestException('委托已在评审中，请等待评审结论');
+    if (st === 'approved') throw new BadRequestException('委托已通过评审，如需修改请发起变更申请');
+    const t = now();
+    const round = Number(this.db.get<any>(
+      "SELECT COALESCE(MAX(round), 0) AS r FROM lims_entrust_review WHERE entrust_id = ? AND kind = 'review'", id,
+    )?.r ?? 0) + 1;
+    const rid = `rev-${randomUUID().slice(0, 8)}`;
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO lims_entrust_review (id, tenant_id, entrust_id, kind, round, verdict, opinion, signer_id, signer_account, signer_name, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        rid, TENANT, id, 'review', round, 'submit', String(body?.note ?? '').trim() || null,
+        actor?.id ?? '-', actor?.account ?? '-', actor?.name ?? '-', t,
+      );
+      this.db.run("UPDATE lims_entrust SET review_status = 'reviewing', review_submitted_at = ?, review_reject_reason = NULL, updated_at = ? WHERE id = ?", t, t, id);
+    });
+    this.audit('entrust', id, 'entrust.review.submit', { round }, actor?.account ?? '-');
+    return { id: rid, round, reviewStatus: 'reviewing' };
+  }
+
+  /** 评审结论：通过 / 驳回。审核人不能是提交人（四眼），签名绑定委托快照哈希。 */
+  decideEntrustReview(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const e = this.requireEntrust(id);
+    if ((e.review_status ?? 'approved') !== 'reviewing') throw new BadRequestException('委托当前不在评审中');
+    const approve = body?.verdict === 'approve';
+    const reject = body?.verdict === 'reject';
+    if (!approve && !reject) throw new BadRequestException('verdict 必须是 approve / reject');
+    const lastSubmit = this.db.get<any>(
+      "SELECT * FROM lims_entrust_review WHERE entrust_id = ? AND kind = 'review' AND verdict = 'submit' ORDER BY created_at DESC, rowid DESC LIMIT 1", id,
+    );
+    if (lastSubmit && actor?.id && lastSubmit.signer_id === actor.id) {
+      throw new ForbiddenException('提交人和评审人不能是同一人（四眼原则）');
+    }
+    const opinion = String(body?.opinion ?? '').trim();
+    if (reject && !opinion) throw new BadRequestException('驳回必须填写意见');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('评审签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
+
+    const t = now();
+    const snap = this.entrustSnapshot(id);
+    const payloadHash = sha1(JSON.stringify({ entrustId: id, step: 'contract_review', snapshot: snap.hash }));
+    const lastSign = this.db.get<any>(
+      "SELECT hash FROM lims_sign WHERE target_type = 'entrust_review' AND target_id = ? ORDER BY signed_at DESC, rowid DESC LIMIT 1", id,
+    );
+    const hash = sha1([lastSign?.hash ?? '', payloadHash, actor.id, t].join('|'));
+    const sigId = `sig-${randomUUID().slice(0, 8)}`;
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        sigId, TENANT, 'entrust_review', id, 'contract_review', actor.id ?? '-', actor.account ?? '-', actor.name ?? '-',
+        opinion || null, payloadHash, lastSign?.hash ?? '', hash, t, this.signatureImage(actor.account),
+      );
+      // 结论单独成行：时间线要能同时看到"谁提交"和"谁审的"，不能把提交行覆盖掉
+      this.db.run(
+        `INSERT INTO lims_entrust_review (id, tenant_id, entrust_id, kind, round, verdict, opinion, signer_id, signer_account, signer_name, sign_id, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `rev-${randomUUID().slice(0, 8)}`, TENANT, id, 'review', lastSubmit?.round ?? 1, approve ? 'approve' : 'reject',
+        opinion || null, actor.id ?? '-', actor.account ?? '-', actor.name ?? '-', sigId, t,
+      );
+      if (approve) {
+        this.db.run("UPDATE lims_entrust SET review_status = 'approved', review_approved_at = ?, review_reject_reason = NULL, updated_at = ? WHERE id = ?", t, t, id);
+      } else {
+        this.db.run("UPDATE lims_entrust SET review_status = 'pending', review_reject_reason = ?, updated_at = ? WHERE id = ?", opinion, t, id);
+      }
+    });
+    this.audit('entrust', id, `entrust.review.${approve ? 'approve' : 'reject'}`, { round: lastSubmit?.round, payloadHash }, actor.account);
+    return { id: lastSubmit?.id ?? null, round: lastSubmit?.round ?? 1, verdict: approve ? 'approve' : 'reject', reviewStatus: approve ? 'approved' : 'pending', hash };
+  }
+
+  /** 发起变更申请：仅评审通过后的单子；记录 before/after，批准后才真正写回主表。 */
+  submitEntrustChange(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const e = this.requireEntrust(id);
+    if ((e.review_status ?? 'approved') !== 'approved') throw new BadRequestException('委托尚未通过评审，直接编辑即可，无需变更申请');
+    if ((e.change_status ?? 'none') === 'pending') throw new BadRequestException('已有待审批的变更申请，请等待审批结果或撤回');
+    const reason = String(body?.reason ?? '').trim();
+    if (!reason) throw new BadRequestException('请填写变更原因');
+    const diff: Array<{ field: string; label: string; from: unknown; to: unknown }> = [];
+    for (const [field, col] of Object.entries(ENTRUST_CHANGE_COLS)) {
+      if (!(field in (body ?? {}))) continue;
+      const next = normalizeEntrustChange(field, body[field]);
+      if (next === undefined) throw new BadRequestException(`字段 ${field} 的取值不合法`);
+      const cur = e[col];
+      if (String(cur ?? '') === String(next ?? '')) continue;
+      diff.push({ field, label: ENTRUST_FIELD_LABEL[field] ?? field, from: cur ?? null, to: next });
+    }
+    if (!diff.length) throw new BadRequestException('没有检测到任何字段变化');
+    const round = Number(this.db.get<any>(
+      "SELECT COALESCE(MAX(round), 0) AS r FROM lims_entrust_review WHERE entrust_id = ? AND kind = 'change'", id,
+    )?.r ?? 0) + 1;
+    const rid = `chr-${randomUUID().slice(0, 8)}`;
+    const t = now();
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO lims_entrust_review (id, tenant_id, entrust_id, kind, round, verdict, opinion, changes, signer_id, signer_account, signer_name, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        rid, TENANT, id, 'change', round, 'submit', reason, JSON.stringify({ reason, diff }),
+        actor?.id ?? '-', actor?.account ?? '-', actor?.name ?? '-', t,
+      );
+      this.db.run("UPDATE lims_entrust SET change_status = 'pending', updated_at = ? WHERE id = ?", t, id);
+    });
+    this.audit('entrust', id, 'entrust.change.submit', { round, fields: diff.map((d) => d.field) }, actor?.account ?? '-');
+    return { id: rid, round, changes: { reason, diff }, changeStatus: 'pending' };
+  }
+
+  /** 变更审批：批准=把 after 写回主表；商务字段变更同时作废合同签署。申请人不能自审。 */
+  decideEntrustChange(id: string, changeId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const e = this.requireEntrust(id);
+    const r = this.db.get<any>(
+      "SELECT * FROM lims_entrust_review WHERE id = ? AND entrust_id = ? AND kind = 'change' AND verdict = 'submit'", changeId, id,
+    );
+    if (!r) throw new NotFoundException('变更申请不存在或已处理');
+    if ((e.change_status ?? 'none') !== 'pending') throw new BadRequestException('当前没有待审批的变更');
+    if (actor?.id && r.signer_id === actor.id) throw new ForbiddenException('变更申请人和审批人不能是同一人（四眼原则）');
+    const approve = body?.verdict === 'approve';
+    const reject = body?.verdict === 'reject';
+    if (!approve && !reject) throw new BadRequestException('verdict 必须是 approve / reject');
+    const opinion = String(body?.opinion ?? '').trim();
+    if (reject && !opinion) throw new BadRequestException('驳回必须填写意见');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('审批签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
+
+    const t = now();
+    const payloadHash = sha1(JSON.stringify({ entrustId: id, changeId, verdict: body.verdict, changes: r.changes }));
+    const lastSign = this.db.get<any>(
+      "SELECT hash FROM lims_sign WHERE target_type = 'entrust_change' ORDER BY signed_at DESC, rowid DESC LIMIT 1",
+    );
+    const hash = sha1([lastSign?.hash ?? '', payloadHash, actor.id, t].join('|'));
+    const sigId = `sig-${randomUUID().slice(0, 8)}`;
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        sigId, TENANT, 'entrust_change', changeId, 'change_review', actor.id ?? '-', actor.account ?? '-', actor.name ?? '-',
+        opinion || null, payloadHash, lastSign?.hash ?? '', hash, t, this.signatureImage(actor.account),
+      );
+      const signerCols = [opinion || r.opinion, actor.id ?? '-', actor.account ?? '-', actor.name ?? '-', sigId, changeId];
+      if (approve) {
+        const diff = (JSON.parse(r.changes)?.diff ?? []) as Array<{ field: string; to: unknown }>;
+        const sets: string[] = [];
+        const vals: unknown[] = [];
+        for (const d of diff) {
+          const col = ENTRUST_CHANGE_COLS[d.field];
+          if (!col) continue;
+          sets.push(`${col} = ?`); vals.push(d.to);
+        }
+        sets.push("change_status = 'none'", 'updated_at = ?'); vals.push(t, id);
+        this.db.run(`UPDATE lims_entrust SET ${sets.join(', ')} WHERE id = ?`, ...vals);
+        const commercial = diff.some((d) => COMMERCIAL_CHANGE_FIELDS.has(d.field));
+        if (commercial && (e.sign_status ?? 'none') !== 'none') {
+          this.db.run(
+            "UPDATE lims_entrust SET sign_status = 'voided', sign_void_reason = ?, sign_token = NULL, sign_token_exp = NULL WHERE id = ?",
+            `变更申请 #${r.round} 批准导致合同内容变化，原签署作废`, id,
+          );
+        }
+        this.db.run(
+          "UPDATE lims_entrust_review SET verdict = 'approve', opinion = ?, signer_id = ?, signer_account = ?, signer_name = ?, sign_id = ? WHERE id = ?",
+          ...signerCols,
+        );
+      } else {
+        this.db.run(
+          "UPDATE lims_entrust_review SET verdict = 'reject', opinion = ?, signer_id = ?, signer_account = ?, signer_name = ?, sign_id = ? WHERE id = ?",
+          ...signerCols,
+        );
+        this.db.run("UPDATE lims_entrust SET change_status = 'none', updated_at = ? WHERE id = ?", t, id);
+      }
+    });
+    this.audit('entrust', id, `entrust.change.${approve ? 'approve' : 'reject'}`, { changeId, round: r.round, payloadHash }, actor.account);
+    return { id: changeId, verdict: approve ? 'approve' : 'reject', hash };
+  }
+
+  /** 撤回待审批的变更申请（仅申请人本人） */
+  withdrawEntrustChange(id: string, changeId: string, actor: { id?: string; account?: string; name?: string }) {
+    const e = this.requireEntrust(id);
+    const r = this.db.get<any>(
+      "SELECT * FROM lims_entrust_review WHERE id = ? AND entrust_id = ? AND kind = 'change' AND verdict = 'submit'", changeId, id,
+    );
+    if (!r) throw new NotFoundException('变更申请不存在或已处理');
+    if ((e.change_status ?? 'none') !== 'pending') throw new BadRequestException('当前没有待审批的变更');
+    if (actor?.id && r.signer_id !== actor.id) throw new ForbiddenException('只有申请人本人可以撤回');
+    const t = now();
+    this.db.transaction(() => {
+      this.db.run("UPDATE lims_entrust_review SET verdict = 'withdraw' WHERE id = ?", changeId);
+      this.db.run("UPDATE lims_entrust SET change_status = 'none', updated_at = ? WHERE id = ?", t, id);
+    });
+    this.audit('entrust', id, 'entrust.change.withdraw', { changeId, round: r.round }, actor?.account ?? '-');
+    return { id: changeId, verdict: 'withdraw' };
+  }
+
+  /** 评审通过前不允许排采样计划 */
+  private assertEntrustApprovedForSampling(e: any) {
+    const st = e.review_status ?? 'approved';
+    if (st === 'pending' || st === 'reviewing') {
+      throw new BadRequestException(`委托 ${e.no} 尚未通过评审（${REVIEW_LABEL[st]}），不能创建采样计划`);
+    }
+  }
   /** 发起客户签署：补合同号（没有才补，已有不覆盖）→ 生成一次性令牌 → 等客户在手机上签 */
   sendEntrustSign(id: string, body: any, actor: { account?: string; name?: string }) {
     const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
@@ -2835,11 +3155,13 @@ export class LimsService implements OnModuleInit {
     const id = `ent-${randomUUID().slice(0, 8)}`;
     this.db.transaction(() => {
       this.db.run(
-        'INSERT INTO lims_entrust (id, tenant_id, no, client, contract_no, biz_type, status, due_at, note, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        'INSERT INTO lims_entrust (id, tenant_id, no, client, contract_no, biz_type, status, due_at, note, created_by, created_at, updated_at, review_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
         id, TENANT, no, client, String(body?.contractNo ?? '').trim() || null,
         ['sample', 'sampling', 'compare'].includes(String(body?.bizType)) ? String(body.bizType) : 'sample',
         'received', body?.dueAt ? String(body.dueAt) : null, String(body?.note ?? '').trim() || null,
         actor?.name ?? '-', t, t,
+        // 新建即"待提交评审"；E2E/历史兼容：允许调用方显式传 skipReview 跳过（仅自检脚本使用）
+        body?.skipReview === true ? 'approved' : 'pending',
       );
       for (let i = 1; i <= sampleCount; i += 1) {
         const sampleId = `sam-${randomUUID().slice(0, 8)}`;
@@ -2868,7 +3190,7 @@ export class LimsService implements OnModuleInit {
       }
     });
     this.audit('entrust', id, 'entrust.create', { no, client, sampleCount, items: itemRows.map((i) => i.code) }, actor?.account ?? '-');
-    return { id, no, sampleCount, taskCount: sampleCount * itemRows.length };
+    return { id, no, sampleCount, taskCount: sampleCount * itemRows.length, reviewStatus: body?.skipReview === true ? 'approved' : 'pending' };
   }
 
   /**

@@ -226,3 +226,43 @@ http://localhost:5173/#/lims/board
 
 - `ent-04e4c071 / WT202612280001`：已签生效（第 1 轮作废重签，第 2 轮王敏 + 管理员），用于面板/打印截图
 - `ent-a81f1fe0 / WT202612280029`：`pending_client`，客户链接可直接演示手机签署
+
+## 委托评审与变更申请验收点（2026-12-29，第六块）
+
+### 业务流
+
+建单 `pending` → 提交评审 `reviewing` → 主管通过 `approved`（可排采样/派检测）或驳回回 `pending`（留意见）。评审通过后关键字段锁定 → 变更申请（before/after + 原因）→ 另一人审批 → 批准写回主表；商务字段变更同时作废合同签署。
+
+### 状态与约束
+
+- `lims_entrust.review_status ∈ {pending, reviewing, approved}`、`change_status ∈ {none, pending}`；历史单（迁移前）默认 `approved`。
+- 评审结论与变更审批：密码二次校验、提交人≠评审人 / 申请人≠审批人（403）、驳回必填意见。
+- 评审未通过：`POST /sampling/plans` 400；评审通过后 `PATCH /entrusts/:id` 白名单字段 400（提示走变更申请），`note` 可直接改。
+- 变更字段白名单见 `lims.service.ts` `ENTRUST_CHANGE_COLS`；商务字段集合 `COMMERCIAL_CHANGE_FIELDS`。
+
+### 证据链
+
+- `lims_entrust_review`：提交/结论各一行（review），变更申请+审批合一行（change，`changes` JSON）。
+- `lims_sign`：`target_type=entrust_review`（step `contract_review`）/ `entrust_change`（step `change_review`），`payload_hash` 绑定快照/变更内容，`prev_hash` 按类型串链，含签名图。
+- `lims_audit`：`entrust.review.submit|approve|reject`、`entrust.change.submit|approve|reject|withdraw`。
+
+### 权限
+
+`lims:entrust:review`（提交评审 / 发起、撤回变更）、`lims:entrust:review:decide`（评审结论 / 变更审批）；守卫 `auth.guard.ts` 两条正则；`r-lab-mgr` 默认都有；`GET /entrusts/:id/review` 跟 `lims:entrust` 读权限。
+
+### 实测记录（2026-12-29）
+
+- HTTP 32 项断言全过（`scripts/e2e-lims-review.py`）：含四眼 403、错密码 400、无权限 403、锁字段 400、未评审建采样计划 400、二轮 round、变更批准写回/驳回保留/撤回。
+- 商务变更批准后 `sign_status=voided`，`sign_void_reason` 写明变更轮次。
+- 浏览器（headless Chrome + CDP，`scripts/lims-review-shots.mjs`）：提交→驳回→再提交→通过→发起变更（差异预览）→主管审批生效，截图 `验收-LIMS-141~149`。
+
+### 已修的真实缺陷
+
+1. 变更申请 INSERT 占位符 13/12 不匹配导致 500。
+2. 评审结论曾改写"提交"行导致时间线丢失提交事件 → 改为结论单独成行。
+3. `GET /entrusts/:id/review` 未进守卫白名单，主管角色打开评审页签 403 → 补规则。
+4. `?tab=review` 深链被 `selectEntrust` 默认页签覆盖 → 明细加载后再应用目标页签并滚动到明细。
+
+### 菜单重排
+
+`domains.ts` LIMS 菜单改为 8 个一级分组（总览/委托管理/采样管理/样品管理/检测管理/报告管理/资源管理/系统设置），`AdminLayout.vue` 按该顺序过滤显示；三级能力在页内页签/抽屉。

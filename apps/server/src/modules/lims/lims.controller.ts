@@ -164,6 +164,42 @@ export class LimsController {
     return this.lims.updateEntrust(id, body, this.who(req));
   }
 
+  /** 评审与变更时间线 */
+  @Get('entrusts/:id/review')
+  entrustReview(@Param('id') id: string) {
+    return this.lims.entrustReviewTimeline(id);
+  }
+
+  /** 提交评审：待评审 → 评审中 */
+  @Post('entrusts/:id/review/submit')
+  submitEntrustReview(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.submitEntrustReview(id, body ?? {}, this.who(req));
+  }
+
+  /** 评审结论：通过 / 驳回（需密码签名，四眼） */
+  @Post('entrusts/:id/review/decide')
+  decideEntrustReview(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.decideEntrustReview(id, body ?? {}, this.who(req));
+  }
+
+  /** 发起变更申请（评审通过后修改关键字段） */
+  @Post('entrusts/:id/changes')
+  submitEntrustChange(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.submitEntrustChange(id, body ?? {}, this.who(req));
+  }
+
+  /** 变更审批：批准生效 / 驳回 */
+  @Post('entrusts/:id/changes/:cid/decide')
+  decideEntrustChange(@Param('id') id: string, @Param('cid') cid: string, @Body() body: any, @Req() req: any) {
+    return this.lims.decideEntrustChange(id, cid, body ?? {}, this.who(req));
+  }
+
+  /** 撤回待审批的变更申请（申请人本人） */
+  @Post('entrusts/:id/changes/:cid/withdraw')
+  withdrawEntrustChange(@Param('id') id: string, @Param('cid') cid: string, @Req() req: any) {
+    return this.lims.withdrawEntrustChange(id, cid, this.who(req));
+  }
+
   /** 签署状态与证据链（含双方签名图、快照摘要、是否被改过） */
   @Get('entrusts/:id/sign')
   entrustSign(@Param('id') id: string) {

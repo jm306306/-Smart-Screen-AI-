@@ -94,6 +94,22 @@ export interface EntrustRow {
   subcontract?: 'none' | 'partial' | 'full'; subcontractOrg?: string;
   residualSample?: 'return' | 'destroy' | 'storage'; preservation?: string; agreement?: string;
   signStatus?: EntrustSignStatus; signedAt?: string | null; signVoidReason?: string | null;
+  /** 评审：pending 待提交 / reviewing 评审中 / approved 已通过（历史单默认通过） */
+  reviewStatus?: EntrustReviewStatus; reviewSubmittedAt?: string | null; reviewApprovedAt?: string | null;
+  reviewRejectReason?: string | null; changeStatus?: EntrustChangeStatus;
+}
+export type EntrustReviewStatus = 'pending' | 'reviewing' | 'approved';
+export type EntrustChangeStatus = 'none' | 'pending';
+export interface EntrustReviewRow {
+  id: string; kind: 'review' | 'change'; round: number;
+  verdict: 'submit' | 'approve' | 'reject' | 'withdraw'; opinion: string;
+  changes: { reason: string; diff: Array<{ field: string; label: string; from: unknown; to: unknown }> } | null;
+  signerName: string; signerAccount: string; createdAt: string; hash: string | null;
+}
+export interface EntrustReviewTimeline {
+  reviewStatus: EntrustReviewStatus; changeStatus: EntrustChangeStatus;
+  submittedAt: string | null; approvedAt: string | null; rejectReason: string | null;
+  timeline: EntrustReviewRow[];
 }
 
 /** 委托合同签署状态：none 没发起 / pending_client 等客户 / pending_lab 等我们 / signed 生效 / voided 已作废 */
@@ -294,6 +310,26 @@ export const limsApi = {
     req<{ ok: boolean; signStatus: EntrustSignStatus; reason: string; note: string }>(
       `/api/admin/lims/entrusts/${id}/sign/void`, { method: 'POST', body: JSON.stringify({ reason }) },
     ),
+  // ── 委托评审 / 变更申请 ──
+  entrustReview: (id: string) => req<EntrustReviewTimeline>(`/api/admin/lims/entrusts/${id}/review`),
+  submitEntrustReview: (id: string, note = '') =>
+    req<{ id: string; round: number; reviewStatus: EntrustReviewStatus }>(
+      `/api/admin/lims/entrusts/${id}/review/submit`, { method: 'POST', body: JSON.stringify({ note }) },
+    ),
+  decideEntrustReview: (id: string, verdict: 'approve' | 'reject', password: string, opinion = '') =>
+    req<{ id: string | null; round: number; verdict: string; reviewStatus: EntrustReviewStatus; hash: string }>(
+      `/api/admin/lims/entrusts/${id}/review/decide`, { method: 'POST', body: JSON.stringify({ verdict, password, opinion }) },
+    ),
+  submitEntrustChange: (id: string, body: Record<string, unknown> & { reason: string }) =>
+    req<{ id: string; round: number; changeStatus: EntrustChangeStatus; changes: { reason: string; diff: Array<{ field: string; label: string; from: unknown; to: unknown }> } }>(
+      `/api/admin/lims/entrusts/${id}/changes`, { method: 'POST', body: JSON.stringify(body) },
+    ),
+  decideEntrustChange: (id: string, cid: string, verdict: 'approve' | 'reject', password: string, opinion = '') =>
+    req<{ id: string; verdict: string; hash: string }>(
+      `/api/admin/lims/entrusts/${id}/changes/${cid}/decide`, { method: 'POST', body: JSON.stringify({ verdict, password, opinion }) },
+    ),
+  withdrawEntrustChange: (id: string, cid: string) =>
+    req<{ id: string; verdict: string }>(`/api/admin/lims/entrusts/${id}/changes/${cid}/withdraw`, { method: 'POST', body: '{}' }),
   tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
     Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });

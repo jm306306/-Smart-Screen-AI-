@@ -17,6 +17,7 @@ import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
 import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
 import AdminLimsEntrustSign from './AdminLimsEntrustSign.vue';
+import AdminLimsEntrustReview from './AdminLimsEntrustReview.vue';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -26,7 +27,7 @@ const tab = computed<Tab>(() => {
   return (['dashboard', 'entrusts', 'samples', 'tasks', 'reports', 'audit'].includes(seg) ? seg : 'dashboard') as Tab;
 });
 
-const TITLE: Record<Tab, string> = { dashboard: 'LIMS 工作台', entrusts: '委托任务单', samples: '样品库', tasks: '检测任务', reports: '报告管理', audit: '审计与签名' };
+const TITLE: Record<Tab, string> = { dashboard: '工作台', entrusts: '委托任务单', samples: '样品管理', tasks: '检测任务', reports: '报告管理', audit: '审计与签名' };
 const DESC: Record<Tab, string> = {
   dashboard: '从委托受理到报告签发的全流程状态，所有数字都来自同一套 LIMS 台账。',
   entrusts: '一个任务单 = 一批样品 × 一组检测项。样品编号、任务单号按编号规则自动生成，不手填。',
@@ -69,7 +70,11 @@ function syncQuery() {
   deepEntrust.value = id ? { id, no } : null;
   const sid = typeof route.query.sample === 'string' ? route.query.sample : '';
   if (sid && sid !== sampleDrawerId.value) sampleDrawerId.value = sid;
+  // 从打印页/其它入口带 tab 过来：直接落到对应页签（目前只有评审页签需要这样跳）
+  const tab = typeof route.query.tab === 'string' ? route.query.tab : '';
+  if (id && tab === 'review') pendingDetailTab = 'review';
 }
+let pendingDetailTab: 'review' | null = null;
 
 /** 闭环跳转：样品 → 任务 → 报告 → 委托，都带上下文，不用回首页自己找 */
 function gotoEntrust(id: string, no?: string) {
@@ -107,7 +112,8 @@ const statsLine = computed(() => {
 const treeKey = ref('');
 const selectedEntrustId = ref('');
 const entrustDetail = ref<EntrustDetail | null>(null);
-const entrustDetailTab = ref<'overview' | 'samples' | 'tasks' | 'commerce' | 'sign'>('overview');
+const entrustDetailTab = ref<'overview' | 'samples' | 'tasks' | 'commerce' | 'review' | 'sign'>('overview');
+const REVIEW_TAB: Record<string, string> = { pending: '待评审', reviewing: '评审中', approved: '已通过' };
 /** 明细页签上的签署状态短名：长标签在小页签里挤不下，这里只给结论 */
 function signTabLabel(status: string) {
   return ({ pending_client: '待客户', pending_lab: '待我方', signed: '已生效', voided: '已作废' } as Record<string, string>)[status] ?? '';
@@ -177,11 +183,14 @@ async function selectEntrust(id: string) {
     return;
   }
   selectedEntrustId.value = id;
-  entrustDetailTab.value = 'overview';
+  // 带过来的目标页签（如打印页跳"评审与变更"）要在明细加载完后才生效，否则会被默认页签覆盖
+  const wantTab = pendingDetailTab; pendingDetailTab = null;
+  entrustDetailTab.value = wantTab ?? 'overview';
   detailLoading.value = true;
   try { entrustDetail.value = await limsApi.entrustDetail(id); }
   catch (e) { error.value = (e as Error).message; entrustDetail.value = null; }
   finally { detailLoading.value = false; }
+  nextTick(() => document.querySelector('.detail-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
 
 async function reloadDetail() {
@@ -1283,6 +1292,9 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                   <td><span v-if="e.reportNo" class="mono sm">{{ e.reportNo }}</span><span v-else class="muted">未出</span></td>
                   <td>
                     <span class="badge" :class="progressStatus(e) === 'reported' ? 'st-ok' : 'st-warn'">{{ statusLabel(progressStatus(e)) }}</span>
+                    <span v-if="e.reviewStatus === 'pending'" class="badge st-warn sign-badge">待评审</span>
+                    <span v-else-if="e.reviewStatus === 'reviewing'" class="badge st-warn sign-badge">评审中</span>
+                    <span v-else-if="e.changeStatus === 'pending'" class="badge st-warn sign-badge">变更审批中</span>
                     <span v-if="e.signStatus === 'signed'" class="badge st-ok sign-badge">已签</span>
                     <span v-else-if="e.signStatus === 'pending_client'" class="badge st-warn sign-badge">待客户签</span>
                     <span v-else-if="e.signStatus === 'pending_lab'" class="badge st-warn sign-badge">待我方签</span>
@@ -1314,6 +1326,10 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
 
             <div class="detail-tabs">
               <button :class="{ on: entrustDetailTab === 'overview' }" @click="entrustDetailTab = 'overview'">基本信息</button>
+              <button :class="{ on: entrustDetailTab === 'review' }" @click="entrustDetailTab = 'review'">
+                评审与变更
+                <i :class="{ warn: selectedEntrust.reviewStatus !== 'approved' || selectedEntrust.changeStatus === 'pending' }">{{ selectedEntrust.reviewStatus === 'approved' && selectedEntrust.changeStatus !== 'pending' ? '已通过' : selectedEntrust.changeStatus === 'pending' ? '变更审批中' : (REVIEW_TAB[selectedEntrust.reviewStatus ?? 'approved'] ?? '') }}</i>
+              </button>
               <button :class="{ on: entrustDetailTab === 'samples' }" @click="entrustDetailTab = 'samples'">样品 <i>{{ entrustDetail?.samples.length ?? 0 }}</i></button>
               <button :class="{ on: entrustDetailTab === 'tasks' }" @click="entrustDetailTab = 'tasks'">检测项 <i>{{ entrustDetail?.tasks.length ?? 0 }}</i></button>
               <button :class="{ on: entrustDetailTab === 'commerce' }" @click="entrustDetailTab = 'commerce'">商务与单据</button>
@@ -1384,6 +1400,10 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                   <tr v-if="!entrustDetail?.tasks.length"><td colspan="8" class="empty">还没有检测项</td></tr>
                 </tbody>
               </table>
+            </div>
+
+            <div v-else-if="entrustDetailTab === 'review'" class="detail-body">
+              <AdminLimsEntrustReview :entrust-id="selectedEntrust.id" :entrust="entrustDetail?.entrust ?? {}" :can-review="can('lims:entrust:review')" :can-decide="can('lims:entrust:review:decide')" :my-name="me.name" @changed="load()" @notify="say" />
             </div>
 
             <div v-else-if="entrustDetailTab === 'sign'" class="detail-body">
@@ -2673,6 +2693,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
 .detail-tabs button{border:0;background:transparent;padding:9px 12px;font-size:13px;color:#64748b;cursor:pointer;border-bottom:2px solid transparent}
 .detail-tabs button.on{color:#0b5cad;font-weight:600;border-bottom-color:#2563eb}
 .detail-tabs i{font-style:normal;font-size:11px;background:#eef2f7;border-radius:8px;padding:0 5px;margin-left:2px}
+.detail-tabs i.warn{background:#fef3c7;color:#92400e}
 .detail-body{padding:12px 14px}
 .dkv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;background:#fff}
 .dkv>div{min-width:0;padding:8px 10px;border:1px solid #eef2f7;border-radius:8px;background:#fbfdff}

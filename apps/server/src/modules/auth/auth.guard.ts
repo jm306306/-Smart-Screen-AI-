@@ -61,8 +61,13 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/entrusts$/, 'lims:entrust:create'],
   ['PATCH', /^\/api\/admin\/lims\/entrusts\/[^/]+$/, 'lims:entrust:update'],
   ['GET', /^\/api\/admin\/lims\/entrusts\/[^/]+\/sign$/, 'lims:entrust'],
+  // 评审时间线跟委托单同一读权限；能看委托的人要能看到"卡在评审哪一步"
+  ['GET', /^\/api\/admin\/lims\/entrusts\/[^/]+\/review$/, 'lims:entrust'],
   // 签署是独立动作：能看委托单 ≠ 能代表实验室签合同。发起/签署/作废都收口到 lims:entrust:sign
   ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/sign\/(send|lab|void)$/, 'lims:entrust:sign'],
+  // 评审与变更：提交/申请是业务员动作，结论/审批是主管动作，分开授权
+  ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/(review\/submit|changes(\/[^/]+\/withdraw)?)$/, 'lims:entrust:review'],
+  ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/(review\/decide|changes\/[^/]+\/decide)$/, 'lims:entrust:review:decide'],
   ['GET', /^\/api\/admin\/lims\/tasks$/, 'lims:task'],
   ['PATCH', /^\/api\/admin\/lims\/tasks\/[^/]+\/result$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/calc$/, 'lims:task:enter'],
