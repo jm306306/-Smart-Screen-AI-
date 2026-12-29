@@ -175,6 +175,28 @@
 
 2026-12-29 云主机全新 SQLite 库实测：`lab01` 派检测员返回 `403`；`lab03` 指派 `lab01` 后，`lab01` 录入结果并尝试自校核返回 `400`，改派 `lab02` 成功；`lab03` 虽有签名权限但不是指定校核人，校核返回 `403`；错误签名密码返回 `400`；`lab02` 校核、`lab03` 审核成功；审核人自批准返回 `400`，改派 `lab02` 后批准成功。最终任务为 `approved`、3 条签名，审计顺序包含 `task.route.*`、`task.result` 和 `task.sign.*`。`nest build`、`vue-tsc --noEmit`、`vite build` 均通过。
 
+#### 4.2.5 可配置编号规则、基础资料导入与已发号追溯（2026-12-29 P0）
+
+新表 `lims_code_rule`（`kind/label/enabled/segments/separator/reset_period/seq_length/start_seq/last_no/updated_by/updated_at`，`UNIQUE(tenant_id,kind)`）。首次启动为委托单号、样品编号、报告编号各灌一条与旧格式**完全等价**的默认规则（`WT/YP/BG` + `yyyyMMdd` + 4 位、按日重置），已有规则不被覆盖，所以升级不会改变现场单号观感。
+
+接口：
+
+- `GET /api/admin/lims/numbering`：三类规则的当前配置、未来 3 个示例号、`previewSource=rule|legacy`、`previewSkipped`、`legacyKey`、`lastNo`。
+- `POST /api/admin/lims/numbering/preview?kind=`：只预览不落库；**与真实取号同口径**，撞上历史单号自动顺延，返回 `previewSkipped` 告知跳过了几个号。
+- `PATCH /api/admin/lims/numbering/:kind`：保存规则，写 `numbering.update` 审计（含改前改后完整配置）。
+- `GET /api/admin/lims/numbering/issued?kind=&limit=`：已发出的号清单（单号 / 对象或客户 / 生成时间 / 创建人），用于向客户证明"改规则不动历史号"。
+- `GET /api/admin/lims/import/master/meta`、`POST /api/admin/lims/import/master?kind=&filename=`：客户档案 / 人员资质 / 仪器设备 / 采样车辆四类基础资料的 CSV、TXT、XLSX 导入（原始流上传），先预览 `master.preview` 再勾选写入 `master.apply`，落 `lims_import` 批次（`kind=master:<kind>`）。
+
+规则约束：最多 6 段、必须有且只有一个流水号段、固定文本非空且 ≤12 字符、日期格式限 `yyyyMMdd/yyyyMM/yyyy/yyMMdd/yyMM/MMdd`；停用规则立即回退旧格式取号并如实预览，不会显示"会自动拼规则"的假象。
+
+导入口径：表头按中文名识别，自动去掉括号说明、`*` 号和空格，`开票抬头/开票名称/发票名称`、`统一社会信用代码` 等别名都能认；认不出的列在预览里列明但不写入。自然键为客户名称 / 上岗证编号 / 资产编号 / 车牌号，同键视为更新（只覆盖表里出现的字段），文件内重复与已知必填缺失逐行给出原因，单行失败不影响其它行。
+
+权限与菜单：新增 `lims:numbering`（读编号规则与已发号）、`lims:numbering:update`（改规则）、`lims:resource:import`（基础资料导入），`mgrPerms` 默认包含三项；后台"资源管理"分组新增"基础资料导入""编号规则"两个菜单。
+
+2026-12-29 云主机全新 SQLite 库实测：默认规则预览 `WT202612290003` 与实际取号一致；改成 `WT-2026-0001`（`yyyy` + `-` + 4 位、按年重置）后连续发出 `WT-2026-0001`、`WT-2026-0002`；两个流水段或空文本段返回 `400` 且文案可读；样品规则改 `YP-{yyMM}-3 位` 后样品号 `YP-2612-001`、`YP-2612-002`；停用样品规则后新建委托的样品号回退为 `YP202612290001/0002`，同时预览也显示旧格式；把起始号改回 1 时预览跳到 `WT202612290006` 并提示"5 个号已被占用"（与随后实际取号一致，不重号）；`lab01` 读编号规则、已发号和类目元数据均 `403`，`lab03` 均 `200` 且 PATCH 成功；客户 CSV 预览 `4 行 / 新增 2 / 错行 2`，文中重复行与缺客户名称行给出行级原因，写入 `applied=2`，同文件二次导入变为 `updated=2`；车辆 CSV 写入后回读车牌、座位与里程；审计 `audit/verify` 返回 `ok:true`。
+
+**客户迁移口径**：老系统切过来时，先把历史单号随数据导入，再把"起始流水号"填成老系统当日最后一位 + 1；起始号只在当前周期流水为空时生效，已有流水时一律从真实下一个号继续，所以不会出现重号或回头重编。
+
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
 **先说清楚**：`SSAI_DB_DRIVER=postgres` 目前只影响"部署自检"的显示（会显示"postgres · 已配置"并判绿），**代码里没有 PG 驱动**。真正切库要改 `DatabaseService` 的实现。这一点必须在报价/交付时说清楚，不能拿环境变量当承诺。
@@ -419,15 +441,16 @@ curl -s localhost:8080/api/auth/health        # {"ok":true,...}
 | 账号 | 姓名/角色 | 权限边界 |
 |---|---|---|
 | `admin` / `Admin@123` | 系统管理员 | 超级管理员，全部菜单、接口、角色与系统配置；不得作为客户日常业务账号 |
-| `lab01` / `Lab@1234` | 李静·检测员 | 委托只读/创建、样品流转、检测录入、仪器导入、录入后提交校核选人；无商务字段修改、资源台账、排单调度和检测派工权限 |
+| `lab01` / `Lab@1234` | 李静·检测员 | 委托只读/创建、样品流转、检测录入、仪器导入、录入后提交校核选人；无商务字段修改、资源台账、排单调度、检测派工、编号规则和基础资料导入权限（编号读取与已发号同样 403，避免检测员自助改号） |
 | `lab02` / `Lab@1234` | 张伟·检测/复核 | 检测录入、校核及后续送审选人；商务、客户税号、资源台账、检测派工同样收口 |
-| `lab03` / `Lab@1234` | 王建国·实验室主管 | 合并 `r-lab` 与 `r-lab-mgr`，含 `lims:entrust:update`、`lims:resource`、`lims:job`、`lims:task:assign`、审核/审计等管理权限；也可在送审环节改派责任人 |
+| `lab03` / `Lab@1234` | 王建国·实验室主管 | 合并 `r-lab` 与 `r-lab-mgr`，含 `lims:entrust:update`、`lims:resource`、`lims:resource:import`、`lims:numbering`、`lims:numbering:update`、`lims:job`、`lims:task:assign`、审核/审计等管理权限；也可在送审环节改派责任人 |
 
 权限模型是“全局会话守卫 + 方法/路径权限表 + 服务层状态机/数据归属二次校验”：前端隐藏按钮只做体验，真正的接口授权在 `AuthGuard`；任务签发、报告审核、派工接单等还会在 service 内校验当前环节、本人归属和签名密码。客户私有化时应按实际组织架构新建角色，不建议直接让客户全员共用 `lab03`。
 
 - [ ] 删除/禁用 `admin`、`lab01`、`lab02`、`lab03` 演示账号，或至少全部改为强密码并登记交付负责人
 - [ ] 实验员、校核、审核、批准四类角色分别建号，**不要一人多角色**（四眼原则靠人分开才成立）
-- [ ] 商务/开票/客户档案权限只给商务、实验室负责人或客户管理员；检测员账号不授予 `lims:entrust:update`、`lims:resource`
+- [ ] 商务/开票/客户档案权限只给商务、实验室负责人或客户管理员；检测员账号不授予 `lims:entrust:update`、`lims:resource`、`lims:resource:import`
+- [ ] 编号规则属"制度级"配置：`lims:numbering`（看规则与已发号）给主管和质量管理，`lims:numbering:update` 只给质量负责人或系统管理员，交付后第一时间按客户编号制度定稿并留审计
 - [ ] 每个角色只给到职责内的 perm（`lims:task:enter` / `lims:task:cross` / `lims:task:review` / `lims:task:approve` / `lims:task:assign` / `lims:report:approve` 等）
 - [ ] `lims:task:assign` 只给实验室主管或调度岗；校核、审核、批准账号按四眼原则分人，避免主管一人持有全部签核权并代替所有环节签名
 - [ ] 客户方管理员账号单独建，不复用实施人员账号；离职/外包人员账号停用并保留审计记录

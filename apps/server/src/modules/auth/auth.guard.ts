@@ -96,6 +96,14 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/field-jobs\/[^/]+\/cancel$/, 'lims:job'],
   // 仪器数据导入：解析预览、确认写入、放弃批次，都是"往结果库里写数"的动作，单独一个权限
   ['POST', /^\/api\/admin\/lims\/import\/instrument$/, 'lims:import'],
+  // 基础资料导入：写的是客户/人员/仪器/车辆台账，和资源台账同一口径，只给能维护台账的人
+  ['GET', /^\/api\/admin\/lims\/import\/master\/meta$/, 'lims:resource:import|lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/import\/master$/, 'lims:resource:import|lims:resource'],
+  // 编号规则：看得见规则 ≠ 能改规则（改编号会影响所有新单据的单号）
+  ['GET', /^\/api\/admin\/lims\/numbering$/, 'lims:numbering|lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/numbering\/preview$/, 'lims:numbering|lims:resource'],
+  ['GET', /^\/api\/admin\/lims\/numbering\/issued$/, 'lims:numbering|lims:resource'],
+  ['PATCH', /^\/api\/admin\/lims\/numbering\/[^/]+$/, 'lims:numbering:update'],
   ['GET', /^\/api\/admin\/lims\/imports$/, 'lims:import'],
   ['GET', /^\/api\/admin\/lims\/imports\/[^/]+$/, 'lims:import'],
   ['POST', /^\/api\/admin\/lims\/imports\/[^/]+\/apply$/, 'lims:import'],

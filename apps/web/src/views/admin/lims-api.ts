@@ -695,3 +695,81 @@ export const limsResourceApi = {
   update: (kind: ResourceKind, id: string, body: Record<string, unknown>) =>
     req<{ ok: boolean; id: string }>(`/api/admin/lims/resources/${kind}/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
 };
+
+// ── 编号规则（委托单号 / 样品编号 / 报告编号）────────────────
+export interface CodeSegment { type: 'text' | 'date' | 'seq'; value?: string; format?: string }
+export interface CodeRule {
+  kind: string; label: string; enabled: boolean;
+  segments: CodeSegment[]; separator: string;
+  resetPeriod: string; resetLabel: string;
+  seqLength: number; startSeq: number; nextSeq: number;
+  lastNo: string | null; updatedBy: string | null; updatedAt: string;
+  preview: string[]; previewConflict: boolean; previewSkipped?: number; previewSource?: 'rule' | 'legacy'; legacyKey: string;
+}
+export interface CodeRules {
+  kinds: CodeRule[];
+  tokens: Array<{ type: string; label: string; hint: string }>;
+  dateFormats: string[];
+  resetOptions: Array<{ value: string; label: string }>;
+  note: string;
+}
+
+export const limsNumberingApi = {
+  rules: () => req<CodeRules>('/api/admin/lims/numbering'),
+  preview: (kind: string, body: Record<string, unknown>) =>
+    req<{ preview: string[]; previewSkipped?: number }>(`/api/admin/lims/numbering/preview?kind=${encodeURIComponent(kind)}`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  issued: (kind: string, limit = 12) =>
+    req<{ kind: string; label: string; total: number; rows: Array<{ no: string; title: string; client: string; at: string; by: string }> }>(
+      `/api/admin/lims/numbering/issued?kind=${encodeURIComponent(kind)}&limit=${limit}`,
+    ),
+  save: (kind: string, body: Record<string, unknown>) =>
+    req<CodeRule>(`/api/admin/lims/numbering/${kind}`, { method: 'PATCH', body: JSON.stringify(body) }),
+};
+
+// ── 基础资料导入（客户 / 人员资质 / 仪器 / 车辆）──────────────
+export interface MasterImportRow {
+  line: number; key: string; keyLabel: string;
+  data: Record<string, string>; id: string | null;
+  action: 'new' | 'update' | 'created' | 'updated'; status: 'new' | 'update' | 'applied' | 'failed' | 'error';
+  reason: string;
+}
+export interface MasterImportBatch {
+  id: string; filename: string; kind: string; label: string; status: 'preview' | 'applied' | 'discarded';
+  header: { found: boolean; columns: string[]; map: Record<string, number>; recognized: string[]; unrecognized: string[] };
+  rows: MasterImportRow[];
+  stats: { rows: number; created: number; updated: number; error: number; applied: number; failed: number };
+}
+export interface MasterImportMeta {
+  kinds: Array<{ kind: string; label: string; keyLabel: string; required: string[]; columns: Array<{ camel: string; title: string; required: boolean }> }>;
+  note: string;
+}
+
+export const limsMasterImportApi = {
+  meta: () => req<MasterImportMeta>('/api/admin/lims/import/master/meta'),
+  upload: async (file: File, kind: string): Promise<MasterImportBatch> => {
+    const p = new URLSearchParams({ kind, filename: file.name });
+    const res = await fetch(`/api/admin/lims/import/master?${p}`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
+      body: file,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const b = await res.json(); msg = b.message ?? msg; } catch { /* 保留状态码 */ }
+      throw new Error(msg);
+    }
+    return (await res.json()) as MasterImportBatch;
+  },
+  list: (limit = 20) => req<{ rows: Array<Omit<MasterImportBatch, 'rows'> & { stats: MasterImportBatch['stats'] }> }>(
+    `/api/admin/lims/imports?limit=${limit}&scope=master`,
+  ),
+  apply: (id: string, lines?: number[]) =>
+    req<{ id: string; status: string; applied: number; failed: Array<{ line: number; key: string; reason: string }>; stats: MasterImportBatch['stats']; rows: MasterImportRow[] }>(
+      `/api/admin/lims/imports/${id}/apply`, { method: 'POST', body: JSON.stringify(lines?.length ? { lines } : {}) },
+    ),
+  discard: (id: string, reason = '') =>
+    req<{ id: string; status: string }>(`/api/admin/lims/imports/${id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};

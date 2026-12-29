@@ -332,7 +332,45 @@ export class LimsController {
 
   @Get('imports')
   imports(@Query() q: Record<string, string | undefined>) {
-    return this.lims.listImports(q.limit);
+    return this.lims.listImports(q.limit, q.scope);
+  }
+
+  // ── 基础资料导入（客户 / 人员资质 / 仪器 / 车辆）────────────
+  @Get('import/master/meta')
+  masterImportMeta() {
+    return this.lims.masterImportMeta();
+  }
+
+  @Post('import/master')
+  async importMaster(@Query() q: Record<string, string | undefined>, @Req() req: any) {
+    const buf = await readStream(req, 8 * 1024 * 1024);
+    return this.lims.previewMasterImport({
+      kind: q.kind,
+      filename: q.filename ? decodeURIComponent(q.filename) : '',
+      mime: String(req.headers['content-type'] ?? ''),
+      buf,
+    }, this.who(req));
+  }
+
+  // ── 编号规则（委托单号 / 样品编号 / 报告编号）───────────────
+  @Get('numbering')
+  codeRules() {
+    return this.lims.codeRules();
+  }
+
+  @Get('numbering/issued')
+  issuedNumbers(@Query('kind') kind: string, @Query('limit') limit?: string) {
+    return this.lims.issuedNumbers(kind || 'entrust', Number(limit) || 12);
+  }
+
+  @Post('numbering/preview')
+  previewCodeRule(@Query('kind') kind: string, @Body() body: any) {
+    return this.lims.previewCodeRule(kind, body);
+  }
+
+  @Patch('numbering/:kind')
+  saveCodeRule(@Param('kind') kind: string, @Body() body: any, @Req() req: any) {
+    return this.lims.saveCodeRule(kind, body, this.who(req));
   }
 
   @Get('imports/:id')

@@ -392,6 +392,27 @@ CREATE TABLE IF NOT EXISTS lims_seq (
   PRIMARY KEY (tenant_id, key, day)
 );
 
+-- 编号规则：委托单号/样品编号/报告编号以前写死成 "WT + 日期 + 4 位流水"。
+-- 客户各有各的习惯（CMA 编号、合同号前缀、按年重置、带分隔符…），所以做成可配段：
+--   segments = [{type:'text',value:'WT'} | {type:'date',format:'yyyyMMdd'} | {type:'seq'}]
+-- 兼容底线：没有规则行（老库升级）时仍走旧的 nextNo，历史单号一个字都不改。
+CREATE TABLE IF NOT EXISTS lims_code_rule (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  kind TEXT NOT NULL,                       -- entrust / sample / report
+  label TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  segments TEXT NOT NULL,                   -- JSON 段数组
+  separator TEXT NOT NULL DEFAULT '',       -- 段之间连接符（"" / "-" / "_"）
+  reset_period TEXT NOT NULL DEFAULT 'day', -- day / month / year / never
+  seq_length INTEGER NOT NULL DEFAULT 4,
+  start_seq INTEGER NOT NULL DEFAULT 1,
+  last_no TEXT,                             -- 最近一次真正生成的号，方便核对
+  updated_by TEXT,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tenant_id, kind)
+);
+
 CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
 CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, created_at);
@@ -620,6 +641,7 @@ export class LimsService implements OnModuleInit {
     this.seedStatic();
     this.ensureLabOrg();
     this.ensureResources();
+    this.ensureCodeRules();
     this.seedDemo();
   }
 
@@ -895,7 +917,7 @@ export class LimsService implements OnModuleInit {
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:numbering', 'lims:numbering:update'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1741,7 +1763,7 @@ export class LimsService implements OnModuleInit {
     // 现场采样：样品先落成"待接样"，回到实验室扫码接样后才允许录结果
     const fieldSampling = body?.fieldSampling === true;
     const t = now();
-    const no = this.nextNo('WT');
+    const no = this.nextNumberFor('entrust', 'WT');
     const id = `ent-${randomUUID().slice(0, 8)}`;
     this.db.transaction(() => {
       this.db.run(
@@ -1753,7 +1775,7 @@ export class LimsService implements OnModuleInit {
       );
       for (let i = 1; i <= sampleCount; i += 1) {
         const sampleId = `sam-${randomUUID().slice(0, 8)}`;
-        const code = this.nextNo('YP');
+        const code = this.nextNumberFor('sample', 'YP');
         this.db.run(
           `INSERT INTO lims_sample (id, tenant_id, entrust_id, code, name, category_id, kind, status, received_at, received_by,
                                     collected_at, collected_by, collected_lat, collected_lng, collected_addr, created_at)
@@ -2375,7 +2397,7 @@ export class LimsService implements OnModuleInit {
       })(),
     };
     const t = now();
-    const no = this.nextNo('BG');
+    const no = this.nextNumberFor('report', 'BG');
     const id = `rpt-${randomUUID().slice(0, 8)}`;
     // 这张单历史上作废过报告 → 这一份是修订版，记下被替代的那一份，报告链才连得起来
     const prev = this.db.get<any>(
@@ -3613,11 +3635,15 @@ export class LimsService implements OnModuleInit {
     return { id, filename, status: 'preview', header: parsed.header, rows, stats };
   }
 
-  listImports(limit?: string) {
+  listImports(limit?: string, scope?: string) {
     const n = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    // 结果导入和基础资料导入共用批次表：按 kind 前缀分开列，互不干扰
+    const where = ['tenant_id = ?'];
+    if (scope === 'master') where.push("kind LIKE 'master:%'");
+    else if (scope === 'instrument') where.push("kind NOT LIKE 'master:%'");
     const rows = this.db.all<any>(
       `SELECT id, kind, filename, mime, size, sha256, source, header_json, stats_json, status, applied_at, created_by, created_at
-         FROM lims_import WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ?`, TENANT, n,
+         FROM lims_import WHERE ${where.join(' AND ')} ORDER BY created_at DESC LIMIT ?`, TENANT, n,
     );
     return {
       rows: rows.map((r) => ({
@@ -3641,6 +3667,8 @@ export class LimsService implements OnModuleInit {
   /** 确认写入：只写 status=ok 的行；每行仍走 enterResult（未接样的样品照样会被拦下） */
   applyImport(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
     const row = this.requireImport(id);
+    // 基础资料批次（master:xxx）走另一条写入路径：写主数据而不是检测结果
+    if (String(row.kind).startsWith('master:')) return this.applyMasterImport(row, body, actor);
     if (row.status !== 'preview') {
       throw new ConflictException(`这批是「${row.status === 'applied' ? '已写入' : '已放弃'}」，不能重复写；要再导请重新上传`);
     }
@@ -3695,6 +3723,286 @@ export class LimsService implements OnModuleInit {
     const row = this.db.get<any>('SELECT * FROM lims_import WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!row) throw new NotFoundException('导入批次不存在');
     return row;
+  }
+
+  // ── 基础资料导入：客户 / 人员资质 / 仪器设备 / 采样车辆 ──────
+  //
+  // 一线最常见的开局动作：把客户历年 Excel、人员上岗证台账、仪器清单整表搬进来。
+  // 和仪器结果导入一样走"上传 → 预览 → 确认写入"，差别在于这里写的是主数据：
+  //  · 按自然键去重（客户名称 / 证件编号 / 资产编号 / 车牌号），已存在就是"更新"而不是新建；
+  //  · 字段走 RESOURCE_CONF 白名单，Excel 里多出来的列一律不落库；
+  //  · 每行仍走 upsertResource，审计和台账里手工改是同一条链。
+
+  private readonly MASTER_IMPORT: Record<string, {
+    label: string; keyField: string; keyLabel: string; required: string[];
+    fields: Array<[string, RegExp]>;
+  }> = {
+    customers: {
+      label: '客户档案', keyField: 'name', keyLabel: '客户名称', required: ['name'],
+      fields: [
+        ['name', /^(客户名称|单位名称|公司名称|客户|委托单位|单位)$/],
+        ['shortName', /^(客户简称|简称|缩写)$/],
+        ['industry', /^(行业|行业类型|所属行业)$/],
+        ['level', /^(客户等级|等级)$/],
+        ['salesperson', /^(业务员|销售员|销售|客户经理)$/],
+        ['contact', /^(联系人|对接人)$/],
+        ['phone', /^(联系电话|电话|手机|手机号|联系方式)$/],
+        ['email', /^(邮箱|电子邮箱|邮件)$/],
+        ['address', /^(地址|单位地址|通讯地址)$/],
+        ['invoiceTitle', /^(发票抬头|开票抬头|开票名称|发票名称|抬头)$/],
+        ['taxNo', /^(税号|纳税人识别号|统一社会信用代码|信用代码)$/],
+        ['bankName', /^(开户行|开户银行)$/],
+        ['bankAccount', /^(银行账号|账号|开户账号)$/],
+        ['status', /^(状态|客户状态)$/],
+        ['note', /^(备注|说明)$/],
+      ],
+    },
+    certs: {
+      label: '人员资质', keyField: 'certNo', keyLabel: '上岗证编号', required: ['name', 'certNo'],
+      fields: [
+        ['name', /^(姓名|人员姓名|检测人员|人员)$/],
+        ['account', /^(账号|登录账号|工号)$/],
+        ['title', /^(岗位|职称|职务)$/],
+        ['certNo', /^(上岗证编号|证书编号|证件编号|资质编号|上岗证号)$/],
+        ['issuedBy', /^(发证机构|授权机构|颁发机构)$/],
+        ['issuedDate', /^(授权日期|发证日期|颁发日期)$/],
+        ['expireDate', /^(有效期至|到期日期|失效日期|有效期)$/],
+        ['items', /^(授权项目|检测项目|授权范围|项目)$/],
+        ['status', /^(状态)$/],
+        ['note', /^(备注|说明)$/],
+      ],
+    },
+    equipment: {
+      label: '仪器设备', keyField: 'code', keyLabel: '资产编号', required: ['code', 'name'],
+      fields: [
+        ['code', /^(资产编号|仪器编号|设备编号|编号)$/],
+        ['name', /^(设备名称|仪器名称|名称)$/],
+        ['model', /^(规格型号|型号|规格)$/],
+        ['category', /^(设备类别|类别|分类)$/],
+        ['status', /^(状态|设备状态)$/],
+        ['manufacturer', /^(品牌|厂家|制造商|生产厂家)$/],
+        ['serialNo', /^(出厂编号|序列号)$/],
+        ['location', /^(放置位置|位置|存放地点)$/],
+        ['purchaseDate', /^(购置日期|采购日期)$/],
+        ['calibrateDate', /^(上次校准日期|校准日期|检定日期)$/],
+        ['calibrateDue', /^(校准有效期至|有效期至|检定有效期)$/],
+        ['calibrateOrg', /^(校准机构|检定机构)$/],
+        ['verifyDue', /^(期间核查到期|核查到期)$/],
+        ['keeper', /^(保管人|责任人|使用人)$/],
+        ['capability', /^(用途|可测项目|检测能力)$/],
+        ['note', /^(备注|说明)$/],
+      ],
+    },
+    vehicles: {
+      label: '采样车辆', keyField: 'plateNo', keyLabel: '车牌号', required: ['plateNo'],
+      fields: [
+        ['plateNo', /^(车牌号|车牌|车号)$/],
+        ['brandModel', /^(品牌车型|车型|车辆型号)$/],
+        ['vehicleType', /^(车辆类型|用途|类型)$/],
+        ['status', /^(状态|车辆状态)$/],
+        ['seats', /^(核载人数|座位数|核载)$/],
+        ['mileage', /^(当前里程|里程|公里数)$/],
+        ['inspectionDue', /^(年检有效期|年检到期|检验有效期)$/],
+        ['insuranceDue', /^(保险有效期|保险到期)$/],
+        ['keeper', /^(保管人|驾驶员|司机)$/],
+        ['note', /^(备注|说明)$/],
+      ],
+    },
+  };
+
+  /** 字段中文名：既用于导入模板，也用于报错文案（"缺必填：车牌号"比 "plateNo" 有用） */
+  private masterColumnTitle(kind: string, camel: string): string {
+    const map: Record<string, string> = {
+      name: kind === 'customers' ? '客户名称' : kind === 'certs' ? '姓名' : '设备名称',
+      shortName: '客户简称', industry: '行业', level: '客户等级', salesperson: '业务员',
+      contact: '联系人', phone: '联系电话', email: '邮箱', address: '地址',
+      invoiceTitle: '发票抬头', taxNo: '税号', bankName: '开户行', bankAccount: '银行账号',
+      status: '状态', note: '备注',
+      account: '登录账号', title: '岗位', certNo: '上岗证编号', issuedBy: '发证机构',
+      issuedDate: '授权日期', expireDate: '有效期至', items: '授权项目',
+      code: '资产编号', model: '规格型号', category: '设备类别', manufacturer: '厂家',
+      serialNo: '出厂编号', location: '放置位置', purchaseDate: '购置日期',
+      calibrateDate: '上次校准日期', calibrateDue: '校准有效期至', calibrateOrg: '校准机构',
+      verifyDue: '期间核查到期', keeper: kind === 'vehicles' ? '保管人/驾驶员' : '保管人', capability: '用途/可测项目',
+      plateNo: '车牌号', brandModel: '品牌车型', vehicleType: '车辆类型', seats: '核载人数',
+      mileage: '当前里程', inspectionDue: '年检有效期', insuranceDue: '保险有效期',
+    };
+    return map[camel] ?? camel;
+  }
+
+  masterImportMeta() {
+    return {
+      kinds: Object.entries(this.MASTER_IMPORT).map(([kind, conf]) => ({
+        kind,
+        label: conf.label,
+        keyLabel: conf.keyLabel,
+        required: conf.required,
+        columns: this.RESOURCE_CONF[kind].fields.map(([camel]) => ({
+          camel,
+          title: this.masterColumnTitle(kind, camel),
+          required: conf.required.includes(camel),
+        })),
+      })),
+      note: '表头按中文名识别，带括号说明或 * 号也能认出来；认不出的列会列出来但不写入。',
+    };
+  }
+
+  /** 表头标准化：去掉括号说明、星号和空格，"客户名称(*)" 也能对上 "客户名称" */
+  private normHeader(cell: string): string {
+    return String(cell ?? '').replace(/[（(][^）)]*[）)]/g, '').replace(/[*＊\s]/g, '').trim();
+  }
+
+  private parseMasterMatrix(buf: Buffer, ext: string): string[][] {
+    let matrix: string[][] = [];
+    if (ext === 'xlsx' || ext === 'xls') {
+      const wb = XLSX.read(buf, { type: 'buffer' });
+      const first = wb.SheetNames[0];
+      const sheet = first ? wb.Sheets[first] : null;
+      const json = sheet ? XLSX.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '' }) : [];
+      matrix = (json as unknown as string[][]).map((r) => (Array.isArray(r) ? r.map((c) => String(c ?? '').trim()) : []));
+    } else {
+      const text = buf.toString('utf8').replace(/^\uFEFF/, '');
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      const delim = this.pickDelimiter(lines.slice(0, 5).join('\n'));
+      matrix = lines.map((l) => this.splitLine(l, delim).map((c) => c.trim()));
+    }
+    return matrix.filter((r) => r.some((c) => c.length > 0));
+  }
+
+  /** 解析 + 对照现有台账 → 预览（不写库） */
+  previewMasterImport(input: { kind?: string; filename?: string; mime?: string; buf: Buffer }, actor: { account?: string; name?: string }) {
+    const kind = String(input.kind ?? '').trim();
+    const conf = this.MASTER_IMPORT[kind];
+    if (!conf) throw new BadRequestException('导入对象只能是客户档案 / 人员资质 / 仪器设备 / 采样车辆');
+    const filename = String(input.filename ?? '').trim() || 'master.csv';
+    if (!input.buf?.length) throw new BadRequestException('文件是空的');
+    if (input.buf.length > 8 * 1024 * 1024) throw new BadRequestException('单个文件不能超过 8MB');
+    const ext = filename.toLowerCase().split('.').pop() ?? '';
+    if (!['csv', 'txt', 'tsv', 'xls', 'xlsx'].includes(ext)) {
+      throw new BadRequestException('只认 CSV / TXT / XLSX：Excel 请另存为 xlsx 或 csv，不要传截图');
+    }
+
+    const matrix = this.parseMasterMatrix(input.buf, ext);
+    if (!matrix.length) throw new BadRequestException('文件里没有内容');
+    const headerRow = matrix[0];
+    const map: Record<string, number> = {};
+    const recognized: string[] = [];
+    const unrecognized: string[] = [];
+    headerRow.forEach((cell, ci) => {
+      const h = this.normHeader(cell);
+      if (!h) return;
+      const hit = conf.fields.find(([camel, re]) => map[camel] === undefined && re.test(h));
+      if (hit) { map[hit[0]] = ci; recognized.push(h); } else unrecognized.push(String(cell).trim());
+    });
+    for (const req of conf.required) {
+      if (map[req] === undefined) {
+        throw new BadRequestException(`没认出「${this.masterColumnTitle(kind, req)}」这一列，表头里必须有它`);
+      }
+    }
+
+    const table = this.RESOURCE_CONF[kind];
+    const existing = this.db.all<any>(`SELECT * FROM ${table.table} WHERE tenant_id = ?`, TENANT);
+    const keyCol = table.fields.find(([camel]) => camel === conf.keyField)?.[1] ?? 'name';
+    const byKey = new Map<string, any>();
+    for (const r of existing) {
+      const k = String(r[keyCol] ?? '').trim();
+      if (k) byKey.set(k.toLowerCase(), r);
+    }
+
+    const seen = new Set<string>();
+    const rows: any[] = [];
+    for (let i = 1; i < matrix.length; i += 1) {
+      const cells = matrix[i];
+      const data: Record<string, string> = {};
+      for (const [camel, ci] of Object.entries(map)) data[camel] = String(cells[ci] ?? '').trim();
+      const key = String(data[conf.keyField] ?? '').trim();
+      const base = { line: i + 1, key, keyLabel: conf.keyLabel, data, id: null as string | null, action: 'new' as string, status: 'new' as string, reason: '' };
+      if (!key) { rows.push({ ...base, status: 'error', reason: `${conf.keyLabel}为空，这一行不写` }); continue; }
+      const missing = conf.required.filter((f) => !String(data[f] ?? '').trim());
+      if (missing.length) {
+        rows.push({ ...base, status: 'error', reason: `缺必填：${missing.map((f) => this.masterColumnTitle(kind, f)).join('、')}` });
+        continue;
+      }
+      const lower = key.toLowerCase();
+      if (seen.has(lower)) { rows.push({ ...base, status: 'error', reason: `文件内重复的${conf.keyLabel}：${key}` }); continue; }
+      seen.add(lower);
+      const old = byKey.get(lower);
+      if (old) rows.push({ ...base, id: old.id, action: 'update', status: 'update', reason: `已存在，按${conf.keyLabel}更新` });
+      else rows.push({ ...base, status: 'new' });
+    }
+    if (!rows.length) throw new BadRequestException('文件里只有表头，没有数据行');
+
+    const stats = {
+      rows: rows.length,
+      created: rows.filter((r) => r.status === 'new').length,
+      updated: rows.filter((r) => r.status === 'update').length,
+      error: rows.filter((r) => r.status === 'error').length,
+      applied: 0,
+      failed: 0,
+    };
+    const id = `imp-${randomUUID().slice(0, 8)}`;
+    const t = now();
+    this.db.run(
+      `INSERT INTO lims_import (id, tenant_id, kind, filename, mime, size, sha256, source, header_json, rows_json, stats_json, status, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, `master:${kind}`, filename, String(input.mime ?? ''), input.buf.length, sha256(input.buf).slice(0, 32),
+      null, JSON.stringify({ found: true, columns: headerRow.map((c) => String(c)), map, recognized, unrecognized }),
+      JSON.stringify(rows), JSON.stringify(stats), 'preview', actor?.account ?? '-', t, t,
+    );
+    this.audit('import', id, 'master.preview', { kind, filename, rows: stats.rows, created: stats.created, updated: stats.updated, error: stats.error }, actor?.account ?? '-');
+    return {
+      id, filename, kind, label: conf.label, status: 'preview',
+      header: { found: true, columns: headerRow.map((c) => String(c)), map, recognized, unrecognized },
+      rows, stats,
+    };
+  }
+
+  /** 确认写入：逐行 upsertResource；一行失败不影响其它行，失败原因写回预览表 */
+  private applyMasterImport(row: any, body: any, actor: { account?: string; name?: string }) {
+    const kind = String(row.kind).replace(/^master:/, '');
+    const conf = this.MASTER_IMPORT[kind];
+    if (!conf) throw new BadRequestException('导入对象不存在');
+    if (row.status !== 'preview') {
+      throw new ConflictException(`这批是「${row.status === 'applied' ? '已写入' : '已放弃'}」，不能重复写；要再导请重新上传`);
+    }
+    const lines = Array.isArray(body?.lines) ? new Set(body.lines.map((n: unknown) => Number(n))) : null;
+    const rows = JSON.parse(row.rows_json || '[]') as any[];
+    let applied = 0;
+    const failed: Array<{ line: number; key: string; reason: string }> = [];
+    for (const r of rows) {
+      if (r.status !== 'new' && r.status !== 'update') continue;
+      if (lines && !lines.has(r.line)) continue;
+      try {
+        // 预览到写入之间台账可能被人改过：更新时按 id 再确认一次，没了就按新建走
+        const existing = r.id
+          ? this.db.get<any>(`SELECT id FROM ${this.RESOURCE_CONF[kind].table} WHERE tenant_id = ? AND id = ?`, TENANT, r.id)
+          : null;
+        const out = this.upsertResource(kind, existing ? r.id : null, r.data, actor);
+        r.status = 'applied';
+        r.action = existing ? 'updated' : 'created';
+        r.id = out.id;
+        applied += 1;
+      } catch (e) {
+        r.status = 'failed';
+        r.reason = (e as Error).message;
+        failed.push({ line: r.line, key: r.key, reason: r.reason });
+      }
+    }
+    const stats = {
+      rows: rows.length,
+      created: rows.filter((r) => r.action === 'created').length,
+      updated: rows.filter((r) => r.action === 'updated').length,
+      error: rows.filter((r) => r.status === 'error').length,
+      applied,
+      failed: rows.filter((r) => r.status === 'failed').length,
+    };
+    const t = now();
+    this.db.run(
+      "UPDATE lims_import SET rows_json = ?, stats_json = ?, status = 'applied', applied_at = ?, updated_at = ? WHERE id = ?",
+      JSON.stringify(rows), JSON.stringify(stats), t, t, row.id,
+    );
+    this.audit('import', row.id, 'master.apply', { kind, filename: row.filename, applied, failed: failed.length }, actor?.account ?? '-');
+    return { id: row.id, status: 'applied', kind, label: conf.label, applied, failed, stats, rows };
   }
 
   /** 解析成二维表：xlsx 走库，csv/txt 走自己拆（仪器的 txt 常是 tab 分隔 + 引号包裹） */
@@ -3885,6 +4193,306 @@ export class LimsService implements OnModuleInit {
     } catch {
       return null; // 二维码画不出来不阻断出报告，纸面还有短码和网址
     }
+  }
+
+  // ── 编号规则 ────────────────────────────────────────────────
+  //
+  // 三家客户三个编号习惯：A 家要 WT202612290001，B 家要 WT-2026-0001（按年重置），
+  // C 家要"合同前缀 + 年月 + 3 位"。所以编号不能写死在代码里。
+  // 但"可配置"有个坑：改规则不能动历史单号，也不能让新旧号撞车。
+  // 所以这里只改"下一次取号怎么拼"，历史行一律不重写；取号后还会对目标表查一次重号。
+
+  /** 编号对象：决定取号落在哪张表、哪个字段，也决定"无规则时"回退到旧格式的 key */
+  private readonly CODE_KINDS: Array<{ kind: string; label: string; legacyKey: string; table: string; col: string }> = [
+    { kind: 'entrust', label: '委托单号', legacyKey: 'WT', table: 'lims_entrust', col: 'no' },
+    { kind: 'sample', label: '样品编号', legacyKey: 'YP', table: 'lims_sample', col: 'code' },
+    { kind: 'report', label: '报告编号', legacyKey: 'BG', table: 'lims_report', col: 'no' },
+  ];
+
+  private readonly CODE_DATE_FORMATS = ['yyyyMMdd', 'yyyyMM', 'yyyy', 'yyMMdd', 'yyMM', 'MMdd'];
+  private readonly CODE_RESET_LABELS: Record<string, string> = { day: '按日', month: '按月', year: '按年', never: '不重置' };
+
+  /** 首次启动给三类编号各灌一条"和老格式完全等价"的规则；已有规则不覆盖 */
+  private ensureCodeRules(): void {
+    const t = now();
+    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG' };
+    for (const conf of this.CODE_KINDS) {
+      const exists = this.db.get<{ id: string }>('SELECT id FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, conf.kind);
+      if (exists) continue;
+      const segments = [
+        { type: 'text', value: defaults[conf.kind] },
+        { type: 'date', format: 'yyyyMMdd' },
+        { type: 'seq' },
+      ];
+      this.db.run(
+        `INSERT INTO lims_code_rule (id, tenant_id, kind, label, enabled, segments, separator, reset_period, seq_length, start_seq, updated_by, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `cdr-${randomUUID().slice(0, 8)}`, TENANT, conf.kind, conf.label, 1,
+        JSON.stringify(segments), '', 'day', 4, 1, 'system', t,
+      );
+    }
+  }
+
+  /** 一条规则的当前配置 + 未来 3 个示例号（预览不吃号，只看） */
+  private codeRuleView(row: any) {
+    const segments = this.parseSegments(row.segments);
+    const enabled = row.enabled === 1;
+    const legacyKey = this.CODE_KINDS.find((k) => k.kind === row.kind)?.legacyKey ?? 'XX';
+    // 停用 ≠ 没号：走的是旧格式，预览也必须给旧格式的下一个号，否则页面上会骗人
+    let preview: string[];
+    let next = 0;
+    let skipped = 0;
+    const takenOf = (no: string) => (this.db.get<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM ${this.codeKindTable(row.kind)} WHERE tenant_id = ? AND ${this.codeKindCol(row.kind)} = ?`, TENANT, no,
+    )?.c ?? 0) > 0;
+    if (enabled) {
+      const period = this.codePeriod(row.reset_period);
+      const used = this.db.get<{ seq: number }>(
+        'SELECT seq FROM lims_seq WHERE tenant_id = ? AND key = ? AND day = ?', TENANT, `rule:${row.kind}`, period,
+      )?.seq;
+      // 预览要和真实取号同口径：撞上已有单号就顺延，否则页面上给的号和实际发出去的号不一样
+      let cursor = used ? used + 1 : Math.max(1, Number(row.start_seq) || 1);
+      let first = 0;
+      const list: string[] = [];
+      for (let guard = 0; guard < 200 && list.length < 3; guard++, cursor++) {
+        const code = this.renderCode(segments, row.separator, cursor, Number(row.seq_length) || 4);
+        if (takenOf(code)) { skipped++; continue; }
+        if (!list.length) first = cursor;
+        list.push(code);
+      }
+      preview = list;
+      next = first || cursor;
+    } else {
+      const d = day().replace(/-/g, '');
+      const used = this.db.get<{ seq: number }>(
+        'SELECT seq FROM lims_seq WHERE tenant_id = ? AND key = ? AND day = ?', TENANT, legacyKey, d,
+      )?.seq;
+      next = (used ?? 0) + 1;
+      preview = [0, 1, 2].map((i) => `${legacyKey}${d}${String(next + i).padStart(4, '0')}`);
+    }
+    return {
+      kind: row.kind,
+      label: row.label,
+      enabled,
+      segments,
+      separator: row.separator ?? '',
+      resetPeriod: row.reset_period,
+      resetLabel: this.CODE_RESET_LABELS[row.reset_period] ?? row.reset_period,
+      seqLength: Number(row.seq_length) || 4,
+      startSeq: Number(row.start_seq) || 1,
+      nextSeq: next,
+      lastNo: row.last_no ?? null,
+      updatedBy: row.updated_by ?? null,
+      updatedAt: row.updated_at,
+      preview,
+      /** 预览号来自规则还是旧格式回退：前端据此把"停用后按旧格式取号"说清楚 */
+      previewSource: enabled ? 'rule' : 'legacy',
+      /** 预览时被跳过的已占用号个数：让用户知道起始号改小也不会重复发号 */
+      previewSkipped: skipped,
+      /** 预览号和已有单据撞了：保存前就该提示，别等取号才发现 */
+      previewConflict: enabled && preview.length > 0 && takenOf(preview[0]),
+      legacyKey,
+    };
+  }
+
+  private codeKindTable(kind: string): string {
+    return this.CODE_KINDS.find((k) => k.kind === kind)?.table ?? 'lims_entrust';
+  }
+  private codeKindCol(kind: string): string {
+    return this.CODE_KINDS.find((k) => k.kind === kind)?.col ?? 'no';
+  }
+
+  /** 规则段：最多 6 段、必须有且只有一个流水号段；不合法直接 400，别让坏规则进库 */
+  private parseSegments(raw: unknown): Array<{ type: string; value?: string; format?: string }> {
+    let arr: any = raw;
+    if (typeof raw === 'string') {
+      try { arr = JSON.parse(raw); } catch { throw new BadRequestException('编号段不是合法 JSON'); }
+    }
+    if (!Array.isArray(arr) || !arr.length) throw new BadRequestException('编号规则至少要有一个段');
+    if (arr.length > 6) throw new BadRequestException('编号规则最多 6 段，太长了单据上印不下');
+    let seqCount = 0;
+    const out = arr.map((s: any, i: number) => {
+      const type = String(s?.type ?? '');
+      if (type === 'text') {
+        const value = String(s?.value ?? '').trim();
+        if (!value) throw new BadRequestException(`第 ${i + 1} 段是固定文本，但不能为空`);
+        if (value.length > 12) throw new BadRequestException(`第 ${i + 1} 段固定文本最长 12 个字符`);
+        if (/\s/.test(value)) throw new BadRequestException(`第 ${i + 1} 段固定文本里不能有空格`);
+        return { type, value };
+      }
+      if (type === 'date') {
+        const format = String(s?.format ?? 'yyyyMMdd');
+        if (!this.CODE_DATE_FORMATS.includes(format)) throw new BadRequestException(`不支持的日期格式：${format}`);
+        return { type, format };
+      }
+      if (type === 'seq') { seqCount += 1; return { type }; }
+      throw new BadRequestException(`第 ${i + 1} 段的类型不认识`);
+    });
+    if (seqCount !== 1) throw new BadRequestException('编号规则里必须有且只有一个流水号段（否则会撞号）');
+    return out;
+  }
+
+  private codePeriod(reset: string): string {
+    const d = day();
+    if (reset === 'month') return d.slice(0, 7).replace('-', '');
+    if (reset === 'year') return d.slice(0, 4);
+    if (reset === 'never') return 'all';
+    return d.replace(/-/g, '');
+  }
+
+  private renderCode(segments: Array<{ type: string; value?: string; format?: string }>, separator: string, seq: number, seqLength: number): string {
+    const [yy, mm, dd] = day().split('-');
+    const parts = segments.map((s) => {
+      if (s.type === 'text') return s.value ?? '';
+      if (s.type === 'seq') return String(seq).padStart(Math.min(Math.max(seqLength, 1), 8), '0');
+      switch (s.format) {
+        case 'yyyy': return yy;
+        case 'yyyyMM': return `${yy}${mm}`;
+        case 'yyMM': return `${yy.slice(2)}${mm}`;
+        case 'yyMMdd': return `${yy.slice(2)}${mm}${dd}`;
+        case 'MMdd': return `${mm}${dd}`;
+        default: return `${yy}${mm}${dd}`;
+      }
+    });
+    return parts.join(separator ?? '');
+  }
+
+  /** 取号：有启用规则按规则拼，没规则回退旧格式；撞到已有单号就顺延，最多试 50 次 */
+  private nextNumberFor(kind: string, legacyKey: string): string {
+    const rule = this.db.get<any>(
+      'SELECT * FROM lims_code_rule WHERE tenant_id = ? AND kind = ? AND enabled = 1', TENANT, kind,
+    );
+    if (!rule) return this.nextNo(legacyKey); // 老库/停用：保持原样
+
+    const segments = this.parseSegments(rule.segments);
+    const period = this.codePeriod(rule.reset_period);
+    const seqLength = Math.min(Math.max(Number(rule.seq_length) || 4, 1), 8);
+    const startAt = Math.max(1, Number(rule.start_seq) || 1);
+    const key = `rule:${kind}`;
+    let seq = this.db.get<{ seq: number }>('SELECT seq FROM lims_seq WHERE tenant_id = ? AND key = ? AND day = ?', TENANT, key, period)?.seq ?? startAt - 1;
+    const table = this.codeKindTable(kind);
+    const col = this.codeKindCol(kind);
+    for (let guard = 0; guard < 50; guard += 1) {
+      seq += 1;
+      const no = this.renderCode(segments, rule.separator ?? '', seq, seqLength);
+      const dup = this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM ${table} WHERE tenant_id = ? AND ${col} = ?`, TENANT, no);
+      if ((dup?.c ?? 0) > 0) continue; // 手工改过号/规则换过：顺延一个，别撞
+      this.db.run(
+        `INSERT INTO lims_seq (tenant_id, key, day, seq) VALUES (?,?,?,?)
+         ON CONFLICT(tenant_id, key, day) DO UPDATE SET seq = excluded.seq`,
+        TENANT, key, period, seq,
+      );
+      this.db.run('UPDATE lims_code_rule SET last_no = ?, updated_at = ? WHERE tenant_id = ? AND kind = ?', no, now(), TENANT, kind);
+      return no;
+    }
+    throw new ConflictException('连续 50 个编号都已存在，请调整编号规则的起始流水号再取号');
+  }
+
+  codeRules() {
+    const rows = this.db.all<any>('SELECT * FROM lims_code_rule WHERE tenant_id = ?', TENANT);
+    const order = this.CODE_KINDS.map((k) => k.kind);
+    rows.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+    return {
+      kinds: rows.map((r) => this.codeRuleView(r)),
+      tokens: [
+        { type: 'text', label: '固定文本', hint: '如 WT、HT、客户前缀，最长 12 个字符' },
+        { type: 'date', label: '日期', hint: '按当天日期拼，支持 yyyyMMdd / yyyyMM / yyMMdd / yyyy / MMdd' },
+        { type: 'seq', label: '流水号', hint: '按重置周期递增，位数可配' },
+      ],
+      dateFormats: this.CODE_DATE_FORMATS,
+      resetOptions: Object.entries(this.CODE_RESET_LABELS).map(([value, label]) => ({ value, label })),
+      note: '改规则只影响之后新建的单据，历史单号不改；取号时若撞上已有单号会自动顺延。',
+    };
+  }
+
+  saveCodeRule(kind: string, body: any, actor: { account?: string; name?: string }) {
+    const conf = this.CODE_KINDS.find((k) => k.kind === kind);
+    if (!conf) throw new BadRequestException('编号对象不存在');
+    const row = this.db.get<any>('SELECT * FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, kind);
+    if (!row) throw new NotFoundException('编号规则不存在，请重启服务初始化默认规则');
+
+    const segments = this.parseSegments(body?.segments ?? row.segments);
+    const separator = String(body?.separator ?? row.separator ?? '');
+    if (separator.length > 2) throw new BadRequestException('段间连接符最多 2 个字符');
+    const resetPeriod = String(body?.resetPeriod ?? row.reset_period);
+    if (!Object.prototype.hasOwnProperty.call(this.CODE_RESET_LABELS, resetPeriod)) throw new BadRequestException('重置周期只能是按日/按月/按年/不重置');
+    const seqLength = Math.min(Math.max(Number(body?.seqLength ?? row.seq_length) || 4, 1), 8);
+    const startSeq = Math.min(Math.max(Number(body?.startSeq ?? row.start_seq) || 1, 1), 99999999);
+    const enabled = body?.enabled === undefined ? row.enabled === 1 : (body.enabled === true || body.enabled === 1);
+    this.db.run(
+      `UPDATE lims_code_rule SET enabled = ?, segments = ?, separator = ?, reset_period = ?, seq_length = ?, start_seq = ?, updated_by = ?, updated_at = ?
+       WHERE tenant_id = ? AND kind = ?`,
+      enabled ? 1 : 0, JSON.stringify(segments), separator, resetPeriod, seqLength, startSeq,
+      actor?.name ?? actor?.account ?? '-', now(), TENANT, kind,
+    );
+    const after = this.db.get<any>('SELECT * FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, kind);
+    const view = this.codeRuleView(after);
+    this.audit('numbering', kind, 'numbering.update', {
+      label: conf.label,
+      before: { segments: JSON.parse(row.segments || '[]'), separator: row.separator, resetPeriod: row.reset_period, seqLength: row.seq_length, startSeq: row.start_seq, enabled: row.enabled === 1 },
+      after: { segments: view.segments, separator: view.separator, resetPeriod: view.resetPeriod, seqLength: view.seqLength, startSeq: view.startSeq, enabled: view.enabled },
+    }, actor?.account ?? '-');
+    return view;
+  }
+
+  /** 已发出去的号：证明"改规则不动历史号"，评审和客户迁移都要看这个 */
+  issuedNumbers(kind: string, limit = 12) {
+    const conf = this.CODE_KINDS.find((k) => k.kind === kind);
+    if (!conf) throw new BadRequestException('编号对象不存在');
+    const lim = Math.min(Math.max(Number(limit) || 12, 1), 100);
+    let rows: any[];
+    if (kind === 'sample') {
+      rows = this.db.all<any>(
+        `SELECT s.code AS no, s.name AS title, s.created_at AS at, e.client AS client, e.created_by AS by
+           FROM lims_sample s LEFT JOIN lims_entrust e ON e.id = s.entrust_id AND e.tenant_id = s.tenant_id
+          WHERE s.tenant_id = ? ORDER BY s.created_at DESC LIMIT ${lim}`, TENANT,
+      );
+    } else if (kind === 'report') {
+      rows = this.db.all<any>(
+        `SELECT no, title, client, created_at AS at, created_by AS by FROM lims_report
+          WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ${lim}`, TENANT,
+      );
+    } else {
+      rows = this.db.all<any>(
+        `SELECT no, client, client AS title, created_at AS at, created_by AS by FROM lims_entrust
+          WHERE tenant_id = ? ORDER BY created_at DESC LIMIT ${lim}`, TENANT,
+      );
+    }
+    const total = this.db.get<{ c: number }>(
+      `SELECT COUNT(*) AS c FROM ${conf.table} WHERE tenant_id = ?`, TENANT,
+    )?.c ?? 0;
+    return {
+      kind,
+      label: conf.label,
+      total,
+      rows: rows.map((r) => ({ no: r.no ?? '', title: r.title ?? '', client: r.client ?? '', at: r.at ?? '', by: r.by ?? '' })),
+    };
+  }
+
+  /** 只预览不落库：前端拖段/改位数时联动显示，不用先保存 */
+  previewCodeRule(kind: string, body: any) {
+    const conf = this.CODE_KINDS.find((k) => k.kind === kind);
+    const segments = this.parseSegments(body?.segments);
+    const separator = String(body?.separator ?? '');
+    if (separator.length > 2) throw new BadRequestException('段间连接符最多 2 个字符');
+    const resetPeriod = String(body?.resetPeriod ?? 'day');
+    if (!Object.prototype.hasOwnProperty.call(this.CODE_RESET_LABELS, resetPeriod)) throw new BadRequestException('重置周期不认识');
+    const seqLength = Math.min(Math.max(Number(body?.seqLength) || 4, 1), 8);
+    const startSeq = Math.min(Math.max(Number(body?.startSeq) || 1, 1), 99999999);
+    // 预览和真实取号同口径：撞上已有单号自动顺延，页面上给的号就是真会发出去的号
+    const preview: string[] = [];
+    let skipped = 0;
+    for (let cursor = startSeq, guard = 0; guard < 200 && preview.length < 3; guard++, cursor++) {
+      const code = this.renderCode(segments, separator, cursor, seqLength);
+      const taken = conf
+        ? (this.db.get<{ c: number }>(
+            `SELECT COUNT(*) AS c FROM ${conf.table} WHERE tenant_id = ? AND ${conf.col} = ?`, TENANT, code,
+          )?.c ?? 0) > 0
+        : false;
+      if (taken) { skipped++; continue; }
+      preview.push(code);
+    }
+    return { segments, separator, resetPeriod, seqLength, startSeq, preview, previewSkipped: skipped };
   }
 
   private nextNo(key: string) {
