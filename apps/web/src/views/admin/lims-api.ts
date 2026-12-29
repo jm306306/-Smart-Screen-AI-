@@ -801,7 +801,7 @@ export const limsImportApi = {
 };
 
 // ── 资源台账：仪器 / 人员资质 / 客户 ─────────────────────────
-export type ResourceKind = 'equipment' | 'certs' | 'customers' | 'vehicles';
+export type ResourceKind = 'equipment' | 'certs' | 'customers' | 'vehicles' | 'suppliers';
 export type ResourceRow = { id: string; dueDate?: string | null; expiryState?: 'ok' | 'soon' | 'expired' | 'none' } & Record<string, string | null | undefined>;
 export interface ResourceList { kind: ResourceKind; label: string; rows: ResourceRow[]; summary: Record<string, number> }
 

@@ -262,6 +262,30 @@ const KINDS: KindConf[] = [
       { key: 'note', label: '备注', span: 2, type: 'textarea' },
     ],
   },
+  {
+    key: 'suppliers', label: '供应商档案', ico: '🤝', desc: '分包 / 服务 / 物料',
+    hint: '供应商类型会被委托分包、仪器服务和试剂耗材采购引用，停用供应商不可用于新业务。',
+    searchPlaceholder: '搜供应商名称、类型、联系人、电话',
+    columns: [
+      { key: 'name', label: '供应商名称', width: '220px', kind: 'strong' },
+      { key: 'supplierType', label: '供应商类型', width: '120px', kind: 'status' },
+      { key: 'contact', label: '联系人', width: '100px' },
+      { key: 'phone', label: '电话', width: '130px', kind: 'muted' },
+      { key: 'qualification', label: '资质/能力', kind: 'multiline' },
+      { key: 'status', label: '状态', width: '90px', kind: 'status' },
+    ],
+    fields: [
+      { key: 'name', label: '供应商名称', required: true, span: 2 },
+      { key: 'supplierType', label: '供应商类型', type: 'select', options: ['分包供应商', '服务供应商', '物料供应商'] },
+      { key: 'status', label: '状态', type: 'select', options: ['合作中', '停用'] },
+      { key: 'contact', label: '联系人' },
+      { key: 'phone', label: '联系电话' },
+      { key: 'email', label: '邮箱' },
+      { key: 'qualification', label: '资质/服务能力', span: 2, type: 'textarea', placeholder: '如 CMA 资质范围、维修品牌、物料类别……' },
+      { key: 'address', label: '地址', span: 2 },
+      { key: 'note', label: '备注', span: 2, type: 'textarea' },
+    ],
+  },
 ];
 
 const kind = ref<ResourceKind>('equipment');
@@ -269,7 +293,7 @@ const keyword = ref('');
 const loading = ref(false);
 const data = ref<ResourceRow[]>([]);
 const summaries = reactive<Record<string, Record<string, number>>>({
-  equipment: {}, certs: {}, customers: {}, vehicles: {},
+  equipment: {}, certs: {}, customers: {}, vehicles: {}, suppliers: {},
 });
 
 const current = computed(() => KINDS.find((k) => k.key === kind.value)!);
@@ -323,6 +347,7 @@ function blankForm() {
   if (kind.value === 'certs') form.status = '有效';
   if (kind.value === 'vehicles') form.status = '可用';
   if (kind.value === 'customers') { form.status = '合作中'; form.level = 'B'; }
+  if (kind.value === 'suppliers') { form.status = '合作中'; form.supplierType = '服务供应商'; }
   formError.value = '';
 }
 function openCreate() {

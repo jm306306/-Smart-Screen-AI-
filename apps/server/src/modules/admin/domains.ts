@@ -800,7 +800,7 @@ export const LIMS_MENU_CATALOG: LimsMenuCatalogItem[] = [
       { key: 'equipment-repair', title: '仪器维修记录', status: 'planned', purpose: '记录故障、维修、更换和复校', closeLoop: '故障 → 维修 → 验收 → 恢复可用' },
       { key: 'equipment-repair-review', title: '仪器维修审批', status: 'planned', purpose: '控制维修费用和停用恢复审批', closeLoop: '申请 → 审批 → 维修 → 验收' },
       { key: 'clients', title: '客户管理', status: 'partial', purpose: '维护客户、联系人、合同和交付偏好', closeLoop: '客户 → 委托 → 报告交付' },
-      { key: 'suppliers', title: '供应商管理', status: 'planned', purpose: '维护试剂、耗材、设备和服务供应商', closeLoop: '供应商 → 采购/入库 → 评价' },
+      { key: 'suppliers', title: '供应商管理', status: 'partial', purpose: '维护分包、服务和物料供应商档案', closeLoop: '供应商 → 分包/采购 → 使用记录' },
       { key: 'test-group', title: '检测组与能力', status: 'planned', purpose: '维护检测组、人员和项目能力范围', closeLoop: '能力范围 → 自动指派 → 责任追溯' },
     ],
   },

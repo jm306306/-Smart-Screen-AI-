@@ -728,10 +728,27 @@ CREATE TABLE IF NOT EXISTS lims_vehicle (
   updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lims_supplier (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  supplier_type TEXT NOT NULL DEFAULT '服务供应商', -- 分包供应商 / 服务供应商 / 物料供应商
+  contact TEXT,
+  phone TEXT,
+  email TEXT,
+  qualification TEXT,
+  address TEXT,
+  status TEXT NOT NULL DEFAULT '合作中', -- 合作中 / 停用
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_lims_equipment_due ON lims_equipment(tenant_id, calibrate_due);
 CREATE INDEX IF NOT EXISTS idx_lims_cert_expire ON lims_staff_cert(tenant_id, expire_date);
 CREATE INDEX IF NOT EXISTS idx_lims_customer_name ON lims_customer(tenant_id, name);
 CREATE INDEX IF NOT EXISTS idx_lims_vehicle_due ON lims_vehicle(tenant_id, inspection_due);
+CREATE INDEX IF NOT EXISTS idx_lims_supplier_name ON lims_supplier(tenant_id, name);
 
 -- 试剂 / 标准物质 / 耗材：主档 + 批次。评审要看"这一瓶什么时候过期、用在哪批样品"，
 -- 所以库存不放在主档上，而是按批次累加；领用单独留痕，不覆盖批次原始入库量。
@@ -5135,6 +5152,15 @@ export class LimsService implements OnModuleInit {
         ['status', 'status'], ['seats', 'seats'], ['mileage', 'mileage'],
         ['inspectionDue', 'inspection_due'], ['insuranceDue', 'insurance_due'],
         ['keeper', 'keeper'], ['note', 'note'],
+      ],
+    },
+    suppliers: {
+      table: 'lims_supplier', label: '供应商档案', idPrefix: 'sup', defaultStatus: '合作中',
+      search: ['name', 'supplierType', 'contact', 'phone'],
+      fields: [
+        ['name', 'name'], ['supplierType', 'supplier_type'], ['contact', 'contact'], ['phone', 'phone'],
+        ['email', 'email'], ['qualification', 'qualification'], ['address', 'address'],
+        ['status', 'status'], ['note', 'note'],
       ],
     },
   };

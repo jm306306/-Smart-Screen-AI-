@@ -44,6 +44,7 @@ const routeMap: Record<string, string> = {
   vehicles: '/admin/lims/resources',
   equipment: '/admin/lims/resources',
   clients: '/admin/lims/resources',
+  suppliers: '/admin/lims/resources',
   'reagent-ledger': '/admin/lims/reagents',
   'reagent-outbound': '/admin/lims/reagents',
   'reagent-confirm': '/admin/lims/reagents',
