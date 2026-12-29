@@ -8,6 +8,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import * as echarts from 'echarts';
 import {
   limsApi, limsJobApi, limsMobileApi, limsQualityApi,
   type EnvPoint, type FieldJob, type LimsMeta, type MobileHome, type MobileSample, type MobileTaskRow, type MobileTodoRow, type SampleRow,
@@ -43,6 +44,8 @@ const gpsBusy = ref(false);
 
 const queue = ref<QueuedOp[]>(loadQueue());
 const flushing = ref(false);
+const todoChartEl = ref<HTMLElement | null>(null);
+let todoChart: echarts.ECharts | null = null;
 
 const sampled = ref<SampleRow[]>([]);
 const recent = ref<SampleRow[]>([]);
@@ -195,6 +198,21 @@ function loadEnvQueue(): EnvPending[] { try { return JSON.parse(localStorage.get
 const envQueue = ref<EnvPending[]>(loadEnvQueue());
 function saveEnvQueue() { try { localStorage.setItem(ENV_Q, JSON.stringify(envQueue.value)); } catch { /* 隐私模式忽略 */ } }
 const calc = ref<{ taskId: string; label: string; display: string; judge: string; steps: string[] } | null>(null);
+
+function renderTodoChart() {
+  if (tab.value !== 'home' || !todoChartEl.value) return;
+  todoChart ??= echarts.init(todoChartEl.value);
+  const rows = (home.value?.todos ?? []).slice(0, 5);
+  todoChart.setOption({
+    animationDuration: 260,
+    grid: { left: 48, right: 12, top: 8, bottom: 24 },
+    xAxis: { type: 'value', splitLine: { lineStyle: { color: '#edf2f7' } }, axisLabel: { color: '#94a3b8', fontSize: 10 } },
+    yAxis: { type: 'category', data: rows.map((r) => r.label).reverse(), axisLabel: { color: '#475569', fontSize: 11 } },
+    series: [{ type: 'bar', data: rows.map((r) => r.count).reverse(), barMaxWidth: 14, itemStyle: { color: '#2878d7', borderRadius: [0, 5, 5, 0] }, label: { show: true, position: 'right', color: '#334155', fontSize: 11 } }],
+  });
+}
+
+function resizeTodoChart() { todoChart?.resize(); }
 
 /* ── 待录入列表（分页 + 搜索 + 单位）──────────────────────────
  * 首页 todos 每组成 20 条是有意的（一屏看全），但录入页不能只给 20 条还不说还有多少：
@@ -782,6 +800,7 @@ onMounted(() => {
   void refreshGps(true);
   window.addEventListener('online', onOnline);
   window.addEventListener('offline', onOffline);
+  window.addEventListener('resize', resizeTodoChart);
   if (navigator.onLine && queue.value.length) void doFlush(true);
   watch(tab, (t) => {
     if (t === 'reg') { void loadSampled(); void loadMeta(); }
@@ -795,6 +814,9 @@ onMounted(() => {
   }, { immediate: true });
 });
 onBeforeUnmount(() => {
+  window.removeEventListener('resize', resizeTodoChart);
+  todoChart?.dispose();
+  todoChart = null;
   window.clearInterval(jobTimer);
   document.removeEventListener('visibilitychange', onVisible);
   window.removeEventListener('beforeinstallprompt', onBeforeInstall);
@@ -803,6 +825,11 @@ onBeforeUnmount(() => {
   stopScan();
   window.clearTimeout(toastTimer);
 });
+
+watch([home, tab], async () => {
+  await nextTick();
+  renderTodoChart();
+}, { deep: true });
 
 async function logout() {
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { /* 仍然跳登录 */ }
@@ -885,6 +912,14 @@ const actionText: Record<string, string> = {
               <span class="lm-tile__h">异常需复测，报告会被拦</span>
             </button>
           </div>
+        </div>
+
+        <div class="lm-card lm-card--chart" v-if="home?.todos?.length">
+          <div class="lm-card__hd">
+            <h3>待办分布</h3>
+            <span class="lm-muted">按当前账号统计</span>
+          </div>
+          <div ref="todoChartEl" class="lm-chart" aria-label="待办分布图表" />
         </div>
 
         <div class="lm-card">
@@ -1440,8 +1475,10 @@ const actionText: Record<string, string> = {
   --line: #e6ebf2; --bg: #f2f5f9; --card: #fff;
   --brand: #0d6efd; --brand2: #28c7c7; --ok: #16a34a; --warn: #d97706; --bad: #dc2626;
   min-height: 100dvh; background: var(--bg); color: var(--ink);
+  box-sizing: border-box; overflow-x: hidden; overscroll-behavior-y: contain;
   font: 15px/1.55 -apple-system, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  padding-bottom: calc(74px + env(safe-area-inset-bottom));
+  /* 固定底栏会覆盖最后一张卡，必须把安全区和可点击空间一起留出来 */
+  padding-bottom: calc(118px + env(safe-area-inset-bottom));
   -webkit-tap-highlight-color: transparent;
 }
 .lm-hd {
@@ -1464,6 +1501,7 @@ const actionText: Record<string, string> = {
   padding: 6px 14px; font-size: 11px; color: #92400e; background: #fef3c7; border-bottom: 1px solid #fde68a;
 }
 .lm-main { padding: 12px 12px 8px; max-width: 560px; margin: 0 auto; }
+.lm-chart { width: 100%; height: 156px; min-height: 156px; }
 .lm-sec { display: flex; flex-direction: column; gap: 12px; }
 
 .lm-cockpit { background: linear-gradient(160deg, #0b2545, #17457c); border-radius: 16px; padding: 16px; color: #fff; box-shadow: 0 10px 24px rgba(11,37,69,.18); }
@@ -1611,7 +1649,8 @@ const actionText: Record<string, string> = {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
   display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(255,255,255,.96); backdrop-filter: blur(12px);
-  border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line); padding: 6px 0 calc(8px + env(safe-area-inset-bottom));
+  min-height: 64px; box-sizing: border-box;
 }
 .lm-tab { position: relative; border: 0; background: none; padding: 8px 0 7px; display: flex; flex-direction: column; align-items: center; gap: 2px; color: #94a3b8; font-size: 10.5px; }
 .lm-tab.is-on { color: var(--brand); }
