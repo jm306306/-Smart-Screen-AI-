@@ -634,7 +634,7 @@ export const LIMS_DOMAIN: DomainDef = {
   menus: [
     { key: 'lims-dashboard', title: 'LIMS 工作台', path: '/admin/lims/dashboard', icon: 'dashboard', perm: 'lims:entrust', group: '检测实验室' },
     { key: 'lims-entrust', title: '委托任务单', path: '/admin/lims/entrusts', icon: 'project', perm: 'lims:entrust', group: '检测实验室' },
-    { key: 'lims-samples', title: '样品库', path: '/admin/lims/samples', icon: 'database', perm: 'lims:entrust', group: '检测实验室' },
+    { key: 'lims-samples', title: '样品库', path: '/admin/lims/samples', icon: 'database', perm: 'lims:entrust', group: '样品管理' },
     { key: 'lims-sampling', title: '采样管理', path: '/admin/lims/sampling', icon: 'location', perm: 'lims:sampling', group: '检测实验室' },
     { key: 'lims-task', title: '检测任务', path: '/admin/lims/tasks', icon: 'chart', perm: 'lims:task', group: '检测实验室' },
     { key: 'lims-report', title: '报告管理', path: '/admin/lims/reports', icon: 'file', perm: 'lims:report', group: '检测实验室' },
@@ -679,6 +679,168 @@ export const LIMS_DOMAIN: DomainDef = {
   ],
   sources: [],
 };
+
+/**
+ * LIMS 全量菜单目录。menus 只放当前可打开的页面，catalog 保存完整产品蓝图。
+ * 这样实施时可以按客户启用模块，不会因为规划菜单没有接口而出现空白页。
+ */
+export type LimsMenuStatus = 'ready' | 'partial' | 'planned';
+export interface LimsMenuCatalogItem {
+  key: string;
+  title: string;
+  children: Array<{ key: string; title: string; status: LimsMenuStatus; purpose: string; closeLoop: string }>;
+}
+
+export const LIMS_MENU_CATALOG: LimsMenuCatalogItem[] = [
+  {
+    key: 'static-data',
+    title: '静态数据',
+    children: [
+      { key: 'sample-category', title: '样品类别', status: 'ready', purpose: '维护水、气、土壤等样品矩阵和分类', closeLoop: '委托选类别 → 样品继承类别 → 报告显示类别' },
+      { key: 'standard', title: '执行标准', status: 'partial', purpose: '维护标准编号、版本、生效日期和适用范围', closeLoop: '项目绑定标准 → 结果按标准判定 → 报告冻结标准版本' },
+      { key: 'test-item', title: '测试项目', status: 'ready', purpose: '维护检测项目、单位、限值、检出限和小数位', closeLoop: '任务生成检测项 → 录入自动换算/判定 → 报告带出项目口径' },
+      { key: 'test-method', title: '测试方法', status: 'partial', purpose: '维护方法编号、版本、仪器要求和前处理要求', closeLoop: '项目绑定方法 → 评审检查能力 → 检测记录保留方法版本' },
+      { key: 'sampling-method', title: '采样方法', status: 'planned', purpose: '维护采样容器、保存条件、采样频次和现场要求', closeLoop: '计划生成采样要求 → 现场确认 → 样品接收核对' },
+      { key: 'pretreatment-method', title: '前处理方法', status: 'planned', purpose: '维护消解、萃取、过滤等前处理步骤', closeLoop: '样品进入检测 → 原始记录填写 → 结果追溯前处理批次' },
+      { key: 'qc-sample', title: '质控样管理', status: 'partial', purpose: '配置空白、平行、加标、标准样等质控规则', closeLoop: '任务自动带质控 → 质控判定 → 未通过拦截报告' },
+      { key: 'sampling-parameter', title: '采样参数', status: 'planned', purpose: '配置现场温度、流量、压力、天气等参数', closeLoop: '现场录入 → 范围校验 → 原始记录和报告留痕' },
+      { key: 'raw-template', title: '原始记录模板', status: 'planned', purpose: '配置采样和检测原始记录字段、版本和必填规则', closeLoop: '任务套用模板 → 现场/实验室填写 → 报告归档' },
+      { key: 'raw-binding', title: '原始记录绑定', status: 'planned', purpose: '将模板绑定到类别、项目、方法和岗位', closeLoop: '生成任务自动带模板 → 变更受控 → 记录可追溯' },
+      { key: 'test-package', title: '测试项目套餐', status: 'planned', purpose: '将常用项目组合成套餐供委托快速选择', closeLoop: '委托选择套餐 → 自动展开检测项 → 费用和任务同步' },
+      { key: 'template-manage', title: '模板管理', status: 'planned', purpose: '统一维护委托单、任务单、报告和打印模板', closeLoop: '业务数据套模板 → 预览 → 打印/导出归档' },
+      { key: 'sampling-point', title: '采样点', status: 'ready', purpose: '维护点位地址、坐标、类别和采样要求', closeLoop: '采样排单选点 → 手机定位确认 → 样品和报告关联点位' },
+    ],
+  },
+  {
+    key: 'entrust',
+    title: '委托管理',
+    children: [
+      { key: 'contract-plan', title: '合同及委托书方案制定', status: 'partial', purpose: '建立客户、合同、项目、点位、费用和交付要求', closeLoop: '建委托 → 评审 → 生成任务单' },
+      { key: 'quote', title: '合同报价', status: 'planned', purpose: '维护检测费、采样费、交通费、折扣和税费', closeLoop: '报价 → 客户确认 → 生成委托方案' },
+      { key: 'contract-review', title: '合同/委托书评审', status: 'planned', purpose: '评审方法、人员、设备、周期和分包能力', closeLoop: '评审通过才能生成正式任务' },
+      { key: 'task-order', title: '任务单', status: 'ready', purpose: '将委托拆成样品、项目和检测任务', closeLoop: '委托 → 样品 → 检测任务' },
+      { key: 'task-change', title: '任务单变更', status: 'planned', purpose: '受控处理项目、数量、方法和交期变更', closeLoop: '申请 → 审批 → 新版本 → 审计链' },
+      { key: 'task-review', title: '任务单审核', status: 'planned', purpose: '审核任务资源和技术要求', closeLoop: '审核通过才允许派工和采样' },
+      { key: 'task-query', title: '任务查询', status: 'ready', purpose: '按客户、合同、项目、状态查询全链路', closeLoop: '查询 → 详情 → 进入下一处理节点' },
+      { key: 'task-detail', title: '任务详情', status: 'planned', purpose: '集中查看样品、项目、结果、原始记录、仪器、报告和附件', closeLoop: '一张任务单看完整证据链' },
+    ],
+  },
+  {
+    key: 'sampling',
+    title: '采样管理',
+    children: [
+      { key: 'sampling-schedule', title: '采样排单', status: 'partial', purpose: '按日期、人员、车辆、仪器和时间窗排单', closeLoop: '排单 → 接单 → 到场 → 报完成' },
+      { key: 'sampling-plan', title: '采样计划', status: 'ready', purpose: '维护采样点、组长、成员、车辆和现场要求', closeLoop: '计划 → 现场确认 → 审核' },
+      { key: 'sampling-review', title: '采样审核', status: 'ready', purpose: '审核现场确认、坐标、照片、参数和样品数量', closeLoop: '审核通过 → 样品进入接收环节' },
+      { key: 'sampling-entry-pc', title: '采样录入（电脑端）', status: 'planned', purpose: '录入采样项目、人员、参数、现场确认、仪器、附件和标签', closeLoop: '录入 → 生成原始记录 → 提交审核' },
+      { key: 'sampling-entry-mobile', title: '采样录入（移动端）', status: 'partial', purpose: '现场定位、点位图、照片、参数、QC 样和标签打印', closeLoop: '手机提交 → 电脑审核 → 样品接收' },
+    ],
+  },
+  {
+    key: 'testing',
+    title: '检测管理',
+    children: [
+      { key: 'sample-receive', title: '样品接收', status: 'ready', purpose: '扫码接收、核对数量、容器、保存条件和异常', closeLoop: '待接样 → 已接收 → 允许检测' },
+      { key: 'task-assign', title: '检测任务指派', status: 'partial', purpose: '指定检测员、校核人、审核人和批准人', closeLoop: '指派 → 录入 → 四眼原则签核' },
+      { key: 'sample-outbound', title: '样品出库申请', status: 'planned', purpose: '控制样品领用、分样、归还和销毁', closeLoop: '申请 → 审批 → 出库 → 归还/销毁' },
+      { key: 'sample-prep', title: '样品制备', status: 'planned', purpose: '记录分样、混匀、消解、萃取和前处理批次', closeLoop: '样品制备 → 原始记录 → 检测结果' },
+      { key: 'result-entry', title: '检测结果录入', status: 'ready', purpose: '录入结果并执行单位换算、修约、检出限和判定', closeLoop: '录入 → 校验 → 校核' },
+      { key: 'result-review', title: '检测结果审核', status: 'ready', purpose: '审核检测结果和原始记录', closeLoop: '校核 → 审核 → 批准' },
+      { key: 'result-verify', title: '检测结果校验', status: 'ready', purpose: '执行规则校验、异常提示和签名哈希校验', closeLoop: '校验不通过不能进入报告' },
+      { key: 'source-review', title: '数据来源审查', status: 'partial', purpose: '审查手工录入、仪器导入、接口同步的数据来源', closeLoop: '来源确认 → 数据锁定 → 报告引用' },
+      { key: 'subcontract-result', title: '分包结果录入', status: 'planned', purpose: '登记外部实验室分包项目、报告和资质', closeLoop: '分包审批 → 结果录入 → 资质和附件归档' },
+      { key: 'instrument-capture', title: '诺图采集', status: 'planned', purpose: '接入仪器或采集终端自动读取数据', closeLoop: '采集 → 映射 → 校验 → 写入任务' },
+      { key: 'curve', title: '曲线管理', status: 'planned', purpose: '维护标准曲线、有效期、相关系数和适用项目', closeLoop: '曲线审核 → 结果计算 → 原始记录引用' },
+      { key: 'comparison', title: '比对项目', status: 'planned', purpose: '管理能力验证、比对样和外部比对结果', closeLoop: '比对任务 → 结果审核 → 报告编制' },
+    ],
+  },
+  {
+    key: 'reports',
+    title: '报告管理',
+    children: [
+      { key: 'report-compose', title: '报告编制', status: 'ready', purpose: '按批准数据生成报告快照', closeLoop: '批准数据 → 编制 → 冻结快照' },
+      { key: 'report-verify', title: '报告校验', status: 'ready', purpose: '检查字段完整性、单位、限值、附件和二维码', closeLoop: '校验通过 → 报告审核' },
+      { key: 'report-review', title: '报告审核', status: 'ready', purpose: '由授权审核人复核报告内容', closeLoop: '审核通过 → 报告批准' },
+      { key: 'report-approve', title: '报告批准', status: 'ready', purpose: '批准签发并生成机构签章', closeLoop: '批准 → 签章 → 验真链接' },
+      { key: 'report-done', title: '已完成报告', status: 'ready', purpose: '查询、下载、发送和公开验真', closeLoop: '签发 → 交付 → 归档' },
+      { key: 'report-change', title: '报告变更审核', status: 'planned', purpose: '受控处理已签发报告的修改和修订版', closeLoop: '变更申请 → 审批 → 修订版 → 原版保留' },
+      { key: 'report-attachments', title: '报告附件', status: 'partial', purpose: '集中查看原始记录、图片、仪器文件和客户附件', closeLoop: '附件哈希 → 报告快照 → 归档验真' },
+    ],
+  },
+  {
+    key: 'samples',
+    title: '样品管理',
+    children: [
+      { key: 'sample-ledger', title: '样品台账', status: 'ready', purpose: '查看样品从采样、接收、检测到归档的状态', closeLoop: '全生命周期追踪' },
+      { key: 'sample-image', title: '样品图片', status: 'planned', purpose: '集中查看采样现场图、点位图和样品照片', closeLoop: '图片 → 样品 → 报告附件' },
+      { key: 'sample-outbound-confirm', title: '样品出库确认', status: 'planned', purpose: '确认样品实际领用、归还和去向', closeLoop: '申请 → 确认 → 状态和审计更新' },
+      { key: 'sample-destroy', title: '样品销毁确认', status: 'planned', purpose: '确认到期样品的销毁方式、人员和时间', closeLoop: '申请 → 审批 → 销毁确认 → 归档' },
+      { key: 'sample-location', title: '样品库位', status: 'planned', purpose: '维护冰箱、货架、箱位和温度条件', closeLoop: '入库定位 → 领用 → 归还/销毁' },
+      { key: 'sample-transfer', title: '样品交接', status: 'partial', purpose: '记录采样员、接样员、检测员之间的交接', closeLoop: '交接双方确认 → 时间和人员留痕' },
+      { key: 'sample-disposal', title: '样品留样与销毁', status: 'planned', purpose: '按保存期限和客户要求处理样品', closeLoop: '到期提醒 → 审批 → 销毁记录' },
+    ],
+  },
+  {
+    key: 'resources',
+    title: '资源管理',
+    children: [
+      { key: 'organization', title: '组织架构', status: 'ready', purpose: '维护部门、岗位和职责', closeLoop: '岗位 → 权限 → 审核责任' },
+      { key: 'people', title: '人员管理', status: 'partial', purpose: '维护人员、资质、授权项目和有效期', closeLoop: '人员资质 → 能力评审 → 任务指派' },
+      { key: 'people-signature', title: '人员签名与证书', status: 'planned', purpose: '维护签名图片、上岗证、授权项目和有效期', closeLoop: '人员能力 → 指派资格 → 签名责任' },
+      { key: 'vehicles', title: '车辆管理', status: 'partial', purpose: '维护车辆、保险、年检和使用状态', closeLoop: '排单占用 → 现场使用 → 归还留痕' },
+      { key: 'equipment', title: '仪器设备', status: 'partial', purpose: '维护设备、校准、检定、能力和位置', closeLoop: '设备能力 → 方法评审 → 任务占用' },
+      { key: 'equipment-calibration', title: '校准与期间核查', status: 'planned', purpose: '维护校准记录、期间核查、溯源证书和有效期', closeLoop: '到期预警 → 禁止使用 → 复校恢复' },
+      { key: 'equipment-usage', title: '仪器使用记录', status: 'planned', purpose: '记录领用、使用项目、使用人和归还状态', closeLoop: '任务占用 → 使用 → 记录归档' },
+      { key: 'equipment-repair', title: '仪器维修记录', status: 'planned', purpose: '记录故障、维修、更换和复校', closeLoop: '故障 → 维修 → 验收 → 恢复可用' },
+      { key: 'equipment-repair-review', title: '仪器维修审批', status: 'planned', purpose: '控制维修费用和停用恢复审批', closeLoop: '申请 → 审批 → 维修 → 验收' },
+      { key: 'clients', title: '客户管理', status: 'partial', purpose: '维护客户、联系人、合同和交付偏好', closeLoop: '客户 → 委托 → 报告交付' },
+      { key: 'suppliers', title: '供应商管理', status: 'planned', purpose: '维护试剂、耗材、设备和服务供应商', closeLoop: '供应商 → 采购/入库 → 评价' },
+      { key: 'test-group', title: '检测组与能力', status: 'planned', purpose: '维护检测组、人员和项目能力范围', closeLoop: '能力范围 → 自动指派 → 责任追溯' },
+    ],
+  },
+  {
+    key: 'reagents',
+    title: '试剂耗材',
+    children: [
+      { key: 'reagent-ledger', title: '试剂耗材', status: 'ready', purpose: '维护物料、批号、有效期、库存和危险属性', closeLoop: '入库 → 领用 → 余额和预警' },
+      { key: 'reagent-outbound', title: '试剂耗材出库', status: 'ready', purpose: '按人员、项目和用途申请领用', closeLoop: '申请 → 审批 → 出库' },
+      { key: 'reagent-confirm', title: '试剂耗材出库确认', status: 'ready', purpose: '由库管确认实际发放数量和批次', closeLoop: '确认 → 扣减批次 → 流水审计' },
+      { key: 'standard-material', title: '标准物质与标准样', status: 'planned', purpose: '维护标准物质、标准样、标准气体和有效期', closeLoop: '标准物质 → 曲线/质控 → 结果引用' },
+      { key: 'hazardous-material', title: '危险品', status: 'planned', purpose: '维护危险属性、存放要求和领用限制', closeLoop: '危化品台账 → 审批 → 使用记录' },
+    ],
+  },
+  {
+    key: 'quality',
+    title: '质量管理',
+    children: [
+      { key: 'quality-documents', title: '体系文件', status: 'planned', purpose: '维护质量手册、程序文件、作业指导书和受控版本', closeLoop: '发布 → 阅读确认 → 变更 → 归档' },
+      { key: 'quality-deviation', title: '不符合项', status: 'planned', purpose: '登记检测、设备、人员和报告不符合项', closeLoop: '发现 → 整改 → 验证 → 关闭' },
+      { key: 'quality-capa', title: '纠正预防措施', status: 'planned', purpose: '管理原因、措施、责任人和效果验证', closeLoop: 'CAPA 全流程留痕' },
+      { key: 'quality-training', title: '培训与考核', status: 'planned', purpose: '记录体系培训、岗位培训和能力考核', closeLoop: '培训 → 考核 → 能力授权' },
+    ],
+  },
+  {
+    key: 'system',
+    title: '系统管理',
+    children: [
+      { key: 'system-menu', title: '系统菜单', status: 'partial', purpose: '配置租户可见菜单和模块开关', closeLoop: '启用模块 → 授权角色 → 留痕' },
+      { key: 'roles', title: '角色管理', status: 'ready', purpose: '配置菜单、数据范围和动作权限', closeLoop: '角色授权 → 接口守卫 → 审计' },
+      { key: 'dictionaries', title: '数据字典', status: 'partial', purpose: '维护状态、类别、枚举和颜色口径', closeLoop: '字典统一 → 页面和接口复用' },
+      { key: 'unit-conversion', title: '单位转换', status: 'partial', purpose: '维护同量纲单位换算白名单', closeLoop: '录入换算 → 过程留痕 → 报告显示' },
+      { key: 'query-manage', title: '查询管理', status: 'planned', purpose: '保存常用筛选、视图和导出权限', closeLoop: '保存查询 → 复用 → 受权共享' },
+      { key: 'data-import', title: '数据导入工具', status: 'ready', purpose: '导入客户、人员、设备和仪器数据', closeLoop: '解析预览 → 校验 → 应用/撤销' },
+      { key: 'numbering', title: '编号管理', status: 'ready', purpose: '维护委托、样品、报告和采样计划编号规则', closeLoop: '预览 → 发号 → 追溯' },
+      { key: 'form-design', title: '表单设计', status: 'planned', purpose: '配置委托、采样、原始记录和审核表单', closeLoop: '设计版本 → 绑定业务 → 受控发布' },
+      { key: 'review-config', title: '审核配置', status: 'planned', purpose: '配置校核、审核、批准和会签规则', closeLoop: '规则 → 待办 → 签名 → 审计' },
+      { key: 'warning-cycle', title: '周期预警', status: 'planned', purpose: '配置校准、资质、库存、留样和报告交付提醒', closeLoop: '到期计算 → 通知 → 升级 → 关闭' },
+      { key: 'script-manage', title: '脚本管理', status: 'planned', purpose: '维护仪器报文解析、字段映射和转换脚本', closeLoop: '上传报文 → 解析 → 结果映射 → 审计' },
+      { key: 'system-settings', title: '系统设置', status: 'planned', purpose: '维护机构参数、报告规则、样品规则和全局开关', closeLoop: '配置发布 → 业务引用 → 版本留痕' },
+      { key: 'app-manage', title: 'APP 管理', status: 'partial', purpose: '维护移动端版本、入口和离线策略', closeLoop: '发布 → 升级 → 版本审计' },
+      { key: 'login-log', title: '登录日志', status: 'ready', purpose: '记录登录、失败、退出和设备信息', closeLoop: '安全审计 → 风险追踪' },
+      { key: 'update-log', title: '更新记录', status: 'planned', purpose: '维护系统版本、变更内容和发布时间', closeLoop: '发布 → 通知 → 回滚依据' },
+    ],
+  },
+];
 
 export const DOMAINS: DomainDef[] = [PROJECT_DOMAIN, DEVICE_DOMAIN, ALARM_DOMAIN, VIDEO_DOMAIN, HR_DOMAIN, LIMS_DOMAIN, SYSTEM_DOMAIN];
 
