@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
+import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -382,6 +382,75 @@ async function submitQc() {
     qc.error = e?.message ?? '录质控失败';
   } finally {
     qc.saving = false;
+  }
+}
+
+// ── 结果录入：曲线反算 ─────────────────────────────────────
+/**
+ * 仪器的响应值不是浓度。检测员在仪器软件里读到 0.205，要先按当天启用的曲线
+ * 反算成 1.23 mg/L 再录进来——以前这一步靠计算器和手抄，最容易被评审挑"换算不可追溯"。
+ * 这里把曲线库接到录结果边上：选曲线、砸响应值、看反算，一键回填再保存。
+ */
+const curveEntry = reactive({
+  open: false, taskId: '', label: '', itemId: '',
+  curves: [] as CurveRow[], curveId: '', resp: '',
+  result: null as CurveApplyResult | null,
+  error: '', loading: false, saving: false,
+});
+
+const curveEntryRow = computed(() => curveEntry.curves.find((c) => c.id === curveEntry.curveId) ?? null);
+const curveEntrySingle = computed(() => (curveEntry.result?.results.length ?? 0) === 1);
+
+function openCurveEntry(t: TaskRow) {
+  curveEntry.open = true;
+  curveEntry.taskId = t.id;
+  curveEntry.label = `${t.sampleCode} · ${t.itemName}`;
+  curveEntry.itemId = t.itemId;
+  curveEntry.resp = '';
+  curveEntry.result = null;
+  curveEntry.error = '';
+  curveEntry.curves = [];
+  curveEntry.curveId = '';
+  limsCurveApi.list({ itemId: t.itemId, status: 'active' }).then((r) => {
+    curveEntry.curves = r.rows.filter((c) => !c.isExpired);
+    if (curveEntry.curves.length) curveEntry.curveId = curveEntry.curves[0].id;
+  }).catch(() => { /* 没曲线权限就提示去建，不挡录结果 */ });
+}
+
+async function runCurveEntry() {
+  const values = curveEntry.resp.split(/[\s,，;；]+/).map((x) => Number(x.trim())).filter((n) => Number.isFinite(n));
+  if (!values.length) { curveEntry.error = '把仪器读数粘进来再反算'; return; }
+  if (!curveEntry.curveId) { curveEntry.error = '这个项目还没有启用中的曲线'; return; }
+  curveEntry.loading = true;
+  curveEntry.error = '';
+  try {
+    curveEntry.result = await limsCurveApi.apply(curveEntry.curveId, values);
+    if (curveEntry.result.notice) curveEntry.error = curveEntry.result.notice;
+  } catch (e: any) {
+    curveEntry.result = null;
+    curveEntry.error = e?.message ?? '反算失败';
+  } finally {
+    curveEntry.loading = false;
+  }
+}
+
+/** 回填：先写进输入框，再走原来的 saveResult，换算、判定、审计一条链都不绕开 */
+async function applyCurveEntry() {
+  if (!curveEntry.result || !curveEntry.result.results.length) return;
+  const t = tasks.value.find((x) => x.id === curveEntry.taskId);
+  if (!t) { curveEntry.error = '这一行已经不在当前列表里，刷新后再试'; return; }
+  if (curveEntry.result.results.length !== 1) { curveEntry.error = '一次只回填一条结果；多条读数请先核对再逐条录'; return; }
+  const value = String(curveEntry.result.results[0].concentration);
+  draft[t.id] = value;
+  curveEntry.saving = true;
+  try {
+    const ok = await saveResult(t);
+    if (ok) {
+      curveEntry.open = false;
+      say(`已按 ${curveEntry.result.curveCode} 反算并保存：${value} ${t.unit ?? ''}`);
+    }
+  } finally {
+    curveEntry.saving = false;
   }
 }
 
@@ -1399,6 +1468,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <button v-if="t.status === 'reviewed' && canRoute(t, 'approve')" class="btn mini ghost" @click="openAssign(t, 'approve')">{{ t.approveOwnerName ? '改派批准' : '提交批准' }}</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.approveOwnerName && me.id && t.approveOwnerId !== me.id ? `已指定 ${t.approveOwnerName}` : '')" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
+                <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter')" class="btn mini ghost" title="按启用的标准曲线把仪器响应值反算成浓度" @click="openCurveEntry(t)">曲线反算</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
                 <button class="btn mini ghost" @click="openAttach(t)">附件</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名链</button>
@@ -1653,6 +1723,47 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <footer>
           <button class="btn ghost" @click="qc.open = false">关闭</button>
           <button class="btn primary" :class="{ loading: qc.saving }" @click="submitQc">判定并保存</button>
+        </footer>
+      </div>
+    </div>
+
+    <!-- 曲线反算（结果录入） -->
+    <div v-if="curveEntry.open" class="mask" @click.self="curveEntry.open = false">
+      <div class="modal sm curve-entry-modal">
+        <header><b>曲线反算 · {{ curveEntry.label }}</b><button class="x" @click="curveEntry.open = false">×</button></header>
+        <div class="body">
+          <div v-if="curveEntry.error" class="err sm"><span>{{ curveEntry.error }}</span></div>
+          <label v-if="curveEntry.curves.length" class="field">
+            <span>标准曲线 *（只用启用中且未过期）</span>
+            <select v-model="curveEntry.curveId" class="inp">
+              <option v-for="c in curveEntry.curves" :key="c.id" :value="c.id">{{ c.code }} · {{ c.name }} · r {{ c.r }}</option>
+            </select>
+            <small class="muted sm" v-if="curveEntryRow">y = {{ curveEntryRow.eq }} · 范围 {{ curveEntryRow.xMin }}–{{ curveEntryRow.xMax }}{{ curveEntryRow.unit }} · 有效期至 {{ curveEntryRow.expiresAt ?? '未设' }}</small>
+          </label>
+          <div v-else class="hint-line">这个检测项目还没有启用中的标准曲线，先到「标准曲线」建一条并启用；没有曲线也能直接手填结果。</div>
+          <label class="field">
+            <span>仪器响应值 *（逗号/空格分隔可一次核对多条）</span>
+            <textarea v-model="curveEntry.resp" class="inp" rows="2" placeholder="例如 0.205，或 0.205 0.4022 0.801" />
+          </label>
+          <div class="curve-entry-ops">
+            <button class="btn" :class="{ loading: curveEntry.loading }" :disabled="!curveEntry.curveId" @click="runCurveEntry">反算浓度</button>
+            <span v-if="curveEntry.result" class="muted sm">{{ curveEntry.result.curveCode }} · 范围 {{ curveEntry.result.range[0] }}–{{ curveEntry.result.range[1] }}{{ curveEntry.result.unit }}</span>
+          </div>
+          <table v-if="curveEntry.result" class="tbl sm curve-entry-tbl">
+            <thead><tr><th>响应值</th><th>浓度（{{ curveEntry.result.unit }}）</th><th>范围</th></tr></thead>
+            <tbody>
+              <tr v-for="(r, i) in curveEntry.result.results" :key="i">
+                <td class="mono">{{ r.response }}</td>
+                <td class="mono"><b :class="{ danger: r.belowZero }">{{ r.concentration }}</b></td>
+                <td><span class="badge" :class="r.inRange ? 'ok' : 'bad'">{{ r.inRange ? '范围内' : '超范围' }}</span></td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="curveEntry.result && !curveEntrySingle" class="hint-line">多条读数只做核对，不回填；确认后逐条录。</div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="curveEntry.open = false">关闭</button>
+          <button class="btn primary" :class="{ loading: curveEntry.saving }" :disabled="!curveEntrySingle" @click="applyCurveEntry">回填并保存</button>
         </footer>
       </div>
     </div>
@@ -2437,6 +2548,13 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
   color:#b8d4ea;font-size:12px;cursor:pointer}
 .qc-kind.on{background:#1d6f9c;border-color:#3fa7d6;color:#fff}
 .qc-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.curve-entry-modal .body{display:flex;flex-direction:column;gap:10px}
+.curve-entry-ops{display:flex;align-items:center;gap:10px}
+.curve-entry-modal .tbl{width:100%;min-width:0;table-layout:fixed}
+.curve-entry-tbl{margin-top:2px}
+.curve-entry-tbl th:nth-child(3),.curve-entry-tbl td:nth-child(3){width:44%}
+.curve-entry-tbl .badge.ok{color:#067647;border-color:#b7e4c7;background:#f0fbf4}
+.curve-entry-tbl .badge.bad{color:#b42318;border-color:#f5c2bd;background:#fef3f2}
 .qc-levels{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;background:#f8fafc;border:1px solid #e6edf4;border-radius:8px;padding:8px 10px}
 .qc-levels-head{display:flex;align-items:center;gap:8px;font-size:12px;color:#334155}
 .qc-levels-head b{font-size:12.5px}
