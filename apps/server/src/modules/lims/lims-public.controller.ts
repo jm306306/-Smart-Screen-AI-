@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { LimsService } from './lims.service';
 
 /**
@@ -17,5 +17,24 @@ export class LimsPublicController {
   @Get('verify/:no')
   verify(@Param('no') no: string, @Query('d') d?: string) {
     return this.lims.verifyReport(no, d);
+  }
+
+  /**
+   * 委托合同客户签署（免登录）
+   *
+   * 客户不是系统用户，给他开账号等于把签署做成摆设。所以用"一次性长令牌 + 短有效期"做凭证：
+   * 令牌只出现在业务员发出去的链接里，签完/作废/重发都会失效。
+   * 只暴露合同要素（金额、样品、项目、条款），不暴露内部备注和其他客户数据。
+   */
+  @Get('sign/:token')
+  signView(@Param('token') token: string) {
+    return this.lims.publicSignView(token);
+  }
+
+  /** 客户手写签名提交：姓名/职务/手机号/手写图/同意条款，服务端记 IP 与 UA 作为证据 */
+  @Post('sign/:token')
+  signSubmit(@Param('token') token: string, @Body() body: any, @Req() req: any) {
+    const ip = String(req?.headers?.['x-forwarded-for'] ?? '').split(',')[0].trim() || req?.ip || '';
+    return this.lims.signByClientToken(token, body ?? {}, { ip, ua: String(req?.headers?.['user-agent'] ?? '').slice(0, 300) });
   }
 }

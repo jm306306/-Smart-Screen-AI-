@@ -585,6 +585,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:entrust', '委托任务单（查看）'],
   ['lims:entrust:create', '新建委托任务单'],
   ['lims:entrust:update', '编辑委托商务信息'],
+  ['lims:entrust:sign', '委托合同签署（发起/代表受理方签署/作废）'],
   ['lims:sample:move', '样品入库、领用与归还'],
   ['lims:sampling', '采样计划（查看）'],
   ['lims:sampling:create', '新建采样计划'],

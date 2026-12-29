@@ -60,6 +60,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/entrusts(\/[^/]+)?$/, 'lims:entrust'],
   ['POST', /^\/api\/admin\/lims\/entrusts$/, 'lims:entrust:create'],
   ['PATCH', /^\/api\/admin\/lims\/entrusts\/[^/]+$/, 'lims:entrust:update'],
+  ['GET', /^\/api\/admin\/lims\/entrusts\/[^/]+\/sign$/, 'lims:entrust'],
+  // 签署是独立动作：能看委托单 ≠ 能代表实验室签合同。发起/签署/作废都收口到 lims:entrust:sign
+  ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/sign\/(send|lab|void)$/, 'lims:entrust:sign'],
   ['GET', /^\/api\/admin\/lims\/tasks$/, 'lims:task'],
   ['PATCH', /^\/api\/admin\/lims\/tasks\/[^/]+\/result$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/calc$/, 'lims:task:enter'],

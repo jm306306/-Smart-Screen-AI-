@@ -1047,6 +1047,21 @@ export class LimsService implements OnModuleInit {
       if (!useCols.has(name)) this.db.exec(`ALTER TABLE lims_reagent_use ADD COLUMN ${name} ${ddl}`);
     }
 
+    // 委托合同电子签署：状态、一次性签署令牌、签署完成时间与作废原因。
+    // 单独一列而不是复用 status：受理状态（received/…）和签署状态是两条线，混在一起会让"已签但还没接样"没有表达。
+    const esignCols = has('lims_entrust');
+    const esignAdd: Array<[string, string]> = [
+      ['sign_status', "TEXT DEFAULT 'none'"], ['sign_token', 'TEXT'], ['sign_token_exp', 'TEXT'],
+      ['sign_sent_at', 'TEXT'], ['signed_at', 'TEXT'], ['sign_void_reason', 'TEXT'], ['sign_hash', 'TEXT'],
+    ];
+    for (const [name, ddl] of esignAdd) if (!esignCols.has(name)) this.db.exec(`ALTER TABLE lims_entrust ADD COLUMN ${name} ${ddl}`);
+    // 签名证据：客户是在哪台设备、什么 IP 签的，事后举证要用；meta 存职务/手机号/同意时间等
+    const signEvCols = has('lims_sign');
+    for (const [name, ddl] of [['ip', 'TEXT'], ['ua', 'TEXT'], ['meta', 'TEXT']] as Array<[string, string]>) {
+      if (!signEvCols.has(name)) this.db.exec(`ALTER TABLE lims_sign ADD COLUMN ${name} ${ddl}`);
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_lims_sign_entrust ON lims_sign(target_type, target_id, signed_at)');
+
     this.seedEnv();
   }
 
@@ -1192,7 +1207,7 @@ export class LimsService implements OnModuleInit {
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
     // lims:curve 是"能看曲线、能用曲线反算"，lims:curve:manage 才是"能建/能启停"——曲线是受控文件，
     // 检测员天天要用，但不能自己改尺子。
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -2099,6 +2114,7 @@ export class LimsService implements OnModuleInit {
         id: r.id, no: r.no, client: r.client, contractNo: r.contract_no, bizType: r.biz_type,
         status: r.status, dueAt: r.due_at, note: r.note, createdAt: r.created_at,
         sampleCount: r.sampleCount, taskCount: r.taskCount, approvedCount: r.approvedCount, failCount: r.failCount,
+        signStatus: r.sign_status ?? 'none', signedAt: r.signed_at ?? null,
         // 已经有报告的单子不能再选：不然点进去才被 400 拦下来
         reportNo: r.reportNo ?? null, reportStatus: r.reportStatus ?? null,
       })),
@@ -2147,6 +2163,8 @@ export class LimsService implements OnModuleInit {
       amount: Number(e.amount ?? 0), paidStatus: e.paid_status ?? 'unpaid', invoiceStatus: e.invoice_status ?? 'none',
       subcontract: e.subcontract ?? 'none', subcontractOrg: e.subcontract_org ?? '',
       residualSample: e.residual_sample ?? 'destroy', preservation: e.preservation ?? '', agreement: e.agreement ?? '',
+      signStatus: e.sign_status ?? 'none', signSentAt: e.sign_sent_at ?? null, signedAt: e.signed_at ?? null,
+      signVoidReason: e.sign_void_reason ?? null,
     };
   }
 
@@ -2154,6 +2172,13 @@ export class LimsService implements OnModuleInit {
   updateEntrust(id: string, body: any, actor: { account?: string; name?: string }) {
     const existing = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!existing) throw new NotFoundException('任务单不存在');
+    // 合同签完就锁定：改金额、改条款等于改已签的合同，必须走"作废签署 → 改 → 重新发起"，
+    // 否则客户手里的 PDF 和库里的数据对不上，举证时说不清。
+    const signState = existing.sign_status ?? 'none';
+    if (['pending_client', 'pending_lab', 'signed'].includes(signState)) {
+      const label = signState === 'signed' ? '已签署' : '签署流程中';
+      throw new BadRequestException(`该委托单${label}，商务信息已锁定；如确需修改，请先作废签署再改并重新发起`);
+    }
 
     const textFields: Array<[string, string]> = [
       ['contact', 'contact'], ['phone', 'phone'], ['email', 'email'], ['address', 'address'],
@@ -2219,6 +2244,256 @@ export class LimsService implements OnModuleInit {
     this.db.run(`UPDATE lims_entrust SET ${sets.join(', ')} WHERE tenant_id = ? AND id = ?`, ...params);
     this.audit('entrust', id, 'entrust.biz_update', { no: existing.no, changes }, actor?.account ?? '-');
     return { ok: true, id, changed: Object.keys(changes).length };
+  }
+
+  // ── 委托合同电子签署 ────────────────────────────────────────
+  //
+  // 纸面盖章的痛点不是"没有章"，而是"谁在什么时候同意了什么条款"没法举证。
+  // 这里的做法：签署前把合同关键要素（金额、样品、项目、条款）做成一棵规范化的树并取 sha256，
+  // 双方签的每一步都带上这棵树的摘要，签完把摘要钉在委托单上。
+  // 事后只要重算一遍现有数据，摘要不一致就说明"签完之后数据被改过"——这比"我们内部有权限控制"有说服力。
+
+  /** 合同快照：只纳入会影响双方权责的要素，备注之类的内部字段不进，避免内部改备注就"合同被篡改" */
+  private entrustSnapshot(id: string): { payload: Record<string, unknown>; hash: string } {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('委托单不存在');
+    const samples = this.db.all<any>(
+      `SELECT s.code, s.name, s.kind, c.name AS categoryName, s.status
+         FROM lims_sample s LEFT JOIN lims_category c ON c.id = s.category_id
+        WHERE s.tenant_id = ? AND s.entrust_id = ? ORDER BY s.code`, TENANT, id,
+    ).map((x) => ({ code: x.code, name: x.name ?? null, kind: x.kind ?? null, category: x.categoryName ?? null }));
+    const items = this.db.all<any>(
+      `SELECT DISTINCT i.id AS id, i.name AS name, i.unit AS unit
+         FROM lims_task t JOIN lims_item i ON i.id = t.item_id AND i.tenant_id = t.tenant_id
+        WHERE t.tenant_id = ? AND t.entrust_id = ? ORDER BY i.name`, TENANT, id,
+    ).map((x) => ({ id: x.id, name: x.name, unit: x.unit ?? null }));
+    const payload = {
+      contractNo: e.contract_no ?? null,
+      entrustNo: e.no,
+      client: e.client,
+      bizType: e.biz_type ?? null,
+      amount: Number(e.amount ?? 0),
+      paidStatus: e.paid_status ?? null,
+      invoiceStatus: e.invoice_status ?? null,
+      invoiceTitle: e.invoice_title ?? null,
+      taxNo: e.tax_no ?? null,
+      contact: e.contact ?? null,
+      phone: e.phone ?? null,
+      email: e.email ?? null,
+      address: e.address ?? null,
+      salesperson: e.salesperson ?? null,
+      reportDelivery: e.report_delivery ?? null,
+      reportCopies: Number(e.report_copies ?? 1),
+      subcontract: e.subcontract ?? null,
+      subcontractOrg: e.subcontract_org ?? null,
+      residualSample: e.residual_sample ?? null,
+      preservation: e.preservation ?? null,
+      agreement: e.agreement ?? null,
+      dueAt: e.due_at ?? null,
+      samples,
+      items,
+    };
+    return { payload, hash: sha256(Buffer.from(JSON.stringify(payload), 'utf-8')) };
+  }
+
+  private signUrlFor(token: string): string {
+    return `${PUBLIC_BASE}/#/lims/sign/${token}`;
+  }
+
+  private newSignToken(): string {
+    return `${randomUUID().replace(/-/g, '')}${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  }
+
+  /** 发起客户签署：补合同号（没有才补，已有不覆盖）→ 生成一次性令牌 → 等客户在手机上签 */
+  sendEntrustSign(id: string, body: any, actor: { account?: string; name?: string }) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('委托单不存在');
+    const status = e.sign_status ?? 'none';
+    if (status === 'signed') throw new BadRequestException('该合同已生效，无需再次发起；如需重签请先作废签署');
+    // 客户已经签了还"重新发起"，会把客户那一步的签名从流程里抹掉、逼客户重签一遍。
+    // 要么等我方签，要么明确作废后再发起。
+    if (status === 'pending_lab') throw new BadRequestException('客户已签署，正在等我方受理方签署；如确需换流程，请先作废签署');
+    const days = Math.min(30, Math.max(1, Number(body?.days) || 7));
+    let contractNo = e.contract_no ?? null;
+    if (!contractNo) {
+      contractNo = this.nextNumberFor('contract', 'HT');
+      this.db.run('UPDATE lims_entrust SET contract_no = ? WHERE tenant_id = ? AND id = ?', contractNo, TENANT, id);
+    }
+    const token = this.newSignToken();
+    const t = now();
+    const exp = new Date(Date.now() + days * 86400000).toISOString();
+    // 重新发起＝换一条新链接：老链接必须立刻失效，否则客户手上会有两条都能签的链接
+    this.db.run(
+      `UPDATE lims_entrust SET sign_status = 'pending_client', sign_token = ?, sign_token_exp = ?, sign_sent_at = ?,
+              signed_at = NULL, sign_void_reason = NULL, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+      token, exp, t, t, TENANT, id,
+    );
+    const { hash } = this.entrustSnapshot(id);
+    this.audit('entrust', id, 'entrust.sign.send', { contractNo, days, snapshotHash: hash, priorStatus: status }, actor?.account ?? '-');
+    return {
+      ok: true, id, contractNo, signStatus: 'pending_client', expiresAt: exp, days,
+      signUrl: this.signUrlFor(token), snapshotHash: hash,
+      note: '链接给客户本人签；后台只能看到签署结果，不能代客户签',
+    };
+  }
+
+  /** 签署状态与证据链：时间线、双方签名图、快照是否被改过（重算摘要） */
+  entrustSignState(id: string) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('委托单不存在');
+    const signs = this.db.all<any>(
+      `SELECT step, signer_id AS signerId, signer_account AS signerAccount, signer_name AS signerName, reason,
+              payload_hash AS payloadHash, prev_hash AS prevHash, hash, signed_at AS signedAt, signer_image AS signerImage,
+              ip, ua, meta
+         FROM lims_sign WHERE tenant_id = ? AND target_type = 'entrust' AND target_id = ?
+        ORDER BY signed_at, rowid`, TENANT, id,
+    ).map((r) => {
+      let meta: any = {};
+      try { meta = JSON.parse(r.meta || '{}'); } catch { meta = {}; }
+      return { ...r, meta };
+    });
+    const status = e.sign_status ?? 'none';
+    const exp = e.sign_token_exp ?? null;
+    const expired = !!exp && Date.parse(exp) < Date.now() && status === 'pending_client';
+    // 重算当前数据摘要：签完还有人改库，这里就能看出来。没签过的单子不做比对，免得吓人。
+    const current = this.entrustSnapshot(id).hash;
+    const snapshotChanged = status === 'signed' && !!e.sign_hash && e.sign_hash !== current;
+    return {
+      id, no: e.no, client: e.client, contractNo: e.contract_no ?? null, amount: Number(e.amount ?? 0),
+      signStatus: status, signSentAt: e.sign_sent_at ?? null, signedAt: e.signed_at ?? null,
+      expiresAt: exp, expired, voidReason: e.sign_void_reason ?? null,
+      signUrl: status === 'pending_client' && e.sign_token ? this.signUrlFor(e.sign_token) : null,
+      snapshotHash: e.sign_hash ?? null, currentHash: current, snapshotChanged,
+      parties: { clientSigned: signs.some((x) => x.step === 'client'), labSigned: signs.some((x) => x.step === 'lab') },
+      steps: signs,
+    };
+  }
+
+  /** 客户打开链接看到的内容：只给合同要素，不给内部备注、成本、其他客户 */
+  publicSignView(token: string) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND sign_token = ?', TENANT, token);
+    if (!e) throw new NotFoundException('签署链接不存在或已失效，请联系业务员重新发起');
+    const status = e.sign_status ?? 'none';
+    const expired = status === 'pending_client' && !!e.sign_token_exp && Date.parse(e.sign_token_exp) < Date.now();
+    const { payload } = this.entrustSnapshot(e.id);
+    const signedBy = this.db.get<any>(
+      `SELECT signer_name AS signerName, signed_at AS signedAt FROM lims_sign
+        WHERE tenant_id = ? AND target_type = 'entrust' AND target_id = ? AND step = 'client'
+        ORDER BY signed_at DESC LIMIT 1`, TENANT, e.id,
+    );
+    return {
+      no: e.no, contractNo: e.contract_no ?? null, client: e.client, amount: payload.amount,
+      bizType: payload.bizType, dueAt: payload.dueAt, agreement: payload.agreement,
+      contact: payload.contact, phone: payload.phone, address: payload.address,
+      samples: payload.samples, items: payload.items,
+      signStatus: status, expired, canSign: status === 'pending_client' && !expired,
+      expiresAt: e.sign_token_exp ?? null,
+      signedAt: signedBy?.signedAt ?? null, signedBy: signedBy?.signerName ?? null,
+      voidReason: e.sign_void_reason ?? null,
+      snapshotHash: this.entrustSnapshot(e.id).hash,
+    };
+  }
+
+  /** 客户签署（免登录，凭令牌）：手写签名 + 姓名 + 同意条款，落快照摘要与 IP/UA */
+  signByClientToken(token: string, body: any, ctx: { ip?: string; ua?: string }) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND sign_token = ?', TENANT, token);
+    if (!e) throw new NotFoundException('签署链接不存在或已失效，请联系业务员重新发起');
+    const status = e.sign_status ?? 'none';
+    if (status === 'signed') throw new BadRequestException('该合同已完成双方签署，无需重复签署');
+    if (status === 'voided') throw new BadRequestException(`该签署已被作废：${e.sign_void_reason ?? '原因未记录'}，请联系业务员重新发起`);
+    if (status !== 'pending_client') throw new BadRequestException('当前状态不允许客户签署，请联系业务员');
+    if (e.sign_token_exp && Date.parse(e.sign_token_exp) < Date.now()) throw new BadRequestException('签署链接已过期，请联系业务员重新发起');
+
+    const name = String(body?.name ?? '').trim();
+    if (name.length < 2 || name.length > 20) throw new BadRequestException('请填写签署人姓名（2–20 个字）');
+    const title = String(body?.title ?? '').trim().slice(0, 20);
+    const phone = String(body?.phone ?? '').trim();
+    if (phone && !/^1\d{10}$/.test(phone)) throw new BadRequestException('手机号格式不正确');
+    const image = String(body?.signatureImage ?? '');
+    if (!/^data:image\/(png|jpeg);base64,/.test(image)) throw new BadRequestException('请先手写签名');
+    if (image.length > 700000) throw new BadRequestException('签名图片过大，请重新签一次');
+    if (body?.consent !== true) throw new BadRequestException('请先阅读并勾选同意委托条款');
+
+    const t = now();
+    const { payload, hash: payloadHash } = this.entrustSnapshot(e.id);
+    const prevHash = '';
+    const hash = sha1([prevHash, payloadHash, `client:${name}`, t, token.slice(-12)].join('|'));
+    const meta = { title, phone, consentAt: t, amount: payload.amount, contractNo: payload.contractNo, tokenTail: token.slice(-8) };
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason,
+                                payload_hash, prev_hash, hash, signed_at, signer_image, ip, ua, meta)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `sig-${randomUUID().slice(0, 8)}`, TENANT, 'entrust', e.id, 'client', 'client', 'public', name,
+        title || '客户在线签署', payloadHash, prevHash, hash, t, image, ctx.ip ?? null, ctx.ua ?? null, JSON.stringify(meta),
+      );
+      this.db.run(
+        `UPDATE lims_entrust SET sign_status = 'pending_lab', updated_at = ? WHERE tenant_id = ? AND id = ?`,
+        t, TENANT, e.id,
+      );
+    });
+    this.audit('entrust', e.id, 'entrust.sign.client', {
+      signer: name, title, phone: phone || null, payloadHash, ip: ctx.ip ?? null,
+    }, 'public');
+    return { ok: true, signStatus: 'pending_lab', signedAt: t, payloadHash, next: '等待受理方签署后合同生效' };
+  }
+
+  /** 受理方签署：必须本人签名档案 + 登录密码二次校验，与任务签名同一口径 */
+  labSignEntrust(id: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('委托单不存在');
+    const status = e.sign_status ?? 'none';
+    if (status === 'signed') throw new BadRequestException('该合同已生效，无需重复签署');
+    if (status !== 'pending_lab') throw new BadRequestException(status === 'pending_client' ? '客户尚未签署，请等客户先签' : '请先发起签署并等客户签署');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
+    const image = this.signatureImage(actor.account);
+    if (!image) throw new BadRequestException('还没有手写签名档案，请先在「签名档案」里上传本人签名');
+
+    const t = now();
+    const { payload, hash: payloadHash } = this.entrustSnapshot(id);
+    const last = this.db.get<any>(
+      `SELECT hash FROM lims_sign WHERE tenant_id = ? AND target_type = 'entrust' AND target_id = ? AND step = 'client'
+        ORDER BY signed_at DESC LIMIT 1`, TENANT, id,
+    );
+    const prevHash = last?.hash ?? '';
+    const hash = sha1([prevHash, payloadHash, actor.id ?? '-', t].join('|'));
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason,
+                                payload_hash, prev_hash, hash, signed_at, signer_image, meta)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `sig-${randomUUID().slice(0, 8)}`, TENANT, 'entrust', id, 'lab', actor.id ?? '-', actor.account ?? '-',
+        actor.name ?? '-', String(body?.reason ?? '').trim() || '受理方签署', payloadHash, prevHash, hash, t, image,
+        JSON.stringify({ contractNo: payload.contractNo, amount: payload.amount }),
+      );
+      this.db.run(
+        `UPDATE lims_entrust SET sign_status = 'signed', signed_at = ?, sign_hash = ?, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+        t, payloadHash, t, TENANT, id,
+      );
+    });
+    this.audit('entrust', id, 'entrust.sign.lab', { signer: actor.name, payloadHash, hash, contractNo: payload.contractNo }, actor.account ?? '-');
+    return { ok: true, signStatus: 'signed', signedAt: t, payloadHash, hash };
+  }
+
+  /** 作废签署：合同改条款、客户反悔、发错对象都要能退；签名记录不删，只标记作废与原因 */
+  voidEntrustSign(id: string, body: any, actor: { account?: string; name?: string }) {
+    const e = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!e) throw new NotFoundException('委托单不存在');
+    const status = e.sign_status ?? 'none';
+    if (status === 'none' || status === 'voided') throw new BadRequestException('该委托单当前没有可作废的签署');
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 4) throw new BadRequestException('作废必须写清原因（至少 4 个字），否则以后没人知道为什么重签');
+    const t = now();
+    // 令牌一并清掉：作废之后旧链接不能再打开签署页，避免"已作废还能签"
+    this.db.run(
+      `UPDATE lims_entrust SET sign_status = 'voided', sign_void_reason = ?, sign_token = NULL, sign_token_exp = NULL, updated_at = ?
+        WHERE tenant_id = ? AND id = ?`, reason, t, TENANT, id,
+    );
+    this.audit('entrust', id, 'entrust.sign.void', { priorStatus: status, reason, signedAt: e.signed_at ?? null }, actor?.account ?? '-');
+    return { ok: true, signStatus: 'voided', reason, note: '签名记录已保留，重新发起会生成新链接' };
   }
 
   listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string; offset?: string }, viewer?: { id?: string }) {
@@ -5686,6 +5961,7 @@ export class LimsService implements OnModuleInit {
   /** 编号对象：决定取号落在哪张表、哪个字段，也决定"无规则时"回退到旧格式的 key */
   private readonly CODE_KINDS: Array<{ kind: string; label: string; legacyKey: string; table: string; col: string }> = [
     { kind: 'entrust', label: '委托单号', legacyKey: 'WT', table: 'lims_entrust', col: 'no' },
+    { kind: 'contract', label: '合同号', legacyKey: 'HT', table: 'lims_entrust', col: 'contract_no' },
     { kind: 'sample', label: '样品编号', legacyKey: 'YP', table: 'lims_sample', col: 'code' },
     { kind: 'report', label: '报告编号', legacyKey: 'BG', table: 'lims_report', col: 'no' },
   ];
@@ -5696,7 +5972,7 @@ export class LimsService implements OnModuleInit {
   /** 首次启动给三类编号各灌一条"和老格式完全等价"的规则；已有规则不覆盖 */
   private ensureCodeRules(): void {
     const t = now();
-    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG' };
+    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG', contract: 'HT' };
     for (const conf of this.CODE_KINDS) {
       const exists = this.db.get<{ id: string }>('SELECT id FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, conf.kind);
       if (exists) continue;

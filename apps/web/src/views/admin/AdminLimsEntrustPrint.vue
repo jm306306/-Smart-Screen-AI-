@@ -119,9 +119,34 @@
           </div>
 
           <div class="sign-grid">
-            <div><b>委托方（盖章）：</b><span class="sign-line" /><p>经办人/日期：</p></div>
-            <div><b>受理方（盖章）：</b><span class="sign-line" /><p>受理人/日期：{{ e.createdBy || '' }}</p></div>
+            <div>
+              <b>委托方（盖章）：</b>
+              <template v-if="clientSign">
+                <img class="sign-img-print" :src="clientSign.signerImage || ''" alt="委托方签名" />
+                <p>签署人：{{ clientSign.signerName }}<template v-if="clientSign.meta.title">（{{ clientSign.meta.title }}）</template></p>
+                <p>签署时间：{{ clientSign.signedAt }}</p>
+              </template>
+              <template v-else>
+                <span class="sign-line" />
+                <p>经办人/日期：</p>
+              </template>
+            </div>
+            <div>
+              <b>受理方（盖章）：</b>
+              <template v-if="labSign">
+                <img class="sign-img-print" :src="labSign.signerImage || ''" alt="受理方签名" />
+                <p>受理人：{{ labSign.signerName }}</p>
+                <p>签署时间：{{ labSign.signedAt }}</p>
+              </template>
+              <template v-else>
+                <span class="sign-line" />
+                <p>受理人/日期：{{ e.createdBy || '' }}</p>
+              </template>
+            </div>
           </div>
+          <p v-if="sign && sign.signStatus === 'signed'" class="sign-foot">
+            本合同已电子签署生效；签署证据摘要 {{ (sign.snapshotHash || '').slice(0, 16) }}…，可凭合同号在系统中核验。
+          </p>
         </article>
 
         <!-- 样品标签 -->
@@ -198,7 +223,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { limsApi, type EntrustDetail } from './lims-api';
+import { limsApi, type EntrustDetail, type EntrustSignState } from './lims-api';
 
 const TABS = [
   { key: 'entrust', label: '委托书' },
@@ -216,6 +241,7 @@ const error = ref('');
 const saveMsg = ref('');
 const tab = ref<TabKey>('entrust');
 const d = ref<EntrustDetail | null>(null);
+const sign = ref<EntrustSignState | null>(null);
 
 const DEFAULT_AGREEMENT = '委托方应保证提供的样品信息真实、样品具有代表性；检测方按现行有效标准和实验室质量体系开展检测，报告仅对来样/采样批次负责。报告一式约定份数，电子报告与纸质报告具有同等效力；对报告有异议应在收到报告之日起 15 个工作日内书面提出。';
 
@@ -308,6 +334,8 @@ async function load() {
   loading.value = true;
   try {
     d.value = await limsApi.entrustDetail(String(route.params.id));
+    // 签署状态单独拉：打印页要能印出"谁签的、什么时候签的、签名长什么样"
+    sign.value = await limsApi.entrustSign(String(route.params.id)).catch(() => null);
     Object.assign(form, {
       contact: e.value.contact ?? '', phone: e.value.phone ?? '', email: e.value.email ?? '', address: e.value.address ?? '',
       salesperson: e.value.salesperson ?? '', dueAt: (e.value.dueAt || '').slice(0, 10),
@@ -339,6 +367,10 @@ async function saveBiz() {
     saving.value = false;
   }
 }
+
+// 重签会叠多轮，纸面只印最新一轮（历史轮次在系统证据链里查）
+const clientSign = computed(() => [...(sign.value?.steps ?? [])].reverse().find((x) => x.step === 'client') ?? null);
+const labSign = computed(() => [...(sign.value?.steps ?? [])].reverse().find((x) => x.step === 'lab') ?? null);
 
 onMounted(load);
 </script>
@@ -397,6 +429,9 @@ onMounted(load);
 .sign-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 42px; margin-top: 44px; font-size: 13px; }
 .sign-grid p { color: #475569; margin: 10px 0 0; }
 .sign-line { display: inline-block; min-width: 190px; border-bottom: 1px solid #334155; height: 22px; }
+/* 电子签名按纸面比例缩放：太高会把整页顶到第二张，太小又看不清是谁签的 */
+.sign-img-print { display: block; max-width: 220px; height: 52px; object-fit: contain; margin: 6px 0 2px; border-bottom: 1px solid #cbd5e1; }
+.sign-foot { margin: 14px 0 0; font-size: 11px; color: #64748b; }
 
 .labels-paper { width: 900px; }
 .print-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 22px; }

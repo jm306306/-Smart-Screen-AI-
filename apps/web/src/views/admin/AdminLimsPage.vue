@@ -16,6 +16,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
 import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
+import AdminLimsEntrustSign from './AdminLimsEntrustSign.vue';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -106,7 +107,11 @@ const statsLine = computed(() => {
 const treeKey = ref('');
 const selectedEntrustId = ref('');
 const entrustDetail = ref<EntrustDetail | null>(null);
-const entrustDetailTab = ref<'overview' | 'samples' | 'tasks' | 'commerce'>('overview');
+const entrustDetailTab = ref<'overview' | 'samples' | 'tasks' | 'commerce' | 'sign'>('overview');
+/** 明细页签上的签署状态短名：长标签在小页签里挤不下，这里只给结论 */
+function signTabLabel(status: string) {
+  return ({ pending_client: '待客户', pending_lab: '待我方', signed: '已生效', voided: '已作废' } as Record<string, string>)[status] ?? '';
+}
 const detailLoading = ref(false);
 
 const ENT_STATUS_LABEL: Record<string, string> = {
@@ -1276,7 +1281,12 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                   <td><span v-if="e.failCount" class="st-alarm">{{ e.failCount }}</span><span v-else class="muted">0</span></td>
                   <td class="muted">{{ e.dueAt || '—' }}</td>
                   <td><span v-if="e.reportNo" class="mono sm">{{ e.reportNo }}</span><span v-else class="muted">未出</span></td>
-                  <td><span class="badge" :class="progressStatus(e) === 'reported' ? 'st-ok' : 'st-warn'">{{ statusLabel(progressStatus(e)) }}</span></td>
+                  <td>
+                    <span class="badge" :class="progressStatus(e) === 'reported' ? 'st-ok' : 'st-warn'">{{ statusLabel(progressStatus(e)) }}</span>
+                    <span v-if="e.signStatus === 'signed'" class="badge st-ok sign-badge">已签</span>
+                    <span v-else-if="e.signStatus === 'pending_client'" class="badge st-warn sign-badge">待客户签</span>
+                    <span v-else-if="e.signStatus === 'pending_lab'" class="badge st-warn sign-badge">待我方签</span>
+                  </td>
                   <td class="ops" @click.stop>
                     <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${e.id}/print`" target="_blank" rel="noopener">委托书</a>
                   </td>
@@ -1307,6 +1317,10 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
               <button :class="{ on: entrustDetailTab === 'samples' }" @click="entrustDetailTab = 'samples'">样品 <i>{{ entrustDetail?.samples.length ?? 0 }}</i></button>
               <button :class="{ on: entrustDetailTab === 'tasks' }" @click="entrustDetailTab = 'tasks'">检测项 <i>{{ entrustDetail?.tasks.length ?? 0 }}</i></button>
               <button :class="{ on: entrustDetailTab === 'commerce' }" @click="entrustDetailTab = 'commerce'">商务与单据</button>
+              <button :class="{ on: entrustDetailTab === 'sign' }" @click="entrustDetailTab = 'sign'">
+                合同签署
+                <i v-if="selectedEntrust.signStatus && selectedEntrust.signStatus !== 'none'">{{ signTabLabel(selectedEntrust.signStatus) }}</i>
+              </button>
             </div>
 
             <div v-if="detailLoading" class="empty">明细加载中…</div>
@@ -1370,6 +1384,10 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                   <tr v-if="!entrustDetail?.tasks.length"><td colspan="8" class="empty">还没有检测项</td></tr>
                 </tbody>
               </table>
+            </div>
+
+            <div v-else-if="entrustDetailTab === 'sign'" class="detail-body">
+              <AdminLimsEntrustSign :entrust-id="selectedEntrust.id" @changed="load()" @notify="say" />
             </div>
 
             <div v-else class="detail-body dkv">
@@ -2331,6 +2349,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
 .chain-tag.good { color: #4bd6a0; border: 1px solid rgba(60, 190, 140, .4); }
 .chain-tag.bad { color: #ff9a8f; border: 1px solid rgba(220, 90, 80, .5); }
 
+.sign-badge { margin-left: 4px; }
 .toast { position: fixed; right: 22px; bottom: 22px; max-width: 460px; padding: 10px 14px; border-radius: 8px; background: rgba(12, 46, 66, .96); border: 1px solid rgba(56, 179, 224, .6); color: #d9f4ff; font-size: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, .5); z-index: 60; }
 
 @media (max-width: 1100px) { .dash-grid { grid-template-columns: repeat(4, 1fr); } .dash-columns { grid-template-columns: 1fr; } }

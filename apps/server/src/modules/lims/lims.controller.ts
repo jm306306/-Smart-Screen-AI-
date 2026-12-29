@@ -164,6 +164,30 @@ export class LimsController {
     return this.lims.updateEntrust(id, body, this.who(req));
   }
 
+  /** 签署状态与证据链（含双方签名图、快照摘要、是否被改过） */
+  @Get('entrusts/:id/sign')
+  entrustSign(@Param('id') id: string) {
+    return this.lims.entrustSignState(id);
+  }
+
+  /** 发起客户签署：生成签署链接与合同号，等客户在手机上签 */
+  @Post('entrusts/:id/sign/send')
+  sendEntrustSign(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.sendEntrustSign(id, body ?? {}, this.who(req));
+  }
+
+  /** 受理方签署：签名档案 + 登录密码二次校验（与任务签名同一口径） */
+  @Post('entrusts/:id/sign/lab')
+  labSignEntrust(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.labSignEntrust(id, body ?? {}, this.who(req));
+  }
+
+  /** 作废签署：改条款/签错对象时退回，旧链接同时失效 */
+  @Post('entrusts/:id/sign/void')
+  voidEntrustSign(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.voidEntrustSign(id, body ?? {}, this.who(req));
+  }
+
   @Get('tasks')
   tasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
     return this.lims.listTasks(

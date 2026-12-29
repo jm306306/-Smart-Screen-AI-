@@ -164,3 +164,65 @@ http://localhost:5173/#/lims/board
 - 选中任务后前端自动带出样品编号；领用流水表列变为「任务 / 样品」，显示 `task_no` 与样品编号两行
 - 审计 `reagent.consume` 带 `taskId/taskNo`，可按任务归集试剂成本、也可反查「这瓶用在哪个样品的哪个项目」
 - 实测：可用批次 8 条 → 建曲线 `CUR202612290017`（GSB3161-2601 · COD 标准溶液，r=0.999998）；过期批次 400、不存在批次 400、不存在任务 400；UI 建 `CUR202612290018` 成功；领用 0.3 后批次余量 3.1→2.8，流水出现任务号
+
+## 委托合同电子签署验收点（2026-12-29）
+
+### 业务流
+
+`委托单 → 商务与单据（金额/条款/发票）→ 合同签署`：
+
+1. `POST /api/admin/lims/entrusts/:id/sign/send` `{days:1..30}`：没有合同号才补（按编号规则 `contract`，默认 `HTyyyyMMdd0001`），已有合同号不覆盖；生成一次性令牌，返回 `signUrl`；状态 `pending_client`
+2. 客户打开 `#/lims/sign/:token`（免登录），核对合同要素、手写签名、勾同意，`POST /api/public/lims/sign/:token` → 状态 `pending_lab`
+3. `POST /api/admin/lims/entrusts/:id/sign/lab` `{password,reason}`：本人签名档案 + 登录密码二次校验 → 状态 `signed`，写 `sign_hash`
+4. 作废 `POST .../sign/void` `{reason}`：原因至少 4 字，旧令牌立即置空，状态 `voided`；可重新发起
+
+### 状态与约束
+
+- `none / pending_client / pending_lab / signed / voided` 与受理状态 `status` 是两条线，互不覆盖
+- `pending_client / pending_lab / signed` 期间 `PATCH entrusts/:id` 返回 400，商务字段锁定；要改必须作废签署
+- `pending_lab` 时再次 `send` 返回 400（客户已签，不能静默把客户那一步抹掉）；`signed` 时 `send`/`lab` 均 400
+- 客户重复提交 400「当前状态不允许客户签署」；作废后链接 404；过期链接打开返回 `expired:true`，提交 400
+- 客户签署入参校验：姓名 2–20 字、手机号可选但必须 11 位手机号、签名图必须 `data:image/(png|jpeg);base64,` 且 < 700KB、`consent===true`
+
+### 证据链
+
+- 合同快照：合同号/委托号/客户/金额/付款/发票/联系人/报告交付/分包/余样/保存/条款/交期 + 样品编号清单 + 检测项目清单，规范化 JSON 取 sha256
+- `lims_sign.step = client|lab`，`payload_hash` 为快照摘要；`prev_hash/hash` 按 `sha1(prev|payload|signer|time)` 串链
+- `lims_sign` 新增 `ip/ua/meta`：客户 IP、UA、职务、手机号、同意时间、令牌尾号
+- `lims_entrust.sign_hash` 钉住签署时摘要；`GET .../sign` 每次重算当前数据，`snapshotChanged=true` 即"签后改库"
+- 签名图沿用 `lims_sign_profile`（`signatureImage(account)`），与任务签名同一份档案
+
+### 权限
+
+- `lims:entrust:sign` 单独授予实验室主管（`r-lab-mgr`）；普通检测员 `lab01` 实测 403
+- 查看签署状态走 `lims:entrust`；公开接口仅挂在 `/api/public/lims/sign/:token`
+
+### 实测记录（2026-12-29）
+
+| 用例 | 结果 |
+|---|---|
+| 发起（无合同号） | 201，补 `HT202612290001`，返回 `signUrl` |
+| 客户未勾同意 / 未签名 | 400「请先阅读并勾选同意委托条款」/「请先手写签名」 |
+| 客户正常签署 | 201，`pending_lab`，写 `payloadHash` |
+| 客户重复签 | 400「当前状态不允许客户签署」 |
+| 客户签后改金额 | 400「签署流程中，商务信息已锁定」 |
+| 我方错误密码 | 400「密码不正确，签名未生成」 |
+| 我方正常签署 | 201，`signed`，`snapshotChanged=false` |
+| 已生效后再发起 / 再签 | 400 |
+| 作废 | 201，`voided`，旧链接 404 |
+| 直接改库金额后查状态 | `snapshotChanged=true`；改回后 `false` |
+| `lab01` 发起/作废/改商务 | 403（`lims:entrust:sign` / `lims:entrust:update`） |
+| 打印页 | 合同号、双方签名图、签署人、签署时间、证据摘要正常输出 |
+| 浏览器真实手写并提交 | 通过：`lims_sign` 落 `signer_image` 约 13KB、`ip=::1`、`ua` 有值、`hash` 串链，状态转 `pending_lab` |
+
+### 已修的真实缺陷
+
+1. `entrustSnapshot` 取了不存在的 `lims_sample.category_name` → 500；改为 `LEFT JOIN lims_category`。
+2. `pending_lab` 时再次 `send` 会把客户已完成的签名静默重置 → 补 400 拦截。
+3. 多轮签署原先用 `find` 取第一条 → 打印/面板显示已作废的旧签名；改为取最新一轮，时间线标「第 N 轮 / 已作废」。
+4. **客户签署页画布首帧宽度为 0**：`canvas` 初始 `width=1`，手指能画但屏幕上看不见，提交上去是一张 1px 图。改为落笔前 `ensureCanvas()` 兜底 + 挂载后 `requestAnimationFrame` 再校正一次。已在浏览器里真实手写提交验证（签名图 13KB）。
+
+### 演示数据
+
+- `ent-04e4c071 / WT202612280001`：已签生效（第 1 轮作废重签，第 2 轮王敏 + 管理员），用于面板/打印截图
+- `ent-a81f1fe0 / WT202612280029`：`pending_client`，客户链接可直接演示手机签署

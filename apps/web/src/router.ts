@@ -8,6 +8,8 @@ const router = createRouter({
     { path: '/lims/login', component: () => import('./views/admin/LabLogin.vue') },
     // 报告验真页：客户扫码打开，不需要登录，所以放在 /admin/lims 之外
     { path: '/lims/verify', component: () => import('./views/admin/LimsVerify.vue') },
+    // 客户在线签署委托合同：同样不在后台壳里，客户拿手机打开链接就能签
+    { path: '/lims/sign/:token', component: () => import('./views/admin/LimsSign.vue') },
     { path: '/lims/board', component: () => import('./views/admin/LabBoard.vue') },
     // 移动端：现场采样员 / 接样员用手机打开，独立 H5，不与后台同布局
     { path: '/lims/m', component: () => import('./views/mobile/LimsMobile.vue') },

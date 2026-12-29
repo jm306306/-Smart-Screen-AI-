@@ -93,6 +93,37 @@ export interface EntrustRow {
   paidStatus?: 'unpaid' | 'partial' | 'paid'; invoiceStatus?: 'none' | 'issued';
   subcontract?: 'none' | 'partial' | 'full'; subcontractOrg?: string;
   residualSample?: 'return' | 'destroy' | 'storage'; preservation?: string; agreement?: string;
+  signStatus?: EntrustSignStatus; signedAt?: string | null; signVoidReason?: string | null;
+}
+
+/** 委托合同签署状态：none 没发起 / pending_client 等客户 / pending_lab 等我们 / signed 生效 / voided 已作废 */
+export type EntrustSignStatus = 'none' | 'pending_client' | 'pending_lab' | 'signed' | 'voided';
+
+export interface EntrustSignStepRow {
+  step: 'client' | 'lab' | string;
+  signerId: string | null; signerAccount: string | null; signerName: string | null;
+  reason: string | null; payloadHash: string; prevHash: string | null; hash: string;
+  signedAt: string; signerImage: string | null; ip: string | null; ua: string | null;
+  meta: { title?: string; phone?: string; consentAt?: string; contractNo?: string; amount?: number; tokenTail?: string };
+}
+
+export interface EntrustSignState {
+  id: string; no: string; client: string; contractNo: string | null; amount: number;
+  signStatus: EntrustSignStatus; signSentAt: string | null; signedAt: string | null;
+  expiresAt: string | null; expired: boolean; voidReason: string | null;
+  signUrl: string | null; snapshotHash: string | null; currentHash: string; snapshotChanged: boolean;
+  parties: { clientSigned: boolean; labSigned: boolean };
+  steps: EntrustSignStepRow[];
+}
+
+/** 客户签署页能看到的合同要素（不含内部备注、成本、其他客户） */
+export interface PublicSignView {
+  no: string; contractNo: string | null; client: string; amount: number; bizType: string | null;
+  dueAt: string | null; agreement: string | null; contact: string | null; phone: string | null; address: string | null;
+  samples: Array<{ code: string; name: string | null; kind: string | null; category: string | null }>;
+  items: Array<{ id: string; name: string; unit: string | null }>;
+  signStatus: EntrustSignStatus; expired: boolean; canSign: boolean; expiresAt: string | null;
+  signedAt: string | null; signedBy: string | null; voidReason: string | null; snapshotHash: string;
 }
 
 export interface EntrustDetail {
@@ -250,6 +281,19 @@ export const limsApi = {
     req<{ ok: boolean; id: string; changed: number }>(`/api/admin/lims/entrusts/${id}`, {
       method: 'PATCH', body: JSON.stringify(body),
     }),
+  entrustSign: (id: string) => req<EntrustSignState>(`/api/admin/lims/entrusts/${id}/sign`),
+  sendEntrustSign: (id: string, days = 7) =>
+    req<{ ok: boolean; contractNo: string; signStatus: EntrustSignStatus; expiresAt: string; signUrl: string; snapshotHash: string; note: string }>(
+      `/api/admin/lims/entrusts/${id}/sign/send`, { method: 'POST', body: JSON.stringify({ days }) },
+    ),
+  labSignEntrust: (id: string, password: string, reason = '') =>
+    req<{ ok: boolean; signStatus: EntrustSignStatus; signedAt: string; payloadHash: string; hash: string }>(
+      `/api/admin/lims/entrusts/${id}/sign/lab`, { method: 'POST', body: JSON.stringify({ password, reason }) },
+    ),
+  voidEntrustSign: (id: string, reason: string) =>
+    req<{ ok: boolean; signStatus: EntrustSignStatus; reason: string; note: string }>(
+      `/api/admin/lims/entrusts/${id}/sign/void`, { method: 'POST', body: JSON.stringify({ reason }) },
+    ),
   tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
     Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
@@ -892,4 +936,27 @@ export const limsMasterImportApi = {
     ),
   discard: (id: string, reason = '') =>
     req<{ id: string; status: string }>(`/api/admin/lims/imports/${id}/discard`, { method: 'POST', body: JSON.stringify({ reason }) }),
+};
+
+
+/**
+ * 客户签署页（免登录）
+ *
+ * 不能复用上面的 req：它带后台登录态。客户拿手机打开链接时没有账号、也不该有，
+ * 凭证就是 URL 里的令牌本身。
+ */
+async function publicReq<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  let body: any = null;
+  try { body = await res.json(); } catch { /* 非 JSON */ }
+  if (!res.ok) throw new Error(body?.message ?? `HTTP ${res.status}`);
+  return body as T;
+}
+
+export const limsPublicSignApi = {
+  view: (token: string) => publicReq<PublicSignView>(`/api/public/lims/sign/${token}`),
+  submit: (token: string, body: { name: string; title?: string; phone?: string; signatureImage: string; consent: true }) =>
+    publicReq<{ ok: boolean; signStatus: EntrustSignStatus; signedAt: string; payloadHash: string; next: string }>(
+      `/api/public/lims/sign/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+    ),
 };
