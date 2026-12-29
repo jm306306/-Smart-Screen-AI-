@@ -1,0 +1,11 @@
+/*
+ * LIMS 后台统一浅色（2026-12-29）
+ * 背景：element-plus 的 dark css-vars 在 macOS 深色模式下会把原生控件（日期选择、下拉箭头、
+ * 数字微调、滚动条）渲染成深色，页面却是白底，于是出现「白弹窗里套一排黑输入框」。
+ * 这里只把 LIMS 后台范围内的控件强制回浅色外观，不改任何业务页面的深色主题。
+ */
+.admin-shell.laboratory :is(input, select, textarea),
+.admin-shell.laboratory :is(input, select, textarea)::placeholder,
+.sd-mask :is(input, select, textarea) {
+  color-scheme: light;
+}

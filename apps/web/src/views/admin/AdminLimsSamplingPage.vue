@@ -520,7 +520,11 @@ onMounted(load);
 .dialog footer{border-top:1px solid #e4ecf1;border-bottom:0;justify-content:flex-end;gap:8px}
 .dialog-body{padding:16px 18px;display:flex;flex-direction:column;gap:12px;overflow:auto}
 .dialog-body label{font-size:12px;color:#567287;display:flex;flex-direction:column;gap:5px}
-.dialog-body input,.dialog-body select{height:34px;border:1px solid #d1e0e9;border-radius:7px;padding:0 10px;color:#183b55;background:#fff;font-size:13px}
+.dialog-body input,.dialog-body select{height:34px;border:1px solid #d1e0e9;border-radius:7px;padding:0 10px;color:#183b55;background:#fff;font-size:13px;color-scheme:light}
+.dialog-body select{padding-right:30px;appearance:none;-webkit-appearance:none;line-height:normal;
+  background-image:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.4 6 6.4l5-5' fill='none' stroke='%236b8ba5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 10px center}
+.dialog-body select option{color:#183b55;background:#fff}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .checks{display:flex;gap:6px;flex-wrap:wrap}
 .checks.scroll{max-height:112px;overflow:auto;padding:2px}

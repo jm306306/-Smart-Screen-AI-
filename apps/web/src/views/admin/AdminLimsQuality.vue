@@ -455,7 +455,7 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .chip { height: 28px; padding: 0 11px; border-radius: 999px; font-size: 12px; cursor: pointer; background: #f4f9fd; border: 1px solid #d5e5f1; color: #4a6b83; }
 .chip.on { background: #e3f1fb; border-color: #38b3e0; color: #0f5f8d; font-weight: 600; }
 .chip em { font-style: normal; margin-left: 5px; color: #7a97ad; }
-.sel { height: 28px; border-radius: 6px; border: 1px solid #d5e5f1; background: #fff; color: #1c3f58; font-size: 12px; padding: 0 8px; }
+.sel { height: 30px; border-radius: 7px; border: 1px solid #d5e5f1; background: #fff; color: #1c3f58; font-size: 12.5px; padding: 0 9px; color-scheme: light; }
 .sel.wide { width: 100%; }
 .toast { border-radius: 8px; padding: 9px 12px; font-size: 12.5px; border: 1px solid #b9e0f5; background: #eff9ff; color: #0d5a84; }
 .toast.ok { border-color: #bfe3cd; background: #f1fbf5; color: #1f6b45; }
@@ -531,7 +531,12 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .dlg header .x { border: 0; background: none; font-size: 20px; color: #7d9ab5; cursor: pointer; }
 .dlg-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 11px; font-size: 12.5px; color: #33556d; }
 .dlg-body label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #4a6b83; }
-.dlg-body input { height: 30px; border-radius: 7px; border: 1px solid #d5e5f1; padding: 0 9px; font-size: 12.5px; color: #1c3f58; }
+.dlg-body input, .dlg-body select, .dlg-body textarea { height: 30px; border-radius: 7px; border: 1px solid #d5e5f1; padding: 0 9px; font-size: 12.5px; color: #1c3f58; background: #fff; color-scheme: light; font-family: inherit; }
+.dlg-body select { height: 32px; padding: 0 30px 0 10px; line-height: normal; appearance: none; -webkit-appearance: none;
+  background-image: url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.4 6 6.4l5-5' fill='none' stroke='%236b8ba5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 10px center; }
+.dlg-body select option { color: #1c3f58; background: #fff; }
+.dlg-body input:focus, .dlg-body select:focus { outline: 2px solid #cfe4fb; border-color: #7cb3ec; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .hint { margin: 0; font-size: 11.5px; color: #7d9ab5; line-height: 1.5; }

@@ -256,6 +256,18 @@
 
 与"现场派工"的分工：采样排单管"计划与现场确认、采样审核"；现场派工管"派给谁、接单/拒单、到场与完成"，两者共用采样点、车辆、仪器台账，后续批次合并成一个页面。
 
+#### 4.2.9 界面样式约定：白色弹窗 + 浅色控件（2026-12-29）
+
+背景：页面主体已是浅色，但弹窗、按钮、原生控件还留着早期深色主题的写法；macOS 深色模式下再叠加 element-plus 的 dark css-vars，就出现「白弹窗里一排黑输入框」「同一系统里有的弹窗黑、有的白」。
+
+- **弹窗统一白色卡片**：`.modal` / `.dlg` 一律 `#fff` + `1px #dfe8f1` + 12px 圆角 + 轻投影；标题 `#102f49`，页脚 `#fbfdff`，遮罩 `rgba(15,23,42,.45)`。报告预览不再套深色壳，改为白壳 + 浅灰纸张区 `#eef2f7`。
+- **控件统一浅色**：输入框、下拉、文本域一律白底 + `#d5e5f1` 描边，并显式声明 `color-scheme: light`。新增 `apps/web/src/styles/lims-light.css`，只在 `.admin-shell.laboratory` 与样品档案抽屉范围内生效，把原生控件（日期选择器、下拉箭头、数字微调、滚动条）拉回浅色，不改大屏与其它工业后台的深色主题。
+- **按钮**：默认白底描边，主操作 `#2563eb`，危险操作红描边；表格行内按钮用 `#f8fbff` 浅底，避免白页上出现一排深灰块。
+- **下拉不裁切**：统一下拉高度 32px、`padding: 0 30px 0 10px`、关闭原生外观改用内联 SVG 箭头，并清掉与 `height` 冲突的通用 `padding: 6px 9px`。此前「委托单 / 采样负责人 / 车辆」下拉正是被这组 padding 撑高 12px，文字下沿被裁、看起来像被下一行盖住。
+- **附件弹窗**：改为「说明条 + 虚线拖拽区 + 已归档列表」三段。每件附件显示类型徽标（IMG/PDF/XLS/DOC/TXT）、文件名、大小、上传人、时间、sha256 首尾各 8 位；右侧「查看 / 复核哈希」，复核结论用绿/红胶囊直接落在行内；支持拖拽上传，点选与拖拽共用同一条上传逻辑。
+
+审计口径：CDP 把 `prefers-color-scheme` 强制为 `dark` 后逐页扫描 14 个 LIMS 页面（dashboard / entrusts / samples / tasks / reports / jobs / quality / sampling / resources / reagents / numbering / master-import / import / audit），检查每个 input / select / textarea 的背景亮度与 `color-scheme`，以及 `.modal` / `.dlg` / `.drawer` / `.panel` / `.rpt-shell` 的表面色。修复前 9 个页面存在深色控件（检测任务页 201 个），修复后 14 页全部 `bad=0 panels=0`。
+
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
 **先说清楚**：`SSAI_DB_DRIVER=postgres` 目前只影响"部署自检"的显示（会显示"postgres · 已配置"并判绿），**代码里没有 PG 驱动**。真正切库要改 `DatabaseService` 的实现。这一点必须在报价/交付时说清楚，不能拿环境变量当承诺。

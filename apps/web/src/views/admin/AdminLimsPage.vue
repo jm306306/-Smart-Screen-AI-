@@ -371,10 +371,19 @@ async function openAttach(t: TaskRow) {
   }
 }
 
-async function onAttachFile(ev: Event) {
-  const input = ev.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
+/** 按扩展名给附件一个可读的类型标签：照片/PDF/表格/文本各有颜色。 */
+function fileKind(name: string): string {
+  const ext = (name.split('.').pop() ?? '').toLowerCase();
+  if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'webp', 'heic'].includes(ext)) return 'IMG';
+  if (ext === 'pdf') return 'PDF';
+  if (['xls', 'xlsx', 'csv'].includes(ext)) return 'XLS';
+  if (['doc', 'docx'].includes(ext)) return 'DOC';
+  if (['txt', 'log'].includes(ext)) return 'TXT';
+  return (ext || 'FILE').slice(0, 3).toUpperCase();
+}
+
+/** 单文件上传：算 sha256 → 入库 → 回读列表。拖拽和点选都走这里。 */
+async function uploadAttach(file: File) {
   att.error = '';
   att.busy = true;
   try {
@@ -385,8 +394,19 @@ async function onAttachFile(ev: Event) {
     att.error = e?.message ?? '上传失败';
   } finally {
     att.busy = false;
-    input.value = '';
   }
+}
+
+async function onAttachFile(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) await uploadAttach(file);
+  input.value = '';
+}
+
+async function onAttachDrop(ev: DragEvent) {
+  const file = ev.dataTransfer?.files?.[0];
+  if (file) await uploadAttach(file);
 }
 
 async function verifyAttach(id: string) {
@@ -1471,37 +1491,59 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
     </div>
 
     <!-- 原始记录 / 附件 -->
-      <div v-if="att.open" class="mask" @click.self="att.open = false">
+    <div v-if="att.open" class="mask" @click.self="att.open = false">
       <div class="modal att-modal">
-        <header><b>原始记录 / 附件</b><span class="muted sm">{{ att.label }}</span><span class="grow" /><button class="x" @click="att.open = false">×</button></header>
-        <div class="att-body">
-          <div class="att-tip">谱图、滴定原始记录、现场照片都可以传；单个 ≤ 8MB。上传即算 sha256，复核时重算对比，改一个字节都对不上。</div>
-          <p v-if="att.error" class="err">{{ att.error }}</p>
-          <div class="att-actions">
-            <label class="btn mini" :class="{ disabled: att.busy }">
-              选择文件上传
-              <input type="file" hidden :disabled="att.busy" @change="onAttachFile" />
-            </label>
-            <span v-if="att.busy" class="muted sm">处理中…</span>
-            <span class="grow" />
-            <span class="muted sm">{{ att.rows.length }} 件</span>
+        <header>
+          <div class="att-head">
+            <b>原始记录 / 附件</b>
+            <span class="att-sub">{{ att.label }}</span>
           </div>
-          <div v-if="!att.rows.length" class="empty sm">这件任务还没有附件</div>
-          <div v-for="a in att.rows" :key="a.id" class="att-row">
+          <button class="x" @click="att.open = false">×</button>
+        </header>
+        <div class="att-body">
+          <p v-if="att.error" class="err sm"><span>{{ att.error }}</span></p>
+          <div class="att-tip"><b>防篡改归档</b>谱图、滴定原始记录、现场照片都可以传，单件 ≤ 8MB；上传即算 sha256，复核时重算比对，改一个字节都对不上。</div>
+
+          <label class="att-drop" :class="{ busy: att.busy }" @dragover.prevent @drop.prevent="onAttachDrop">
+            <input type="file" hidden :disabled="att.busy" @change="onAttachFile" />
+            <span class="att-drop-ico">＋</span>
+            <b>{{ att.busy ? '正在上传并计算 sha256…' : '拖文件到这里，或点击选择' }}</b>
+            <span class="att-drop-sub">照片 / PDF / Excel / CSV / TXT，单件 ≤ 8MB</span>
+          </label>
+
+          <div class="att-list-head">
+            <b>已归档</b>
+            <span class="att-count">{{ att.rows.length }} 件</span>
+            <span class="grow" />
+            <span class="att-note">复核不通过的文件，出报告时会被拦下</span>
+          </div>
+
+          <div v-if="!att.rows.length" class="att-empty">
+            <b>这件任务还没有附件</b>
+            <span>上游的谱图、原始记录先传上来，复核和评审才有据可查</span>
+          </div>
+
+          <div v-for="a in att.rows" :key="a.id" class="att-card">
+            <span class="att-ico" :class="'ext-' + fileKind(a.name).toLowerCase()">{{ fileKind(a.name) }}</span>
             <div class="att-main">
-              <b>{{ a.name }}</b>
-              <div class="muted sm">{{ kb(a.size) }} · {{ a.uploader }} · {{ a.createdAt }}<span v-if="a.note"> · {{ a.note }}</span></div>
-              <div class="mono sm att-hash" :title="a.sha256">sha256 {{ shortHash(a.sha256) }}</div>
+              <div class="att-name"><b :title="a.name">{{ a.name }}</b><span class="att-size">{{ kb(a.size) }}</span></div>
+              <div class="att-meta">{{ a.uploader }} · {{ a.createdAt }}<span v-if="a.note"> · {{ a.note }}</span></div>
+              <div class="att-hash mono" :title="a.sha256">sha256 {{ shortHash(a.sha256) }}</div>
             </div>
             <div class="att-ops">
+              <span v-if="att.verdicts[a.id]" class="att-verdict" :class="{ bad: !att.verdicts[a.id].ok }" :title="att.verdicts[a.id].reason">
+                {{ att.verdicts[a.id].ok ? '✓ 一致' : '✗ 不一致' }}
+              </span>
               <a class="btn mini ghost" :href="limsApi.attachUrl(a.id)" target="_blank" rel="noopener">查看</a>
               <button class="btn mini" :disabled="att.busy" @click="verifyAttach(a.id)">复核哈希</button>
             </div>
-            <div v-if="att.verdicts[a.id]" class="att-verdict" :class="{ bad: !att.verdicts[a.id].ok }">
-              {{ att.verdicts[a.id].ok ? '✓ 一致' : '✗ 不一致' }} · {{ att.verdicts[a.id].reason }}
-            </div>
           </div>
         </div>
+        <footer>
+          <span class="att-foot">附件落盘在数据库旁的 lims-attach/，备份时一起打包</span>
+          <span class="grow" />
+          <button class="btn ghost" @click="att.open = false">关闭</button>
+        </footer>
       </div>
     </div>
 
@@ -2199,18 +2241,120 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .calc-verdict.na b,.calc-verdict.na span{color:#7c8ea0}
 .tag-lod{font-size:11px;padding:1px 6px;border-radius:10px;background:#fff4e5;color:#a15c00}
 .calc-steps{margin:0 0 8px;padding-left:18px;font-size:12.5px;line-height:1.9;color:#33475b}
-.att-modal{width:660px}
-.att-modal header{gap:10px}
-.att-body{max-height:60vh;overflow:auto;padding:2px 2px 8px}
-.att-tip{font-size:12px;color:#5b6b7b;background:#eef4f8;border-radius:6px;padding:8px 10px;margin-bottom:10px;line-height:1.6}
-.att-actions{display:flex;align-items:center;gap:10px;margin-bottom:10px}
-.att-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;padding:9px 10px;border:1px solid #dde6ee;border-radius:8px;margin-bottom:8px}
-.att-main b{font-size:13px}
-.att-hash{color:#7c8ea0;word-break:break-all}
-.att-ops{display:flex;gap:6px}
+.att-modal{width:680px}
 .btn.disabled{opacity:.55;pointer-events:none}
-.att-verdict{grid-column:1/-1;font-size:11.5px;color:#2f8a63}
-.att-verdict.bad{color:#b3261e;font-weight:600}
+
+/* 附件弹窗：白色卡片 + 拖拽区 + 文件行，和其余弹窗同一套视觉 */
+.att-head{display:flex;align-items:baseline;gap:10px;min-width:0}
+.att-sub{font-size:12px;color:#64748b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att-body{padding:14px 16px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.att-tip{font-size:12px;line-height:1.65;color:#45627a;background:#f4f8fc;border:1px solid #e2ebf3;border-radius:8px;padding:9px 11px}
+.att-tip b{display:inline-block;margin-right:6px;color:#0b5cad;font-size:12px}
+.att-drop{display:flex;flex-direction:column;align-items:center;gap:4px;padding:20px 12px;border:1px dashed #bfd4e6;border-radius:10px;background:#fbfdff;cursor:pointer;transition:border-color .15s,background .15s}
+.att-drop:hover{border-color:#7cb3ec;background:#f5faff}
+.att-drop.busy{opacity:.7;pointer-events:none}
+.att-drop-ico{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;background:#eaf3fe;color:#2563eb;font-size:18px;font-weight:600}
+.att-drop b{font-size:13px;color:#10314b}
+.att-drop-sub{font-size:11.5px;color:#8297a9}
+.att-list-head{display:flex;align-items:center;gap:8px;font-size:12px;color:#64748b}
+.att-list-head b{font-size:13px;color:#10314b}
+.att-count{font-size:11px;padding:1px 8px;border-radius:999px;background:#eef4f8;color:#45627a}
+.att-note{font-size:11.5px;color:#8297a9}
+.att-empty{display:flex;flex-direction:column;align-items:center;gap:4px;padding:26px 12px;border:1px dashed #e2ebf3;border-radius:10px;background:#fbfdff;color:#8297a9;font-size:12px}
+.att-empty b{font-size:13px;color:#45627a}
+.att-card{display:flex;align-items:flex-start;gap:12px;padding:11px 12px;border:1px solid #e2ebf3;border-radius:10px;background:#fff}
+.att-card:hover{border-color:#cddff0;box-shadow:0 2px 8px rgba(15,42,66,.05)}
+.att-ico{flex:0 0 auto;width:38px;height:44px;display:grid;place-items:center;border-radius:6px;font-size:10.5px;font-weight:700;letter-spacing:.02em;background:#eef4f8;color:#45627a}
+.att-ico.ext-img{background:#e8f7ef;color:#1f6b45}
+.att-ico.ext-pdf{background:#fff1f0;color:#b42318}
+.att-ico.ext-xls{background:#ecf8f1;color:#1f7a4d}
+.att-ico.ext-doc{background:#eef4fe;color:#1d4ed8}
+.att-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.att-name{display:flex;align-items:baseline;gap:8px;min-width:0}
+.att-name b{font-size:13px;color:#10314b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.att-size{flex:none;font-size:11px;color:#8297a9}
+.att-meta{font-size:11.5px;color:#64748b}
+.att-hash{font-size:11px;color:#94a3b8;word-break:break-all}
+.att-ops{display:flex;align-items:center;gap:6px;flex:none;padding-top:2px}
+.att-verdict{font-size:11px;padding:2px 8px;border-radius:999px;background:#eaf7f0;color:#1f6b45;border:1px solid #bfe3cd;white-space:nowrap}
+.att-verdict.bad{background:#fff1f0;color:#b42318;border-color:#f2c9cf;font-weight:600}
+.att-foot{font-size:11.5px;color:#8297a9}
+
+/* ── 弹窗统一为白色卡片（检测任务/质量/报告等共用） ── */
+.page .mask{background:rgba(15,23,42,.45)}
+.page .modal{background:#fff;border:1px solid #dfe8f1;border-radius:12px;box-shadow:0 20px 50px rgba(15,23,42,.22);color:#1e293b}
+.page .modal header{padding:13px 16px;border-bottom:1px solid #eef2f7;gap:10px}
+.page .modal header b{font-size:14px;color:#102f49}
+.page .modal .x{color:#94a3b8;font-size:20px;line-height:1}
+.page .modal .x:hover{color:#334155}
+.page .modal footer{padding:11px 16px;border-top:1px solid #eef2f7;background:#fbfdff}
+.page .modal .body{padding:14px 16px;gap:11px}
+.page .modal :is(.muted,.dim){color:#7b8ea3}
+.page .modal .empty{color:#94a3b8}
+.page .modal .field{color:#4a6b83;font-size:11.5px}
+.page .modal .inp{background:#fff;border:1px solid #d5e5f1;color:#14304a;color-scheme:light}
+.page .modal .inp:focus{outline:2px solid #cfe4fb;border-color:#7cb3ec}
+.page .modal .hint-line{background:#f4f8fc;border:1px solid #e2ebf3;color:#55708a}
+.page .modal .kv{background:#f8fafc;border:1px solid #e6edf4}
+.page .modal .kv span{color:#7b8ea3}
+.page .modal .kv b{color:#1e293b}
+.page .modal .err{background:#fff5f5;border:1px solid #f3c9c9;color:#b42318}
+.page .modal .err button{color:#b42318}
+.page .modal .tag{color:#45627a;border-color:#dbe7f1;background:#f8fafc}
+.page .modal .qc-kind{background:#fff;border:1px solid #d6e3ef;color:#45627a}
+.page .modal .qc-kind.on{background:#eaf3fe;border-color:#7cb3ec;color:#0b5cad;font-weight:600}
+.page .modal .qc-result.ok{background:#f1fbf5;border:1px solid #bfe3cd;color:#1f6b45}
+.page .modal .qc-result.bad{background:#fff5f6;border:1px solid #f2c9cf;color:#a83242}
+.page .modal .qc-hist{border-top:1px dashed #e2ebf3}
+.page .modal .qc-hist-head{color:#334155}
+.page .modal .qc-hist-row{background:#f8fafc}
+.page .modal .gen-item{background:#fbfdff;border:1px solid #dbe7f1;color:#23445e}
+.page .modal .gen-item.on{background:#eff7ff;border-color:#7cb3ec}
+.page .modal .gen-cli{color:#102f49}
+.page .modal .gen-cnt{color:#b36b00}
+.page .modal .gen-cnt.ok{color:#1f6b45}
+.page .modal .gen-cnt.rep{color:#64748b}
+.page .modal .block-note{color:#b45309}
+.page .modal .route-history{border-bottom:1px solid #e6edf4}
+.page .modal .history-title{color:#3f5e77}
+.page .modal .route-dot{background:#94a3b8}
+.page .modal .sign-body{border-left:1px solid #e6edf4}
+.page .modal .sign-top b{color:#102f49}
+.page .modal .sign-top span{color:#556b80}
+.page .modal .sign-reason{color:#3f5e77}
+.page .modal .chain-tag.good{color:#1f6b45;border-color:#bfe3cd}
+.page .modal .chain-tag.bad{color:#a83242;border-color:#f2c9cf}
+.page .modal .sig-note{color:#556b80}
+.page .modal .sig-note b{color:#102f49}
+.page .modal .pad-wrap{border-color:#cddff0}
+.page .modal .sign-stamp{border-color:#e2ebf3}
+.page .modal .sign-stamp > span{color:#64748b}
+.page .modal .calc-out{border-color:#e2ebf3}
+.page .modal .badge.st-ok{color:#1f6b45;background:#eaf7f0;border-color:#bfe3cd}
+.page .modal .badge.st-warn{color:#8a5a00;background:#fff7e6;border-color:#f0d9a8}
+.page .modal .badge.st-alarm{color:#a83242;background:#fff1f0;border-color:#f2c9cf}
+
+/* 浅色页里的按钮：白底描边，主操作用蓝，危险操作红描边 */
+.page .btn{background:#fff;border:1px solid #cfe0ee;color:#155f8d;font-weight:500}
+.page .btn:hover{background:#f2f8fe;border-color:#9dc6e6;color:#0b4d75}
+.page .btn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+.page .btn.primary:hover{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+.page .btn.ghost{background:#fff;border-color:#dbe7f1;color:#3f5e77}
+.page .btn.ghost:hover{background:#f6faff;color:#155f8d}
+.page .btn.danger{background:#fff;border-color:#f0c8cd;color:#b42318}
+.page .btn.danger:hover{background:#fff5f6;border-color:#e7aab2;color:#9f1f16}
+.page .btn.mini{background:#f8fbff;border-color:#dbe7f1;color:#1a5c86}
+.page .btn.mini:hover{background:#eef6ff;border-color:#9dc6e6;color:#0b4d75}
+.page .btn:disabled,.page .btn:disabled:hover{background:#f6f8fa;border-color:#e6edf4;color:#a8b8c6;opacity:1}
+
+/* 报告预览：白底 + 浅灰纸张区，不再套深色壳 */
+.page .rpt-shell{background:#fff;border:1px solid #dfe8f1}
+.page .rpt-head{border-bottom:1px solid #eef2f7}
+.page .rpt-head b{color:#102f49}
+.page .paper-scroll{background:#eef2f7;padding:22px}
+.page .rpt-loading{color:#64748b}
+.page .rpt-actions{border-top:1px solid #eef2f7}
+.page .paper{box-shadow:0 6px 22px rgba(15,23,42,.12)}
 .p-photos{margin-top:10px;font-size:10.5px;color:#5b6b7b}
 .p-photos>b{display:block;font-size:11px;color:#1b2a3a;margin-bottom:6px}
 .p-photos-row{display:flex;gap:8px;flex-wrap:wrap}
