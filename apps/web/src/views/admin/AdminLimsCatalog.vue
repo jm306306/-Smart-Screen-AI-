@@ -49,10 +49,10 @@ const routeMap: Record<string, string> = {
   'reagent-confirm': '/admin/lims/reagents',
   'data-import': '/admin/lims/master-import',
   numbering: '/admin/lims/numbering',
-  'system-menu': '/admin/system/configs',
-  roles: '/admin/system/roles',
-  dictionaries: '/admin/system/dicts',
-  'login-log': '/admin/system/audit',
+  'system-menu': '/admin/lims/system/configs',
+  roles: '/admin/lims/system/roles',
+  dictionaries: '/admin/lims/system/dicts',
+  'login-log': '/admin/lims/system/audit',
 };
 
 const catalog = computed(() => boot.value?.limsCatalog ?? []);

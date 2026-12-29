@@ -40,10 +40,11 @@ export class AdminController {
   }
 
   @Get('bootstrap')
-  bootstrap(@Query('role') role?: string, @Req() req?: any) {
+  bootstrap(@Query('role') role?: string, @Query('product') product?: string, @Req() req?: any) {
     // 菜单与权限必须以会话角色为准：HR 专员登录时不能按 admin 全量下发，否则侧边栏会出现他点不动的页面
     const roleCode = req?.user?.role ?? role ?? 'admin';
-    return this.admin.bootstrap(roleCode, req?.user);
+    // product=lims：LIMS 产品的独立后台壳只拿 LIMS 菜单；不传则按平台中台出菜单，二者互不混排
+    return this.admin.bootstrap(roleCode, req?.user, product === 'lims' ? 'lims' : 'ssai');
   }
 
   @Get('alarms')

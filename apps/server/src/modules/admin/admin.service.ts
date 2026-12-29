@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
-import { DOMAINS, LIMS_MENU_CATALOG, allMenus, allPerms, ALARM_DOMAIN, DEVICE_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
+import { DOMAINS, LIMS_DOMAIN, LIMS_MENU_CATALOG, allMenus, allPerms, ALARM_DOMAIN, DEVICE_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
 
 const TENANT = 'local-bjgd';
 const HOUR = 3600_000;
@@ -525,20 +525,30 @@ export class AdminService implements OnModuleInit {
    * 登录人取自会话：多账号演示时右上角写死"系统管理员"会让"提交人不能审自己"
    * 这条规则在界面上看不出所以然。
    */
-  bootstrap(roleCode = 'admin', viewer?: { sub?: string; name?: string; perms?: string[]; dataScope?: string; deptId?: string; deptName?: string }) {
+  bootstrap(
+    roleCode = 'admin',
+    viewer?: { sub?: string; name?: string; perms?: string[]; dataScope?: string; deptId?: string; deptName?: string },
+    product: 'ssai' | 'lims' = 'ssai',
+  ) {
     // 菜单以会话权限为准：部门主管这类角色的 code 和 role 不是一一对应，
     // 再按 role 反查角色表会把菜单放大成全集。
     const role = this.db.get<{ perms: string }>('SELECT perms FROM admin_role WHERE code = ?', roleCode);
     const perms = new Set<string>(
       Array.isArray(viewer?.perms) ? viewer!.perms! : role ? (JSON.parse(role.perms) as string[]) : allPerms(),
     );
-    const menus = allMenus().filter((m) => perms.has(m.perm));
+    // 两个产品各自出菜单：SSAI 中台不出 LIMS 域；LIMS 只出 LIMS 域 + 共用的系统管理（用户/角色/字典/日志），并归入"系统设置"分组
+    const systemDomain = DOMAINS.find((d) => d.key === 'system')!;
+    const source = product === 'lims'
+      ? [...LIMS_DOMAIN.menus, ...systemDomain.menus.map((m) => ({ ...m, group: '系统设置', path: m.path.replace('/admin/system/', '/admin/lims/system/') }))]
+      : DOMAINS.filter((d) => d.key !== 'lims').flatMap((d) => d.menus);
+    const menus = source.filter((m) => perms.has(m.perm));
     const groups = [...new Set(menus.map((m) => m.group))];
     const menuTree = groups.map((g) => ({ group: g, items: menus.filter((m) => m.group === g) }));
     const dicts: Record<string, Array<{ value: string; label: string; color?: string }>> = {};
     for (const d of DOMAINS) for (const dict of d.dictionaries) dicts[dict.key] = dict.items;
     return {
-      productName: 'Smart-Screen-AI 工业可视化中台',
+      product,
+      productName: product === 'lims' ? '屏智 LIMS 实验室信息管理系统' : 'Smart-Screen-AI 工业可视化中台',
       user: {
         id: viewer?.sub ?? 'u-admin',
         name: viewer?.name ?? '系统管理员',
@@ -550,7 +560,7 @@ export class AdminService implements OnModuleInit {
         deptName: viewer?.deptName ?? '',
       },
       menuTree,
-      limsCatalog: LIMS_MENU_CATALOG,
+      limsCatalog: product === 'lims' ? LIMS_MENU_CATALOG : undefined,
       domains: DOMAINS,
       dicts,
       counts: this.counts(),

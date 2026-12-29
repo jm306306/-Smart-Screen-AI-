@@ -27,7 +27,7 @@ async function login() {
     useAuthStore().logout();
     sessionStorage.removeItem('inner_business_token');
     const next = String(route.query.next || '');
-    await router.replace(next === '/lims/board' || /^\/admin\/lims\/[a-z]+$/.test(next) ? next : '/admin/lims/dashboard');
+    await router.replace(next === '/lims/board' || /^\/admin\/lims\/[a-z]+(\/[a-z]+)?$/.test(next) ? next : '/admin/lims/dashboard');
   } catch (e) { error.value = e instanceof Error ? e.message : '请检查服务连接'; }
   finally { password.value = ''; busy.value = false; }
 }

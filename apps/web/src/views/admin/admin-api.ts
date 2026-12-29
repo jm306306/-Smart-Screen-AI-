@@ -33,6 +33,7 @@ export interface DomainDef {
   sources: Array<{ name: string; protocol: string; note: string }>;
 }
 export interface Bootstrap {
+  product?: 'ssai' | 'lims';
   productName: string;
   user: { id: string; name: string; role: string; perms: string[]; dataScope?: 'all' | 'dept'; deptId?: string; deptName?: string };
   menuTree: Array<{ group: string; items: DomainDef['menus'] }>;
@@ -42,20 +43,28 @@ export interface Bootstrap {
   counts: { alarm: { total: number; active: number; l1: number; today: number }; cameras: { total: number; online: number } };
 }
 
-let cache: Bootstrap | null = null;
+/** 两个产品各自缓存：SSAI 中台与 LIMS 后台拿到的菜单树不同，不能共用一份 */
+const cacheByProduct: Partial<Record<'ssai' | 'lims', Bootstrap>> = {};
+
+function currentProduct(): 'ssai' | 'lims' {
+  return location.hash.startsWith('#/admin/lims') ? 'lims' : 'ssai';
+}
 
 export async function getBootstrap(force = false): Promise<Bootstrap> {
-  if (cache && !force) return cache;
-  const token = location.hash.startsWith('#/admin/lims') ? '' : useScreenStore().token;
-  const res = await fetch('/api/admin/bootstrap', {
+  const product = currentProduct();
+  const cached = cacheByProduct[product];
+  if (cached && !force) return cached;
+  // LIMS 后台用会话 Cookie 鉴权（独立登录页），不带大屏的 Bearer token
+  const token = product === 'lims' ? '' : useScreenStore().token;
+  const res = await fetch(`/api/admin/bootstrap?product=${product}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) throw new Error(`bootstrap ${res.status}`);
-  cache = (await res.json()) as Bootstrap;
-  return cache;
+  cacheByProduct[product] = (await res.json()) as Bootstrap;
+  return cacheByProduct[product]!;
 }
 
-export function clearBootstrap() { cache = null; }
+export function clearBootstrap() { cacheByProduct.ssai = undefined; cacheByProduct.lims = undefined; }
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {

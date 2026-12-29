@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getBootstrap, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
 import { getProject } from './studio-api';
@@ -110,85 +110,14 @@ onMounted(async () => {
 
 onBeforeUnmount(() => { if (bellTimer) clearInterval(bellTimer); });
 
-const lab = computed(() => route.path.startsWith('/admin/lims/'));
-
-/* ---------- 多页签：LIMS 后台按经典工作台习惯，开过的页面留在页签条上 ---------- */
-type LimsTab = { path: string; title: string };
-const TABS_KEY = 'lims_tabs';
-const tabs = ref<LimsTab[]>([]);
-const tabPath = computed(() => route.path);
-
-function loadTabs() {
-  try {
-    const raw = sessionStorage.getItem(TABS_KEY);
-    const arr = raw ? (JSON.parse(raw) as LimsTab[]) : [];
-    tabs.value = Array.isArray(arr) ? arr.filter((t) => t && typeof t.path === 'string' && t.path.startsWith('/admin/lims/')) : [];
-  } catch { tabs.value = []; }
-}
-function saveTabs() {
-  try { sessionStorage.setItem(TABS_KEY, JSON.stringify(tabs.value)); } catch { /* 隐私模式下失败也不影响用 */ }
-}
-function menuTitle(path: string) {
-  for (const g of boot.value?.menuTree ?? []) {
-    const hit = g.items.find((m) => m.path === path);
-    if (hit) return hit.title;
-  }
-  return (route.meta?.title as string) ?? '页面';
-}
-function pushTab(path: string) {
-  if (!path.startsWith('/admin/lims/')) return;
-  if (path.endsWith('/print')) return;
-  if (tabs.value.some((t) => t.path === path)) return;
-  tabs.value = [...tabs.value, { path, title: boot.value ? menuTitle(path) : ((route.meta?.title as string) ?? '页面') }];
-  saveTabs();
-}
-function closeTab(path: string) {
-  const idx = tabs.value.findIndex((t) => t.path === path);
-  if (idx < 0) return;
-  const next = tabs.value.filter((t) => t.path !== path);
-  tabs.value = next;
-  saveTabs();
-  if (path === tabPath.value) {
-    const fallback = next[idx - 1] ?? next[idx] ?? next[next.length - 1];
-    void router.push(fallback ? fallback.path : '/admin/lims/dashboard');
-  }
-}
-function reloadTabs() {
-  // 菜单加载完后把占位标题换成菜单标题，避免刷新后页签显示 route.meta 的旧名
-  if (!boot.value) return;
-  let changed = false;
-  tabs.value = tabs.value.map((t) => {
-    const title = menuTitle(t.path);
-    if (title !== t.title) changed = true;
-    return { ...t, title };
-  });
-  if (changed) saveTabs();
-}
-
-watch(
-  () => route.path,
-  (p) => { if (p.startsWith('/admin/lims/')) pushTab(p); },
-);
-watch(boot, () => reloadTabs());
-
-// 页面栈恢复：必须在 tabs/loadTabs 定义之后执行，否则命中 TDZ 直接白屏
-loadTabs();
-if (route.path.startsWith('/admin/lims/')) pushTab(route.path);
-async function exitLab() {
-  const res = await fetch('/api/auth/logout', { method: 'POST' });
-  if (res.ok) location.replace(location.pathname + '#/lims/login');
-}
 const visibleGroups = computed(() => {
   const groups = boot.value?.menuTree ?? [];
-  // LIMS 后台：一级分组按业务流转顺序排列；三级能力（页签/抽屉）不进左侧。
-  // 顺序在服务端 menus 数组里定义，这里只决定"显示哪些组"。
-  if (lab.value) {
-    const order = ['总览', '委托管理', '采样管理', '样品管理', '检测管理', '报告管理', '资源管理', '系统设置'];
-    return groups.filter(g => order.includes(g.group)).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
-  }
+  // 这里只有 SSAI 中台自己的菜单：LIMS 是独立产品（LimsLayout），服务端 product=ssai 不再下发 LIMS 菜单
   // 项目上下文里隐藏平台级的化工报警/视频中心，避免和项目业务页面混在一起
   return projectId.value ? groups.filter((g) => !['报警中心', '视频中心'].includes(g.group)) : groups;
 });
+/** 账号有 LIMS 权限时，中台侧栏底部给一个 LIMS 产品入口；LIMS 菜单本身不在这里出现 */
+const hasLims = computed(() => (boot.value?.user.perms ?? []).some((p) => p.startsWith('lims:')));
 const title = computed(() => (route.meta?.title as string) ?? '管理后台');
 const counts = computed(() => boot.value?.counts);
 /** 后台 → 前台：项目页携带上下文返回；其它页面回大屏首页 */
@@ -203,29 +132,21 @@ const returnTo = computed(() => {
 </script>
 
 <template>
-  <div class="admin-shell" :class="{ laboratory: lab }">
+  <div class="admin-shell">
     <aside class="ad-side">
       <div class="brand">
         <span class="brand-mark" />
         <div>
-          <b>{{ lab ? '屏智 LIMS' : 'SSAI 管理中台' }}</b>
-          <small>{{ lab ? '实验室信息管理系统' : '工业可视化后台' }}</small>
+          <b>SSAI 管理中台</b>
+          <small>工业可视化后台</small>
         </div>
       </div>
 
-      <RouterLink v-if="!lab || boot?.user.role === 'admin'" to="/admin" class="side-item home" :class="{ on: route.path === '/admin' }">
+      <RouterLink to="/admin" class="side-item home" :class="{ on: route.path === '/admin' }">
         <i class="ico" />总览
       </RouterLink>
 
-      <template v-if="boot && lab && boot.limsCatalog?.length">
-        <RouterLink to="/admin/lims/catalog" class="side-item catalog-entry" :class="{ on: route.path === '/admin/lims/catalog' }"><i class="ico" />产品目录与闭环</RouterLink>
-        <details v-for="g in boot.limsCatalog" :key="g.key" class="side-group catalog-side-group" :open="g.children.some(m => m.key === route.query.item) || undefined">
-          <summary class="group-title catalog-summary">{{ g.title }}</summary>
-          <RouterLink v-for="m in g.children" :key="m.key" :to="{ path: '/admin/lims/catalog', query: { item: m.key } }" class="side-item catalog-side-item" :class="{ on: route.path === '/admin/lims/catalog' && route.query.item === m.key }"><i class="ico" /><span>{{ m.title }}</span><em :class="['catalog-status', m.status]">{{ m.status === 'ready' ? '已用' : m.status === 'partial' ? '部分' : '规划' }}</em></RouterLink>
-        </details>
-        <div class="group-title">已授权业务入口</div>
-      </template>
-      <template v-else-if="boot">
+      <template v-if="boot">
         <div v-for="g in visibleGroups" :key="g.group" class="side-group">
           <div class="group-title">{{ g.group }}</div>
           <RouterLink v-for="m in g.items" :key="m.key" :to="m.path" class="side-item" :class="{ on: route.path === m.path }">
@@ -253,9 +174,9 @@ const returnTo = computed(() => {
       </div>
 
       <div class="side-foot">
-        <RouterLink v-if="!lab" :to="projectId ? { path: '/help', query: { projectId, tenantId: route.query.tenantId } } : '/help'" class="side-item"><i class="ico" />帮助中心</RouterLink>
-        <RouterLink v-if="lab" to="/lims/board" class="side-item">运营大屏 ↗</RouterLink>
-        <RouterLink v-else :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
+        <RouterLink v-if="hasLims" to="/admin/lims/dashboard" class="side-item product-link"><i class="ico" />LIMS 实验室系统 ↗</RouterLink>
+        <RouterLink :to="projectId ? { path: '/help', query: { projectId, tenantId: route.query.tenantId } } : '/help'" class="side-item"><i class="ico" />帮助中心</RouterLink>
+        <RouterLink :to="returnTo" class="side-item"><i class="ico" />返回大屏</RouterLink>
       </div>
     </aside>
 
@@ -306,26 +227,12 @@ const returnTo = computed(() => {
               </button>
             </div>
           </div>
-          <span v-if="counts && !projectId && !lab" class="pill warn">未确认 {{ counts.alarm.active }}</span>
-          <span v-if="counts && !projectId && !lab" class="pill">L1 {{ counts.alarm.l1 }}</span>
-          <button v-if="lab" class="pill" style="cursor:pointer" @click="exitLab">退出登录</button><span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
+          <span v-if="counts && !projectId" class="pill warn">未确认 {{ counts.alarm.active }}</span>
+          <span v-if="counts && !projectId" class="pill">L1 {{ counts.alarm.l1 }}</span>
+          <span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
         </div>
       </header>
-      <div v-if="lab && tabs.length" class="ad-tabs">
-        <button
-          v-for="t in tabs"
-          :key="t.path"
-          class="ad-tab"
-          :class="{ on: tabPath === t.path }"
-          :title="t.title"
-          @click="router.push(t.path)"
-        >
-          <span>{{ t.title }}</span>
-          <i class="ad-tab-x" title="关闭" @click.stop="closeTab(t.path)">×</i>
-        </button>
-        <RouterLink to="/admin/lims/dashboard" class="ad-tabs-home" title="回到工作台">⌂</RouterLink>
-      </div>
-      <div class="ad-body" :class="{ 'has-tabs': lab && tabs.length }">
+      <div class="ad-body">
         <RouterView />
       </div>
     </main>
@@ -333,13 +240,6 @@ const returnTo = computed(() => {
 </template>
 
 <style scoped>
-.laboratory .ad-main {background:#f2f6fa;color:#163854}.laboratory .ad-top{background:white;border-bottom:1px solid #d7e4ee}.laboratory .ad-top :is(.crumb,.user,.pill,.bell){color:#174368}.laboratory .brand b{font-size:17px}.laboratory .side-item{height:42px;font-size:14px}.laboratory .ad-body{padding:24px}.laboratory .ad-body.has-tabs{padding-top:16px}
-.laboratory .ad-tabs{display:flex;align-items:center;gap:6px;padding:8px 18px 0;background:#fff;border-bottom:1px solid #d7e4ee;overflow-x:auto}
-.laboratory .ad-tab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid #d7e4ee;border-bottom:none;border-radius:8px 8px 0 0;background:#f4f8fb;color:#3b5773;font-size:13px;cursor:pointer;white-space:nowrap}
-.laboratory .ad-tab.on{background:#fff;color:#0b5cad;font-weight:600;box-shadow:0 -2px 0 #2563eb inset}
-.laboratory .ad-tab .ad-tab-x{font-style:normal;color:#93a9bd;font-size:14px;line-height:1;padding:1px 3px;border-radius:4px}
-.laboratory .ad-tab .ad-tab-x:hover{background:#e2edf7;color:#b4483a}
-.laboratory .ad-tabs-home{margin-left:auto;color:#7c93a8;font-size:15px;padding:0 4px 4px}
 .ad-denied { display: flex; align-items: center; justify-content: center; }
 .denied-card {
   max-width: 460px; padding: 28px 30px; border-radius: 12px; line-height: 1.9;
@@ -388,6 +288,8 @@ const returnTo = computed(() => {
 .catalog-status { margin-left: auto; padding: 1px 4px; border-radius: 4px; font-size: 9px; font-style: normal; color: #92a9c1; background: rgba(255,255,255,.06); }
 .catalog-status.ready { color: #76e2b0; }
 .catalog-status.partial { color: #ffd27a; }
+.product-link { border: 1px solid rgba(57, 214, 246, 0.26); background: rgba(57, 214, 246, 0.08); margin-bottom: 6px; }
+.project-link { border-top: 1px solid rgba(80,130,200,0.16); padding-top: 10px; }
 .project-group { border-top: 1px solid rgba(80,130,200,0.16); padding-top: 10px; }
 .side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(80, 130, 200, 0.18); }
 .ad-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
