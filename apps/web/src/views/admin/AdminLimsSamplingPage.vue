@@ -35,6 +35,14 @@ const keyword = ref('');
 const statusFilter = ref('all');
 const detail = ref<Plan | null>(null);
 
+/** 闭环：采样计划 → 委托单 / 检测任务，都带单号，回去能直接看到同一张单 */
+function goEntrust(id: string, no: string) {
+  location.hash = `#/admin/lims/entrusts?entrust=${id}&entrustNo=${encodeURIComponent(no || '')}`;
+}
+function goTasks(id: string, no: string) {
+  location.hash = `#/admin/lims/tasks?entrust=${id}&entrustNo=${encodeURIComponent(no || '')}`;
+}
+
 const create = reactive({
   open: false, busy: false, entrustId: '', planDate: '', startTime: '09:00', endTime: '12:00',
   leaderId: '', vehicleId: '', memberIds: [] as string[], pointIds: [] as string[], instrumentIds: [] as string[],
@@ -262,7 +270,7 @@ onMounted(load);
           <tr v-for="p in shown" :key="p.id" :class="{ off: p.status === 'cancelled' }">
             <td>
               <b class="mono">{{ p.no }}</b>
-              <div class="sub">{{ p.entrustNo }}</div>
+              <div class="sub"><a class="link" :title="'打开委托单'" @click.stop="goEntrust(p.entrustId, p.entrustNo)">{{ p.entrustNo }}</a></div>
             </td>
             <td>
               <div class="client ellipsis" :title="p.client">{{ p.client }}</div>
@@ -312,7 +320,7 @@ onMounted(load);
         <header class="drawer-head">
           <div>
             <h3>{{ detail.no }} <span class="badge" :class="rowTone(detail)">{{ STATUS[detail.status] }}</span></h3>
-            <p>{{ detail.client }} · {{ detail.entrustNo }}</p>
+            <p>{{ detail.client }} · <a class="link" @click="goEntrust(detail.entrustId, detail.entrustNo)">{{ detail.entrustNo }}</a></p>
           </div>
           <button type="button" class="x" @click="detail = null">×</button>
         </header>
@@ -354,6 +362,7 @@ onMounted(load);
           <button v-if="detail.status === 'planned'" type="button" class="btn ghost" @click="cancel(detail); detail = null">取消计划</button>
           <button v-if="detail.status === 'executing'" type="button" class="btn primary" @click="openConfirm(detail); detail = null">填写现场确认</button>
           <button v-if="detail.status === 'submitted'" type="button" class="btn primary" @click="checkPlan(detail); detail = null">审核通过</button>
+          <button v-if="['submitted', 'checked'].includes(detail.status)" type="button" class="btn ghost" @click="goTasks(detail.entrustId, detail.entrustNo)">去检测任务</button>
           <button type="button" class="btn ghost" @click="detail = null">关闭</button>
         </footer>
       </aside>
@@ -470,6 +479,8 @@ onMounted(load);
 </template>
 
 <style scoped>
+.link { color: #105686; cursor: pointer; text-decoration: none; border-bottom: 1px dashed rgba(16,86,134,.45); }
+.link:hover { color: #0b4270; border-bottom-style: solid; }
 .sp-page{color:#173a56}
 .eyebrow{font-size:11px;letter-spacing:.14em;color:#3d91bb;font-weight:600}
 .sp-head{display:flex;justify-content:space-between;gap:20px;align-items:flex-start;margin-bottom:14px}

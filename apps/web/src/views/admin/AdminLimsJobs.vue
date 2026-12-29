@@ -25,6 +25,14 @@ function say(text: string, kind: 'info' | 'ok' | 'err' = 'info') {
 }
 
 const data = ref<FieldJobList | null>(null);
+
+/** 闭环：派工单 → 委托单 / 检测任务，现场做完能直接看这批样品开始录没录 */
+function goEntrust(id: string, no: string) {
+  location.hash = `#/admin/lims/entrusts?entrust=${id}&entrustNo=${encodeURIComponent(no || '')}`;
+}
+function goTasks(id: string, no: string) {
+  location.hash = `#/admin/lims/tasks?entrust=${id}&entrustNo=${encodeURIComponent(no || '')}`;
+}
 const loading = ref(false);
 const statusFilter = ref('');
 
@@ -267,13 +275,14 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
         <div class="job-top">
           <div class="job-id">
             <i class="dot" :class="r.status === 'accepted' ? 'blue' : r.status === 'dispatched' ? 'amber' : r.status === 'done' ? 'ok' : 'idle'"></i>
-            <b class="mono">{{ r.entrustNo }}</b>
+            <a class="link mono" :title="'打开委托单'" @click="goEntrust(r.entrustId, r.entrustNo)">{{ r.entrustNo }}</a>
             <span class="tag" :class="statusOf(r.status).cls">{{ statusOf(r.status).label }}</span>
             <span v-if="r.priority === 'urgent'" class="tag red">加急</span>
             <span class="tag grey">{{ bizLabel(r.bizType) }}</span>
           </div>
           <div class="job-ops">
             <button class="btn mini ghost" @click="toggle(r.id)">{{ expanded === r.id ? '收起' : '时间线' }}</button>
+            <button v-if="r.status === 'done'" class="btn mini ghost" @click="goTasks(r.entrustId, r.entrustNo)">检测任务</button>
             <button v-if="r.status === 'dispatched' || r.status === 'accepted'" class="btn mini danger" @click="openCancel(r)">撤回</button>
             <button v-if="r.status === 'rejected' || r.status === 'cancelled'" class="btn mini primary" @click="openForm(r)">改派</button>
           </div>
@@ -449,6 +458,9 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </template>
 
 <style scoped>
+.link { color: #105686; cursor: pointer; text-decoration: none; border-bottom: 1px dashed rgba(16,86,134,.45); }
+.link:hover { color: #0b4270; border-bottom-style: solid; }
+.link.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .page { padding: 4px 2px 36px; display: flex; flex-direction: column; gap: 13px; color: #183750; }
 .btn { height: 30px; padding: 0 12px; border-radius: 6px; border: 1px solid #c8dcea; background: #fff; color: #126397; font-size: 12px; cursor: pointer; flex-shrink: 0; }
 .btn:hover { border-color: #38b3e0; color: #0b4f78; }

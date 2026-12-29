@@ -2068,6 +2068,26 @@ export class LimsService implements OnModuleInit {
     }[stage as 'test' | 'cross' | 'review' | 'approve'];
     if (!candidatePerm) throw new BadRequestException(`${assignee.name}没有${config.label}权限`);
 
+    // 上岗证闸门：检测环节不派给"证过期/停用"的人；未登记证或项目不覆盖的放行但记警告，
+    // 因为老客户的历史人员往往还没补录证书，硬拦会让系统上线第一天就派不出工。
+    const certWarnings: string[] = [];
+    if (stage === 'test') {
+      const certs = this.db.all<any>(
+        `SELECT cert_no, items, expire_date, status FROM lims_staff_cert
+          WHERE tenant_id = ? AND account = ? ORDER BY (expire_date IS NULL) DESC, expire_date DESC`,
+        TENANT, assignee.account,
+      );
+      const valid = certs.filter((c) => c.status === '有效' && (!c.expire_date || c.expire_date >= day()));
+      if (!certs.length) {
+        certWarnings.push(`${assignee.name} 未登记上岗证，建议在「资源台账 → 人员资质」补录后再派检测`);
+      } else if (!valid.length) {
+        const worst = certs[0];
+        throw new BadRequestException(
+          `${assignee.name} 的上岗证${worst.status !== '有效' ? `已${worst.status}` : `已于 ${worst.expire_date} 过期`}，不能派检测；先更新资质或换人`,
+        );
+      }
+    }
+
     const isAdmin = actor.role === 'admin' || (actor.perms ?? []).includes('*');
     const canAssign = isAdmin || (actor.perms ?? []).includes('lims:task:assign');
     const handoffPerm = {
@@ -2084,7 +2104,7 @@ export class LimsService implements OnModuleInit {
     this.db.transaction(() => {
       for (const id of ids) {
         const task = this.db.get<any>(
-          `SELECT t.*, s.code AS sample_code, i.name AS item_name
+          `SELECT t.*, s.code AS sample_code, i.name AS item_name, i.code AS item_code
              FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id JOIN lims_item i ON i.id = t.item_id
             WHERE t.tenant_id = ? AND t.id = ?`,
           TENANT, id,
@@ -2118,6 +2138,20 @@ export class LimsService implements OnModuleInit {
           }
         }
 
+        let certCovered: boolean | null = null;
+        if (stage === 'test') {
+          const certs = this.db.all<any>(
+            `SELECT items FROM lims_staff_cert WHERE tenant_id = ? AND account = ? AND status = '有效'
+               AND (expire_date IS NULL OR expire_date >= ?)`,
+            TENANT, assignee.account, day(),
+          );
+          const itemsText = certs.map((c) => String(c.items ?? '')).join('；');
+          if (itemsText.trim()) {
+            certCovered = itemsText.includes(task.item_code) || itemsText.includes(task.item_name);
+            if (!certCovered) certWarnings.push(`${assignee.name} 的上岗证未列明「${task.item_name}」，请确认授权范围`);
+          }
+        }
+
         const oldAssigneeId = task[config.ownerId];
         const action = oldAssigneeId && oldAssigneeId !== assigneeId ? 'reassign' : stage === 'test' ? 'assign' : 'submit';
         this.db.run(
@@ -2136,11 +2170,12 @@ export class LimsService implements OnModuleInit {
         this.audit('task', id, `task.route.${stage}`, {
           action, assigneeId: assignee.id, assignee: assignee.name, note: note || null,
           sampleCode: task.sample_code, itemName: task.item_name,
+          certCovered,
         }, actor.account ?? '-');
         updated.push(id);
       }
     });
-    return { ok: true, updated: updated.length, ids: updated };
+    return { ok: true, updated: updated.length, ids: updated, warnings: [...new Set(certWarnings)] };
   }
 
   signs(targetId: string, targetType = 'task') {

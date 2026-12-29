@@ -262,7 +262,7 @@ export const limsApi = {
       method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId }),
     }),
   assignTasks: (body: AssignTasksBody) =>
-    req<{ ok: boolean; updated: number; ids: string[] }>('/api/admin/lims/tasks/assign', {
+    req<{ ok: boolean; updated: number; ids: string[]; warnings?: string[] }>('/api/admin/lims/tasks/assign', {
       method: 'POST', body: JSON.stringify(body),
     }),
   sign: (id: string, step: string, password: string, reason: string) =>

@@ -56,6 +56,31 @@ const loading = ref(false);
 const error = ref('');
 const sampleDrawerId = ref<string | null>(null);
 
+/**
+ * 跨菜单深链：?entrust=<id>&entrustNo=<no> / ?sample=<id>
+ * 只影响"过滤视图"，不改任何数据；刷新、分享链接都能回到同一张单。
+ */
+const deepEntrust = ref<{ id: string; no: string } | null>(null);
+
+function syncQuery() {
+  const id = typeof route.query.entrust === 'string' ? route.query.entrust : '';
+  const no = typeof route.query.entrustNo === 'string' ? route.query.entrustNo : '';
+  deepEntrust.value = id ? { id, no } : null;
+  const sid = typeof route.query.sample === 'string' ? route.query.sample : '';
+  if (sid && sid !== sampleDrawerId.value) sampleDrawerId.value = sid;
+}
+
+/** 闭环跳转：样品 → 任务 → 报告 → 委托，都带上下文，不用回首页自己找 */
+function gotoEntrust(id: string, no?: string) {
+  location.hash = `#/admin/lims/entrusts?entrust=${id}${no ? `&entrustNo=${encodeURIComponent(no)}` : ''}`;
+}
+function gotoTasks(entrustId: string, no?: string) {
+  location.hash = `#/admin/lims/tasks?entrust=${entrustId}${no ? `&entrustNo=${encodeURIComponent(no)}` : ''}`;
+}
+function clearEntrustFilter() {
+  location.hash = `#/admin/lims/${tab.value}`;
+}
+
 const statusFilter = ref('');
 const actionFilter = ref('');
 const keyword = ref('');
@@ -178,10 +203,14 @@ async function load() {
       } else {
         await reloadDetail();
       }
+      // 从任务/报告跳过来时直接展开这张单的明细；已选中同一张就不重复请求
+      if (deepEntrust.value && selectedEntrustId.value !== deepEntrust.value.id) {
+        await selectEntrust(deepEntrust.value.id);
+      }
     } else if (tab.value === 'samples') {
       samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
-      const res = await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
+      const res = await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined, entrustId: deepEntrust.value?.id });
       tasks.value = res.rows;
       taskStaff.value = res.staff ?? [];
       selectedTaskIds.value = [];
@@ -246,6 +275,7 @@ async function loadMoreTasks() {
     const res = await limsApi.tasks({
       status: statusFilter.value || undefined,
       keyword: keyword.value.trim() || undefined,
+      entrustId: deepEntrust.value?.id,
       offset: tasks.value.length,
     });
     const seen = new Set(tasks.value.map((t) => t.id));
@@ -945,7 +975,8 @@ async function submitAssign() {
     });
     assignDlg.open = false;
     selectedTaskIds.value = [];
-    say(`已安排 ${res.updated} 条任务的${ROUTE_META[assignDlg.stage].label}`);
+    const warn = res.warnings?.[0];
+    say(`已安排 ${res.updated} 条任务的${ROUTE_META[assignDlg.stage].label}${warn ? `；提醒：${warn}` : ''}`);
     await load();
   } catch (e: any) {
     assignDlg.error = e?.message ?? '指派失败';
@@ -1140,9 +1171,10 @@ onMounted(async () => {
     me.id = boot.user.id; me.role = boot.user.role; me.perms = boot.user.perms; me.name = boot.user.name;
   } catch { /* 无会话时下面的请求会给出 401 文案 */ }
   limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
+  syncQuery();
   await reloadAll();
 });
-watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; void load(); });
+watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keyword.value = ''; void load(); });
 </script>
 
 <template>
@@ -1319,6 +1351,9 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             </div>
 
             <div v-else-if="entrustDetailTab === 'tasks'" class="detail-body">
+              <div class="detail-links">
+                <button class="btn mini ghost" @click="gotoTasks(selectedEntrust.id, selectedEntrust.no)">在检测任务中打开这张单</button>
+              </div>
               <table class="tbl sub">
                 <thead><tr><th>样品</th><th>检测项目</th><th>单位</th><th>限值</th><th>结果</th><th>判定</th><th>状态</th><th>检测员</th></tr></thead>
                 <tbody>
@@ -1347,7 +1382,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <div class="wide detail-links">
                 <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">打印委托书 / 样品标签 / 交接单</a>
                 <a class="btn mini ghost" href="#/admin/lims/reports">去报告管理</a>
-                <a class="btn mini ghost" href="#/admin/lims/tasks">去检测任务</a>
+                <a class="btn mini ghost" href="#" @click.prevent="gotoTasks(selectedEntrust.id, selectedEntrust.no)">在检测任务中打开</a>
               </div>
             </div>
           </div>
@@ -1375,6 +1410,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           <td>{{ s.approvedCount }} / {{ s.taskCount }} 已批准</td>
           <td><span class="badge" :class="s.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ sampled: '待接样', received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[s.status] || s.status }}</span></td>
           <td class="ops">
+            <button class="btn mini ghost" @click="gotoTasks(s.entrustId, s.entrustNo)">检测任务</button>
             <button class="btn mini ghost" @click="openSampleDrawer(s.id)">档案/库位</button>
             <template v-if="can('lims:sample:move')">
               <button v-if="s.status === 'received'" class="btn mini primary" @click="openSampleDrawer(s.id)">接收入库</button>
@@ -1393,6 +1429,9 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       <div class="filters">
         <button v-for="f in [['', '全部'], ['pending', '待录入'], ['entered', '待校核'], ['crossed', '待审核'], ['reviewed', '待批准'], ['approved', '已批准']]" :key="f[0]"
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
+        <button v-if="deepEntrust" class="chip on" :title="deepEntrust.no || deepEntrust.id" @click="clearEntrustFilter">
+          仅看 {{ deepEntrust.no || '本单' }} ×
+        </button>
         <span class="grow" />
         <button v-if="selectedTaskIds.length && can('lims:task:assign')" class="btn mini primary" @click="openAssign(null, 'test')">批量指派检测员（{{ selectedTaskIds.length }}）</button>
         <button v-if="draftIds.length" class="btn mini primary" @click="saveMany">保存本页 {{ draftIds.length }} 条</button>
@@ -1421,8 +1460,10 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <input v-if="t.status === 'pending'" type="checkbox" :checked="selectedTaskIds.includes(t.id)" @change="toggleTask(t.id, ($event.target as HTMLInputElement).checked)" />
               </td>
               <td>
-                <div class="mono sm">{{ t.sampleCode }}</div>
-                <div class="muted sm sub" :title="`${t.entrustNo} · ${t.client}`">{{ t.entrustNo }} · {{ t.client }}</div>
+                <a class="link mono sm" :title="'打开样品档案'" @click.stop="openSampleDrawer(t.sampleId)">{{ t.sampleCode }}</a>
+                <div class="muted sm sub" :title="`${t.entrustNo} · ${t.client}`">
+                  <a class="link" @click.stop="gotoEntrust(t.entrustId, t.entrustNo)">{{ t.entrustNo }}</a> · {{ t.client }}
+                </div>
               </td>
               <td>
                 <div>{{ t.itemName }}</div>
@@ -1483,6 +1524,8 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
           {{ taskLoadingMore ? '加载中…' : `加载更多（还有 ${taskTotal - tasks.length} 条）` }}
         </button>
       </div>
+      <!-- 任务页也要能直接看样品档案，否则点样品编号会"没反应" -->
+      <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
     </template>
 
     <!-- 报告 -->
@@ -1522,7 +1565,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
                 <div class="sub" :title="r.client">{{ r.client }}</div>
                 <div class="muted sm">{{ r.contractNo || '无合同号' }}</div>
               </td>
-              <td class="sm muted">{{ r.entrustNo }}</td>
+              <td class="sm muted"><a class="link" @click="gotoEntrust(r.entrustId, r.entrustNo)">{{ r.entrustNo }}</a></td>
               <td class="sm">{{ r.categoryName || '—' }}<div class="muted sm">{{ r.standardCode || '—' }}</div></td>
               <td class="sm">
                 {{ r.stats?.total ?? '—' }} 项
@@ -2182,6 +2225,10 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .grow { flex: 1; }
 .sm { font-size: 11px; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* 跨菜单链接：浅色卡片里必须显式定色，否则深色主题的全局 a 色会看不清 */
+.link { color: #105686; cursor: pointer; text-decoration: none; border-bottom: 1px dashed rgba(16,86,134,.45); }
+.link:hover { color: #0b4270; border-bottom-style: solid; }
+.link.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .scope-chip { padding: 2px 8px; border-radius: 999px; background: rgba(40, 120, 170, .18); border: 1px solid rgba(70, 170, 220, .4); color: #8fd8ff; font-size: 11px; }
 .ok { color: #4bd6a0; }
 

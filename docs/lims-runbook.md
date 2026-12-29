@@ -119,3 +119,12 @@ http://localhost:5173/#/lims/board
 - 反算走 `POST /api/lims/curves/:id/apply`，响应值支持逗号/空格/换行分隔；浓度超出 `x_min/x_max` 标「超范围」，负值标红
 - 「回填并保存」仅在恰好 1 条结果时回填，并复用结果保存接口（修约/判定/审计链不绕开），toast 带曲线编号；多条读数只提示逐条录
 - 前端注意：弹窗内 `.tbl` 默认 `min-width` 会被 480px 弹窗裁掉第三列，已用 `.curve-entry-modal .tbl{min-width:0;table-layout:fixed}` 覆盖
+
+
+## 菜单闭环与跨页跳转验收点（2026-12-29）
+
+- 深链参数：`tasks?entrust=<id>&entrustNo=<no>`、`entrusts?entrust=…`、`sample=<id>`；页面顶部出现「仅看 … ×」，点 × 清除后回到全部
+- 检测任务 → 点样品编号打开档案抽屉（任务页已挂载 `AdminLimsSampleDrawer`）；点委托号跳委托单并自动展开明细
+- 样品库每行「检测任务」、报告行任务单号、采样抽屉「去检测任务」、派工卡「检测任务」均带同一套参数
+- 指派检测员资质闸门：证过期/停用返回 400（`…的上岗证已于 … 过期，不能派检测…`）；未登记/项目未列明返回 200 + `warnings[]`，审计写 `certCovered`
+- 全菜单作用与断点清单见仓库外《LIMS菜单闭环地图.md》
