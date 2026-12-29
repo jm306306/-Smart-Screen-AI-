@@ -266,3 +266,29 @@ http://localhost:5173/#/lims/board
 ### 菜单重排
 
 `domains.ts` LIMS 菜单改为 8 个一级分组（总览/委托管理/采样管理/样品管理/检测管理/报告管理/资源管理/系统设置），`AdminLayout.vue` 按该顺序过滤显示；三级能力在页内页签/抽屉。
+
+## 样品流转单据验收点（2026-12-29，第七块）
+
+### 业务流
+
+接样入库（在库）→ 领用出库（单据即时生效，记领用人/用途/应还时间）→ 检测 → 归还（回库或检测完毕，可标异常，逾期天数进审计）→ 报告签发后销毁申请（样品锁定）→ 另一名主管密码签名审批 → 已销毁；驳回解锁，审批前申请人可撤回；领用/归还单可作废回滚。
+
+### 状态与约束
+
+- `lims_sample_doc.status ∈ {pending, approved, rejected, void}`；`kind ∈ {outbound, return, dispose}`。
+- 出库只允许 `stored`；归还只允许 `outbound`；销毁申请允许 `sampled/received/stored/completed` 且无待审批申请（`dispose_doc_id` 为锁）。
+- 旧接口 `POST /samples/:id/status` 的 `outbound` / 归还自动落单据，`destroyed` 返回 400。
+- 销毁审批：申请人≠审批人（403）、密码签名、驳回必填意见；`lims_sign(target_type=sample_doc, step=dispose_review)`。
+- 委托 `residual_sample=return` 的样品，销毁方式必须“退回客户”或备注说明。
+
+### 实测记录（2026-12-29）
+
+- `scripts/e2e-lims-sample-doc.py` 41/41 通过（admin 申请人、lab03 审批、lab01 无审批权）。
+- 浏览器截图 `验收-LIMS-150~160`（`scripts/lims-sample-doc-shots.mjs`，CHROME_PATH 指向 chromium）。
+
+### 已修的真实缺陷
+
+1. 新编号种类 `sample_doc` 首次初始化为空前缀导致取号 400 → 默认 `SB` 并补修历史空规则行。
+2. 单据弹窗/抽屉渲染在 `v-show` 隐藏的容器内导致不可见 → `Teleport` 到 body。
+3. 抽屉内 `span` 被全局 `aside span` 白色文字规则覆盖 → 显式继承文字色。
+4. 列表接口漏带 `holder/dueBackAt/disposeDocId` → 补列并映射到 `sampleCard`。

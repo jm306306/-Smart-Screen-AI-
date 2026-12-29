@@ -60,6 +60,30 @@ export interface SampleRow {
   taskCount: number; approvedCount: number;
   container?: string | null; amountText?: string | null; preservation?: string | null;
   location?: string | null; anomaly?: string | null;
+  holder?: string | null; holderId?: string | null; outAt?: string | null; dueBackAt?: string | null; returnedAt?: string | null;
+  disposedAt?: string | null; disposeMethod?: string | null; disposeDocId?: string | null;
+}
+
+/** 样品流转单据：领用出库 / 归还 / 销毁申请与审批 */
+export type SampleDocKind = 'outbound' | 'return' | 'dispose';
+export type SampleDocStatus = 'pending' | 'approved' | 'rejected' | 'void';
+export interface SampleDocRow {
+  id: string; no: string; kind: SampleDocKind; kindLabel: string; status: SampleDocStatus;
+  sampleIds: string[]; sampleCodes: string[]; purpose?: string | null; holderId?: string | null; holder?: string | null; dueBackAt?: string | null;
+  backTo?: 'stored' | 'completed' | null; cond?: 'intact' | 'damaged' | null; method?: string | null; reason?: string | null; note?: string | null;
+  applicant: { id: string; account: string; name: string }; approver: { id: string; account: string; name: string } | null;
+  opinion?: string | null; signId?: string | null; decidedAt?: string | null; createdAt: string;
+  voidReason?: string | null; voidedAt?: string | null;
+}
+export interface SampleDocDetail extends SampleDocRow {
+  samples: Array<{ id: string; code: string; name: string; status: string; holder?: string | null; location?: string | null; dueBackAt?: string | null; returnedAt?: string | null; disposedAt?: string | null; entrustNo: string; client: string }>;
+  sign: { hash: string; prev_hash: string; payload_hash: string; signed_at: string; signer_name: string } | null;
+  timeline: Array<{ action: string; actor: string; createdAt: string; detail: Record<string, any> }>;
+}
+export interface SampleDocBoard {
+  asOf: string;
+  overdue: Array<{ id: string; code: string; name: string; holder: string | null; due_back_at: string; out_at: string | null; entrustNo: string; client: string; lateDays: number }>;
+  pendingDispose: SampleDocRow[];
 }
 
 export interface SampleEvent {
@@ -278,6 +302,20 @@ export const limsApi = {
     req<{ ok: boolean; id: string; changed: number }>(`/api/admin/lims/samples/${id}`, {
       method: 'PATCH', body: JSON.stringify(body),
     }),
+  sampleDocs: (q: { kind?: string; status?: string; q?: string; limit?: number } = {}) => {
+    const u = new URLSearchParams();
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') u.set(k, String(v));
+    return req<{ items: SampleDocRow[]; pending: number; overdue: number }>(`/api/admin/lims/samples/docs?${u.toString()}`);
+  },
+  sampleDocBoard: () => req<SampleDocBoard>('/api/admin/lims/samples/docs/board'),
+  sampleDoc: (id: string) => req<SampleDocDetail>(`/api/admin/lims/samples/docs/${id}`),
+  createSampleDoc: (kind: SampleDocKind, body: Record<string, unknown>) =>
+    req<SampleDocDetail>(`/api/admin/lims/samples/docs/${kind}`, { method: 'POST', body: JSON.stringify(body) }),
+  decideSampleDoc: (id: string, verdict: 'approve' | 'reject', password: string, opinion = '') =>
+    req<{ id: string; no: string; verdict: string; status: string; hash: string }>(`/api/admin/lims/samples/docs/${id}/decide`, { method: 'POST', body: JSON.stringify({ verdict, password, opinion }) }),
+  withdrawSampleDoc: (id: string) => req<{ id: string; status: string }>(`/api/admin/lims/samples/docs/${id}/withdraw`, { method: 'POST' }),
+  voidSampleDoc: (id: string, reason: string, password: string) =>
+    req<{ id: string; status: string }>(`/api/admin/lims/samples/docs/${id}/void`, { method: 'POST', body: JSON.stringify({ reason, password }) }),
   sampleStatus: (id: string, status: string, reason?: string, extra: Record<string, unknown> = {}) =>
     req<{ id: string; status: string }>(`/api/admin/lims/samples/${id}/status`, {
       method: 'POST', body: JSON.stringify({ status, reason, ...extra }),

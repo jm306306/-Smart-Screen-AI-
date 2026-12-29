@@ -858,6 +858,13 @@ function normalizeEntrustChange(field: string, v: unknown): unknown {
   return s || null;
 }
 
+/** 快捷领用没填应还时间时的默认口径：3 天内归还，仍可在归还单里修正 */
+function defaultDueBack(): string {
+  const d = new Date(Date.now() + 3 * 86400000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function now(): string {
   return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -1128,6 +1135,44 @@ export class LimsService implements OnModuleInit {
       CREATE INDEX IF NOT EXISTS idx_lims_entrust_review ON lims_entrust_review(tenant_id, entrust_id, created_at);
     `);
 
+    // 样品流转单据（第七块）：领用出库 / 归还 / 销毁申请与审批，一张单可带多个样品；
+    // 样品状态只在单据生效时改，单据本身留申请人、审批人、签名与原因，保证“谁把样品拿走了”有据可查。
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS lims_sample_doc (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        no TEXT NOT NULL,
+        kind TEXT NOT NULL,             -- outbound 领用出库 / return 归还 / dispose 销毁
+        status TEXT NOT NULL DEFAULT 'approved', -- pending 待审批 / approved 已生效 / rejected 已驳回 / void 已作废
+        sample_ids TEXT NOT NULL,       -- JSON 数组
+        sample_codes TEXT,              -- 冗余样品编号，列表不用再联表
+        purpose TEXT,                    -- 领用用途 / 归还说明
+        holder_id TEXT, holder TEXT,     -- 领用人
+        due_back_at TEXT,                -- 应归还时间
+        back_to TEXT,                    -- 归还去向：stored 回库 / completed 检测完毕
+        cond TEXT,                       -- 归还时样品状况：intact 完好 / damaged 异常
+        method TEXT,                     -- 销毁方式
+        reason TEXT,
+        note TEXT,
+        applicant_id TEXT, applicant_account TEXT, applicant_name TEXT,
+        approver_id TEXT, approver_account TEXT, approver_name TEXT,
+        opinion TEXT,
+        sign_id TEXT,
+        decided_at TEXT,
+        void_reason TEXT,
+        voided_at TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_lims_sample_doc ON lims_sample_doc(tenant_id, created_at);
+    `);
+    const smpCols = has('lims_sample');
+    for (const [name, ddl] of [
+      ['holder_id', 'TEXT'], ['holder', 'TEXT'], ['out_at', 'TEXT'], ['due_back_at', 'TEXT'], ['returned_at', 'TEXT'],
+      ['disposed_at', 'TEXT'], ['dispose_method', 'TEXT'], ['dispose_doc_id', 'TEXT'],
+    ] as Array<[string, string]>) {
+      if (!smpCols.has(name)) this.db.exec(`ALTER TABLE lims_sample ADD COLUMN ${name} ${ddl}`);
+    }
+
     this.seedEnv();
   }
 
@@ -1273,7 +1318,7 @@ export class LimsService implements OnModuleInit {
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
     // lims:curve 是"能看曲线、能用曲线反算"，lims:curve:manage 才是"能建/能启停"——曲线是受控文件，
     // 检测员天天要用，但不能自己改尺子。
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:entrust:review', 'lims:entrust:review:decide', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:entrust:review', 'lims:entrust:review:decide', 'lims:sample:dispose:decide', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1573,6 +1618,8 @@ export class LimsService implements OnModuleInit {
     const rows = this.db.all<any>(
       `SELECT s.id, s.code, s.name, s.kind, s.status, s.received_at AS receivedAt, s.created_at AS createdAt,
               s.container, s.amount_text AS amountText, s.location, s.anomaly,
+              s.holder, s.holder_id AS holderId, s.out_at AS outAt, s.due_back_at AS dueBackAt, s.returned_at AS returnedAt,
+              s.disposed_at AS disposedAt, s.dispose_method AS disposeMethod, s.dispose_doc_id AS disposeDocId,
               COALESCE(s.preservation, e.preservation) AS preservation,
               e.id AS entrustId, e.no AS entrustNo, e.client,
               c.name AS categoryName,
@@ -2061,6 +2108,13 @@ export class LimsService implements OnModuleInit {
     if (!Object.prototype.hasOwnProperty.call(transitions, next) || !transitions[sample.status]?.includes(next)) {
       throw new BadRequestException(`样品状态不能从「${sample.status}」流转到「${next}」`);
     }
+    if (next === 'destroyed') throw new BadRequestException('销毁必须走「销毁申请」并经审批人签名确认，不能直接改状态');
+    if (next === 'outbound' || (next === 'stored' && sample.status === 'outbound')) {
+      // 一键领用/归还也落单据：老入口兼容，但领用人、用途、应还时间必须有单可查
+      return next === 'outbound'
+        ? this.createSampleDoc('outbound', { sampleIds: [sampleId], purpose: String(body?.purpose ?? body?.reason ?? '').trim() || '快捷领用', holderId: actor?.id, holder: actor?.name, dueBackAt: String(body?.dueBackAt ?? '').trim() || defaultDueBack() }, actor)
+        : this.createSampleDoc('return', { sampleIds: [sampleId], backTo: 'stored', cond: 'intact', note: String(body?.reason ?? '') }, actor);
+    }
     const t = now();
     this.db.run('UPDATE lims_sample SET status = ? WHERE tenant_id = ? AND id = ?', next, TENANT, sampleId);
 
@@ -2130,6 +2184,276 @@ export class LimsService implements OnModuleInit {
       this.audit('sample', sampleId, 'sample.info_update', { changes }, actor?.account ?? '-');
     }
     return { ok: true, id: sampleId, changed: Object.keys(changes).length, sample: this.sampleCard(sampleId) };
+  }
+
+  // ===== 样品流转单据：领用出库 / 归还 / 销毁申请与审批 =====
+
+  static readonly SAMPLE_DOC_KIND: Record<string, string> = { outbound: '领用出库', return: '样品归还', dispose: '销毁申请' };
+  static readonly SAMPLE_DISPOSE_METHODS = ['焚烧', '填埋', '回收处理', '退回客户', '中和/稀释后排放', '其他'];
+
+  private sampleDocRow(d: any) {
+    let ids: string[] = []; let codes: string[] = [];
+    try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    try { codes = JSON.parse(d.sample_codes || '[]'); } catch { codes = []; }
+    return {
+      id: d.id, no: d.no, kind: d.kind, kindLabel: LimsService.SAMPLE_DOC_KIND[d.kind] ?? d.kind, status: d.status,
+      sampleIds: ids, sampleCodes: codes, purpose: d.purpose, holderId: d.holder_id, holder: d.holder, dueBackAt: d.due_back_at,
+      backTo: d.back_to, cond: d.cond, method: d.method, reason: d.reason, note: d.note,
+      applicant: { id: d.applicant_id, account: d.applicant_account, name: d.applicant_name },
+      approver: d.approver_id ? { id: d.approver_id, account: d.approver_account, name: d.approver_name } : null,
+      opinion: d.opinion, signId: d.sign_id, decidedAt: d.decided_at, createdAt: d.created_at,
+      voidReason: d.void_reason ?? null, voidedAt: d.voided_at ?? null,
+    };
+  }
+
+  private pickSamples(ids: unknown, allowedStatus: string[]) {
+    const list = Array.isArray(ids) ? [...new Set(ids.map(String).filter(Boolean))] : [];
+    if (!list.length) throw new BadRequestException('请选择至少一个样品');
+    if (list.length > 50) throw new BadRequestException('一张单据最多 50 个样品');
+    const rows = list.map((id) => this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id = ? AND id = ?', TENANT, id));
+    const missing = list.filter((_, i) => !rows[i]);
+    if (missing.length) throw new BadRequestException(`样品不存在：${missing.join('、')}`);
+    const bad = rows.filter((r) => !allowedStatus.includes(r.status));
+    if (bad.length) throw new BadRequestException(`样品 ${bad.map((r) => r.code).join('、')} 当前为「${bad[0].status}」，不能办理本单据`);
+    const pending = rows.filter((r) => r.dispose_doc_id);
+    if (pending.length) throw new BadRequestException(`样品 ${pending.map((r) => r.code).join('、')} 已有待审批的销毁申请`);
+    return rows;
+  }
+
+  /** 领用出库 / 归还 / 销毁申请。出库与归还即时生效（样品管理员操作），销毁进入待审批 */
+  createSampleDoc(kind: 'outbound' | 'return' | 'dispose', body: any, actor: { id?: string; account?: string; name?: string }) {
+    const t = now();
+    const note = String(body?.note ?? '').trim().slice(0, 1000) || null;
+    const id = `sd-${randomUUID().slice(0, 8)}`;
+    const no = this.nextNumberFor('sample_doc', 'SB');
+    const applicant = [actor?.id ?? '-', actor?.account ?? '-', actor?.name ?? '-'];
+
+    if (kind === 'outbound') {
+      const rows = this.pickSamples(body?.sampleIds, ['stored']);
+      const purpose = String(body?.purpose ?? '').trim();
+      if (!purpose) throw new BadRequestException('请填写领用用途');
+      const holderId = String(body?.holderId ?? actor?.id ?? '');
+      const holderName = String(body?.holder ?? '').trim() || actor?.name || '';
+      if (!holderId && !holderName) throw new BadRequestException('请选择领用人');
+      const due = String(body?.dueBackAt ?? '').trim();
+      if (!due) throw new BadRequestException('请填写应归还时间');
+      this.db.transaction(() => {
+        this.db.run(
+          `INSERT INTO lims_sample_doc (id, tenant_id, no, kind, status, sample_ids, sample_codes, purpose, holder_id, holder, due_back_at, note, applicant_id, applicant_account, applicant_name, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          id, TENANT, no, kind, 'approved', JSON.stringify(rows.map((r) => r.id)), JSON.stringify(rows.map((r) => r.code)),
+          purpose.slice(0, 500), holderId || null, holderName.slice(0, 100) || null, due, note, ...applicant, t,
+        );
+        for (const r of rows) {
+          this.db.run("UPDATE lims_sample SET status = 'outbound', holder_id = ?, holder = ?, out_at = ?, due_back_at = ?, returned_at = NULL WHERE id = ?", holderId || null, holderName || null, t, due, r.id);
+          this.audit('sample', r.id, 'sample.outbound', { docNo: no, holder: holderName, purpose, dueBackAt: due }, actor?.account ?? '-');
+        }
+      });
+      return this.sampleDocDetail(id);
+    }
+
+    if (kind === 'return') {
+      const rows = this.pickSamples(body?.sampleIds, ['outbound']);
+      const backTo = body?.backTo === 'completed' ? 'completed' : 'stored';
+      const cond = body?.cond === 'damaged' ? 'damaged' : 'intact';
+      const location = String(body?.location ?? '').trim();
+      this.db.transaction(() => {
+        this.db.run(
+          `INSERT INTO lims_sample_doc (id, tenant_id, no, kind, status, sample_ids, sample_codes, back_to, cond, note, applicant_id, applicant_account, applicant_name, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          id, TENANT, no, kind, 'approved', JSON.stringify(rows.map((r) => r.id)), JSON.stringify(rows.map((r) => r.code)),
+          backTo, cond, note, ...applicant, t,
+        );
+        for (const r of rows) {
+          // 逾期归还要留痕：应还时间早于现在就是逾期，审计里写清楚几天
+          const lateDays = r.due_back_at ? Math.floor((Date.parse(t) - Date.parse(r.due_back_at)) / 86400000) : 0;
+          const sets = ['status = ?', 'returned_at = ?', 'holder_id = NULL', 'holder = NULL'];
+          const params: unknown[] = [backTo, t];
+          if (backTo === 'stored' && location) { sets.push('location = ?'); params.push(location.slice(0, 200)); }
+          if (cond === 'damaged') { sets.push("anomaly = TRIM(COALESCE(anomaly, '') || '；归还时样品异常', '；')"); }
+          params.push(r.id);
+          this.db.run(`UPDATE lims_sample SET ${sets.join(', ')} WHERE id = ?`, ...params);
+          this.audit('sample', r.id, 'sample.return', { docNo: no, backTo, cond, location: location || undefined, lateDays: lateDays > 0 ? lateDays : 0, holder: r.holder }, actor?.account ?? '-');
+        }
+      });
+      return this.sampleDocDetail(id);
+    }
+
+    // 销毁申请：样品留在原状态，但打上 dispose_doc_id 锁，审批通过才改 destroyed
+    const rows = this.pickSamples(body?.sampleIds, ['sampled', 'received', 'stored', 'completed']);
+    const method = String(body?.method ?? '').trim();
+    if (!method) throw new BadRequestException('请选择销毁方式');
+    const reason = String(body?.reason ?? '').trim();
+    if (!reason) throw new BadRequestException('请填写销毁原因');
+    // 委托约定“余样退回客户”的，销毁方式只能是退回客户，否则需要备注说明
+    const mustReturn = rows.filter((r) => this.db.get<any>('SELECT residual_sample FROM lims_entrust WHERE id = ?', r.entrust_id)?.residual_sample === 'return');
+    if (mustReturn.length && method !== '退回客户' && !note) {
+      throw new BadRequestException(`委托约定余样退回客户（${mustReturn.map((r) => r.code).join('、')}），销毁方式应为“退回客户”，否则请在备注说明`);
+    }
+    this.db.transaction(() => {
+      this.db.run(
+        `INSERT INTO lims_sample_doc (id, tenant_id, no, kind, status, sample_ids, sample_codes, method, reason, note, applicant_id, applicant_account, applicant_name, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, TENANT, no, kind, 'pending', JSON.stringify(rows.map((r) => r.id)), JSON.stringify(rows.map((r) => r.code)),
+        method.slice(0, 50), reason.slice(0, 1000), note, ...applicant, t,
+      );
+      for (const r of rows) {
+        this.db.run('UPDATE lims_sample SET dispose_doc_id = ? WHERE id = ?', id, r.id);
+        this.audit('sample', r.id, 'sample.dispose.apply', { docNo: no, method, reason }, actor?.account ?? '-');
+      }
+    });
+    this.audit('sample_doc', id, 'sample_doc.dispose.apply', { no, method, reason, count: rows.length }, actor?.account ?? '-');
+    return this.sampleDocDetail(id);
+  }
+
+  /** 销毁审批：申请人≠审批人（四眼）+ 登录密码签名；通过后样品置 destroyed，驳回解锁样品 */
+  decideSampleDoc(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const d = this.db.get<any>('SELECT * FROM lims_sample_doc WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!d) throw new NotFoundException('单据不存在');
+    if (d.kind !== 'dispose') throw new BadRequestException('只有销毁申请需要审批；领用与归还单据即时生效');
+    if (d.status !== 'pending') throw new BadRequestException(`单据当前为「${d.status}」，不能重复审批`);
+    const approve = body?.verdict === 'approve';
+    const reject = body?.verdict === 'reject';
+    if (!approve && !reject) throw new BadRequestException('verdict 必须是 approve / reject');
+    if (actor?.id && d.applicant_id === actor.id) throw new ForbiddenException('申请人和审批人不能是同一人（四眼原则）');
+    const opinion = String(body?.opinion ?? '').trim();
+    if (reject && !opinion) throw new BadRequestException('驳回必须填写意见');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('审批签名需要重新输入登录密码');
+    if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
+    if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
+
+    const t = now();
+    const payloadHash = sha1(JSON.stringify({ docId: id, no: d.no, method: d.method, reason: d.reason, samples: d.sample_ids, verdict: approve ? 'approve' : 'reject' }));
+    const lastSign = this.db.get<any>("SELECT hash FROM lims_sign WHERE target_type = 'sample_doc' AND target_id = ? ORDER BY signed_at DESC, rowid DESC LIMIT 1", id);
+    const hash = sha1([lastSign?.hash ?? '', payloadHash, actor.id, t].join('|'));
+    const sigId = `sig-${randomUUID().slice(0, 8)}`;
+    let ids: string[] = [];
+    try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    this.db.transaction(() => {
+      this.db.run(
+        'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        sigId, TENANT, 'sample_doc', id, 'dispose_review', actor.id ?? '-', actor.account ?? '-', actor.name ?? '-',
+        opinion || null, payloadHash, lastSign?.hash ?? '', hash, t, this.signatureImage(actor.account),
+      );
+      this.db.run(
+        `UPDATE lims_sample_doc SET status = ?, approver_id = ?, approver_account = ?, approver_name = ?, opinion = ?, sign_id = ?, decided_at = ? WHERE id = ?`,
+        approve ? 'approved' : 'rejected', actor.id ?? '-', actor.account ?? '-', actor.name ?? '-', opinion || null, sigId, t, id,
+      );
+      for (const sid of ids) {
+        if (approve) {
+          this.db.run("UPDATE lims_sample SET status = 'destroyed', disposed_at = ?, dispose_method = ?, dispose_doc_id = NULL WHERE id = ? AND status <> 'destroyed'", t, d.method, sid);
+          this.audit("sample", sid, "sample.dispose.approve", { docNo: d.no, method: d.method, reason: d.reason }, actor.account ?? "-");
+        } else {
+          this.db.run('UPDATE lims_sample SET dispose_doc_id = NULL WHERE id = ?', sid);
+          this.audit("sample", sid, "sample.dispose.reject", { docNo: d.no, opinion }, actor.account ?? "-");
+        }
+      }
+    });
+    this.audit('sample_doc', id, `sample_doc.dispose.${approve ? 'approve' : 'reject'}`, { no: d.no, payloadHash, opinion }, actor.account);
+    return { id, no: d.no, verdict: approve ? 'approve' : 'reject', status: approve ? 'approved' : 'rejected', hash };
+  }
+
+  /** 撤回待审批的销毁申请：申请人本人或具备审批权的人 */
+  withdrawSampleDoc(id: string, actor: { id?: string; account?: string; name?: string }) {
+    const d = this.db.get<any>('SELECT * FROM lims_sample_doc WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!d) throw new NotFoundException('单据不存在');
+    if (d.status !== 'pending') throw new BadRequestException('只有待审批的销毁申请可以撤回');
+    if (actor?.id && d.applicant_id !== actor.id && !this.hasPerm(actor, 'lims:sample:dispose:decide')) throw new ForbiddenException('只有申请人本人可以撤回');
+    let ids: string[] = [];
+    try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    const t = now();
+    this.db.transaction(() => {
+      this.db.run("UPDATE lims_sample_doc SET status = 'void', void_reason = '申请人撤回', voided_at = ? WHERE id = ?", t, id);
+      for (const sid of ids) this.db.run('UPDATE lims_sample SET dispose_doc_id = NULL WHERE id = ?', sid);
+    });
+    this.audit('sample_doc', id, 'sample_doc.withdraw', { no: d.no }, actor?.account ?? '-');
+    return { id, status: 'void' };
+  }
+
+  /** 作废已生效的领用/归还单据：样品状态回滚到单据前（需密码） */
+  voidSampleDoc(id: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+    const d = this.db.get<any>('SELECT * FROM lims_sample_doc WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!d) throw new NotFoundException('单据不存在');
+    if (d.status !== 'approved' || d.kind === 'dispose') throw new BadRequestException('只有已生效的领用/归还单据可以作废');
+    const reason = String(body?.reason ?? '').trim();
+    if (!reason) throw new BadRequestException('作废必须填写原因');
+    const password = String(body?.password ?? '');
+    if (!password) throw new BadRequestException('作废需要重新输入登录密码');
+    if (!actor?.account || !this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，单据未作废');
+    let ids: string[] = [];
+    try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    const t = now();
+    this.db.transaction(() => {
+      this.db.run("UPDATE lims_sample_doc SET status = 'void', void_reason = ?, voided_at = ? WHERE id = ?", reason.slice(0, 500), t, id);
+      for (const sid of ids) {
+        const s = this.db.get<any>('SELECT status FROM lims_sample WHERE id = ?', sid);
+        if (!s) continue;
+        if (d.kind === 'outbound' && s.status === 'outbound') {
+          this.db.run("UPDATE lims_sample SET status = 'stored', holder = NULL, holder_id = NULL, out_at = NULL, due_back_at = NULL WHERE id = ?", sid);
+        } else if (d.kind === 'return' && s.status === d.back_to) {
+          this.db.run("UPDATE lims_sample SET status = 'outbound', returned_at = NULL WHERE id = ?", sid);
+        }
+        this.audit("sample", sid, "sample_doc.void", { docNo: d.no, kind: d.kind, reason }, actor.account ?? "-");
+      }
+    });
+    this.audit("sample_doc", id, "sample_doc.void", { no: d.no, reason }, actor.account ?? "-");
+    return { id, status: 'void' };
+  }
+
+  private hasPerm(actor: { account?: string } | undefined, perm: string): boolean {
+    if (!actor?.account) return false;
+    const u = this.db.get<any>('SELECT role_ids FROM admin_user WHERE account = ?', actor.account);
+    if (!u) return false;
+    const ids = String(u.role_ids || '').split(',').map((x) => x.trim()).filter(Boolean);
+    if (!ids.length) return false;
+    const rows = this.db.all<any>(`SELECT perms FROM admin_role WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    return rows.some((r) => { try { return JSON.parse(r.perms || '[]').includes(perm); } catch { return false; } });
+  }
+
+  listSampleDocs(q: Record<string, string | undefined>) {
+    const where: string[] = ['tenant_id = ?']; const params: unknown[] = [TENANT];
+    if (q.kind) { where.push('kind = ?'); params.push(q.kind); }
+    if (q.status) { where.push('status = ?'); params.push(q.status); }
+    if (q.q) { where.push('(no LIKE ? OR sample_codes LIKE ? OR holder LIKE ? OR reason LIKE ?)'); const k = `%${q.q}%`; params.push(k, k, k, k); }
+    const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
+    const rows = this.db.all<any>(`SELECT * FROM lims_sample_doc WHERE ${where.join(' AND ')} ORDER BY created_at DESC, rowid DESC LIMIT ?`, ...params, limit);
+    const pending = Number(this.db.get<any>("SELECT COUNT(*) AS c FROM lims_sample_doc WHERE tenant_id = ? AND kind = 'dispose' AND status = 'pending'", TENANT)?.c ?? 0);
+    const overdue = Number(this.db.get<any>("SELECT COUNT(*) AS c FROM lims_sample WHERE tenant_id = ? AND status = 'outbound' AND due_back_at IS NOT NULL AND due_back_at < ?", TENANT, now())?.c ?? 0);
+    return { items: rows.map((d) => this.sampleDocRow(d)), pending, overdue };
+  }
+
+  sampleDocDetail(id: string) {
+    const d = this.db.get<any>('SELECT * FROM lims_sample_doc WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!d) throw new NotFoundException('单据不存在');
+    let ids: string[] = [];
+    try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    const samples = ids.map((sid) => {
+      const s = this.db.get<any>('SELECT id, code, name, status, holder, location, due_back_at, returned_at, disposed_at, entrust_id FROM lims_sample WHERE id = ?', sid);
+      if (!s) return null;
+      const e = this.db.get<any>('SELECT no, client FROM lims_entrust WHERE id = ?', s.entrust_id);
+      return { id: s.id, code: s.code, name: s.name, status: s.status, holder: s.holder, location: s.location, dueBackAt: s.due_back_at, returnedAt: s.returned_at, disposedAt: s.disposed_at, entrustNo: e?.no ?? '', client: e?.client ?? '' };
+    }).filter(Boolean);
+    const sign = d.sign_id ? this.db.get<any>('SELECT hash, prev_hash, payload_hash, signed_at, signer_name FROM lims_sign WHERE id = ?', d.sign_id) : null;
+    const timeline = this.db.all<any>(
+      "SELECT action, detail, actor, created_at AS createdAt FROM lims_audit WHERE tenant_id = ? AND entity = 'sample_doc' AND entity_id = ? ORDER BY created_at ASC, rowid ASC", TENANT, id,
+    ).map((r) => { let detail = {}; try { detail = JSON.parse(r.detail || '{}'); } catch { /* ignore */ } return { action: r.action, actor: r.actor, createdAt: r.createdAt, detail }; });
+    return { ...this.sampleDocRow(d), samples, sign: sign ? { ...sign } : null, timeline };
+  }
+
+  /** 样品管理员看板：领用超期未还 + 待审批销毁 */
+  sampleDocBoard() {
+    const t = now();
+    const overdue = this.db.all<any>(
+      `SELECT s.id, s.code, s.name, s.holder, s.due_back_at, s.out_at, e.no AS entrustNo, e.client
+         FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id
+        WHERE s.tenant_id = ? AND s.status = 'outbound' AND s.due_back_at IS NOT NULL AND s.due_back_at < ?
+        ORDER BY s.due_back_at LIMIT 50`, TENANT, t,
+    ).map((r) => ({ ...r, lateDays: Math.max(0, Math.floor((Date.parse(t) - Date.parse(r.due_back_at)) / 86400000)) }));
+    const pendingDispose = this.db.all<any>(
+      `SELECT id, no, sample_codes, method, reason, applicant_name, created_at FROM lims_sample_doc WHERE tenant_id = ? AND kind = 'dispose' AND status = 'pending' ORDER BY created_at LIMIT 50`, TENANT,
+    ).map((d) => this.sampleDocRow(d));
+    return { asOf: t, overdue, pendingDispose };
   }
 
   sampleDetail(sampleId: string) {
@@ -4502,6 +4826,8 @@ export class LimsService implements OnModuleInit {
       container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
       anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
       storedAt: s.stored_at ?? null, storedBy: s.stored_by ?? null,
+      holder: s.holder ?? null, holderId: s.holder_id ?? null, outAt: s.out_at ?? null, dueBackAt: s.due_back_at ?? null,
+      returnedAt: s.returned_at ?? null, disposedAt: s.disposed_at ?? null, disposeMethod: s.dispose_method ?? null, disposeDocId: s.dispose_doc_id ?? null,
       categoryName: s.categoryName,
       entrust: { id: s.entrust_id, no: s.entrustNo, client: s.client, bizType: s.bizType },
       tasks,
@@ -6286,6 +6612,7 @@ export class LimsService implements OnModuleInit {
     { kind: 'contract', label: '合同号', legacyKey: 'HT', table: 'lims_entrust', col: 'contract_no' },
     { kind: 'sample', label: '样品编号', legacyKey: 'YP', table: 'lims_sample', col: 'code' },
     { kind: 'report', label: '报告编号', legacyKey: 'BG', table: 'lims_report', col: 'no' },
+    { kind: 'sample_doc', label: '样品流转单号', legacyKey: 'SB', table: 'lims_sample_doc', col: 'no' },
   ];
 
   private readonly CODE_DATE_FORMATS = ['yyyyMMdd', 'yyyyMM', 'yyyy', 'yyMMdd', 'yyMM', 'MMdd'];
@@ -6294,7 +6621,7 @@ export class LimsService implements OnModuleInit {
   /** 首次启动给三类编号各灌一条"和老格式完全等价"的规则；已有规则不覆盖 */
   private ensureCodeRules(): void {
     const t = now();
-    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG', contract: 'HT' };
+    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG', contract: 'HT', sample_doc: 'SB' };
     for (const conf of this.CODE_KINDS) {
       const exists = this.db.get<{ id: string }>('SELECT id FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, conf.kind);
       if (exists) continue;
@@ -6310,6 +6637,11 @@ export class LimsService implements OnModuleInit {
         JSON.stringify(segments), '', 'day', 4, 1, 'system', t,
       );
     }
+    // 开发期曾把 sample_doc 规则以空前缀初始化：补上 SB 前缀，不改用户已维护过的规则
+    this.db.run(
+      `UPDATE lims_code_rule SET segments = ? WHERE tenant_id = ? AND kind = 'sample_doc' AND segments LIKE '%{"type":"text"}%'`,
+      JSON.stringify([{ type: 'text', value: 'SB' }, { type: 'date', format: 'yyyyMMdd' }, { type: 'seq' }]), TENANT,
+    );
   }
 
   /** 一条规则的当前配置 + 未来 3 个示例号（预览不吃号，只看） */

@@ -54,6 +54,36 @@ export class LimsController {
     return this.lims.listSamples({ status: q.status, keyword: q.keyword, limit: q.limit });
   }
 
+  // 样品流转单据：领用出库 / 归还 / 销毁申请与审批（必须放在 samples/:id 之前，否则 docs 会被当成样品 id）
+  @Get('samples/docs/board')
+  sampleDocBoard(@Req() req: any) {
+    return this.lims.sampleDocBoard();
+  }
+  @Get('samples/docs')
+  sampleDocs(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listSampleDocs(q);
+  }
+  @Post('samples/docs/:kind')
+  createSampleDoc(@Param('kind') kind: string, @Body() body: any, @Req() req: any) {
+    if (kind !== 'outbound' && kind !== 'return' && kind !== 'dispose') throw new BadRequestException('单据类型必须是 outbound / return / dispose');
+    return this.lims.createSampleDoc(kind, body, this.who(req));
+  }
+  @Get('samples/docs/:id')
+  sampleDoc(@Param('id') id: string) {
+    return this.lims.sampleDocDetail(id);
+  }
+  @Post('samples/docs/:id/decide')
+  decideSampleDoc(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.decideSampleDoc(id, body, this.who(req));
+  }
+  @Post('samples/docs/:id/withdraw')
+  withdrawSampleDoc(@Param('id') id: string, @Req() req: any) {
+    return this.lims.withdrawSampleDoc(id, this.who(req));
+  }
+  @Post('samples/docs/:id/void')
+  voidSampleDoc(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.voidSampleDoc(id, body, this.who(req));
+  }
   @Get('samples/:id')
   sampleDetail(@Param('id') id: string) {
     return this.lims.sampleDetail(id);

@@ -40,6 +40,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/hr\/snapshots\/rebuild$/, 'hr:snapshot:rebuild'],
   // 检测实验室：读按域，写按动作；签名的步骤权限在 service 里按 step 再判一次
   ['GET', /^\/api\/admin\/lims\/(dashboard|deployment|samples|board)$/, 'lims:entrust'],
+  // 样品流转单据：读跟样品同一权限；出库/归还/销毁申请是样品管理员动作，销毁审批是主管动作
+  ['GET', /^\/api\/admin\/lims\/samples\/docs(\/board|\/[^/]+)?$/, 'lims:entrust'],
+  ['POST', /^\/api\/admin\/lims\/samples\/docs\/(outbound|return|dispose|[^/]+\/withdraw|[^/]+\/void)$/, 'lims:sample:move'],
+  ['POST', /^\/api\/admin\/lims\/samples\/docs\/[^/]+\/decide$/, 'lims:sample:dispose:decide'],
   ['GET', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:entrust'],
   ['PATCH', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:sample:move'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],

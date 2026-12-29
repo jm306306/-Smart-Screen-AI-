@@ -5,7 +5,7 @@ import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 
 export async function launch(port, token, width = 1600, height = 1000) {
   const dir = mkdtempSync(join(tmpdir(), `cdp-${port}-`));
@@ -63,7 +63,7 @@ export async function login(account, password) {
   return j.data.token;
 }
 export async function api(method, path, body, token) {
-  const r = await fetch('http://localhost:3000/api' + path, { method, headers: { 'Content-Type': 'application/json', Cookie: `ssai_sess=${token}` }, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch('http://localhost:3000/api' + path, { method, headers: { 'Content-Type': 'application/json', Cookie: `ssai_sess=${token}` }, body: body === undefined || body === null || method === 'GET' ? undefined : JSON.stringify(body) });
   const j = await r.json().catch(() => null);
   if (r.status >= 400) throw new Error(`${method} ${path} ${r.status} ${JSON.stringify(j)}`);
   return j;
