@@ -25,6 +25,38 @@
           </div>
 
           <section class="sd-card">
+            <h3>采样来源 <button type="button" class="link-btn" @click="goSampling">去采样排单 ›</button></h3>
+            <div v-if="detail.collection" class="grid">
+              <label>
+                <span>采样计划</span>
+                <b class="mono">{{ detail.collection.planNo }}</b>
+              </label>
+              <label>
+                <span>计划状态</span>
+                <b>{{ planStatusText(detail.collection.planStatus) }}</b>
+              </label>
+              <label class="full">
+                <span>采样点位</span>
+                <b>{{ detail.collection.pointCode ? `${detail.collection.pointCode} ${detail.collection.pointName}` : '未分配点位' }}</b>
+                <small v-if="detail.collection.pointAddress" class="muted">{{ detail.collection.pointAddress }}</small>
+              </label>
+              <label>
+                <span>采集时间</span>
+                <b>{{ fmt(detail.sample.collectedAt) }}</b>
+              </label>
+              <label>
+                <span>采样人</span>
+                <b>{{ detail.sample.collectedBy || '—' }}</b>
+              </label>
+              <label v-if="detail.sample.collectedAddr" class="full">
+                <span>现场地址</span>
+                <b>{{ detail.sample.collectedAddr }}</b>
+              </label>
+            </div>
+            <div v-else class="muted">这张样品还没挂采样计划；由采样审核通过或移动端现场采样回写。</div>
+          </section>
+
+          <section class="sd-card">
             <h3>实物与保存信息</h3>
             <div class="grid">
               <label>
@@ -104,6 +136,13 @@ const STATUS: Record<string, string> = {
   completed: '已完成', destroyed: '已销毁', cancelled: '已取消',
 };
 const statusText = (s: string) => STATUS[s] || s;
+const PLAN_STATUS: Record<string, string> = {
+  planned: '待执行', executing: '采样中', submitted: '待审核', checked: '已审核', cancelled: '已取消',
+};
+const planStatusText = (s?: string) => (s ? PLAN_STATUS[s] || s : '—');
+function goSampling() {
+  location.hash = '#/admin/lims/sampling';
+}
 const statusTone = computed(() => detail.value?.sample.status === 'stored' ? 'st-ok' : 'st-warn');
 
 function fmt(v?: string | null) {
@@ -221,6 +260,8 @@ watch(() => props.sampleId, load, { immediate: true });
 label { display: flex; flex-direction: column; gap: 6px; }
 label.full { grid-column: 1 / -1; }
 label span { font-size: 12px; font-weight: 700; color: #334155; }
+.sd-card label b { font-size: 12.5px; font-weight: 600; color: #0f172a; line-height: 1.5; word-break: break-all; }
+.sd-card label small { font-size: 11.5px; line-height: 1.5; }
 .inp { width: 100%; box-sizing: border-box; height: 34px; border: 1px solid #cbd5e1; border-radius: 8px; padding: 0 10px; font-size: 13px; background: #fff; color: #0f172a; }
 textarea.inp { height: auto; padding: 8px 10px; resize: vertical; font-family: inherit; }
 .field-note { margin: 12px 0 0; padding: 9px 10px; background: #f1f5f9; border-radius: 8px; font-size: 12px; color: #475569; line-height: 1.6; }
@@ -244,4 +285,6 @@ textarea.inp { height: auto; padding: 8px 10px; resize: vertical; font-family: i
 .btn.primary.strong { background: #047857; }
 .btn.ghost { background: #fff; border-color: #cbd5e1; color: #334155; }
 .btn:disabled { opacity: .55; cursor: not-allowed; }
+.link-btn { border: 0; background: transparent; color: #1d4ed8; font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 0 0 0 6px; }
+.link-btn:hover { text-decoration: underline; }
 </style>

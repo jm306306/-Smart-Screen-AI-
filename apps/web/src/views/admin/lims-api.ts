@@ -74,6 +74,10 @@ export interface SampleDetail {
     storedAt?: string | null; storedBy?: string | null;
     entrust?: { id: string; no: string; client: string; bizType: string };
   };
+  collection?: {
+    planId: string; planNo: string; planDate?: string | null; startTime?: string | null; planStatus?: string;
+    pointId?: string | null; pointCode?: string | null; pointName?: string | null; pointAddress?: string | null;
+  } | null;
   events: SampleEvent[];
 }
 

@@ -69,6 +69,16 @@ export class LimsController {
     return this.lims.listSamplingPlans({ status: q.status, keyword: q.keyword, limit: q.limit });
   }
 
+  @Get('sampling/plans/:id')
+  samplingPlanDetail(@Param('id') id: string) {
+    return this.lims.samplingPlanDetail(id);
+  }
+
+  @Get('sampling/entrusts/:id/samples')
+  samplingEntrustSamples(@Param('id') id: string) {
+    return this.lims.samplingEntrustSamples(id);
+  }
+
   @Post('sampling/plans')
   createSamplingPlan(@Body() body: any, @Req() req: any) {
     return this.lims.createSamplingPlan(body, this.who(req));

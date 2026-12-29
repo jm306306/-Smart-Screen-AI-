@@ -44,6 +44,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['PATCH', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:sample:move'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
   ['GET', /^\/api\/admin\/lims\/sampling\/(meta|plans)$/, 'lims:sampling'],
+  ['GET', /^\/api\/admin\/lims\/sampling\/plans\/[^/]+$/, 'lims:sampling'],
+  ['GET', /^\/api\/admin\/lims\/sampling\/entrusts\/[^/]+\/samples$/, 'lims:sampling'],
+  ['PATCH', /^\/api\/admin\/lims\/sampling\/plans\/[^/]+$/, 'lims:sampling:create'],
   ['POST', /^\/api\/admin\/lims\/sampling\/plans$/, 'lims:sampling:create'],
   ['POST', /^\/api\/admin\/lims\/sampling\/plans\/[^/]+\/status$/, 'lims:sampling:submit|lims:sampling:check'],
   // 移动端：接样/采样是样品流转动作，扫码和聚合首页属于实验室域日常读

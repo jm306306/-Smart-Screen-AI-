@@ -553,6 +553,26 @@ CREATE TABLE IF NOT EXISTS lims_sampling_plan_point (
   point_id TEXT NOT NULL
 );
 
+-- 采样计划 × 样品：样品是这张计划上的哪一个点、哪一管。
+-- 没有这张表，"这个样品哪个点采的"只能靠人记；审核通过时也回写不了采集信息。
+CREATE TABLE IF NOT EXISTS lims_sampling_plan_sample (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  sample_id TEXT NOT NULL,
+  point_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_plan_sample ON lims_sampling_plan_sample(tenant_id, plan_id);
+CREATE INDEX IF NOT EXISTS idx_lims_sample_plan ON lims_sampling_plan_sample(tenant_id, sample_id);
+
+-- 一次性数据迁移标记：迁移只跑一次，不靠"时间早于某天"这种猜测
+CREATE TABLE IF NOT EXISTS lims_migration (
+  id TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
 CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, created_at);
@@ -849,6 +869,32 @@ export class LimsService implements OnModuleInit {
     this.seedDemo();
     this.seedSamplingPoints();
     this.ensureSamplingPlans();
+    this.ensurePlanSamples();
+  }
+
+  /**
+   * 一次性补齐：老计划是"只挂点位、不挂样品"的，这里按点位轮排把委托下样品补上。
+   * 用 lims_migration 打标记，只跑一次；以后新计划一律由建单入参决定，
+   * 否则"我故意只把一半样品排进这张计划"会被重启悄悄改回去。
+   */
+  private ensurePlanSamples(): void {
+    const tag = 'plan-sample@2026-12-29';
+    if (this.db.get('SELECT id FROM lims_migration WHERE id = ?', tag)) return;
+    const plans = this.db.all<any>(
+      `SELECT p.id, p.entrust_id AS entrustId FROM lims_sampling_plan p
+        WHERE NOT EXISTS (SELECT 1 FROM lims_sampling_plan_sample ps WHERE ps.plan_id = p.id)`,
+    );
+    for (const p of plans) {
+      const pointIds = this.db.all<any>('SELECT point_id FROM lims_sampling_plan_point WHERE plan_id = ? ORDER BY rowid', p.id).map((x) => String(x.point_id));
+      const samples = this.db.all<any>('SELECT id FROM lims_sample WHERE entrust_id = ? ORDER BY code', p.entrustId);
+      if (!pointIds.length || !samples.length) continue;
+      const t = now();
+      samples.forEach((s: any, idx: number) => this.db.run(
+        'INSERT INTO lims_sampling_plan_sample (id, tenant_id, plan_id, sample_id, point_id, created_at) VALUES (?,?,?,?,?,?)',
+        randomUUID(), TENANT, p.id, s.id, pointIds[idx % pointIds.length], t,
+      ));
+    }
+    this.db.run('INSERT INTO lims_migration (id, applied_at) VALUES (?, ?)', tag, now());
   }
 
   /**
@@ -1451,7 +1497,13 @@ export class LimsService implements OnModuleInit {
   samplingMeta() {
     return {
       points: this.db.all<any>('SELECT id, code, name, address, longitude, latitude, category_id AS categoryId FROM lims_sampling_point WHERE tenant_id = ? ORDER BY code', TENANT),
-      entrusts: this.db.all<any>("SELECT id, no, client, due_at AS dueAt FROM lims_entrust WHERE tenant_id = ? AND biz_type = 'sampling' ORDER BY created_at DESC", TENANT),
+      entrusts: this.db.all<any>(
+        `SELECT e.id, e.no, e.client, e.due_at AS dueAt,
+                (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS sampleCount,
+                (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id AND s.status = 'sampled') AS pendingCount
+           FROM lims_entrust e WHERE e.tenant_id = ? AND e.biz_type = 'sampling'
+          ORDER BY e.created_at DESC`, TENANT,
+      ).map((e) => ({ ...e, sampleCount: Number(e.sampleCount), pendingCount: Number(e.pendingCount) })),
       people: this.db.all<any>("SELECT id, account, name, phone FROM admin_user WHERE status = 'enabled' AND role_ids LIKE '%r-lab%' ORDER BY name"),
       vehicles: this.db.all<any>("SELECT id, plate_no AS plateNo, brand_model AS model, vehicle_type, status, inspection_due AS inspectionDue FROM lims_vehicle WHERE tenant_id = ? AND status = '可用' ORDER BY plate_no", TENANT),
       instruments: this.db.all<any>("SELECT id, code, name, model, calibrate_due AS calibrateDue FROM lims_equipment WHERE tenant_id = ? AND status = '在用' ORDER BY code", TENANT),
@@ -1473,7 +1525,10 @@ export class LimsService implements OnModuleInit {
               p.override_reason AS overrideReason, p.leader_id AS leaderId,
               p.leader_name AS leaderName, p.field_confirm AS fieldConfirm, p.submitted_at AS submittedAt,
               e.id AS entrustId, e.no AS entrustNo, e.client,
-              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS sampleCount,
+              (SELECT COUNT(*) FROM lims_sampling_plan_sample ps WHERE ps.plan_id = p.id) AS sampleCount,
+              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS entrustSampleCount,
+              (SELECT GROUP_CONCAT(s.code, '、') FROM lims_sampling_plan_sample ps JOIN lims_sample s ON s.id = ps.sample_id WHERE ps.plan_id = p.id) AS sampleCodes,
+              (SELECT COUNT(*) FROM lims_sampling_plan_sample ps WHERE ps.plan_id = p.id AND ps.point_id IS NULL) AS unassignedSampleCount,
               (SELECT COUNT(*) FROM lims_sampling_member m WHERE m.plan_id = p.id) AS memberCount,
               (SELECT GROUP_CONCAT(m.user_name, '、') FROM lims_sampling_member m WHERE m.plan_id = p.id) AS memberNames,
               (SELECT COUNT(*) FROM lims_sampling_plan_point pp WHERE pp.plan_id = p.id) AS pointCount,
@@ -1487,12 +1542,65 @@ export class LimsService implements OnModuleInit {
         ...r,
         memberCount: Number(r.memberCount), pointCount: Number(r.pointCount),
         sampleCount: r.sampleCount === null ? null : Number(r.sampleCount),
+        entrustSampleCount: Number(r.entrustSampleCount ?? 0),
+        unassignedSampleCount: Number(r.unassignedSampleCount ?? 0),
         conflictOverride: Number(r.conflictOverride ?? 0) === 1,
         instrumentIds: this.parseIdList(r.instrumentIds),
         fieldConfirm: r.fieldConfirm ? JSON.parse(r.fieldConfirm) : null,
       })),
     };
   }
+
+  /** 排采样计划时选样品：列出这张委托下的样品，顺带标出已经被别的计划排过的，避免一管样品上两张计划 */
+  samplingEntrustSamples(entrustId: string) {
+    const entrust = this.db.get<any>("SELECT id, no, client, biz_type AS bizType FROM lims_entrust WHERE tenant_id = ? AND id = ?", TENANT, entrustId);
+    if (!entrust) throw new NotFoundException('委托单不存在');
+    const rows = this.db.all<any>(
+      `SELECT s.id, s.code, s.name, s.kind, s.status, s.container, s.amount_text AS amountText,
+              ps.plan_id AS planId, p.no AS planNo, p.status AS planStatus
+         FROM lims_sample s
+         LEFT JOIN lims_sampling_plan_sample ps ON ps.sample_id = s.id
+         LEFT JOIN lims_sampling_plan p ON p.id = ps.plan_id AND p.status <> 'cancelled'
+        WHERE s.tenant_id = ? AND s.entrust_id = ? ORDER BY s.code`, TENANT, entrustId,
+    );
+    return { entrust, rows };
+  }
+
+  /** 计划详情：样品清单是这一版的重点，谁在哪个点、采没采到，一张表说清 */
+  samplingPlanDetail(id: string) {
+    const plan = this.db.get<any>(
+      `SELECT p.*, e.no AS entrustNo, e.client FROM lims_sampling_plan p JOIN lims_entrust e ON e.id = p.entrust_id
+        WHERE p.tenant_id = ? AND p.id = ?`, TENANT, id,
+    );
+    if (!plan) throw new NotFoundException('采样计划不存在');
+    const members = this.db.all<any>('SELECT user_id AS userId, user_name AS userName, is_leader AS isLeader FROM lims_sampling_member WHERE plan_id = ?', id);
+    const points = this.db.all<any>(
+      `SELECT sp.id, sp.code, sp.name, sp.address, sp.longitude, sp.latitude
+         FROM lims_sampling_plan_point pp JOIN lims_sampling_point sp ON sp.id = pp.point_id
+        WHERE pp.plan_id = ? ORDER BY sp.code`, id,
+    );
+    const samples = this.db.all<any>(
+      `SELECT s.id, s.code, s.name, s.kind, s.status, s.container, s.amount_text AS amountText,
+              s.collected_at AS collectedAt, s.collected_by AS collectedBy, s.collected_addr AS collectedAddr,
+              ps.point_id AS pointId, sp.code AS pointCode, sp.name AS pointName
+         FROM lims_sampling_plan_sample ps
+         JOIN lims_sample s ON s.id = ps.sample_id
+         LEFT JOIN lims_sampling_point sp ON sp.id = ps.point_id
+        WHERE ps.plan_id = ? ORDER BY sp.code, s.code`, id,
+    );
+    return {
+      plan: {
+        ...plan,
+        instrumentIds: this.parseIdList(plan.instrument_ids),
+        conflictOverride: Number(plan.conflict_override ?? 0) === 1,
+        fieldConfirm: plan.field_confirm ? JSON.parse(plan.field_confirm) : null,
+      },
+      members: members.map((m) => ({ ...m, isLeader: Number(m.isLeader) === 1 })),
+      points,
+      samples,
+    };
+  }
+
 
   /**
    * 采样排单冲突预检：同一时间窗里，同一个人、同一辆车、同一台仪器只能出现在一张计划上。
@@ -1595,6 +1703,30 @@ export class LimsService implements OnModuleInit {
     if (!pointIds.length) throw new BadRequestException('至少选择一个采样点');
     const validPoints = this.db.all<any>(`SELECT id FROM lims_sampling_point WHERE tenant_id = ? AND id IN (${pointIds.map(() => '?').join(',')})`, TENANT, ...pointIds);
     if (validPoints.length !== pointIds.length) throw new BadRequestException('采样点中存在无效数据');
+
+    // 计划要落到"哪几管样品、各自哪个点"。没显式给就按所选点位轮着分，至少保证一管样品不会挂空。
+    const entrustSamples = this.db.all<any>('SELECT id, code FROM lims_sample WHERE tenant_id = ? AND entrust_id = ? ORDER BY code', TENANT, entrustId);
+    if (!entrustSamples.length) throw new BadRequestException('该委托下还没有样品，先接样再排采样计划');
+    const rawSamples: any[] = Array.isArray(body?.samples) ? body.samples.filter((x: any) => x && x.sampleId) : [];
+    let planSamples: Array<{ sampleId: string; pointId: string }>;
+    let autoAssigned = false;
+    if (rawSamples.length) {
+      const byId = new Map(entrustSamples.map((s: any) => [String(s.id), s.code]));
+      const seen = new Set<string>();
+      planSamples = rawSamples.map((x: any, idx: number) => {
+        const sampleId = String(x.sampleId);
+        if (!byId.has(sampleId)) throw new BadRequestException(`样品 ${sampleId} 不属于该委托单`);
+        if (seen.has(sampleId)) throw new BadRequestException(`样品 ${byId.get(sampleId)} 在同一张计划里重复出现`);
+        seen.add(sampleId);
+        const pointId = String(x.pointId ?? '').trim();
+        if (pointId && !pointIds.includes(pointId)) throw new BadRequestException(`样品 ${byId.get(sampleId)} 选的采样点不在本计划里`);
+        return { sampleId, pointId: pointId || pointIds[idx % pointIds.length] };
+      });
+    } else {
+      autoAssigned = true;
+      planSamples = entrustSamples.map((s: any, idx: number) => ({ sampleId: String(s.id), pointId: pointIds[idx % pointIds.length] }));
+    }
+    const unassigned = entrustSamples.length - planSamples.length;
     const memberIds = Array.isArray(body?.memberIds) ? [...new Set(body.memberIds.map(String).filter(Boolean))] : [leaderId];
     if (!memberIds.includes(leaderId)) memberIds.unshift(leaderId);
     const members = this.db.all<any>(`SELECT id, name FROM admin_user WHERE status = 'enabled' AND id IN (${memberIds.map(() => '?').join(',')})`, ...memberIds);
@@ -1640,13 +1772,18 @@ export class LimsService implements OnModuleInit {
       );
       for (const m of members) this.db.run('INSERT INTO lims_sampling_member (id, tenant_id, plan_id, user_id, user_name, is_leader) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, m.id, m.name, m.id === leaderId ? 1 : 0);
       for (const pointId of pointIds) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, pointId);
+      for (const s of planSamples) this.db.run('INSERT INTO lims_sampling_plan_sample (id, tenant_id, plan_id, sample_id, point_id, created_at) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, s.sampleId, s.pointId, t);
     });
     this.audit('sampling', id, 'sampling.plan.create', {
       no, entrustNo: entrust.no, planDate, window: startTime && endTime ? `${startTime}-${endTime}` : null,
       leader: leader.name, points: pointIds.length, vehicle: vehicleName || null,
       instruments: instrumentNames, conflicts: schedule.conflicts.length, override: force,
+      samples: planSamples.length, autoAssigned,
     }, actor?.account ?? '-');
-    return { id, no, status: 'planned', memberCount: members.length, pointCount: pointIds.length, conflicts: schedule.conflicts, warnings: schedule.warnings };
+    const warnings = [...schedule.warnings];
+    if (autoAssigned) warnings.push(`未指定样品，已按点位轮排 ${planSamples.length} 件，可在详情里核对`);
+    if (unassigned > 0) warnings.push(`还有 ${unassigned} 件样品没排进本计划`);
+    return { id, no, status: 'planned', memberCount: members.length, pointCount: pointIds.length, sampleCount: planSamples.length, conflicts: schedule.conflicts, warnings };
   }
 
   /** 排单信息修改：只允许待执行的计划改时间/车/仪器/容器，开始采样后改的是现场事实，得走流程 */
@@ -1704,8 +1841,46 @@ export class LimsService implements OnModuleInit {
     }
     const t = now();
     this.db.run('UPDATE lims_sampling_plan SET status = ?, field_confirm = COALESCE(?, field_confirm), submitted_at = CASE WHEN ? = \'submitted\' THEN ? ELSE submitted_at END, updated_at = ? WHERE tenant_id = ? AND id = ?', next, confirm ? JSON.stringify(confirm) : null, next, t, t, TENANT, id);
-    this.audit('sampling', id, 'sampling.plan.status', { from: plan.status, to: next, fieldConfirm: Boolean(confirm) }, actor?.account ?? '-');
-    return { id, status: next };
+    // 审核通过＝承认"这些样品确实是这趟采回来的"：把计划上的时间/点位/组长回写到样品，
+    // 样品档案、报告和审计从此能答出"哪个点、几点、谁采的"。现场已经采过的（有 collected_at）不覆盖。
+    const backfill = next === 'checked' ? this.backfillSampleCollection(id, plan, actor) : { filled: 0, skipped: 0 };
+    this.audit('sampling', id, 'sampling.plan.status', { from: plan.status, to: next, fieldConfirm: Boolean(confirm), collectedBackfill: backfill }, actor?.account ?? '-');
+    return { id, status: next, collection: backfill };
+  }
+
+  /** 审核通过时把计划上的采集事实回写到样品；只补空值，现场已采的以现场为准 */
+  private backfillSampleCollection(planId: string, plan: any, actor: { id?: string; account?: string; name?: string }) {
+    const rows = this.db.all<any>(
+      `SELECT ps.sample_id AS sampleId, s.code, s.collected_at AS collectedAt,
+              sp.id AS pointId, sp.code AS pointCode, sp.name AS pointName, sp.address, sp.longitude, sp.latitude
+         FROM lims_sampling_plan_sample ps JOIN lims_sample s ON s.id = ps.sample_id
+         LEFT JOIN lims_sampling_point sp ON sp.id = ps.point_id
+        WHERE ps.plan_id = ? ORDER BY sp.code, s.code`, planId,
+    );
+    let confirm: any = null;
+    try { confirm = plan.field_confirm ? JSON.parse(plan.field_confirm) : null; } catch { confirm = null; }
+    const date = confirm?.monitoringDate || plan.plan_date;
+    const at = `${date} ${plan.start_time || '09:00'}`;
+    const by = confirm?.samplerName || actor?.name || plan.leader_name || '-';
+    let filled = 0;
+    let skipped = 0;
+    let unpointed = 0;
+    for (const r of rows) {
+      if (!r.pointId) { unpointed += 1; continue; }
+      if (r.collectedAt) { skipped += 1; continue; }
+      this.db.run(
+        `UPDATE lims_sample SET collected_at = ?, collected_by = ?, collected_lat = ?, collected_lng = ?, collected_addr = ?,
+                field_note = COALESCE(field_note, ?) WHERE tenant_id = ? AND id = ? AND collected_at IS NULL`,
+        at, by, r.latitude === null || r.latitude === undefined ? null : Number(r.latitude),
+        r.longitude === null || r.longitude === undefined ? null : Number(r.longitude),
+        r.address ?? null, `采样计划 ${plan.no} · ${r.pointCode} ${r.pointName}`, TENANT, r.sampleId,
+      );
+      filled += 1;
+      this.audit('sample', r.sampleId, 'sample.collect', {
+        source: 'sampling_plan', planNo: plan.no, point: `${r.pointCode} ${r.pointName}`, at, by,
+      }, actor?.account ?? '-');
+    }
+    return { filled, skipped, unpointed };
   }
 
   updateSampleStatus(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
@@ -1807,7 +1982,15 @@ export class LimsService implements OnModuleInit {
       try { detail = JSON.parse(row.detail || '{}'); } catch { detail = { raw: row.detail }; }
       return { action: row.action, actor: row.actor, createdAt: row.createdAt, detail };
     });
-    return { sample, events };
+    // 采样来源：这个样品是哪张计划、哪个点采的；没有就明确 null，而不是给个空卡片
+    const collection = this.db.get<any>(
+      `SELECT p.id AS planId, p.no AS planNo, p.plan_date AS planDate, p.start_time AS startTime, p.status AS planStatus,
+              ps.point_id AS pointId, sp.code AS pointCode, sp.name AS pointName, sp.address AS pointAddress
+         FROM lims_sampling_plan_sample ps JOIN lims_sampling_plan p ON p.id = ps.plan_id
+         LEFT JOIN lims_sampling_point sp ON sp.id = ps.point_id
+        WHERE ps.sample_id = ? ORDER BY p.plan_date DESC, p.created_at DESC LIMIT 1`, sampleId,
+    );
+    return { sample, collection: collection ?? null, events };
   }
 
   listEntrusts(q: { status?: string; keyword?: string; limit?: string }) {

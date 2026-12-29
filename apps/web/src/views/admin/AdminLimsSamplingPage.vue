@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 
 type Point = { id: string; code: string; name: string; address: string };
 type Entrust = { id: string; no: string; client: string; dueAt?: string };
@@ -34,6 +34,14 @@ const error = ref('');
 const keyword = ref('');
 const statusFilter = ref('all');
 const detail = ref<Plan | null>(null);
+/** 计划详情（含样品清单）：列表行不带样品明细，点开再取，避免 50 行样品把列表拖慢 */
+const planDetail = ref<{ plan: any; members: any[]; points: any[]; samples: any[] } | null>(null);
+const planDetailLoading = ref(false);
+type EntrustSample = { id: string; code: string; name: string; kind: string; status: string; container?: string; amountText?: string; planId?: string; planNo?: string; planStatus?: string };
+const entrustSamples = ref<EntrustSample[]>([]);
+const samplesLoading = ref(false);
+const checkedSamples = ref<string[]>([]);
+const samplePoint = reactive<Record<string, string>>({});
 
 /** 闭环：采样计划 → 委托单 / 检测任务，都带单号，回去能直接看到同一张单 */
 function goEntrust(id: string, no: string) {
@@ -110,8 +118,64 @@ function resetCreate() {
     containerPlan: '', preservation: '', requirement: '',
     conflicts: [], warnings: [], forceReason: '', showForce: false,
   });
+  entrustSamples.value = [];
+  checkedSamples.value = [];
 }
-function openCreate() { resetCreate(); }
+function openCreate() { resetCreate(); void loadEntrustSamples(create.entrustId); }
+
+/** 选委托后把这张单下的样品拉出来：已经上过别的计划的默认不勾，避免一管样品被两张计划采两次 */
+async function loadEntrustSamples(entrustId: string) {
+  entrustSamples.value = [];
+  checkedSamples.value = [];
+  for (const k of Object.keys(samplePoint)) delete samplePoint[k];
+  if (!entrustId) return;
+  samplesLoading.value = true;
+  try {
+    const res = await request<{ rows: EntrustSample[] }>(`/api/admin/lims/sampling/entrusts/${entrustId}/samples`);
+    entrustSamples.value = res.rows ?? [];
+    const picked: string[] = [];
+    for (const s of entrustSamples.value) {
+      if (!s.planId) picked.push(s.id);
+      samplePoint[s.id] = create.pointIds[0] || points.value[0]?.id || '';
+    }
+    checkedSamples.value = [...new Set(picked)];
+  } catch (e) {
+    say(e instanceof Error ? e.message : '样品加载失败');
+  } finally {
+    samplesLoading.value = false;
+  }
+}
+function toggleSample(id: string) {
+  const i = checkedSamples.value.indexOf(id);
+  if (i >= 0) checkedSamples.value.splice(i, 1); else checkedSamples.value.push(id);
+}
+function samplePlanLabel(s: EntrustSample) {
+  if (!s.planId) return '';
+  return `已在 ${s.planNo || '计划'}（${s.planStatus || ''}）`;
+}
+function pointOptions() {
+  const picked = points.value.filter((p) => create.pointIds.includes(p.id));
+  return picked.length ? picked : points.value;
+}
+function selectUnplanned() { checkedSamples.value = entrustSamples.value.filter((s) => !s.planId).map((s) => s.id); }
+function selectAllSamples() { checkedSamples.value = entrustSamples.value.map((s) => s.id); }
+async function openDetail(p: Plan) {
+  detail.value = p;
+  planDetail.value = null;
+  planDetailLoading.value = true;
+  try {
+    planDetail.value = await request(`/api/admin/lims/sampling/plans/${p.id}`);
+  } catch (e) {
+    say(e instanceof Error ? e.message : '详情加载失败');
+  } finally {
+    planDetailLoading.value = false;
+  }
+}
+watch(() => create.entrustId, (id) => { if (create.open) void loadEntrustSamples(id); });
+watch(() => [...create.pointIds], (ids) => {
+  if (!ids.length) return;
+  for (const k of Object.keys(samplePoint)) if (!ids.includes(samplePoint[k])) samplePoint[k] = ids[0];
+});
 function toggle(list: string[], id: string) {
   const i = list.indexOf(id);
   if (i >= 0) list.splice(i, 1); else list.push(id);
@@ -133,6 +197,7 @@ function instrumentText(p: Plan) {
 async function submitCreate(force = false) {
   if (!create.entrustId || !create.planDate || !create.startTime || !create.endTime) { say('委托、日期和起止时间必填'); return; }
   if (!create.leaderId || !create.pointIds.length) { say('请选择采样组长和至少一个采样点'); return; }
+  if (!checkedSamples.value.length) { say('请勾选本趟要采的样品（表里每管样品都要落到一个点）'); return; }
   if (force && create.forceReason.trim().length < 4) { say('强制排单必须写调度说明（至少 4 个字）'); return; }
   create.busy = true;
   try {
@@ -142,6 +207,10 @@ async function submitCreate(force = false) {
         entrustId: create.entrustId, planDate: create.planDate, startTime: create.startTime, endTime: create.endTime,
         leaderId: create.leaderId, memberIds: create.memberIds, pointIds: create.pointIds,
         vehicleId: create.vehicleId || undefined, instrumentIds: create.instrumentIds,
+        samples: checkedSamples.value.map((sid) => ({
+          sampleId: sid,
+          pointId: create.pointIds.includes(samplePoint[sid]) ? samplePoint[sid] : create.pointIds[0],
+        })),
         containerPlan: create.containerPlan, preservation: create.preservation, requirement: create.requirement,
         force, overrideReason: create.forceReason.trim(),
       }),
@@ -181,6 +250,7 @@ async function checkPlan(p: Plan) {
   try {
     await request(`/api/admin/lims/sampling/plans/${p.id}/status`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: 'checked' }) });
     say('采样审核已通过'); await load();
+    if (detail.value?.id === p.id) await openDetail(p);
   } catch (e) { say(e instanceof Error ? e.message : '审核失败'); }
 }
 function openConfirm(p: Plan) {
@@ -301,7 +371,7 @@ onMounted(load);
               <div v-if="p.conflictOverride" class="sub bad">强制排单</div>
             </td>
             <td class="ops">
-              <button type="button" class="btn mini ghost" @click="detail = p">详情</button>
+              <button type="button" class="btn mini ghost" @click="openDetail(p)">详情</button>
               <button v-if="p.status === 'planned'" type="button" class="btn mini primary" @click="begin(p)">开始采样</button>
               <button v-if="p.status === 'executing'" type="button" class="btn mini primary" @click="openConfirm(p)">现场确认</button>
               <button v-if="p.status === 'submitted'" type="button" class="btn mini primary" @click="checkPlan(p)">审核通过</button>
@@ -341,6 +411,28 @@ onMounted(load);
               <div class="kv wide"><span>现场要求</span><b>{{ detail.requirement || '—' }}</b></div>
               <div v-if="detail.conflictOverride" class="kv wide"><span>强制排单说明</span><b class="bad">{{ detail.overrideReason || '—' }}</b></div>
             </div>
+          </section>
+          <section>
+            <h4>样品清单 <span class="sub">{{ planDetail?.samples.length ?? detail.sampleCount ?? 0 }} 件</span></h4>
+            <div v-if="planDetailLoading" class="empty-box">样品加载中…</div>
+            <div v-else-if="planDetail && planDetail.samples.length" class="sd-table-wrap">
+              <table class="sd-table">
+                <colgroup><col style="width:26%"><col style="width:30%"><col style="width:26%"><col style="width:18%"></colgroup>
+                <thead><tr><th>样品编号</th><th>样品名称</th><th>采样点</th><th>采集</th></tr></thead>
+                <tbody>
+                  <tr v-for="s in planDetail.samples" :key="s.id">
+                    <td class="mono">{{ s.code }}</td>
+                    <td class="ellipsis" :title="`${s.name}${s.amountText ? ' · ' + s.amountText : ''}`">{{ s.name }}<small v-if="s.kind && s.kind !== 'normal'">（{{ s.kind }}）</small></td>
+                    <td class="ellipsis" :title="s.pointName || ''">{{ s.pointCode ? `${s.pointCode} ${s.pointName}` : '未分配点位' }}</td>
+                    <td>
+                      <template v-if="s.collectedAt"><b class="mono">{{ s.collectedAt }}</b><small class="sub">{{ s.collectedBy || '' }}</small></template>
+                      <span v-else class="sub">尚未回写</span>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="empty-box">这张计划还没有挂样品；审核通过后不会回写采集信息。</div>
           </section>
           <section>
             <h4>现场确认</h4>
@@ -417,6 +509,31 @@ onMounted(load);
               </button>
             </div>
           </label>
+
+          <section class="pick-samples">
+            <div class="ps-head">
+              <b>本趟样品</b>
+              <span class="ps-count">{{ checkedSamples.length }} / {{ entrustSamples.length }} 件已选</span>
+              <button type="button" class="btn mini ghost" @click="selectUnplanned">只选未排的</button>
+              <button type="button" class="btn mini ghost" @click="selectAllSamples">全选</button>
+            </div>
+            <div v-if="samplesLoading" class="ps-empty">样品加载中…</div>
+            <div v-else-if="!entrustSamples.length" class="ps-empty">这张委托还没有样品，先接样再来排采样。</div>
+            <div v-else class="ps-list">
+              <div v-for="s in entrustSamples" :key="s.id" class="ps-row" :class="{ picked: checkedSamples.includes(s.id) }">
+                <input type="checkbox" :checked="checkedSamples.includes(s.id)" @change="toggleSample(s.id)">
+                <div class="ps-name">
+                  <b class="mono">{{ s.code }}</b>
+                  <span class="ellipsis">{{ s.name }}</span>
+                  <small v-if="s.planId" class="planned">{{ samplePlanLabel(s) }}</small>
+                </div>
+                <select v-model="samplePoint[s.id]" :disabled="!checkedSamples.includes(s.id)">
+                  <option v-for="p in pointOptions()" :key="p.id" :value="p.id">{{ p.code }} · {{ p.name }}</option>
+                </select>
+              </div>
+            </div>
+            <div class="ps-tip">每管样品落到具体点位；采样审核通过后，计划时间、点位坐标与采样人会自动回写到样品档案。</div>
+          </section>
           <div class="two">
             <label>容器与保护剂<input v-model="create.containerPlan" placeholder="500mL 玻璃瓶 ×6，硝酸酸化至 pH<2"></label>
             <label>保存条件<input v-model="create.preservation" placeholder="4℃ 避光，24h 内送检"></label>
@@ -564,6 +681,30 @@ onMounted(load);
 .kv b{font-size:12.5px;color:#173a56;font-weight:600;line-height:1.5}
 .empty-box{padding:18px;border:1px dashed #dbe6ef;border-radius:8px;color:#8aa0b3;font-size:12px;text-align:center}
 .drawer-foot{padding:14px 20px;border-top:1px solid #e6edf4;display:flex;justify-content:flex-end;gap:8px}
+.pick-samples{border:1px solid #e2ebf2;border-radius:9px;padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:#fbfdff}
+.ps-head{display:flex;align-items:center;gap:8px;font-size:12px;color:#183b55}
+.ps-head b{font-size:12.5px}
+.ps-count{color:#64809a;margin-right:auto}
+.ps-list{max-height:224px;overflow:auto;display:flex;flex-direction:column;gap:5px;padding-right:2px}
+.ps-row{display:grid;grid-template-columns:18px minmax(0,1fr) 172px;align-items:center;gap:8px;padding:5px 8px;border:1px solid #e6eef5;border-radius:7px;background:#fff}
+.ps-row.picked{border-color:#bfd4ff;background:#f5f9ff}
+.ps-row input{width:14px;height:14px;accent-color:#2563eb;cursor:pointer}
+.ps-name{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:#31506a}
+.ps-name .mono{color:#0f2e48}
+.ps-name .planned{color:#b45309;white-space:nowrap;font-size:11px}
+.ps-row select{height:29px;border:1px solid #d1e0e9;border-radius:6px;padding:0 24px 0 8px;font-size:12px;color:#183b55;background:#fff;color-scheme:light;
+  appearance:none;-webkit-appearance:none;
+  background-image:url("data:image/svg+xml;charset=utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.4 6 6.4l5-5' fill='none' stroke='%236b8ba5' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat:no-repeat;background-position:right 8px center}
+.ps-row select:disabled{background-color:#f4f8fb;color:#9fb2c2;cursor:not-allowed}
+.ps-empty,.ps-tip{font-size:11.5px;color:#8aa0b3;line-height:1.6}
+.sd-table-wrap{max-height:262px;overflow:auto;border:1px solid #e8eef5;border-radius:8px}
+.sd-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;color:#173a56}
+.sd-table th{position:sticky;top:0;background:#f4f8fb;color:#5f7a90;font-weight:600;font-size:11.5px;text-align:left;padding:7px 9px;border-bottom:1px solid #e3ecf3;z-index:1}
+.sd-table td{padding:7px 9px;border-bottom:1px solid #f0f5f9;vertical-align:top}
+.sd-table tr:last-child td{border-bottom:0}
+.sd-table td small{display:block;color:#7b8fa2;font-size:11px;margin-top:2px}
+.sd-table .sub{font-size:11.5px;color:#7b8fa2}
 .x{border:0;background:transparent;font-size:22px;line-height:1;color:#64748b;cursor:pointer}
 .toast{position:fixed;right:24px;bottom:24px;background:#123d59;color:#fff;padding:11px 16px;border-radius:8px;z-index:120;font-size:13px;max-width:480px}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.sp-head{flex-direction:column}.sp-search{width:100%}.points{grid-template-columns:1fr}.two{grid-template-columns:1fr}}
