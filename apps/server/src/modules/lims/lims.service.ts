@@ -753,6 +753,7 @@ export class LimsService implements OnModuleInit {
     this.ensureCodeRules();
     this.seedDemo();
     this.seedSamplingPoints();
+    this.ensureSamplingPlans();
   }
 
   /**
@@ -1027,7 +1028,7 @@ export class LimsService implements OnModuleInit {
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -3689,6 +3690,36 @@ export class LimsService implements OnModuleInit {
   }
 
   /** 试剂/标准物质演示数据：含临期、过期、低库存三种典型状态，空库才灌 */
+
+  /** 采样计划演示数据：只在新库灌一次，避免评审打开是空白页 */
+  private ensureSamplingPlans(): void {
+    const row = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_sampling_plan WHERE tenant_id = ?', TENANT);
+    if (row && Number(row.c) > 0) return;
+    const entrust = this.db.get<any>("SELECT id, no FROM lims_entrust WHERE tenant_id = ? AND biz_type = 'sampling' ORDER BY created_at LIMIT 1", TENANT);
+    const points = this.db.all<any>('SELECT id FROM lims_sampling_point WHERE tenant_id = ? ORDER BY code LIMIT 3', TENANT);
+    const leader = this.db.get<any>("SELECT id, name FROM admin_user WHERE account = 'lab01'");
+    const member = this.db.get<any>("SELECT id, name FROM admin_user WHERE account = 'lab03'");
+    if (!entrust || !points.length || !leader || !member) return;
+    const t = now();
+    const seedOne = (no: string, planDate: string, status: string, confirm: any) => {
+      const id = `spl-${randomUUID().slice(0, 8)}`;
+      this.db.run(
+        'INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, leader_id, leader_name, vehicle, status, field_confirm, submitted_at, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, no, entrust.id, planDate, leader.id, leader.name, '京A·5F271（采样车）', status,
+        confirm ? JSON.stringify(confirm) : null, confirm ? `${planDate} 16:40` : null, '王建国', t, t,
+      );
+      for (const [u, isLeader] of [[leader, 1], [member, 0]] as Array<[any, number]>) {
+        this.db.run('INSERT INTO lims_sampling_member (id, tenant_id, plan_id, user_id, user_name, is_leader) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, u.id, u.name, isLeader);
+      }
+      for (const p of points) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, p.id);
+    };
+    seedOne('CJ-2026-0001', '2026-12-30', 'planned', null);
+    seedOne('CJ-2026-0002', '2026-12-26', 'submitted', {
+      monitoringDate: '2026-12-26', confirmerName: '李静', samplerName: '李静、王建国',
+      weather: '晴，4℃，北风 2 级', note: '现场确认点位与委托一致，样品已冷藏保存并贴标签交付。',
+    });
+  }
+
   private ensureReagents(): void {
     const c = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_reagent WHERE tenant_id = ?', TENANT);
     if (c && c.c > 0) return;
