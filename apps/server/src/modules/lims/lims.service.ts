@@ -435,6 +435,16 @@ CREATE TABLE IF NOT EXISTS lims_sampling_plan (
   leader_id TEXT NOT NULL,
   leader_name TEXT NOT NULL,
   vehicle TEXT,
+  start_time TEXT,                          -- 计划时间窗 HH:mm
+  end_time TEXT,
+  vehicle_id TEXT,                          -- 关联车辆台账，冲突校验用
+  instrument_ids TEXT,                       -- 占用仪器 ID JSON
+  instrument_names TEXT,                     -- 仪器编号/名称快照
+  container_plan TEXT,                       -- 容器与保护剂方案
+  preservation TEXT,                         -- 保存条件与保存期
+  requirement TEXT,                          -- 现场注意事项
+  conflict_override INTEGER NOT NULL DEFAULT 0,
+  override_reason TEXT,
   status TEXT NOT NULL DEFAULT 'planned',
   field_confirm TEXT,
   submitted_at TEXT,
@@ -843,6 +853,16 @@ export class LimsService implements OnModuleInit {
       ['conflict_override', 'INTEGER NOT NULL DEFAULT 0'], ['override_reason', 'TEXT'],
     ];
     for (const [name, ddl] of jobAdd) if (!jobCols.has(name)) this.db.exec(`ALTER TABLE lims_field_job ADD COLUMN ${name} ${ddl}`);
+    // 采样计划从"只有日期"补成"日期+时间窗+车/仪器+容器保存"，老计划字段为空按整天占用
+    const planCols = has('lims_sampling_plan');
+    const planAdd: Array<[string, string]> = [
+      ['start_time', 'TEXT'], ['end_time', 'TEXT'], ['vehicle_id', 'TEXT'],
+      ['instrument_ids', 'TEXT'], ['instrument_names', 'TEXT'],
+      ['container_plan', 'TEXT'], ['preservation', 'TEXT'], ['requirement', 'TEXT'],
+      ['conflict_override', 'INTEGER NOT NULL DEFAULT 0'], ['override_reason', 'TEXT'],
+    ];
+    for (const [name, ddl] of planAdd) if (!planCols.has(name)) this.db.exec(`ALTER TABLE lims_sampling_plan ADD COLUMN ${name} ${ddl}`);
+
     // 老样品没有接样人，统一记成"历史导入"：否则新加的接样门禁会把已有数据全卡住
     this.db.exec("UPDATE lims_sample SET received_by = '历史导入' WHERE received_by IS NULL AND status <> 'sampled'");
 
@@ -1346,6 +1366,8 @@ export class LimsService implements OnModuleInit {
       points: this.db.all<any>('SELECT id, code, name, address, longitude, latitude, category_id AS categoryId FROM lims_sampling_point WHERE tenant_id = ? ORDER BY code', TENANT),
       entrusts: this.db.all<any>("SELECT id, no, client, due_at AS dueAt FROM lims_entrust WHERE tenant_id = ? AND biz_type = 'sampling' ORDER BY created_at DESC", TENANT),
       people: this.db.all<any>("SELECT id, account, name, phone FROM admin_user WHERE status = 'enabled' AND role_ids LIKE '%r-lab%' ORDER BY name"),
+      vehicles: this.db.all<any>("SELECT id, plate_no AS plateNo, brand_model AS model, vehicle_type, status, inspection_due AS inspectionDue FROM lims_vehicle WHERE tenant_id = ? AND status = '可用' ORDER BY plate_no", TENANT),
+      instruments: this.db.all<any>("SELECT id, code, name, model, calibrate_due AS calibrateDue FROM lims_equipment WHERE tenant_id = ? AND status = '在用' ORDER BY code", TENANT),
       statuses: { planned: '待执行', executing: '采样中', submitted: '待审核', checked: '已审核', cancelled: '已取消' },
     };
   }
@@ -1357,16 +1379,120 @@ export class LimsService implements OnModuleInit {
     if (q.keyword) { const k = `%${q.keyword}%`; where.push('(p.no LIKE ? OR e.no LIKE ? OR e.client LIKE ? OR p.leader_name LIKE ?)'); params.push(k, k, k, k); }
     const limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
     const rows = this.db.all<any>(
-      `SELECT p.id, p.no, p.plan_date AS planDate, p.status, p.vehicle, p.leader_id AS leaderId,
+      `SELECT p.id, p.no, p.plan_date AS planDate, p.start_time AS startTime, p.end_time AS endTime,
+              p.status, p.vehicle, p.vehicle_id AS vehicleId, p.instrument_ids AS instrumentIds,
+              p.instrument_names AS instrumentNames, p.container_plan AS containerPlan,
+              p.preservation, p.requirement, p.conflict_override AS conflictOverride,
+              p.override_reason AS overrideReason, p.leader_id AS leaderId,
               p.leader_name AS leaderName, p.field_confirm AS fieldConfirm, p.submitted_at AS submittedAt,
               e.id AS entrustId, e.no AS entrustNo, e.client,
+              (SELECT COUNT(*) FROM lims_sample s WHERE s.entrust_id = e.id) AS sampleCount,
               (SELECT COUNT(*) FROM lims_sampling_member m WHERE m.plan_id = p.id) AS memberCount,
-              (SELECT COUNT(*) FROM lims_sampling_plan_point pp WHERE pp.plan_id = p.id) AS pointCount
+              (SELECT GROUP_CONCAT(m.user_name, '、') FROM lims_sampling_member m WHERE m.plan_id = p.id) AS memberNames,
+              (SELECT COUNT(*) FROM lims_sampling_plan_point pp WHERE pp.plan_id = p.id) AS pointCount,
+              (SELECT GROUP_CONCAT(sp.name, '、') FROM lims_sampling_plan_point pp JOIN lims_sampling_point sp ON sp.id = pp.point_id WHERE pp.plan_id = p.id) AS pointNames
          FROM lims_sampling_plan p JOIN lims_entrust e ON e.id = p.entrust_id
         WHERE ${where.join(' AND ')} ORDER BY p.plan_date DESC, p.created_at DESC LIMIT ${limit}`,
       ...params,
     );
-    return { rows: rows.map((r) => ({ ...r, memberCount: Number(r.memberCount), pointCount: Number(r.pointCount), fieldConfirm: r.fieldConfirm ? JSON.parse(r.fieldConfirm) : null })) };
+    return {
+      rows: rows.map((r) => ({
+        ...r,
+        memberCount: Number(r.memberCount), pointCount: Number(r.pointCount),
+        sampleCount: r.sampleCount === null ? null : Number(r.sampleCount),
+        conflictOverride: Number(r.conflictOverride ?? 0) === 1,
+        instrumentIds: this.parseIdList(r.instrumentIds),
+        fieldConfirm: r.fieldConfirm ? JSON.parse(r.fieldConfirm) : null,
+      })),
+    };
+  }
+
+  /**
+   * 采样排单冲突预检：同一时间窗里，同一个人、同一辆车、同一台仪器只能出现在一张计划上。
+   * 只比对待执行/采样中/待审核三种仍占资源的计划；已审核、已取消不占。
+   * 老计划没有时间窗的按整天占用（宁可多拦一次，也不让两拨人同时到同一个点）。
+   */
+  samplingScheduleConflicts(body: any, excludeId?: string) {
+    const planDate = String(body?.planDate ?? '').trim();
+    const startTime = String(body?.startTime ?? '').trim();
+    const endTime = String(body?.endTime ?? '').trim();
+    const parse = (date: string, time: string, fallback: string) => {
+      if (!date) return NaN;
+      return this.parseScheduleTime(`${date} ${time || fallback}`);
+    };
+    const start = parse(planDate, startTime, '00:00');
+    const end = parse(planDate, endTime, '23:59');
+    if (start === null || Number.isNaN(start)) throw new BadRequestException('采样日期格式应为 yyyy-MM-dd');
+    if (end === null || Number.isNaN(end)) throw new BadRequestException('采样时间窗格式应为 HH:mm');
+    if (endTime && !startTime) throw new BadRequestException('填结束时间前先填开始时间');
+    if (end <= start) throw new BadRequestException('结束时间必须晚于开始时间');
+
+    const leaderId = String(body?.leaderId ?? '').trim();
+    const memberIds = Array.isArray(body?.memberIds) ? body.memberIds.map(String).filter(Boolean) : [];
+    if (leaderId && !memberIds.includes(leaderId)) memberIds.unshift(leaderId);
+    const vehicleId = String(body?.vehicleId ?? '').trim();
+    const instrumentIds = Array.from(new Set(this.parseIdList(body?.instrumentIds)));
+    const warnings: string[] = [];
+
+    if (vehicleId) {
+      const car = this.db.get<any>('SELECT * FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId);
+      if (!car) throw new BadRequestException('所选车辆不存在');
+      if (car.status !== '可用') throw new BadRequestException(`车辆 ${car.plate_no} 当前为「${car.status}」，不能排单`);
+    }
+    for (const id of instrumentIds) {
+      const eq = this.db.get<any>('SELECT * FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
+      if (!eq) throw new BadRequestException('所选仪器不存在');
+      if (eq.status !== '在用') throw new BadRequestException(`仪器 ${eq.code} 当前为「${eq.status}」，不能安排采样`);
+      if (eq.calibrate_due && eq.calibrate_due < day()) throw new BadRequestException(`仪器 ${eq.code} 校准有效期已于 ${eq.calibrate_due} 到期，不能带到现场`);
+      const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      if (eq.calibrate_due && eq.calibrate_due <= soon) warnings.push(`仪器 ${eq.code} 校准将于 ${eq.calibrate_due} 到期`);
+    }
+
+    const plans = this.db.all<any>(
+      `SELECT p.id, p.no, p.plan_date, p.start_time, p.end_time, p.vehicle_id, p.vehicle,
+              p.instrument_ids, p.leader_id, p.status, e.no AS entrustNo
+         FROM lims_sampling_plan p JOIN lims_entrust e ON e.id = p.entrust_id
+        WHERE p.tenant_id = ? AND p.status IN ('planned','executing','submitted')
+          AND p.plan_date = ? AND (? = '' OR p.id <> ?)`,
+      TENANT, planDate, excludeId ?? '', excludeId ?? '',
+    );
+    const toMs = (p: any) => {
+      const ps = this.parseScheduleTime(`${p.plan_date} ${p.start_time || '00:00'}`);
+      const pe = this.parseScheduleTime(`${p.plan_date} ${p.end_time || '23:59'}`);
+      return { ps: Number.isNaN(ps) ? null : ps, pe: Number.isNaN(pe) ? null : pe };
+    };
+    const overlap = (p: any) => {
+      const { ps, pe } = toMs(p);
+      return ps !== null && pe !== null && ps < end && pe > start;
+    };
+    const brief = (p: any) => ({ id: p.id, no: p.no, entrustNo: p.entrustNo, planDate: p.plan_date, startTime: p.start_time, endTime: p.end_time, status: p.status });
+    const conflicts: Array<{ type: 'staff' | 'vehicle' | 'instrument'; resource: string; plans: unknown[] }> = [];
+    const hitPlans = plans.filter(overlap);
+
+    if (memberIds.length && hitPlans.length) {
+      const rows = this.db.all<any>(`SELECT plan_id, user_id, user_name FROM lims_sampling_member WHERE plan_id IN (${hitPlans.map(() => '?').join(',')})`, ...hitPlans.map((p) => p.id));
+      const clash = new Map<string, any>();
+      for (const r of rows) if (memberIds.includes(r.user_id)) clash.set(r.plan_id, r.user_name);
+      for (const [planId, name] of clash) {
+        const p = hitPlans.find((x) => x.id === planId);
+        if (p) conflicts.push({ type: 'staff', resource: name, plans: [brief(p)] });
+      }
+    }
+    if (vehicleId) {
+      const js = hitPlans.filter((p) => p.vehicle_id === vehicleId);
+      if (js.length) {
+        const car = this.db.get<any>('SELECT plate_no FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId);
+        conflicts.push({ type: 'vehicle', resource: car?.plate_no || vehicleId, plans: js.map(brief) });
+      }
+    }
+    for (const id of instrumentIds) {
+      const js = hitPlans.filter((p) => this.parseIdList(p.instrument_ids).includes(id));
+      if (js.length) {
+        const eq = this.db.get<any>('SELECT code, name FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
+        conflicts.push({ type: 'instrument', resource: eq ? `${eq.code} ${eq.name}` : id, plans: js.map(brief) });
+      }
+    }
+    return { conflicts, warnings };
   }
 
   createSamplingPlan(body: any, actor: { id?: string; account?: string; name?: string }) {
@@ -1386,16 +1512,94 @@ export class LimsService implements OnModuleInit {
     if (!memberIds.includes(leaderId)) memberIds.unshift(leaderId);
     const members = this.db.all<any>(`SELECT id, name FROM admin_user WHERE status = 'enabled' AND id IN (${memberIds.map(() => '?').join(',')})`, ...memberIds);
     if (members.length !== memberIds.length) throw new BadRequestException('采样人员中存在无效账号');
+    // 时间窗、车辆、仪器、容器保存：评审看排单就是看这几列，缺一列页面就"空"
+    const startTime = String(body?.startTime ?? '').trim();
+    const endTime = String(body?.endTime ?? '').trim();
+    if (startTime && !/^\d{2}:\d{2}$/.test(startTime)) throw new BadRequestException('开始时间格式应为 HH:mm');
+    if (endTime && !/^\d{2}:\d{2}$/.test(endTime)) throw new BadRequestException('结束时间格式应为 HH:mm');
+    const vehicleId = String(body?.vehicleId ?? '').trim();
+    let vehicleName = String(body?.vehicle ?? '').trim();
+    if (vehicleId) {
+      const car = this.db.get<any>('SELECT * FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId);
+      if (!car) throw new BadRequestException('所选车辆不存在');
+      vehicleName = `${car.plate_no}${car.model ? `（${car.model}）` : ''}`;
+    }
+    const instrumentIds = Array.from(new Set(this.parseIdList(body?.instrumentIds)));
+    const instrumentNames = instrumentIds.map((iid) => {
+      const eq = this.db.get<any>('SELECT code, name FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, iid);
+      return eq ? `${eq.code} ${eq.name}` : '';
+    }).filter(Boolean);
+    const schedule = this.samplingScheduleConflicts({ planDate, startTime, endTime, leaderId, memberIds, vehicleId, instrumentIds });
+    const force = body?.force === true;
+    const overrideReason = String(body?.overrideReason ?? '').trim();
+    if (schedule.conflicts.length && !force) {
+      throw new ConflictException({ message: '人员、车辆或仪器在该时间窗已有采样计划，请调整时间或填写调度说明后强制排单', conflicts: schedule.conflicts });
+    }
+    if (schedule.conflicts.length && force && overrideReason.length < 4) {
+      throw new BadRequestException('强制覆盖排单冲突时必须填写至少 4 个字的调度说明');
+    }
     const t = now();
     const id = `spl-${randomUUID().slice(0, 8)}`;
     const no = this.nextNo('CJ');
     this.db.transaction(() => {
-      this.db.run('INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, leader_id, leader_name, vehicle, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', id, TENANT, no, entrustId, planDate, leaderId, leader.name, String(body?.vehicle ?? '').trim() || null, 'planned', actor?.name ?? '-', t, t);
+      this.db.run(
+        'INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, start_time, end_time, leader_id, leader_name, vehicle, vehicle_id, instrument_ids, instrument_names, container_plan, preservation, requirement, status, conflict_override, override_reason, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, no, entrustId, planDate, startTime || null, endTime || null, leaderId, leader.name,
+        vehicleName || null, vehicleId || null, JSON.stringify(instrumentIds), instrumentNames.join('；') || null,
+        String(body?.containerPlan ?? '').trim() || null, String(body?.preservation ?? '').trim() || null,
+        String(body?.requirement ?? '').trim() || null, 'planned',
+        schedule.conflicts.length && force ? 1 : 0, schedule.conflicts.length && force ? overrideReason : null,
+        actor?.name ?? '-', t, t,
+      );
       for (const m of members) this.db.run('INSERT INTO lims_sampling_member (id, tenant_id, plan_id, user_id, user_name, is_leader) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, m.id, m.name, m.id === leaderId ? 1 : 0);
       for (const pointId of pointIds) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, pointId);
     });
-    this.audit('sampling', id, 'sampling.plan.create', { no, entrustNo: entrust.no, planDate, leader: leader.name, points: pointIds.length }, actor?.account ?? '-');
-    return { id, no, status: 'planned', memberCount: members.length, pointCount: pointIds.length };
+    this.audit('sampling', id, 'sampling.plan.create', {
+      no, entrustNo: entrust.no, planDate, window: startTime && endTime ? `${startTime}-${endTime}` : null,
+      leader: leader.name, points: pointIds.length, vehicle: vehicleName || null,
+      instruments: instrumentNames, conflicts: schedule.conflicts.length, override: force,
+    }, actor?.account ?? '-');
+    return { id, no, status: 'planned', memberCount: members.length, pointCount: pointIds.length, conflicts: schedule.conflicts, warnings: schedule.warnings };
+  }
+
+  /** 排单信息修改：只允许待执行的计划改时间/车/仪器/容器，开始采样后改的是现场事实，得走流程 */
+  updateSamplingPlanInfo(id: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
+    const plan = this.db.get<any>('SELECT * FROM lims_sampling_plan WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!plan) throw new NotFoundException('采样计划不存在');
+    if (plan.status !== 'planned') throw new BadRequestException('只有待执行的采样计划可以修改排单信息');
+    const planDate = String(body?.planDate ?? plan.plan_date).trim();
+    const startTime = String(body?.startTime ?? plan.start_time ?? '').trim();
+    const endTime = String(body?.endTime ?? plan.end_time ?? '').trim();
+    const vehicleId = String(body?.vehicleId ?? plan.vehicle_id ?? '').trim();
+    const instrumentIds = body?.instrumentIds === undefined ? this.parseIdList(plan.instrument_ids) : Array.from(new Set(this.parseIdList(body.instrumentIds)));
+    const leaderId = String(body?.leaderId ?? plan.leader_id).trim();
+    const memberIds = Array.isArray(body?.memberIds)
+      ? body.memberIds.map(String).filter(Boolean)
+      : this.db.all<any>('SELECT user_id FROM lims_sampling_member WHERE plan_id = ?', id).map((m) => String(m.user_id));
+    const schedule = this.samplingScheduleConflicts({ planDate, startTime, endTime, leaderId, memberIds, vehicleId, instrumentIds }, id);
+    const force = body?.force === true;
+    const overrideReason = String(body?.overrideReason ?? '').trim();
+    if (schedule.conflicts.length && !force) throw new ConflictException({ message: '人员、车辆或仪器在该时间窗已有采样计划', conflicts: schedule.conflicts });
+    if (schedule.conflicts.length && force && overrideReason.length < 4) throw new BadRequestException('强制覆盖排单冲突时必须填写至少 4 个字的调度说明');
+    const car = vehicleId ? this.db.get<any>('SELECT * FROM lims_vehicle WHERE tenant_id = ? AND id = ?', TENANT, vehicleId) : null;
+    const instrumentNames = instrumentIds.map((iid) => {
+      const eq = this.db.get<any>('SELECT code, name FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, iid);
+      return eq ? `${eq.code} ${eq.name}` : '';
+    }).filter(Boolean);
+    this.db.run(
+      `UPDATE lims_sampling_plan SET plan_date = ?, start_time = ?, end_time = ?, vehicle = COALESCE(?, vehicle), vehicle_id = ?,
+         instrument_ids = ?, instrument_names = ?, container_plan = COALESCE(?, container_plan), preservation = COALESCE(?, preservation),
+         requirement = COALESCE(?, requirement), conflict_override = ?, override_reason = ?, updated_at = ? WHERE tenant_id = ? AND id = ?`,
+      planDate, startTime || null, endTime || null, car ? `${car.plate_no}${car.model ? `（${car.model}）` : ''}` : null, vehicleId || null,
+      JSON.stringify(instrumentIds), instrumentNames.join('；') || null,
+      body?.containerPlan === undefined ? null : String(body.containerPlan).trim() || null,
+      body?.preservation === undefined ? null : String(body.preservation).trim() || null,
+      body?.requirement === undefined ? null : String(body.requirement).trim() || null,
+      schedule.conflicts.length && force ? 1 : 0, schedule.conflicts.length && force ? overrideReason : null,
+      now(), TENANT, id,
+    );
+    this.audit('sampling', id, 'sampling.plan.update', { planDate, window: startTime && endTime ? `${startTime}-${endTime}` : null, conflicts: schedule.conflicts.length, override: force }, actor?.account ?? '-');
+    return { id, conflicts: schedule.conflicts, warnings: schedule.warnings };
   }
 
   updateSamplingPlan(id: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
@@ -3693,6 +3897,25 @@ export class LimsService implements OnModuleInit {
 
   /** 采样计划演示数据：只在新库灌一次，避免评审打开是空白页 */
   private ensureSamplingPlans(): void {
+    const eqs = this.db.all<any>("SELECT id, code, name FROM lims_equipment WHERE tenant_id = ? AND status = '在用' ORDER BY code LIMIT 2", TENANT);
+    const car = this.db.get<any>("SELECT id, plate_no, brand_model AS model FROM lims_vehicle WHERE tenant_id = ? ORDER BY plate_no LIMIT 1", TENANT);
+    // 老演示库已经灌过卡片版计划，这里把时间窗/仪器/容器补齐一次，避免截图里一排"—"
+    const enrich = this.db.get<{ c: number }>("SELECT COUNT(*) AS c FROM lims_sampling_plan WHERE tenant_id = ? AND start_time IS NULL", TENANT);
+    if (enrich && Number(enrich.c) > 0) {
+      const fill = [
+        ['CJ-2026-0001', '09:00', '12:20', '500mL 玻璃瓶 ×6（硝酸酸化至 pH<2）；现场空白 1 瓶', '4℃ 避光，24h 内送检', '厂界上风向先采空白，风机运行稳定后开始'],
+        ['CJ-2026-0002', '08:30', '15:40', '1L 聚乙烯瓶 ×4（现场加固定剂）；平行样 1 瓶', '4℃ 冷藏，48h 内完成分析', '进出水口同时采样，记录流量与水温'],
+      ] as Array<[string, string, string, string, string, string]>;
+      for (const [no, st, et, container, keep, req] of fill) {
+        this.db.run(
+          `UPDATE lims_sampling_plan SET start_time = ?, end_time = ?, vehicle_id = COALESCE(vehicle_id, ?),
+             instrument_ids = ?, instrument_names = ?, container_plan = ?, preservation = ?, requirement = ?
+           WHERE tenant_id = ? AND no = ? AND start_time IS NULL`,
+          st, et, car?.id ?? null, JSON.stringify(eqs.map((e) => e.id)),
+          eqs.map((e) => `${e.code} ${e.name}`).join('；') || null, container, keep, req, TENANT, no,
+        );
+      }
+    }
     const row = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_sampling_plan WHERE tenant_id = ?', TENANT);
     if (row && Number(row.c) > 0) return;
     const entrust = this.db.get<any>("SELECT id, no FROM lims_entrust WHERE tenant_id = ? AND biz_type = 'sampling' ORDER BY created_at LIMIT 1", TENANT);
@@ -3703,18 +3926,27 @@ export class LimsService implements OnModuleInit {
     const t = now();
     const seedOne = (no: string, planDate: string, status: string, confirm: any) => {
       const id = `spl-${randomUUID().slice(0, 8)}`;
+      const isFirst = planDate === '2026-12-30';
       this.db.run(
-        'INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, leader_id, leader_name, vehicle, status, field_confirm, submitted_at, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-        id, TENANT, no, entrust.id, planDate, leader.id, leader.name, '京A·5F271（采样车）', status,
-        confirm ? JSON.stringify(confirm) : null, confirm ? `${planDate} 16:40` : null, '王建国', t, t,
+        `INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, start_time, end_time, leader_id, leader_name,
+           vehicle, vehicle_id, instrument_ids, instrument_names, container_plan, preservation, requirement, status,
+           field_confirm, submitted_at, created_by, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, TENANT, no, entrust.id, planDate, isFirst ? '09:00' : '08:30', isFirst ? '12:20' : '15:40', leader.id, leader.name,
+        car ? `${car.plate_no}（${car.model || '采样车'}）` : '京A·5F271（采样车）', car?.id ?? null,
+        JSON.stringify(eqs.map((e) => e.id)), eqs.map((e) => `${e.code} ${e.name}`).join('；') || null,
+        isFirst ? '500mL 玻璃瓶 ×6（硝酸酸化至 pH<2）；现场空白 1 瓶' : '1L 聚乙烯瓶 ×4（现场加固定剂）；平行样 1 瓶',
+        isFirst ? '4℃ 避光，24h 内送检' : '4℃ 冷藏，48h 内完成分析',
+        isFirst ? '厂界上风向先采空白，风机运行稳定后开始' : '进出水口同时采样，记录流量与水温',
+        status, confirm ? JSON.stringify(confirm) : null, confirm ? `${planDate} 16:40` : null, '王建国', t, t,
       );
       for (const [u, isLeader] of [[leader, 1], [member, 0]] as Array<[any, number]>) {
         this.db.run('INSERT INTO lims_sampling_member (id, tenant_id, plan_id, user_id, user_name, is_leader) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, u.id, u.name, isLeader);
       }
       for (const p of points) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, p.id);
     };
-    seedOne('CJ-2026-0001', '2026-12-30', 'planned', null);
-    seedOne('CJ-2026-0002', '2026-12-26', 'submitted', {
+    seedOne(this.nextNo('CJ'), '2026-12-30', 'planned', null);
+    seedOne(this.nextNo('CJ'), '2026-12-26', 'submitted', {
       monitoringDate: '2026-12-26', confirmerName: '李静', samplerName: '李静、王建国',
       weather: '晴，4℃，北风 2 级', note: '现场确认点位与委托一致，样品已冷藏保存并贴标签交付。',
     });

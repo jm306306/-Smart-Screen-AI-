@@ -74,6 +74,11 @@ export class LimsController {
     return this.lims.createSamplingPlan(body, this.who(req));
   }
 
+  @Patch('sampling/plans/:id')
+  updateSamplingPlanInfo(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateSamplingPlanInfo(id, body, this.who(req));
+  }
+
   @Post('sampling/plans/:id/status')
   updateSamplingPlan(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.updateSamplingPlan(id, body, this.who(req));
