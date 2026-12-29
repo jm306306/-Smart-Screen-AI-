@@ -59,6 +59,26 @@ export class LimsController {
     return this.lims.sampleDetail(id);
   }
 
+  @Get('sampling/meta')
+  samplingMeta() {
+    return this.lims.samplingMeta();
+  }
+
+  @Get('sampling/plans')
+  samplingPlans(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listSamplingPlans({ status: q.status, keyword: q.keyword, limit: q.limit });
+  }
+
+  @Post('sampling/plans')
+  createSamplingPlan(@Body() body: any, @Req() req: any) {
+    return this.lims.createSamplingPlan(body, this.who(req));
+  }
+
+  @Post('sampling/plans/:id/status')
+  updateSamplingPlan(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateSamplingPlan(id, body, this.who(req));
+  }
+
   @Post('samples/:id/status')
   sampleStatus(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.updateSampleStatus(id, body, this.who(req));

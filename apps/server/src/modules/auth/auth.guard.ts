@@ -43,6 +43,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:entrust'],
   ['PATCH', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:sample:move'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
+  ['GET', /^\/api\/admin\/lims\/sampling\/(meta|plans)$/, 'lims:sampling'],
+  ['POST', /^\/api\/admin\/lims\/sampling\/plans$/, 'lims:sampling:create'],
+  ['POST', /^\/api\/admin\/lims\/sampling\/plans\/[^/]+\/status$/, 'lims:sampling:submit|lims:sampling:check'],
   // 移动端：接样/采样是样品流转动作，扫码和聚合首页属于实验室域日常读
   ['GET', /^\/api\/admin\/lims\/mobile\/home$/, 'lims:task'],
   // 移动端待办列表：路由层只要求"实验室域账号"，具体哪一步的列表在 service 里按 status 判 step 权限

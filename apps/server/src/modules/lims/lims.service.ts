@@ -413,6 +413,52 @@ CREATE TABLE IF NOT EXISTS lims_code_rule (
   UNIQUE (tenant_id, kind)
 );
 
+CREATE TABLE IF NOT EXISTS lims_sampling_point (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  address TEXT,
+  longitude REAL,
+  latitude REAL,
+  category_id TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_sampling_plan (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  no TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  plan_date TEXT NOT NULL,
+  leader_id TEXT NOT NULL,
+  leader_name TEXT NOT NULL,
+  vehicle TEXT,
+  status TEXT NOT NULL DEFAULT 'planned',
+  field_confirm TEXT,
+  submitted_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_sampling_member (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  user_name TEXT NOT NULL,
+  is_leader INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS lims_sampling_plan_point (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  plan_id TEXT NOT NULL,
+  point_id TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
 CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, created_at);
@@ -643,6 +689,7 @@ export class LimsService implements OnModuleInit {
     this.ensureResources();
     this.ensureCodeRules();
     this.seedDemo();
+    this.seedSamplingPoints();
   }
 
   /**
@@ -970,6 +1017,22 @@ export class LimsService implements OnModuleInit {
     }
   }
 
+  private seedSamplingPoints(): void {
+    const row = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_sampling_point WHERE tenant_id = ?', TENANT);
+    if (row && Number(row.c) > 0) return;
+    const points = [
+      ['sp-bj-01', 'SP-001', '厂区总排口', '北京京诚环保科技有限公司厂区东门', 116.481, 39.985, 'cat-air'],
+      ['sp-bj-02', 'SP-002', '污水总排口', '北京京诚环保科技有限公司污水处理站', 116.476, 39.981, 'cat-water'],
+      ['sp-bj-03', 'SP-003', '北侧厂界', '北京京诚环保科技有限公司北侧边界', 116.472, 39.991, 'cat-air'],
+    ];
+    for (const [id, code, name, address, longitude, latitude, categoryId] of points) {
+      this.db.run(
+        'INSERT INTO lims_sampling_point (id, tenant_id, code, name, address, longitude, latitude, category_id, created_at) VALUES (?,?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, address, longitude, latitude, categoryId, now(),
+      );
+    }
+  }
+
   // ── 查询 ────────────────────────────────────────────────────
 
   meta() {
@@ -1212,6 +1275,82 @@ export class LimsService implements OnModuleInit {
       ...params,
     );
     return { rows: rows.map((s) => ({ ...s, taskCount: Number(s.taskCount), approvedCount: Number(s.approvedCount) })) };
+  }
+
+  samplingMeta() {
+    return {
+      points: this.db.all<any>('SELECT id, code, name, address, longitude, latitude, category_id AS categoryId FROM lims_sampling_point WHERE tenant_id = ? ORDER BY code', TENANT),
+      entrusts: this.db.all<any>("SELECT id, no, client, due_at AS dueAt FROM lims_entrust WHERE tenant_id = ? AND biz_type = 'sampling' ORDER BY created_at DESC", TENANT),
+      people: this.db.all<any>("SELECT id, account, name, phone FROM admin_user WHERE status = 'enabled' AND role_ids LIKE '%r-lab%' ORDER BY name"),
+      statuses: { planned: '待执行', executing: '采样中', submitted: '待审核', checked: '已审核', cancelled: '已取消' },
+    };
+  }
+
+  listSamplingPlans(q: { status?: string; keyword?: string; limit?: string }) {
+    const where = ['p.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.status) { where.push('p.status = ?'); params.push(q.status); }
+    if (q.keyword) { const k = `%${q.keyword}%`; where.push('(p.no LIKE ? OR e.no LIKE ? OR e.client LIKE ? OR p.leader_name LIKE ?)'); params.push(k, k, k, k); }
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
+    const rows = this.db.all<any>(
+      `SELECT p.id, p.no, p.plan_date AS planDate, p.status, p.vehicle, p.leader_id AS leaderId,
+              p.leader_name AS leaderName, p.field_confirm AS fieldConfirm, p.submitted_at AS submittedAt,
+              e.id AS entrustId, e.no AS entrustNo, e.client,
+              (SELECT COUNT(*) FROM lims_sampling_member m WHERE m.plan_id = p.id) AS memberCount,
+              (SELECT COUNT(*) FROM lims_sampling_plan_point pp WHERE pp.plan_id = p.id) AS pointCount
+         FROM lims_sampling_plan p JOIN lims_entrust e ON e.id = p.entrust_id
+        WHERE ${where.join(' AND ')} ORDER BY p.plan_date DESC, p.created_at DESC LIMIT ${limit}`,
+      ...params,
+    );
+    return { rows: rows.map((r) => ({ ...r, memberCount: Number(r.memberCount), pointCount: Number(r.pointCount), fieldConfirm: r.fieldConfirm ? JSON.parse(r.fieldConfirm) : null })) };
+  }
+
+  createSamplingPlan(body: any, actor: { id?: string; account?: string; name?: string }) {
+    const entrustId = String(body?.entrustId ?? '').trim();
+    const entrust = this.db.get<any>("SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ? AND biz_type = 'sampling'", TENANT, entrustId);
+    if (!entrust) throw new BadRequestException('采样计划必须关联采样类委托单');
+    const planDate = String(body?.planDate ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(planDate)) throw new BadRequestException('采样日期格式应为 yyyy-MM-dd');
+    const leaderId = String(body?.leaderId ?? '').trim();
+    const leader = this.db.get<any>("SELECT id, name FROM admin_user WHERE status = 'enabled' AND id = ?", leaderId);
+    if (!leader) throw new BadRequestException('采样组长不存在');
+    const pointIds = Array.isArray(body?.pointIds) ? body.pointIds.map(String).filter(Boolean) : [];
+    if (!pointIds.length) throw new BadRequestException('至少选择一个采样点');
+    const validPoints = this.db.all<any>(`SELECT id FROM lims_sampling_point WHERE tenant_id = ? AND id IN (${pointIds.map(() => '?').join(',')})`, TENANT, ...pointIds);
+    if (validPoints.length !== pointIds.length) throw new BadRequestException('采样点中存在无效数据');
+    const memberIds = Array.isArray(body?.memberIds) ? [...new Set(body.memberIds.map(String).filter(Boolean))] : [leaderId];
+    if (!memberIds.includes(leaderId)) memberIds.unshift(leaderId);
+    const members = this.db.all<any>(`SELECT id, name FROM admin_user WHERE status = 'enabled' AND id IN (${memberIds.map(() => '?').join(',')})`, ...memberIds);
+    if (members.length !== memberIds.length) throw new BadRequestException('采样人员中存在无效账号');
+    const t = now();
+    const id = `spl-${randomUUID().slice(0, 8)}`;
+    const no = this.nextNo('CJ');
+    this.db.transaction(() => {
+      this.db.run('INSERT INTO lims_sampling_plan (id, tenant_id, no, entrust_id, plan_date, leader_id, leader_name, vehicle, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', id, TENANT, no, entrustId, planDate, leaderId, leader.name, String(body?.vehicle ?? '').trim() || null, 'planned', actor?.name ?? '-', t, t);
+      for (const m of members) this.db.run('INSERT INTO lims_sampling_member (id, tenant_id, plan_id, user_id, user_name, is_leader) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, m.id, m.name, m.id === leaderId ? 1 : 0);
+      for (const pointId of pointIds) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, pointId);
+    });
+    this.audit('sampling', id, 'sampling.plan.create', { no, entrustNo: entrust.no, planDate, leader: leader.name, points: pointIds.length }, actor?.account ?? '-');
+    return { id, no, status: 'planned', memberCount: members.length, pointCount: pointIds.length };
+  }
+
+  updateSamplingPlan(id: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
+    const plan = this.db.get<any>('SELECT * FROM lims_sampling_plan WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!plan) throw new NotFoundException('采样计划不存在');
+    const next = String(body?.status ?? '').trim();
+    const transitions: Record<string, string[]> = { planned: ['executing', 'cancelled'], executing: ['submitted'], submitted: ['checked'], checked: [] , cancelled: [] };
+    if (!transitions[plan.status]?.includes(next)) throw new BadRequestException(`采样计划不能从「${plan.status}」流转到「${next}」`);
+    const isAdmin = actor?.role === 'admin' || actor?.perms?.includes('*');
+    if (next === 'executing' && !isAdmin && actor?.id !== plan.leader_id) throw new ForbiddenException('只有采样组长或管理员可以开始采样');
+    if (next === 'checked' && !isAdmin && !actor?.perms?.includes('lims:sampling:check')) throw new ForbiddenException('没有采样审核权限');
+    const confirm = body?.fieldConfirm && typeof body.fieldConfirm === 'object' ? body.fieldConfirm : null;
+    if (next === 'submitted') {
+      if (!confirm?.monitoringDate || !confirm?.confirmerName || !confirm?.samplerName) throw new BadRequestException('提交采样前必须填写监测日期、现场确认人和采样人员');
+    }
+    const t = now();
+    this.db.run('UPDATE lims_sampling_plan SET status = ?, field_confirm = COALESCE(?, field_confirm), submitted_at = CASE WHEN ? = \'submitted\' THEN ? ELSE submitted_at END, updated_at = ? WHERE tenant_id = ? AND id = ?', next, confirm ? JSON.stringify(confirm) : null, next, t, t, TENANT, id);
+    this.audit('sampling', id, 'sampling.plan.status', { from: plan.status, to: next, fieldConfirm: Boolean(confirm) }, actor?.account ?? '-');
+    return { id, status: next };
   }
 
   updateSampleStatus(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {

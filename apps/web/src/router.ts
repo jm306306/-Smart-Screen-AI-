@@ -45,6 +45,7 @@ const router = createRouter({
         { path: 'lims/dashboard', name: 'admin-lims-dashboard', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: 'LIMS 工作台' } },
         { path: 'lims/entrusts', name: 'admin-lims-entrusts', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '委托任务单' } },
         { path: 'lims/samples', name: 'admin-lims-samples', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '样品库' } },
+        { path: 'lims/sampling', name: 'admin-lims-sampling', component: () => import('./views/admin/AdminLimsSamplingPage.vue'), meta: { title: '采样管理' } },
         { path: 'lims/tasks', name: 'admin-lims-tasks', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '检测任务' } },
         { path: 'lims/reports', name: 'admin-lims-reports', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '报告管理' } },
         { path: 'lims/jobs', name: 'admin-lims-jobs', component: () => import('./views/admin/AdminLimsJobs.vue'), meta: { title: '现场派工' } },
