@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { getBootstrap, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
 import { getProject } from './studio-api';
@@ -111,6 +111,69 @@ onMounted(async () => {
 onBeforeUnmount(() => { if (bellTimer) clearInterval(bellTimer); });
 
 const lab = computed(() => route.path.startsWith('/admin/lims/'));
+
+/* ---------- 多页签：LIMS 后台按经典工作台习惯，开过的页面留在页签条上 ---------- */
+type LimsTab = { path: string; title: string };
+const TABS_KEY = 'lims_tabs';
+const tabs = ref<LimsTab[]>([]);
+const tabPath = computed(() => route.path);
+
+function loadTabs() {
+  try {
+    const raw = sessionStorage.getItem(TABS_KEY);
+    const arr = raw ? (JSON.parse(raw) as LimsTab[]) : [];
+    tabs.value = Array.isArray(arr) ? arr.filter((t) => t && typeof t.path === 'string' && t.path.startsWith('/admin/lims/')) : [];
+  } catch { tabs.value = []; }
+}
+function saveTabs() {
+  try { sessionStorage.setItem(TABS_KEY, JSON.stringify(tabs.value)); } catch { /* 隐私模式下失败也不影响用 */ }
+}
+function menuTitle(path: string) {
+  for (const g of boot.value?.menuTree ?? []) {
+    const hit = g.items.find((m) => m.path === path);
+    if (hit) return hit.title;
+  }
+  return (route.meta?.title as string) ?? '页面';
+}
+function pushTab(path: string) {
+  if (!path.startsWith('/admin/lims/')) return;
+  if (path.endsWith('/print')) return;
+  if (tabs.value.some((t) => t.path === path)) return;
+  tabs.value = [...tabs.value, { path, title: boot.value ? menuTitle(path) : ((route.meta?.title as string) ?? '页面') }];
+  saveTabs();
+}
+function closeTab(path: string) {
+  const idx = tabs.value.findIndex((t) => t.path === path);
+  if (idx < 0) return;
+  const next = tabs.value.filter((t) => t.path !== path);
+  tabs.value = next;
+  saveTabs();
+  if (path === tabPath.value) {
+    const fallback = next[idx - 1] ?? next[idx] ?? next[next.length - 1];
+    void router.push(fallback ? fallback.path : '/admin/lims/dashboard');
+  }
+}
+function reloadTabs() {
+  // 菜单加载完后把占位标题换成菜单标题，避免刷新后页签显示 route.meta 的旧名
+  if (!boot.value) return;
+  let changed = false;
+  tabs.value = tabs.value.map((t) => {
+    const title = menuTitle(t.path);
+    if (title !== t.title) changed = true;
+    return { ...t, title };
+  });
+  if (changed) saveTabs();
+}
+
+watch(
+  () => route.path,
+  (p) => { if (p.startsWith('/admin/lims/')) pushTab(p); },
+);
+watch(boot, () => reloadTabs());
+
+// 页面栈恢复：必须在 tabs/loadTabs 定义之后执行，否则命中 TDZ 直接白屏
+loadTabs();
+if (route.path.startsWith('/admin/lims/')) pushTab(route.path);
 async function exitLab() {
   const res = await fetch('/api/auth/logout', { method: 'POST' });
   if (res.ok) location.replace(location.pathname + '#/lims/login');
@@ -236,7 +299,21 @@ const returnTo = computed(() => {
           <button v-if="lab" class="pill" style="cursor:pointer" @click="exitLab">退出登录</button><span class="user">{{ boot?.user.name ?? '—' }} · {{ boot?.user.role ?? '' }}</span>
         </div>
       </header>
-      <div class="ad-body">
+      <div v-if="lab && tabs.length" class="ad-tabs">
+        <button
+          v-for="t in tabs"
+          :key="t.path"
+          class="ad-tab"
+          :class="{ on: tabPath === t.path }"
+          :title="t.title"
+          @click="router.push(t.path)"
+        >
+          <span>{{ t.title }}</span>
+          <i class="ad-tab-x" title="关闭" @click.stop="closeTab(t.path)">×</i>
+        </button>
+        <RouterLink to="/admin/lims/dashboard" class="ad-tabs-home" title="回到工作台">⌂</RouterLink>
+      </div>
+      <div class="ad-body" :class="{ 'has-tabs': lab && tabs.length }">
         <RouterView />
       </div>
     </main>
@@ -244,7 +321,13 @@ const returnTo = computed(() => {
 </template>
 
 <style scoped>
-.laboratory .ad-main {background:#f2f6fa;color:#163854}.laboratory .ad-top{background:white;border-bottom:1px solid #d7e4ee}.laboratory .ad-top :is(.crumb,.user,.pill,.bell){color:#174368}.laboratory .brand b{font-size:17px}.laboratory .side-item{height:42px;font-size:14px}.laboratory .ad-body{padding:24px}
+.laboratory .ad-main {background:#f2f6fa;color:#163854}.laboratory .ad-top{background:white;border-bottom:1px solid #d7e4ee}.laboratory .ad-top :is(.crumb,.user,.pill,.bell){color:#174368}.laboratory .brand b{font-size:17px}.laboratory .side-item{height:42px;font-size:14px}.laboratory .ad-body{padding:24px}.laboratory .ad-body.has-tabs{padding-top:16px}
+.laboratory .ad-tabs{display:flex;align-items:center;gap:6px;padding:8px 18px 0;background:#fff;border-bottom:1px solid #d7e4ee;overflow-x:auto}
+.laboratory .ad-tab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid #d7e4ee;border-bottom:none;border-radius:8px 8px 0 0;background:#f4f8fb;color:#3b5773;font-size:13px;cursor:pointer;white-space:nowrap}
+.laboratory .ad-tab.on{background:#fff;color:#0b5cad;font-weight:600;box-shadow:0 -2px 0 #2563eb inset}
+.laboratory .ad-tab .ad-tab-x{font-style:normal;color:#93a9bd;font-size:14px;line-height:1;padding:1px 3px;border-radius:4px}
+.laboratory .ad-tab .ad-tab-x:hover{background:#e2edf7;color:#b4483a}
+.laboratory .ad-tabs-home{margin-left:auto;color:#7c93a8;font-size:15px;padding:0 4px 4px}
 .ad-denied { display: flex; align-items: center; justify-content: center; }
 .denied-card {
   max-width: 460px; padding: 28px 30px; border-radius: 12px; line-height: 1.9;

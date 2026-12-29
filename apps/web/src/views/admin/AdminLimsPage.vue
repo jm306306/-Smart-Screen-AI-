@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
+import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -77,6 +77,88 @@ const statsLine = computed(() => {
   ];
 });
 
+/* ---------- 委托任务单：左树（状态/重点）+ 主列表 + 选中行明细页签 ---------- */
+const treeKey = ref('');
+const selectedEntrustId = ref('');
+const entrustDetail = ref<EntrustDetail | null>(null);
+const entrustDetailTab = ref<'overview' | 'samples' | 'tasks' | 'commerce'>('overview');
+const detailLoading = ref(false);
+
+const ENT_STATUS_LABEL: Record<string, string> = {
+  received: '待接样', sampled: '采样中', testing: '检测中', completed: '已完成', reported: '已出报告', cancelled: '已取消',
+};
+const statusLabel = (s: string) => ENT_STATUS_LABEL[s] ?? (s || '未标注');
+/** 库里 status 只在关键节点推进；列表/左树取"事实进度"，避免已出报告的单还显示待接样 */
+function progressStatus(e: EntrustRow) {
+  if (e.reportNo) return 'reported';
+  if (e.approvedCount > 0) return 'testing';
+  return e.status;
+}
+
+/** 左树：一组按状态、一组按"评审和一线都会问的重点" */
+const treeGroups = computed(() => {
+  const byStatus = new Map<string, number>();
+  for (const e of entrusts.value) { const st = progressStatus(e); byStatus.set(st, (byStatus.get(st) ?? 0) + 1); }
+  const today = new Date().toISOString().slice(0, 10);
+  const overdue = entrusts.value.filter((e) => e.dueAt && e.dueAt < today && e.approvedCount < e.taskCount).length;
+  const fail = entrusts.value.filter((e) => e.failCount > 0).length;
+  const reported = entrusts.value.filter((e) => !!e.reportNo).length;
+  const noReport = entrusts.value.filter((e) => !e.reportNo && e.approvedCount === e.taskCount && e.taskCount > 0).length;
+  return [
+    {
+      title: '全部委托',
+      items: [
+        { key: '', label: '全部任务单', count: entrusts.value.length },
+        ...[...byStatus.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .map(([st, c]) => ({ key: `status:${st}`, label: statusLabel(st), count: c })),
+      ],
+    },
+    {
+      title: '重点关注',
+      items: [
+        { key: 'flag:overdue', label: '已逾交期', count: overdue, tone: overdue ? 'bad' : '' },
+        { key: 'flag:fail', label: '有超标项', count: fail, tone: fail ? 'bad' : '' },
+        { key: 'flag:noreport', label: '可出待出报告', count: noReport, tone: noReport ? 'warn' : '' },
+        { key: 'flag:reported', label: '已出报告', count: reported },
+      ],
+    },
+  ];
+});
+
+const shownEntrusts = computed(() => {
+  const k = treeKey.value;
+  if (!k) return entrusts.value;
+  const today = new Date().toISOString().slice(0, 10);
+  if (k.startsWith('status:')) return entrusts.value.filter((e) => progressStatus(e) === k.slice(7));
+  if (k === 'flag:overdue') return entrusts.value.filter((e) => e.dueAt && e.dueAt < today && e.approvedCount < e.taskCount);
+  if (k === 'flag:fail') return entrusts.value.filter((e) => e.failCount > 0);
+  if (k === 'flag:reported') return entrusts.value.filter((e) => !!e.reportNo);
+  if (k === 'flag:noreport') return entrusts.value.filter((e) => !e.reportNo && e.approvedCount === e.taskCount && e.taskCount > 0);
+  return entrusts.value;
+});
+
+const selectedEntrust = computed<EntrustRow | undefined>(() => entrusts.value.find((e) => e.id === selectedEntrustId.value));
+
+async function selectEntrust(id: string) {
+  if (selectedEntrustId.value === id && entrustDetail.value?.entrust.id === id) {
+    selectedEntrustId.value = '';
+    entrustDetail.value = null;
+    return;
+  }
+  selectedEntrustId.value = id;
+  entrustDetailTab.value = 'overview';
+  detailLoading.value = true;
+  try { entrustDetail.value = await limsApi.entrustDetail(id); }
+  catch (e) { error.value = (e as Error).message; entrustDetail.value = null; }
+  finally { detailLoading.value = false; }
+}
+
+async function reloadDetail() {
+  if (!selectedEntrustId.value) return;
+  try { entrustDetail.value = await limsApi.entrustDetail(selectedEntrustId.value); } catch { /* 列表已提示 */ }
+}
+
 async function loadMeta() {
   meta.value = await limsApi.meta();
   labels.value = meta.value.statusLabels;
@@ -90,6 +172,12 @@ async function load() {
       dashboard.value = await limsApi.dashboard();
     } else if (tab.value === 'entrusts') {
       entrusts.value = (await limsApi.entrusts({ keyword: keyword.value.trim() || undefined })).rows;
+      if (selectedEntrustId.value && !entrusts.value.some((e) => e.id === selectedEntrustId.value)) {
+        selectedEntrustId.value = '';
+        entrustDetail.value = null;
+      } else {
+        await reloadDetail();
+      }
     } else if (tab.value === 'samples') {
       samples.value = (await limsApi.samples({ keyword: keyword.value.trim() || undefined, status: statusFilter.value || undefined })).rows;
     } else if (tab.value === 'tasks') {
@@ -983,31 +1071,158 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       <section v-if="dashboard" class="panel-card recent-card"><header><b>最近操作</b><span class="muted">审计链最新记录</span></header><div v-for="r in dashboard.recent" :key="`${r.entityId}-${r.createdAt}`" class="recent-row"><span class="mono">{{ r.createdAt }}</span><b>{{ actionLabel(r.action) }}</b><span>{{ r.actor }}</span></div></section>
     </template>
 
-    <!-- 任务单 -->
+    <!-- 任务单：左树 + 主列表 + 选中行明细页签（经典 LIMS 工作台布局） -->
     <template v-else-if="tab === 'entrusts'">
-      <div class="cards">
-        <div v-for="e in entrusts" :key="e.id" class="entrust">
-          <div class="row1">
-            <span class="mono no">{{ e.no }}</span>
-            <span class="cli">{{ e.client }}</span>
-            <span class="grow" />
-            <span class="tag">{{ e.bizType === 'sampling' ? '采样' : e.bizType === 'compare' ? '比对' : '送样' }}</span>
+      <div class="split">
+        <aside class="split-tree">
+          <div v-for="g in treeGroups" :key="g.title" class="tree-group">
+            <div class="tree-title">{{ g.title }}</div>
+            <button
+              v-for="it in g.items"
+              :key="it.key"
+              class="tree-item"
+              :class="{ on: treeKey === it.key, bad: it.tone === 'bad' && it.count, warn: it.tone === 'warn' && it.count }"
+              @click="treeKey = it.key"
+            >
+              <span class="tree-label">{{ it.label }}</span>
+              <b class="tree-count">{{ it.count }}</b>
+            </button>
           </div>
-          <div class="row2">
-            <span>样品 <b>{{ e.sampleCount }}</b></span>
-            <span>检测项 <b>{{ e.taskCount }}</b></span>
-            <span>已批准 <b :class="e.approvedCount === e.taskCount ? 'ok' : ''">{{ e.approvedCount }}</b></span>
-            <span v-if="e.failCount" class="st-alarm">超标 <b>{{ e.failCount }}</b></span>
-            <span class="grow" />
-            <span class="muted">{{ e.contractNo || '无合同号' }}</span>
-            <span class="muted">交期 {{ e.dueAt || '—' }}</span>
-            <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${e.id}/print`" target="_blank" rel="noopener">委托书/标签</a>
+          <p class="tree-note">左树是过滤视图，不改变数据；选中一行后在下方看明细，不用来回跳页。</p>
+        </aside>
+
+        <section class="split-main">
+          <div class="tbl-wrap master">
+            <table class="tbl entrust-tbl">
+              <thead><tr>
+                <th>任务单号</th><th>委托单位</th><th>类型</th><th>样品</th><th>检测项</th><th>已批准</th><th>超标</th><th>交期</th><th>报告</th><th>状态</th><th>操作</th>
+              </tr></thead>
+              <tbody>
+                <tr
+                  v-for="e in shownEntrusts"
+                  :key="e.id"
+                  class="row-click"
+                  :class="{ on: selectedEntrustId === e.id }"
+                  @click="selectEntrust(e.id)"
+                >
+                  <td class="mono">{{ e.no }}</td>
+                  <td>{{ e.client }}<div class="muted sm">{{ e.contractNo || '无合同号' }}</div></td>
+                  <td><span class="tag">{{ e.bizType === 'sampling' ? '采样' : e.bizType === 'compare' ? '比对' : '送样' }}</span></td>
+                  <td>{{ e.sampleCount }}</td>
+                  <td>{{ e.taskCount }}</td>
+                  <td :class="e.approvedCount === e.taskCount && e.taskCount ? 'ok' : ''">{{ e.approvedCount }}</td>
+                  <td><span v-if="e.failCount" class="st-alarm">{{ e.failCount }}</span><span v-else class="muted">0</span></td>
+                  <td class="muted">{{ e.dueAt || '—' }}</td>
+                  <td><span v-if="e.reportNo" class="mono sm">{{ e.reportNo }}</span><span v-else class="muted">未出</span></td>
+                  <td><span class="badge" :class="progressStatus(e) === 'reported' ? 'st-ok' : 'st-warn'">{{ statusLabel(progressStatus(e)) }}</span></td>
+                  <td class="ops" @click.stop>
+                    <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${e.id}/print`" target="_blank" rel="noopener">委托书</a>
+                  </td>
+                </tr>
+                <tr v-if="!shownEntrusts.length && !loading"><td colspan="11" class="empty">这个分组下没有任务单</td></tr>
+              </tbody>
+            </table>
           </div>
-          <div class="bar">
-            <i :style="{ width: e.taskCount ? `${(e.approvedCount / e.taskCount) * 100}%` : '0%' }" />
+
+          <!-- 主从表下半区：选中行的明细，页签按"客户会问的顺序"排 -->
+          <div v-if="selectedEntrust" class="detail-panel">
+            <header class="detail-head">
+              <div>
+                <div class="eyebrow">ENTRUST DETAIL</div>
+                <b class="mono">{{ selectedEntrust.no }}</b>
+                <span class="detail-client">{{ selectedEntrust.client }}</span>
+                <span class="badge" :class="progressStatus(selectedEntrust) === 'reported' ? 'st-ok' : 'st-warn'">{{ statusLabel(progressStatus(selectedEntrust)) }}</span>
+                <span v-if="selectedEntrust.failCount" class="st-alarm">超标 {{ selectedEntrust.failCount }} 项</span>
+              </div>
+              <div class="detail-ops">
+                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">委托书 / 标签 / 交接单</a>
+                <button class="btn mini ghost" @click="selectEntrust(selectedEntrust.id)">收起</button>
+              </div>
+            </header>
+
+            <div class="detail-tabs">
+              <button :class="{ on: entrustDetailTab === 'overview' }" @click="entrustDetailTab = 'overview'">基本信息</button>
+              <button :class="{ on: entrustDetailTab === 'samples' }" @click="entrustDetailTab = 'samples'">样品 <i>{{ entrustDetail?.samples.length ?? 0 }}</i></button>
+              <button :class="{ on: entrustDetailTab === 'tasks' }" @click="entrustDetailTab = 'tasks'">检测项 <i>{{ entrustDetail?.tasks.length ?? 0 }}</i></button>
+              <button :class="{ on: entrustDetailTab === 'commerce' }" @click="entrustDetailTab = 'commerce'">商务与单据</button>
+            </div>
+
+            <div v-if="detailLoading" class="empty">明细加载中…</div>
+
+            <div v-else-if="entrustDetailTab === 'overview'" class="detail-body dkv">
+              <div><label>合同号</label><span>{{ entrustDetail?.entrust.contractNo || '—' }}</span></div>
+              <div><label>业务类型</label><span>{{ entrustDetail?.entrust.bizType === 'sampling' ? '采样' : entrustDetail?.entrust.bizType === 'compare' ? '比对' : '送样' }}</span></div>
+              <div><label>交期</label><span>{{ entrustDetail?.entrust.dueAt || '—' }}</span></div>
+              <div><label>联系人</label><span>{{ entrustDetail?.entrust.contact || '—' }}</span></div>
+              <div><label>联系电话</label><span>{{ entrustDetail?.entrust.phone || '—' }}</span></div>
+              <div><label>邮箱</label><span>{{ entrustDetail?.entrust.email || '—' }}</span></div>
+              <div><label>业务员</label><span>{{ entrustDetail?.entrust.salesperson || '—' }}</span></div>
+              <div><label>地址</label><span>{{ entrustDetail?.entrust.address || '—' }}</span></div>
+              <div><label>金额</label><span>{{ entrustDetail?.entrust.amount ? entrustDetail.entrust.amount.toLocaleString() : '—' }}</span></div>
+              <div><label>收款状态</label><span>{{ ({ unpaid: '未收款', partial: '部分收款', paid: '已收款' } as Record<string,string>)[entrustDetail?.entrust.paidStatus ?? ''] || '—' }}</span></div>
+              <div><label>开票状态</label><span>{{ ({ none: '未开票', issued: '已开票' } as Record<string,string>)[entrustDetail?.entrust.invoiceStatus ?? ''] || '—' }}</span></div>
+              <div><label>分包</label><span>{{ ({ none: '不分包', partial: '部分分包', full: '全部分包' } as Record<string,string>)[entrustDetail?.entrust.subcontract ?? ''] || '—' }}<em v-if="entrustDetail?.entrust.subcontractOrg"> · {{ entrustDetail.entrust.subcontractOrg }}</em></span></div>
+              <div><label>余样处置</label><span>{{ ({ return: '退回', destroy: '销毁', storage: '留样' } as Record<string,string>)[entrustDetail?.entrust.residualSample ?? ''] || '—' }}</span></div>
+              <div><label>保存要求</label><span>{{ entrustDetail?.entrust.preservation || '—' }}</span></div>
+              <div class="wide"><label>约定条款</label><span>{{ entrustDetail?.entrust.agreement || '—' }}</span></div>
+              <div class="wide"><label>备注</label><span>{{ entrustDetail?.entrust.note || '—' }}</span></div>
+              <div><label>建单</label><span>{{ entrustDetail?.entrust.createdBy || '—' }} · {{ entrustDetail?.entrust.createdAt || '—' }}</span></div>
+            </div>
+
+            <div v-else-if="entrustDetailTab === 'samples'" class="detail-body">
+              <table class="tbl sub">
+                <thead><tr><th>样品编号</th><th>名称</th><th>容器/数量</th><th>保存条件</th><th>库位</th><th>异常</th><th>状态</th><th>操作</th></tr></thead>
+                <tbody>
+                  <tr v-for="sm in entrustDetail?.samples ?? []" :key="sm.id">
+                    <td class="mono">{{ sm.code }}</td>
+                    <td>{{ sm.name }}<div class="muted sm">{{ sm.categoryName || '未分类' }}</div></td>
+                    <td>{{ sm.container || '—' }}<div class="muted sm">{{ sm.amountText || '—' }}</div></td>
+                    <td>{{ sm.preservation || sm.cond || '按委托要求' }}</td>
+                    <td class="mono">{{ sm.location || '待分配' }}</td>
+                    <td><span v-if="sm.anomaly" class="anomaly-text">{{ sm.anomaly }}</span><span v-else class="muted">正常</span></td>
+                    <td><span class="badge" :class="sm.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ sampled: '待接样', received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[sm.status] || sm.status }}</span></td>
+                    <td class="ops"><button class="btn mini ghost" @click="openSampleDrawer(sm.id)">档案/库位</button></td>
+                  </tr>
+                  <tr v-if="!entrustDetail?.samples.length"><td colspan="8" class="empty">这张单还没有样品</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-else-if="entrustDetailTab === 'tasks'" class="detail-body">
+              <table class="tbl sub">
+                <thead><tr><th>样品</th><th>检测项目</th><th>单位</th><th>限值</th><th>结果</th><th>判定</th><th>状态</th><th>检测员</th></tr></thead>
+                <tbody>
+                  <tr v-for="t in entrustDetail?.tasks ?? []" :key="t.id">
+                    <td class="mono">{{ (entrustDetail?.samples ?? []).find((x) => x.id === t.sampleId)?.code || '—' }}</td>
+                    <td>{{ t.itemCode }} {{ t.itemName }}</td>
+                    <td>{{ t.unit || '—' }}</td>
+                    <td class="mono">{{ t.limitOp || '' }}{{ t.limitValue ?? '' }}</td>
+                    <td class="mono">{{ t.result ?? '—' }}</td>
+                    <td><span v-if="t.judge === 'fail'" class="st-alarm">超标</span><span v-else-if="t.judge === 'pass'" class="ok">合格</span><span v-else class="muted">待判</span></td>
+                    <td><span class="badge" :class="STATUS_TONE[t.status] || 'st-idle'">{{ labels[t.status] || t.status }}</span></td>
+                    <td>{{ t.analyst || '—' }}</td>
+                  </tr>
+                  <tr v-if="!entrustDetail?.tasks.length"><td colspan="8" class="empty">还没有检测项</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-else class="detail-body dkv">
+              <div><label>报告传递</label><span>{{ ({ pickup: '客户自取', email: '电子发送', mail: '邮寄' } as Record<string,string>)[entrustDetail?.entrust.reportDelivery ?? ''] || '—' }}</span></div>
+              <div><label>报告份数</label><span>{{ entrustDetail?.entrust.reportCopies ?? '—' }}</span></div>
+              <div><label>发票抬头</label><span>{{ entrustDetail?.entrust.invoiceTitle || '—' }}</span></div>
+              <div><label>税号</label><span class="mono">{{ entrustDetail?.entrust.taxNo || '—' }}</span></div>
+              <div><label>已出报告</label><span class="mono">{{ selectedEntrust.reportNo || '未出具' }}</span></div>
+              <div><label>报告状态</label><span>{{ selectedEntrust.reportStatus ? (reportLabels[selectedEntrust.reportStatus] || selectedEntrust.reportStatus) : '—' }}</span></div>
+              <div class="wide detail-links">
+                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">打印委托书 / 样品标签 / 交接单</a>
+                <a class="btn mini ghost" href="#/admin/lims/reports">去报告管理</a>
+                <a class="btn mini ghost" href="#/admin/lims/tasks">去检测任务</a>
+              </div>
+            </div>
           </div>
-        </div>
-        <div v-if="!entrusts.length && !loading" class="empty">还没有任务单，点右上角「新建任务单」建一张</div>
+          <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
+        </section>
       </div>
     </template>
 
@@ -2032,4 +2247,43 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .row-anomaly{background:rgba(179,69,58,.08)}
 .ops{white-space:nowrap}
 .ops .btn{margin:1px 2px}
+
+/* ---------- 左树 + 主从表（委托页） ---------- */
+.split{display:grid;grid-template-columns:206px minmax(0,1fr);gap:16px;align-items:start}
+.split-tree{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px 10px 12px;position:sticky;top:12px}
+.tree-group+.tree-group{margin-top:12px;border-top:1px dashed #e2e8f0;padding-top:10px}
+.tree-title{font-size:11.5px;color:#94a3b8;letter-spacing:.08em;padding:2px 6px 6px}
+.tree-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;background:transparent;border-radius:8px;font-size:13px;color:#334155;cursor:pointer;text-align:left}
+.tree-item:hover{background:#f1f7fe}
+.tree-item.on{background:#eaf3fe;color:#0b5cad;font-weight:600}
+.tree-item.bad .tree-count{color:#b42318;font-weight:700}
+.tree-item.warn .tree-count{color:#b45309;font-weight:700}
+.tree-label{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tree-count{font-size:12px;color:#64748b}
+.tree-note{margin:12px 4px 0;font-size:11.5px;color:#94a3b8;line-height:1.7}
+.split-main{min-width:0;display:flex;flex-direction:column;gap:12px}
+.master{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:auto;max-height:min(44vh,380px)}
+.master thead th{position:sticky;top:0;z-index:2;background:#f8fafc}
+.row-click{cursor:pointer}
+.row-click:hover{background:#f6faff}
+.row-click.on{background:#eef6ff;box-shadow:inset 3px 0 0 #2563eb}
+.detail-panel{background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden}
+.detail-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:12px 14px;border-bottom:1px solid #eef2f7;background:#fbfdff}
+.detail-head b{font-size:15px;margin-right:10px}
+.detail-client{color:#475569;margin-right:10px}
+.detail-ops{display:flex;gap:8px}
+.detail-tabs{display:flex;gap:4px;padding:0 10px;border-bottom:1px solid #eef2f7}
+.detail-tabs button{border:0;background:transparent;padding:9px 12px;font-size:13px;color:#64748b;cursor:pointer;border-bottom:2px solid transparent}
+.detail-tabs button.on{color:#0b5cad;font-weight:600;border-bottom-color:#2563eb}
+.detail-tabs i{font-style:normal;font-size:11px;background:#eef2f7;border-radius:8px;padding:0 5px;margin-left:2px}
+.detail-body{padding:12px 14px}
+.dkv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 18px;background:#fff}
+.dkv>div{min-width:0;padding:8px 10px;border:1px solid #eef2f7;border-radius:8px;background:#fbfdff}
+.dkv label{display:block;font-size:11.5px;color:#94a3b8;margin-bottom:3px}
+.dkv span{font-size:13px;color:#1e293b;word-break:break-all}
+.dkv .wide{grid-column:span 2}
+.dkv .detail-links{border:0;background:transparent;padding:0;display:flex;gap:8px;flex-wrap:wrap}
+.detail-links{display:flex;gap:8px;flex-wrap:wrap}
+.tbl.sub td,.tbl.sub th{padding:7px 10px;font-size:12.5px}
+@media (max-width:1180px){.split{grid-template-columns:1fr}.dkv{grid-template-columns:repeat(2,minmax(0,1fr))}.split-tree{position:static}}
 </style>
