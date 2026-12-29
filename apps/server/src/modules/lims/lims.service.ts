@@ -250,6 +250,14 @@ CREATE TABLE IF NOT EXISTS lims_task (
   item_id TEXT NOT NULL,
   analyst_id TEXT,
   analyst TEXT,
+  tester_id TEXT,                          -- 派工时指定的检测员；analyst 是实际录入人
+  tester_name TEXT,
+  cross_owner_id TEXT,                     -- 指定校核责任人
+  cross_owner_name TEXT,
+  review_owner_id TEXT,                    -- 指定审核责任人
+  review_owner_name TEXT,
+  approve_owner_id TEXT,                   -- 指定批准责任人
+  approve_owner_name TEXT,
   status TEXT NOT NULL DEFAULT 'pending',
   result TEXT,
   unit TEXT,
@@ -315,6 +323,22 @@ CREATE TABLE IF NOT EXISTS lims_sign_profile (
   PRIMARY KEY (tenant_id, account)
 );
 
+-- 检测任务派工/送审路由：每次指派、改派和提交意见追加一条；当前责任人冗余在 lims_task 列上便于列表筛选。
+CREATE TABLE IF NOT EXISTS lims_task_route (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  task_id TEXT NOT NULL,
+  stage TEXT NOT NULL,                      -- test / cross / review / approve
+  action TEXT NOT NULL,                     -- assign / submit / reassign
+  assignee_id TEXT,
+  assignee_name TEXT,
+  note TEXT,
+  actor_id TEXT,
+  actor_account TEXT,
+  actor_name TEXT,
+  created_at TEXT NOT NULL
+);
+
 -- 质控：一个检测任务可以挂多条（空白/平行/加标回收/曲线），判定结果决定这批数据能不能出报告。
 -- 只追加不删除：判错了补一条新的，历史留在库里给评审看。
 CREATE TABLE IF NOT EXISTS lims_qc (
@@ -370,6 +394,7 @@ CREATE TABLE IF NOT EXISTS lims_seq (
 
 CREATE INDEX IF NOT EXISTS idx_lims_task_status ON lims_task(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_task_entrust ON lims_task(entrust_id);
+CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_lims_report_status ON lims_report(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
 CREATE INDEX IF NOT EXISTS idx_lims_qc_task ON lims_qc(tenant_id, task_id, created_at);
@@ -625,6 +650,31 @@ export class LimsService implements OnModuleInit {
     const itemCols = has('lims_item');
     if (!itemCols.has('lod')) this.db.exec('ALTER TABLE lims_item ADD COLUMN lod REAL');
 
+    // 检测派工与送审责任人：老任务允许为空，空值表示按角色权限抢单/签发，不破坏历史演示流程。
+    const taskCols = has('lims_task');
+    const taskAdd: Array<[string, string]> = [
+      ['tester_id', 'TEXT'], ['tester_name', 'TEXT'],
+      ['cross_owner_id', 'TEXT'], ['cross_owner_name', 'TEXT'],
+      ['review_owner_id', 'TEXT'], ['review_owner_name', 'TEXT'],
+      ['approve_owner_id', 'TEXT'], ['approve_owner_name', 'TEXT'],
+    ];
+    for (const [name, ddl] of taskAdd) if (!taskCols.has(name)) this.db.exec(`ALTER TABLE lims_task ADD COLUMN ${name} ${ddl}`);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS lims_task_route (
+      id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      task_id TEXT NOT NULL,
+      stage TEXT NOT NULL,
+      action TEXT NOT NULL,
+      assignee_id TEXT,
+      assignee_name TEXT,
+      note TEXT,
+      actor_id TEXT,
+      actor_account TEXT,
+      actor_name TEXT,
+      created_at TEXT NOT NULL
+    )`);
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, created_at)');
+
     // 采样 / 接样留痕：现场到底在哪采的、谁接的、样品什么状态，这些是"链路上唯一空着的一段"
     const sampleCols = has('lims_sample');
     const sampleAdd: Array<[string, string]> = [
@@ -845,7 +895,7 @@ export class LimsService implements OnModuleInit {
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -1433,13 +1483,148 @@ export class LimsService implements OnModuleInit {
         sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,
         itemId: t.item_id, itemCode: t.itemCode, itemName: t.itemName,
         unit: t.itemUnit ?? t.unit, limitOp: t.limitOp, limitValue: t.limitValue,
-        analyst: t.analyst, result: t.result, judge: t.judge, status: t.status,
+        analyst: t.analyst, analystId: t.analyst_id, result: t.result, judge: t.judge, status: t.status,
+        testerId: t.tester_id, testerName: t.tester_name,
+        crossOwnerId: t.cross_owner_id, crossOwnerName: t.cross_owner_name,
+        reviewOwnerId: t.review_owner_id, reviewOwnerName: t.review_owner_name,
+        approveOwnerId: t.approve_owner_id, approveOwnerName: t.approve_owner_name,
         signCount: t.signCount, lastSigner: t.lastSigner, lastStep: t.lastStep,
         enteredAt: t.entered_at, updatedAt: t.updated_at,
       })),
+      staff: this.taskStaff(),
       labels: TASK_STATUS_LABEL,
       steps: SIGN_STEPS,
     };
+  }
+
+  /** 可作为检测/校核/审核/批准责任人的账号；候选资格按真实角色权限合并，不看前端传参。 */
+  taskStaff() {
+    const roleRows = this.db.all<{ id: string; perms: string | null }>('SELECT id, perms FROM admin_role');
+    const rolePerms = new Map(roleRows.map((r) => {
+      try { return [r.id, JSON.parse(r.perms ?? '[]') as string[]]; } catch { return [r.id, [] as string[]]; }
+    }));
+    return this.db.all<any>(
+      `SELECT id, account, name, role_ids FROM admin_user WHERE status = 'enabled' ORDER BY account`,
+    ).map((u) => {
+      const roleIds = String(u.role_ids ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      const perms = new Set<string>();
+      for (const rid of roleIds) for (const p of rolePerms.get(rid) ?? []) perms.add(p);
+      return {
+        id: u.id, account: u.account, name: u.name,
+        canEnter: perms.has('lims:task:enter'),
+        canCross: perms.has('lims:task:cross'),
+        canReview: perms.has('lims:task:review'),
+        canApprove: perms.has('lims:task:approve'),
+        canAssign: perms.has('lims:task:assign'),
+      };
+    }).filter((u) => u.canEnter || u.canCross || u.canReview || u.canApprove || u.canAssign);
+  }
+
+  /**
+   * 检测派工 / 送审选人。
+   * test=主管派检测员；cross/review/approve=上一环节责任人提交下一环节，也允许有派工权限的主管改派。
+   * 指定责任人后，签名接口只放行被指定人（管理员保留兜底），但四眼原则仍不可绕过。
+   */
+  assignTasks(body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
+    const stage = String(body?.stage ?? '');
+    const config = {
+      test: { label: '检测', perm: 'lims:task:enter', status: 'pending', ownerId: 'tester_id', ownerName: 'tester_name' },
+      cross: { label: '校核', perm: 'lims:task:cross', status: 'entered', ownerId: 'cross_owner_id', ownerName: 'cross_owner_name' },
+      review: { label: '审核', perm: 'lims:task:review', status: 'crossed', ownerId: 'review_owner_id', ownerName: 'review_owner_name' },
+      approve: { label: '批准', perm: 'lims:task:approve', status: 'reviewed', ownerId: 'approve_owner_id', ownerName: 'approve_owner_name' },
+    }[stage as 'test' | 'cross' | 'review' | 'approve'];
+    if (!config) throw new BadRequestException('未知的派工环节');
+
+    const ids = Array.isArray(body?.ids)
+      ? body.ids.map((x: unknown) => String(x ?? '').trim()).filter(Boolean)
+      : [String(body?.id ?? '').trim()].filter(Boolean);
+    if (!ids.length) throw new BadRequestException('请选择检测任务');
+    if (ids.length > 100) throw new BadRequestException('一次最多派工 100 条');
+
+    const assigneeId = String(body?.assigneeId ?? '').trim();
+    if (!assigneeId) throw new BadRequestException(`请选择${config.label}责任人`);
+    const note = String(body?.note ?? '').trim().slice(0, 500);
+    const staff = this.taskStaff();
+    const assignee = staff.find((u) => u.id === assigneeId);
+    if (!assignee) throw new BadRequestException('责任人不存在或已停用');
+    const candidatePerm = {
+      test: assignee.canEnter, cross: assignee.canCross, review: assignee.canReview, approve: assignee.canApprove,
+    }[stage as 'test' | 'cross' | 'review' | 'approve'];
+    if (!candidatePerm) throw new BadRequestException(`${assignee.name}没有${config.label}权限`);
+
+    const isAdmin = actor.role === 'admin' || (actor.perms ?? []).includes('*');
+    const canAssign = isAdmin || (actor.perms ?? []).includes('lims:task:assign');
+    const handoffPerm = {
+      test: null, cross: 'lims:task:enter', review: 'lims:task:cross', approve: 'lims:task:review',
+    }[stage as 'test' | 'cross' | 'review' | 'approve'];
+    if (!canAssign) {
+      if (!handoffPerm || !(actor.perms ?? []).includes(handoffPerm)) {
+        throw new ForbiddenException(`没有${config.label}派工/提交权限`);
+      }
+    }
+
+    const t = now();
+    const updated: string[] = [];
+    this.db.transaction(() => {
+      for (const id of ids) {
+        const task = this.db.get<any>(
+          `SELECT t.*, s.code AS sample_code, i.name AS item_name
+             FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id JOIN lims_item i ON i.id = t.item_id
+            WHERE t.tenant_id = ? AND t.id = ?`,
+          TENANT, id,
+        );
+        if (!task) throw new NotFoundException(`检测任务 ${id} 不存在`);
+        if (task.status !== config.status) {
+          throw new BadRequestException(`${task.sample_code}/${task.item_name} 当前不是「${TASK_STATUS_LABEL[config.status as TaskStatus]}」状态，不能安排${config.label}`);
+        }
+
+        let previousSignerId: string | null = null;
+        if (stage !== 'test') {
+          const previousStep = stage === 'cross' ? null : stage === 'review' ? 'cross' : 'review';
+          if (previousStep) {
+            previousSignerId = this.db.get<{ signer_id: string }>(
+              `SELECT signer_id FROM lims_sign WHERE target_type='task' AND target_id=? AND step=?
+               ORDER BY signed_at DESC, rowid DESC LIMIT 1`,
+              id, previousStep,
+            )?.signer_id ?? null;
+          } else {
+            previousSignerId = task.analyst_id ?? null;
+          }
+
+          if (!canAssign && previousSignerId && actor.id && previousSignerId !== actor.id) {
+            throw new ForbiddenException(`只有上一环节处理人可以提交${config.label}，或由主管改派`);
+          }
+          if (previousSignerId && previousSignerId === assigneeId) {
+            throw new BadRequestException(`${config.label}责任人不能与上一环节为同一人（四眼原则）`);
+          }
+          if (actor.id && assigneeId === actor.id && !canAssign) {
+            throw new BadRequestException(`不能提交给自己做${config.label}，下一步必须换人`);
+          }
+        }
+
+        const oldAssigneeId = task[config.ownerId];
+        const action = oldAssigneeId && oldAssigneeId !== assigneeId ? 'reassign' : stage === 'test' ? 'assign' : 'submit';
+        this.db.run(
+          `UPDATE lims_task SET ${config.ownerId} = ?, ${config.ownerName} = ?, updated_at = ? WHERE id = ?`,
+          assignee.id, assignee.name, t, id,
+        );
+        this.db.run(
+          `INSERT INTO lims_task_route
+             (id, tenant_id, task_id, stage, action, assignee_id, assignee_name, note,
+              actor_id, actor_account, actor_name, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `route-${randomUUID().slice(0, 10)}`, TENANT, id, stage, action,
+          assignee.id, assignee.name, note || null,
+          actor.id ?? null, actor.account ?? null, actor.name ?? null, t,
+        );
+        this.audit('task', id, `task.route.${stage}`, {
+          action, assigneeId: assignee.id, assignee: assignee.name, note: note || null,
+          sampleCode: task.sample_code, itemName: task.item_name,
+        }, actor.account ?? '-');
+        updated.push(id);
+      }
+    });
+    return { ok: true, updated: updated.length, ids: updated };
   }
 
   signs(targetId: string, targetType = 'task') {
@@ -1452,6 +1637,14 @@ export class LimsService implements OnModuleInit {
       if (r.prev_hash !== prev) ok = false;
       prev = r.hash;
     }
+    const routes = targetType === 'task' ? this.db.all<any>(
+      `SELECT stage, action, assignee_name, note, actor_name, created_at
+         FROM lims_task_route WHERE tenant_id = ? AND task_id = ? ORDER BY created_at, rowid`,
+      TENANT, targetId,
+    ).map((r) => ({
+      stage: r.stage, action: r.action, assigneeName: r.assignee_name,
+      note: r.note, actorName: r.actor_name, createdAt: r.created_at,
+    })) : [];
     return {
       rows: rows.map((r) => ({
         id: r.id, step: r.step, signerName: r.signer_name, signerAccount: r.signer_account,
@@ -1459,6 +1652,7 @@ export class LimsService implements OnModuleInit {
         /** 签名时点拍下来的手写签名图（可能为空：只用账号+密码签，不带手写体） */
         image: r.signer_image ?? null,
       })),
+      routes,
       chainOk: ok,
     };
   }
@@ -1748,6 +1942,11 @@ export class LimsService implements OnModuleInit {
       const lastLabel = SIGN_STEPS.find((x) => x.step === last.step)?.label ?? last.step;
       throw new ForbiddenException(`「${lastLabel}」和「${rule.label}」不能由同一人签（四眼原则）`);
     }
+    const ownerColumn = { cross: 'cross_owner_id', review: 'review_owner_id', approve: 'approve_owner_id' }[stepKey as 'cross' | 'review' | 'approve'];
+    if (ownerColumn && !isAdmin && task[ownerColumn] && actor?.id && task[ownerColumn] !== actor.id) {
+      const ownerName = { cross: task.cross_owner_name, review: task.review_owner_name, approve: task.approve_owner_name }[stepKey as 'cross' | 'review' | 'approve'];
+      throw new ForbiddenException(`该任务已指定由${ownerName ?? '其他责任人'}${rule.label}，请由指定账号签名或由主管改派`);
+    }
     const password = String(body?.password ?? '');
     if (!password) throw new BadRequestException('签名需要重新输入登录密码');
     if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
@@ -1771,7 +1970,10 @@ export class LimsService implements OnModuleInit {
       const col = stepKey === 'cross' ? 'crossed_at' : stepKey === 'review' ? 'reviewed_at' : 'approved_at';
       this.db.run(`UPDATE lims_task SET status = ?, ${col} = ?, updated_at = ? WHERE id = ?`, rule.to, t, t, taskId);
     });
-    this.audit('task', taskId, `task.sign.${stepKey}`, { from: rule.from, to: rule.to, signer: actor.name, payloadHash }, actor.account ?? '-');
+    this.audit('task', taskId, `task.sign.${stepKey}`, {
+      from: rule.from, to: rule.to, signer: actor.name, payloadHash,
+      assignedOwner: ownerColumn ? task[ownerColumn.replace('_id', '_name')] ?? null : null,
+    }, actor.account ?? '-');
     return { id: taskId, step: stepKey, status: rule.to, payloadHash, hash };
   }
 

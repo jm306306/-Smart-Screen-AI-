@@ -57,6 +57,8 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/tasks$/, 'lims:task'],
   ['PATCH', /^\/api\/admin\/lims\/tasks\/[^/]+\/result$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/calc$/, 'lims:task:enter'],
+  ['POST', /^\/api\/admin\/lims\/tasks\/assign$/, 'lims:task:assign|lims:task:enter|lims:task:cross|lims:task:review'],
+  ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/assign$/, 'lims:task:assign|lims:task:enter|lims:task:cross|lims:task:review'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/sign$/, 'lims:task'],
   ['GET', /^\/api\/admin\/lims\/signs$/, 'lims:audit'],
   ['GET', /^\/api\/admin\/lims\/reports(\/[^/]+)?$/, 'lims:report'],

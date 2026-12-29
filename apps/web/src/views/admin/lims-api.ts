@@ -111,9 +111,28 @@ export interface TaskRow {
   sampleId: string; sampleCode: string; sampleName: string; sampleKind: string;
   itemId: string; itemCode: string; itemName: string;
   unit: string | null; limitOp: string | null; limitValue: number | null;
-  analyst: string | null; result: string | null; judge: string | null; status: string;
+  analyst: string | null; analystId?: string | null; result: string | null; judge: string | null; status: string;
+  testerId?: string | null; testerName?: string | null;
+  crossOwnerId?: string | null; crossOwnerName?: string | null;
+  reviewOwnerId?: string | null; reviewOwnerName?: string | null;
+  approveOwnerId?: string | null; approveOwnerName?: string | null;
   signCount: number; lastSigner: string | null; lastStep: string | null;
   enteredAt: string | null; updatedAt: string;
+}
+
+export interface TaskCandidate {
+  id: string; account: string; name: string;
+  canEnter: boolean; canCross: boolean; canReview: boolean; canApprove: boolean; canAssign: boolean;
+}
+
+export type TaskRouteStage = 'test' | 'cross' | 'review' | 'approve';
+
+export interface AssignTasksBody {
+  ids?: string[];
+  id?: string;
+  stage: TaskRouteStage;
+  assigneeId: string;
+  note?: string;
 }
 
 export interface SignRow {
@@ -121,6 +140,15 @@ export interface SignRow {
   reason: string | null; payloadHash: string; hash: string; signedAt: string;
   /** 签名时点的手写签名图（data:image/png;base64）；没设签名的账号为空 */
   image?: string | null;
+}
+
+export interface TaskRouteRow {
+  stage: TaskRouteStage;
+  action: string;
+  assigneeName: string;
+  note: string | null;
+  actorName: string | null;
+  createdAt: string;
 }
 
 export interface ReportRow {
@@ -221,7 +249,7 @@ export const limsApi = {
   tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
     Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
-    return req<{ rows: TaskRow[]; total: number; limit: number; offset: number; hasMore: boolean; labels: Record<string, string>; steps: LimsSignStep[] }>(
+    return req<{ rows: TaskRow[]; total: number; limit: number; offset: number; hasMore: boolean; labels: Record<string, string>; steps: LimsSignStep[]; staff: TaskCandidate[] }>(
       `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
     );
   },
@@ -233,11 +261,15 @@ export const limsApi = {
     req<{ result: string; judge: string; status: string; calc: CalcResult; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
       method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId }),
     }),
+  assignTasks: (body: AssignTasksBody) =>
+    req<{ ok: boolean; updated: number; ids: string[] }>('/api/admin/lims/tasks/assign', {
+      method: 'POST', body: JSON.stringify(body),
+    }),
   sign: (id: string, step: string, password: string, reason: string) =>
     req<{ step: string; status: string; hash: string }>(`/api/admin/lims/tasks/${id}/sign`, {
       method: 'POST', body: JSON.stringify({ step, password, reason }),
     }),
-  signs: (targetId: string) => req<{ rows: SignRow[]; chainOk: boolean }>(`/api/admin/lims/signs?targetId=${encodeURIComponent(targetId)}`),
+  signs: (targetId: string) => req<{ rows: SignRow[]; routes?: TaskRouteRow[]; chainOk: boolean }>(`/api/admin/lims/signs?targetId=${encodeURIComponent(targetId)}`),
   audit: (q: { entityId?: string; action?: string; limit?: number } = {}) => {
     const p = new URLSearchParams();
     if (q.entityId) p.set('entityId', q.entityId);

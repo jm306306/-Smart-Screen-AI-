@@ -591,6 +591,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:task:cross', '校核签名'],
   ['lims:task:review', '审核签名'],
   ['lims:task:approve', '批准签名'],
+  ['lims:task:assign', '检测派工与签核责任人指派'],
   ['lims:report', '报告管理（查看 / 打印）'],
   ['lims:report:create', '生成检测报告'],
   ['lims:report:check', '报告校核签名'],

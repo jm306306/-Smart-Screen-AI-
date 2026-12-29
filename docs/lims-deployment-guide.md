@@ -161,6 +161,20 @@
 
 2026-12-28 本地实测：同一人员/车辆/仪器在 `2027-01-15 09:00–11:00` 重复排单时，预检返回 3 类冲突，正式提交返回 `409`；无强制原因返回 `400`；填写原因后强制成功且审计包含 `conflicts=3,force=true`；维修车辆返回 `400`；`lab01` 调用调度预检返回 `403`；`?date=2027-01-16` 只返回当日两条排单。
 
+#### 4.2.4 检测派工、提交校核/审核/批准选人（2026-12-29 P0）
+
+检测任务在原状态机 `pending → entered → crossed → reviewed → approved` 上增加当前责任人冗余字段：检测员、校核人、审核人、批准人；每次指派、改派、提交送审和交接意见追加到 `lims_task_route`，并写 `task.route.test/cross/review/approve` 审计。
+
+接口：
+
+- `GET /api/admin/lims/tasks`：任务行返回 `analystId` 与四类责任人 ID/姓名，同时返回 `staff` 候选账号及 `canEnter/canCross/canReview/canApprove/canAssign` 聚合权限标记。候选资格来自用户全部角色的 `admin_role.perms`，不采信前端传参。
+- `POST /api/admin/lims/tasks/assign` 或 `POST /api/admin/lims/tasks/:id/assign`：支持 `{ids?: string[], id?: string, stage, assigneeId, note}`；`stage` 为 `test/cross/review/approve`，批量上限 100 条，整批事务，任一任务状态或四眼规则不满足则整批回滚。
+- `POST /api/admin/lims/tasks/:id/sign`：签名仍校验步骤状态、签名密码、录入人不自校和相邻签名不能同一人；若该环节已指定责任人，非指定账号（超级管理员除外）返回 `403`。历史任务责任人为空时保持“有环节权限即可签”，避免升级锁死旧演示数据。
+
+授权口径：`lims:task:assign` 只默认发给实验室主管/管理角色；普通检测员可在自己完成录入后选择校核人，校核人可提交审核人，审核人可提交批准人。服务层还会校验上一实际处理人：非主管账号不能代替上一环节提交；提交给录入人、上一签名人或自己时返回 `400`。
+
+2026-12-29 云主机全新 SQLite 库实测：`lab01` 派检测员返回 `403`；`lab03` 指派 `lab01` 后，`lab01` 录入结果并尝试自校核返回 `400`，改派 `lab02` 成功；`lab03` 虽有签名权限但不是指定校核人，校核返回 `403`；错误签名密码返回 `400`；`lab02` 校核、`lab03` 审核成功；审核人自批准返回 `400`，改派 `lab02` 后批准成功。最终任务为 `approved`、3 条签名，审计顺序包含 `task.route.*`、`task.result` 和 `task.sign.*`。`nest build`、`vue-tsc --noEmit`、`vite build` 均通过。
+
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
 **先说清楚**：`SSAI_DB_DRIVER=postgres` 目前只影响"部署自检"的显示（会显示"postgres · 已配置"并判绿），**代码里没有 PG 驱动**。真正切库要改 `DatabaseService` 的实现。这一点必须在报价/交付时说清楚，不能拿环境变量当承诺。
@@ -405,16 +419,17 @@ curl -s localhost:8080/api/auth/health        # {"ok":true,...}
 | 账号 | 姓名/角色 | 权限边界 |
 |---|---|---|
 | `admin` / `Admin@123` | 系统管理员 | 超级管理员，全部菜单、接口、角色与系统配置；不得作为客户日常业务账号 |
-| `lab01` / `Lab@1234` | 李静·检测员 | 委托只读/创建、样品流转、检测录入、仪器导入等一线动作；无商务字段修改、资源台账、派工调度权限 |
-| `lab02` / `Lab@1234` | 张伟·检测/复核 | 检测录入与交叉复核相关权限；商务、客户税号、资源台账同样收口 |
-| `lab03` / `Lab@1234` | 王建国·实验室主管 | 合并 `r-lab` 与 `r-lab-mgr`，含 `lims:entrust:update`、`lims:resource`、`lims:job`、审核/审计等管理权限 |
+| `lab01` / `Lab@1234` | 李静·检测员 | 委托只读/创建、样品流转、检测录入、仪器导入、录入后提交校核选人；无商务字段修改、资源台账、排单调度和检测派工权限 |
+| `lab02` / `Lab@1234` | 张伟·检测/复核 | 检测录入、校核及后续送审选人；商务、客户税号、资源台账、检测派工同样收口 |
+| `lab03` / `Lab@1234` | 王建国·实验室主管 | 合并 `r-lab` 与 `r-lab-mgr`，含 `lims:entrust:update`、`lims:resource`、`lims:job`、`lims:task:assign`、审核/审计等管理权限；也可在送审环节改派责任人 |
 
 权限模型是“全局会话守卫 + 方法/路径权限表 + 服务层状态机/数据归属二次校验”：前端隐藏按钮只做体验，真正的接口授权在 `AuthGuard`；任务签发、报告审核、派工接单等还会在 service 内校验当前环节、本人归属和签名密码。客户私有化时应按实际组织架构新建角色，不建议直接让客户全员共用 `lab03`。
 
 - [ ] 删除/禁用 `admin`、`lab01`、`lab02`、`lab03` 演示账号，或至少全部改为强密码并登记交付负责人
 - [ ] 实验员、校核、审核、批准四类角色分别建号，**不要一人多角色**（四眼原则靠人分开才成立）
 - [ ] 商务/开票/客户档案权限只给商务、实验室负责人或客户管理员；检测员账号不授予 `lims:entrust:update`、`lims:resource`
-- [ ] 每个角色只给到职责内的 perm（`lims:task:enter` / `lims:task:cross` / `lims:report:approve` 等）
+- [ ] 每个角色只给到职责内的 perm（`lims:task:enter` / `lims:task:cross` / `lims:task:review` / `lims:task:approve` / `lims:task:assign` / `lims:report:approve` 等）
+- [ ] `lims:task:assign` 只给实验室主管或调度岗；校核、审核、批准账号按四眼原则分人，避免主管一人持有全部签核权并代替所有环节签名
 - [ ] 客户方管理员账号单独建，不复用实施人员账号；离职/外包人员账号停用并保留审计记录
 
 **业务冒烟（30 分钟跑完）**

@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskRow } from './lims-api';
+import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -35,12 +35,14 @@ const DESC: Record<Tab, string> = {
   audit: '所有写操作只追加、按哈希链串起来；签名单独绑"签名时点的结果内容"，事后改数会被验出来。',
 };
 
-const me = reactive<{ role: string; perms: string[]; name: string }>({ role: '', perms: [], name: '' });
+const me = reactive<{ id: string; role: string; perms: string[]; name: string }>({ id: '', role: '', perms: [], name: '' });
 const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
 
 const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
+const taskStaff = ref<TaskCandidate[]>([]);
+const selectedTaskIds = ref<string[]>([]);
 const taskTotal = ref(0);
 const taskHasMore = ref(false);
 const taskLoadingMore = ref(false);
@@ -93,6 +95,8 @@ async function load() {
     } else if (tab.value === 'tasks') {
       const res = await limsApi.tasks({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
       tasks.value = res.rows;
+      taskStaff.value = res.staff ?? [];
+      selectedTaskIds.value = [];
       taskTotal.value = res.total ?? res.rows.length;
       taskHasMore.value = Boolean(res.hasMore);
       // 已录入的行把库里存的值回填到编辑框，否则用户只看到 placeholder，误以为没存上
@@ -158,6 +162,7 @@ async function loadMoreTasks() {
     });
     const seen = new Set(tasks.value.map((t) => t.id));
     for (const t of res.rows) if (!seen.has(t.id)) tasks.value.push(t);
+    taskStaff.value = res.staff ?? taskStaff.value;
     taskTotal.value = res.total ?? tasks.value.length;
     taskHasMore.value = Boolean(res.hasMore);
     for (const t of tasks.value) if (t.status === 'entered' && !draft[t.id]) draft[t.id] = t.result || '';
@@ -656,6 +661,81 @@ async function submitSign() {
   }
 }
 
+// ── 检测派工 / 提交选人 ─────────────────────────────────────
+type RouteStage = 'test' | 'cross' | 'review' | 'approve';
+const ROUTE_META: Record<RouteStage, { label: string; perm: keyof TaskCandidate | null; action: string }> = {
+  test: { label: '检测员', perm: 'canEnter', action: '指派检测' },
+  cross: { label: '校核人', perm: 'canCross', action: '提交校核' },
+  review: { label: '审核人', perm: 'canReview', action: '提交审核' },
+  approve: { label: '批准人', perm: 'canApprove', action: '提交批准' },
+};
+const assignDlg = reactive({
+  open: false, saving: false, error: '', stage: 'cross' as RouteStage,
+  ids: [] as string[], assigneeId: '', note: '', batch: false,
+});
+const assignCandidates = computed(() => {
+  const key = ROUTE_META[assignDlg.stage].perm;
+  return key ? taskStaff.value.filter((u) => u[key] === true) : taskStaff.value;
+});
+function routeOwner(t: TaskRow, stage: RouteStage) {
+  if (stage === 'test') return t.analyst || t.testerName || '';
+  if (stage === 'cross') return t.crossOwnerName || '';
+  if (stage === 'review') return t.reviewOwnerName || '';
+  return t.approveOwnerName || '';
+}
+function canRoute(t: TaskRow, stage: RouteStage) {
+  if (me.role === 'admin' || can('lims:task:assign')) return true;
+  if (stage === 'test') return false;
+  const perm = stage === 'cross' ? 'lims:task:enter' : stage === 'review' ? 'lims:task:cross' : 'lims:task:review';
+  const expectedStatus = stage === 'cross' ? 'entered' : stage === 'review' ? 'crossed' : 'reviewed';
+  return t.status === expectedStatus && can(perm);
+}
+function openAssign(t: TaskRow | null, stage: RouteStage) {
+  const ids = t ? [t.id] : selectedTaskIds.value.filter((id) => tasks.value.find((x) => x.id === id)?.status === 'pending');
+  if (!ids.length) { say(stage === 'test' ? '请先勾选待录入任务' : '当前没有可提交的任务'); return; }
+  const current = t ? routeOwner(t, stage) : '';
+  const ownerId = t
+    ? stage === 'test' ? (t.testerId ?? '') : stage === 'cross' ? (t.crossOwnerId ?? '') : stage === 'review' ? (t.reviewOwnerId ?? '') : (t.approveOwnerId ?? '')
+    : '';
+  assignDlg.open = true; assignDlg.error = ''; assignDlg.saving = false;
+  assignDlg.stage = stage; assignDlg.ids = ids; assignDlg.batch = !t;
+  assignDlg.assigneeId = ownerId && assignCandidates.value.some((u) => u.id === ownerId) ? ownerId : '';
+  assignDlg.note = '';
+  if (!assignDlg.assigneeId && assignCandidates.value.length === 1) assignDlg.assigneeId = assignCandidates.value[0].id;
+  if (current && !assignDlg.note) assignDlg.note = '';
+}
+function toggleTask(id: string, checked: boolean) {
+  const set = new Set(selectedTaskIds.value);
+  if (checked) set.add(id); else set.delete(id);
+  selectedTaskIds.value = [...set];
+}
+const pendingTaskIds = computed(() => tasks.value.filter((t) => t.status === 'pending').map((t) => t.id));
+const allPendingChecked = computed(() => pendingTaskIds.value.length > 0 && pendingTaskIds.value.every((id) => selectedTaskIds.value.includes(id)));
+function toggleAllPending(checked: boolean) {
+  selectedTaskIds.value = checked ? [...new Set([...selectedTaskIds.value, ...pendingTaskIds.value])] : selectedTaskIds.value.filter((id) => !pendingTaskIds.value.includes(id));
+}
+async function submitAssign() {
+  if (!assignDlg.ids.length) { assignDlg.error = '请选择任务'; return; }
+  if (!assignDlg.assigneeId) { assignDlg.error = `请选择${ROUTE_META[assignDlg.stage].label}`; return; }
+  assignDlg.saving = true; assignDlg.error = '';
+  try {
+    const res = await limsApi.assignTasks({
+      ids: assignDlg.ids,
+      stage: assignDlg.stage,
+      assigneeId: assignDlg.assigneeId,
+      note: assignDlg.note.trim(),
+    });
+    assignDlg.open = false;
+    selectedTaskIds.value = [];
+    say(`已安排 ${res.updated} 条任务的${ROUTE_META[assignDlg.stage].label}`);
+    await load();
+  } catch (e: any) {
+    assignDlg.error = e?.message ?? '指派失败';
+  } finally {
+    assignDlg.saving = false;
+  }
+}
+
 // ── 我的签名档案 ────────────────────────────────────────────
 /**
  * 手写签名图是"签名长什么样"，不是"签名算不算数"：
@@ -777,12 +857,18 @@ function reportBlocked() {
 }
 
 // ── 签名链 / 审计 ───────────────────────────────────────────
-const signView = reactive({ open: false, loading: false, rows: [] as SignRow[], chainOk: true, task: null as TaskRow | null });
+const signView = reactive({ open: false, loading: false, rows: [] as SignRow[], routes: [] as TaskRouteRow[], chainOk: true, task: null as TaskRow | null });
+function routeStageLabel(stage: string) {
+  return ({ test: '检测派工', cross: '提交校核', review: '提交审核', approve: '提交批准' } as Record<string, string>)[stage] ?? stage;
+}
+function routeActionLabel(action: string) {
+  return ({ assign: '指派', reassign: '改派', submit: '送审' } as Record<string, string>)[action] ?? action;
+}
 async function openSigns(t: TaskRow) {
-  signView.open = true; signView.loading = true; signView.task = t; signView.rows = [];
+  signView.open = true; signView.loading = true; signView.task = t; signView.rows = []; signView.routes = [];
   try {
     const res = await limsApi.signs(t.id);
-    signView.rows = res.rows; signView.chainOk = res.chainOk;
+    signView.rows = res.rows; signView.routes = res.routes ?? []; signView.chainOk = res.chainOk;
   } catch (e: any) {
     say(e?.message ?? '签名记录加载失败');
   } finally {
@@ -833,7 +919,7 @@ function actionLabel(a: string) {
 onMounted(async () => {
   try {
     const boot = await getBootstrap();
-    me.role = boot.user.role; me.perms = boot.user.perms; me.name = boot.user.name;
+    me.id = boot.user.id; me.role = boot.user.role; me.perms = boot.user.perms; me.name = boot.user.name;
   } catch { /* 无会话时下面的请求会给出 401 文案 */ }
   limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
   await reloadAll();
@@ -963,6 +1049,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <button v-for="f in [['', '全部'], ['pending', '待录入'], ['entered', '待校核'], ['crossed', '待审核'], ['reviewed', '待批准'], ['approved', '已批准']]" :key="f[0]"
           class="chip" :class="{ on: statusFilter === f[0] }" @click="statusFilter = f[0]; load()">{{ f[1] }}</button>
         <span class="grow" />
+        <button v-if="selectedTaskIds.length && can('lims:task:assign')" class="btn mini primary" @click="openAssign(null, 'test')">批量指派检测员（{{ selectedTaskIds.length }}）</button>
         <button v-if="draftIds.length" class="btn mini primary" @click="saveMany">保存本页 {{ draftIds.length }} 条</button>
         <span class="muted">共 {{ taskTotal }} 条<span v-if="tasks.length !== taskTotal"> · 已显示 {{ tasks.length }}</span><span v-if="draftIds.length"> · 回车逐条存，可粘贴整列</span></span>
       </div>
@@ -970,6 +1057,9 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <table class="tbl">
           <thead>
             <tr>
+              <th v-if="can('lims:task:assign')" style="width: 34px">
+                <input type="checkbox" :checked="allPendingChecked" title="全选本页待录入任务" @change="toggleAllPending(($event.target as HTMLInputElement).checked)" />
+              </th>
               <th style="width: 158px">样品编号</th>
               <th style="width: 104px">检测项目</th>
               <th style="width: 112px">限值</th>
@@ -981,7 +1071,10 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
             </tr>
           </thead>
           <tbody>
-            <tr v-for="t in tasks" :key="t.id">
+            <tr v-for="t in tasks" :key="t.id" :class="{ 'row-selected': selectedTaskIds.includes(t.id) }">
+              <td v-if="can('lims:task:assign')">
+                <input v-if="t.status === 'pending'" type="checkbox" :checked="selectedTaskIds.includes(t.id)" @change="toggleTask(t.id, ($event.target as HTMLInputElement).checked)" />
+              </td>
               <td>
                 <div class="mono sm">{{ t.sampleCode }}</div>
                 <div class="muted sm sub" :title="`${t.entrustNo} · ${t.client}`">{{ t.entrustNo }} · {{ t.client }}</div>
@@ -1002,6 +1095,16 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               </td>
               <td><span class="badge" :class="STATUS_TONE[t.status]">{{ labels[t.status] }}</span></td>
               <td class="sm chain-cell">
+                <div class="owner-line"><b>检测</b><span :class="{ muted: !routeOwner(t, 'test') }">{{ routeOwner(t, 'test') || (t.status === 'pending' ? '未派工' : '—') }}</span></div>
+                <div v-if="['entered', 'crossed', 'reviewed', 'approved'].includes(t.status)" class="owner-line">
+                  <b>校核</b><span :class="{ muted: !routeOwner(t, 'cross') }">{{ routeOwner(t, 'cross') || (t.status === 'entered' ? '待指定' : '已签') }}</span>
+                </div>
+                <div v-if="['crossed', 'reviewed', 'approved'].includes(t.status)" class="owner-line">
+                  <b>审核</b><span :class="{ muted: !routeOwner(t, 'review') }">{{ routeOwner(t, 'review') || (t.status === 'crossed' ? '待指定' : '已签') }}</span>
+                </div>
+                <div v-if="['reviewed', 'approved'].includes(t.status)" class="owner-line">
+                  <b>批准</b><span :class="{ muted: !routeOwner(t, 'approve') }">{{ routeOwner(t, 'approve') || (t.status === 'reviewed' ? '待指定' : '已签') }}</span>
+                </div>
                 <span v-if="!t.signCount" class="muted">未签名</span>
                 <span v-else class="dim">{{ t.signCount }} 签 · 末签 {{ t.lastSigner }}</span>
                 <div v-if="qcOf(t.id)" class="qc-line" :class="{ bad: qcOf(t.id).fail }">
@@ -1012,16 +1115,20 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <td class="ops">
                 <!-- 已录入但没改值的行不显示"保存"，避免同一条结果被重复提交进审计链 -->
                 <button v-if="(t.status === 'pending' || (t.status === 'entered' && (draft[t.id] ?? '').trim() !== String(t.result ?? '').trim())) && can('lims:task:enter')" class="btn mini" @click="saveResult(t)">保存</button>
-                <button v-if="t.status === 'entered' && can('lims:task:cross')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'cross', '校核')">校核签名</button>
-                <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'review', '审核')">审核签名</button>
-                <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t)" @click="openSign(t, 'approve', '批准')">批准签名</button>
+                <button v-if="t.status === 'pending' && can('lims:task:assign')" class="btn mini ghost" @click="openAssign(t, 'test')">{{ t.testerName ? '改派检测' : '指派检测' }}</button>
+                <button v-if="t.status === 'entered' && canRoute(t, 'cross')" class="btn mini ghost" @click="openAssign(t, 'cross')">{{ t.crossOwnerName ? '改派校核' : '提交校核' }}</button>
+                <button v-if="t.status === 'entered' && can('lims:task:cross')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.crossOwnerName && me.id && t.crossOwnerId !== me.id ? `已指定 ${t.crossOwnerName}` : '')" @click="openSign(t, 'cross', '校核')">校核签名</button>
+                <button v-if="t.status === 'crossed' && canRoute(t, 'review')" class="btn mini ghost" @click="openAssign(t, 'review')">{{ t.reviewOwnerName ? '改派审核' : '提交审核' }}</button>
+                <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.reviewOwnerName && me.id && t.reviewOwnerId !== me.id ? `已指定 ${t.reviewOwnerName}` : '')" @click="openSign(t, 'review', '审核')">审核签名</button>
+                <button v-if="t.status === 'reviewed' && canRoute(t, 'approve')" class="btn mini ghost" @click="openAssign(t, 'approve')">{{ t.approveOwnerName ? '改派批准' : '提交批准' }}</button>
+                <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.approveOwnerName && me.id && t.approveOwnerId !== me.id ? `已指定 ${t.approveOwnerName}` : '')" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
                 <button class="btn mini ghost" @click="openAttach(t)">附件</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名链</button>
               </td>
             </tr>
-            <tr v-if="!tasks.length && !loading"><td colspan="8" class="empty">这个筛选下没有任务</td></tr>
+            <tr v-if="!tasks.length && !loading"><td :colspan="can('lims:task:assign') ? 9 : 8" class="empty">这个筛选下没有任务</td></tr>
           </tbody>
         </table>
       </div>
@@ -1503,6 +1610,37 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
       </div>
     </div>
 
+    <!-- 派工 / 提交选人 -->
+    <div v-if="assignDlg.open" class="mask" @click.self="assignDlg.open = false">
+      <div class="modal sm">
+        <header>
+          <b>{{ ROUTE_META[assignDlg.stage].action }}{{ assignDlg.ids.length > 1 ? `（${assignDlg.ids.length} 条）` : '' }}</b>
+          <button class="x" @click="assignDlg.open = false">×</button>
+        </header>
+        <div class="body">
+          <div v-if="assignDlg.error" class="err sm"><span>{{ assignDlg.error }}</span></div>
+          <label class="field">
+            <span>{{ ROUTE_META[assignDlg.stage].label }} *</span>
+            <select v-model="assignDlg.assigneeId" class="inp">
+              <option value="" disabled>请选择责任人</option>
+              <option v-for="u in assignCandidates" :key="u.id" :value="u.id">{{ u.name }}（{{ u.account }}）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>交接说明 / 意见</span>
+            <textarea v-model="assignDlg.note" class="inp" rows="3" placeholder="可填写检测条件、异常说明、需重点复核的问题…"></textarea>
+          </label>
+          <div class="hint-line">
+            指定后，该环节签名只允许责任人本人或管理员操作；系统仍会强制录入人不自校、相邻签名不能同一人。所有改派和提交意见进入任务流转记录与审计链。
+          </div>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="assignDlg.open = false">取消</button>
+          <button class="btn primary" :class="{ loading: assignDlg.saving }" @click="submitAssign">确认提交</button>
+        </footer>
+      </div>
+    </div>
+
     <!-- 签名 -->
     <div v-if="sign.open" class="mask" @click.self="sign.open = false">
       <div class="modal sm">
@@ -1543,7 +1681,24 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
         <header><b>签名记录 · {{ signView.task?.sampleCode }}</b><button class="x" @click="signView.open = false">×</button></header>
         <div class="body">
           <div v-if="signView.loading" class="muted">加载中…</div>
-          <div v-else-if="!signView.rows.length" class="empty">这条检测项还没有签名</div>
+          <template v-else>
+            <div v-if="signView.routes.length" class="route-history">
+              <div class="history-title">派工 / 送审记录</div>
+              <div v-for="(r, i) in signView.routes" :key="`${r.createdAt}-${i}`" class="route-row">
+                <span class="route-dot" />
+                <div>
+                  <div class="sign-top">
+                    <b>{{ routeStageLabel(r.stage) }}</b>
+                    <span>{{ routeActionLabel(r.action) }}：{{ r.assigneeName }}</span>
+                    <span class="muted sm">{{ r.createdAt }}</span>
+                  </div>
+                  <div v-if="r.note" class="sign-reason">{{ r.note }}</div>
+                  <div class="muted sm">操作人：{{ r.actorName ?? '-' }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-if="signView.rows.length" class="history-title">签名链</div>
+            <div v-if="!signView.rows.length" class="empty">这条检测项还没有签名</div>
           <div v-else class="signs">
             <div v-for="(s, i) in signView.rows" :key="s.id" class="sign-row">
               <div class="dot" />
@@ -1555,6 +1710,7 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <span v-if="i === signView.rows.length - 1" class="chain-tag" :class="signView.chainOk ? 'good' : 'bad'">{{ signView.chainOk ? '链完整' : '链断裂' }}</span>
             </div>
           </div>
+          </template>
         </div>
         <footer><button class="btn ghost" @click="signView.open = false">关闭</button></footer>
       </div>
@@ -1637,8 +1793,11 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .tbl tr:hover td { background: rgba(20, 48, 70, .4); }
 .detail { color: #9fc0d6; max-width: 520px; word-break: break-all; }
 .ops { display: flex; gap: 4px; flex-wrap: nowrap; }
-.chain-cell { white-space: nowrap; }
+.chain-cell { white-space: nowrap; min-width: 132px; }
+.chain-cell .owner-line { display: flex; gap: 6px; font-size: 11px; line-height: 1.55; color: #c9d8e6; }
+.chain-cell .owner-line b { width: 28px; flex: none; color: #7f9db5; font-weight: 500; }
 .chain-cell .qc-line { font-size: 11px; line-height: 1.5; }
+.tbl tr.row-selected td { background: rgba(64, 132, 196, .14); }
 .sub { max-width: 168px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .badge { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: 11px; border: 1px solid transparent; }
@@ -1679,6 +1838,10 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
 .kv span { color: #7fa3bd; }
 .kv b { color: #e6f5ff; font-weight: 500; }
 
+.route-history { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid rgba(74, 119, 150, .28); }
+.history-title { margin: 0 0 9px; font-size: 12px; font-weight: 600; color: #9fc7e2; }
+.route-row { display: flex; gap: 9px; margin: 0 0 9px; }
+.route-dot { width: 6px; height: 6px; margin-top: 6px; border-radius: 50%; background: #7f9db5; flex: none; }
 .signs { display: flex; flex-direction: column; gap: 10px; }
 .sign-row { display: flex; gap: 10px; align-items: flex-start; }
 .dot { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: #38b3e0; box-shadow: 0 0 8px rgba(56, 179, 224, .8); }

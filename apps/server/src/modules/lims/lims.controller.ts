@@ -28,7 +28,7 @@ export class LimsController {
     const u = req?.user ?? {};
     // perms 一起带下来：派工这类"同一接口、两种数据边界"的查询要靠它区分
     // 是调度（看全所）还是现场（只看自己的单），不能靠前端传什么就看什么
-    return { id: u.sub, account: u.account, name: u.name, perms: Array.isArray(u.perms) ? u.perms : [] };
+    return { id: u.sub, account: u.account, name: u.name, role: u.role, perms: Array.isArray(u.perms) ? u.perms : [] };
   }
 
   @Get('meta')
@@ -146,6 +146,17 @@ export class LimsController {
   @Patch('tasks/:id/result')
   enterResult(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.enterResult(id, body, this.who(req));
+  }
+
+  /** 检测派工、提交校核/审核/批准并指定下一责任人；批量 ids 或单条 id 均可 */
+  @Post('tasks/assign')
+  assignTasks(@Body() body: any, @Req() req: any) {
+    return this.lims.assignTasks(body, this.who(req));
+  }
+
+  @Post('tasks/:id/assign')
+  assignTask(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.assignTasks({ ...body, id }, this.who(req));
   }
 
   @Post('tasks/:id/sign')
