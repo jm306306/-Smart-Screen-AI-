@@ -657,6 +657,20 @@ CREATE INDEX IF NOT EXISTS idx_lims_field_job ON lims_field_job(tenant_id, statu
 
 -- 资源管理：CMA 评审"人、机、料"里的人和机，外加客户档案。
 -- 不做复杂库存，但评审必查的校准有效期、上岗证有效期、授权项目必须有地方落。
+-- 组织架构与岗位：独立于登录角色，岗位描述职责，角色控制系统权限。
+CREATE TABLE IF NOT EXISTS lims_department (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL,
+  parent_id TEXT, manager TEXT, status TEXT NOT NULL DEFAULT '启用', note TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS lims_position (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL,
+  department_id TEXT, responsibilities TEXT, permission_profile TEXT,
+  status TEXT NOT NULL DEFAULT '启用', note TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lims_department_parent ON lims_department(tenant_id,parent_id);
+CREATE INDEX IF NOT EXISTS idx_lims_position_dept ON lims_position(tenant_id,department_id);
+
 CREATE TABLE IF NOT EXISTS lims_equipment (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -5130,6 +5144,16 @@ export class LimsService implements OnModuleInit {
     table: string; label: string; idPrefix: string; defaultStatus: string;
     fields: Array<[string, string]>; search: string[]; dueCol?: string;
   }> = {
+    departments: {
+      table: 'lims_department', label: '部门', idPrefix: 'dept', defaultStatus: '启用',
+      search: ['code', 'name', 'manager'],
+      fields: [['code','code'],['name','name'],['parentId','parent_id'],['manager','manager'],['status','status'],['note','note']],
+    },
+    positions: {
+      table: 'lims_position', label: '岗位', idPrefix: 'pos', defaultStatus: '启用',
+      search: ['code', 'name', 'responsibilities'],
+      fields: [['code','code'],['name','name'],['departmentId','department_id'],['responsibilities','responsibilities'],['permissionProfile','permission_profile'],['status','status'],['note','note']],
+    },
     equipment: {
       table: 'lims_equipment', label: '仪器设备', idPrefix: 'eq', defaultStatus: '在用', dueCol: 'calibrate_due',
       search: ['code', 'name', 'model', 'keeper'],
@@ -5248,6 +5272,20 @@ export class LimsService implements OnModuleInit {
       throw new BadRequestException('名称必填');
     }
     if (kind === 'equipment' && !merged.code) throw new BadRequestException('资产编号必填');
+    if (['departments','positions'].includes(kind) && !merged.code) throw new BadRequestException('编码必填');
+    if (kind === 'departments' && merged.parentId) {
+      if (merged.parentId === id) throw new BadRequestException('部门不能将自身设为上级部门');
+      const parent = this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=? AND status=\'启用\'', TENANT, merged.parentId);
+      if (!parent) throw new BadRequestException('上级部门不存在或已停用');
+    }
+    if (kind === 'positions' && merged.departmentId) {
+      const dept = this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=? AND status=\'启用\'', TENANT, merged.departmentId);
+      if (!dept) throw new BadRequestException('所属部门不存在或已停用');
+    }
+    if (['departments','positions'].includes(kind) && this.db.get(`SELECT id FROM ${conf.table} WHERE tenant_id=? AND code=? AND id<>?`, TENANT, merged.code, id ?? '')) {
+      throw new ConflictException('编码已存在');
+    }
+
 
     if (kind === 'suppliers') {
       if (!['物料供应商', '分包供应商', '服务供应商'].includes(merged.supplierType ?? '')) throw new BadRequestException('请选择有效的供应商类型');
@@ -5550,6 +5588,26 @@ export class LimsService implements OnModuleInit {
   /** 演示台账：对标第三方环境实验室常见设备/人员/客户，空库才灌，不覆盖客户改过的数据 */
   private ensureResources(): void {
     const t = now();
+    const deptCount = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_department WHERE tenant_id=?', TENANT);
+    if (!deptCount || Number(deptCount.c) === 0) {
+      this.db.run('INSERT INTO lims_department (id,tenant_id,code,name,parent_id,manager,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', 'd-lab', TENANT, 'LAB', '实验室', null, '王建国', '启用', '默认实验室部门', t, t);
+      this.db.run('INSERT INTO lims_department (id,tenant_id,code,name,parent_id,manager,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', 'd-test', TENANT, 'TEST', '检测分析组', 'd-lab', '张伟', '启用', '负责样品检测与数据录入', t, t);
+      this.db.run('INSERT INTO lims_department (id,tenant_id,code,name,parent_id,manager,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)', 'd-field', TENANT, 'FIELD', '现场采样组', 'd-lab', '李静', '启用', '负责现场采样与样品交接', t, t);
+    }
+    const posCount = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_position WHERE tenant_id=?', TENANT);
+    if (!posCount || Number(posCount.c) === 0) {
+      const rows = [
+        ['pos-manager','MGR','实验室主管','d-lab','组织协调、资源调度与质量责任'],
+        ['pos-analyst','ANL','检测员','d-test','按授权项目执行检测、记录原始数据'],
+        ['pos-reviewer','REV','校核员','d-test','独立复核检测数据与原始记录'],
+        ['pos-sampler','SMP','采样员','d-field','执行现场采样、保存与交接'],
+      ];
+      for (const [id,code,name,departmentId,responsibilities] of rows) this.db.run(
+        'INSERT INTO lims_position (id,tenant_id,code,name,department_id,responsibilities,permission_profile,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        id,TENANT,code,name,departmentId,responsibilities,null,'启用',null,t,t,
+      );
+    }
+    this.db.run("UPDATE admin_user SET dept_id='d-lab', org='实验室' WHERE dept_id IS NULL AND org='实验室'");
     const seed = (kind: string, rows: Array<Record<string, string>>) => {
       const conf = this.RESOURCE_CONF[kind];
       const c = this.db.get<{ c: number }>(`SELECT COUNT(*) AS c FROM ${conf.table} WHERE tenant_id = ?`, TENANT);
