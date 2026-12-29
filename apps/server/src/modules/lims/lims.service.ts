@@ -1106,6 +1106,10 @@ export class LimsService implements OnModuleInit {
       if (!curveCols.has(name)) this.db.exec(`ALTER TABLE lims_curve ADD COLUMN ${name} ${ddl}`);
     }
     // 试剂领用要能答"这瓶用在哪张检测任务上"：补 task_id/task_no，老流水留空不追认。
+    const batchColumns = has('lims_reagent_batch');
+    for (const col of ['supplier_id', 'supplier_name']) {
+      if (!batchColumns.has(col)) this.db.exec(`ALTER TABLE lims_reagent_batch ADD COLUMN ${col} TEXT`);
+    }
     const useCols = has('lims_reagent_use');
     for (const [name, ddl] of [['task_id', 'TEXT'], ['task_no', 'TEXT'], ['sample_code', 'TEXT']] as Array<[string, string]>) {
       if (!useCols.has(name)) this.db.exec(`ALTER TABLE lims_reagent_use ADD COLUMN ${name} ${ddl}`);
@@ -5233,6 +5237,13 @@ export class LimsService implements OnModuleInit {
     }
     if (kind === 'equipment' && !merged.code) throw new BadRequestException('资产编号必填');
 
+    if (kind === 'suppliers') {
+      if (!['物料供应商', '分包供应商', '服务供应商'].includes(merged.supplierType ?? '')) throw new BadRequestException('请选择有效的供应商类型');
+      if (!['合作中', '停用'].includes(merged.status ?? '')) throw new BadRequestException('供应商状态无效');
+      if (this.db.get('SELECT id FROM lims_supplier WHERE tenant_id=? AND supplier_type=? AND name=? AND id<>?', TENANT, merged.supplierType, merged.name, id ?? '')) {
+        throw new ConflictException('同类供应商已存在');
+      }
+    }
     const values = conf.fields.map(([camel]) => merged[camel] ?? null);
     const t = now();
 
@@ -5347,7 +5358,7 @@ export class LimsService implements OnModuleInit {
     const mapped = batches.map((b) => {
       const exp = b.expire_at ? String(b.expire_at).slice(0, 10) : null;
       return {
-        id: b.id, batchNo: b.batch_no, qtyIn: Number(b.qty_in), qtyLeft: Number(b.qty_left), unit: b.unit,
+        id: b.id, supplierId: b.supplier_id, supplierName: b.supplier_name, batchNo: b.batch_no, qtyIn: Number(b.qty_in), qtyLeft: Number(b.qty_left), unit: b.unit,
         producedAt: b.produced_at, expireAt: exp, openedAt: b.opened_at, coaNo: b.coa_no,
         status: b.status, location: b.location, receivedBy: b.received_by, receivedAt: b.received_at, note: b.note,
         expiryState: !exp ? 'none' : exp < today ? 'expired' : exp <= soonLimit ? 'soon' : 'ok',
@@ -5424,18 +5435,23 @@ export class LimsService implements OnModuleInit {
       'SELECT id FROM lims_reagent_batch WHERE tenant_id = ? AND reagent_id = ? AND batch_no = ?', TENANT, reagentId, batchNo,
     );
     if (dup) throw new BadRequestException('该物料下已有相同批号，请核对后再入库');
+    const supplier = this.db.get<{ id: string; name: string }>(
+      "SELECT id,name FROM lims_supplier WHERE tenant_id=? AND id=? AND status='合作中' AND supplier_type='物料供应商'",
+      TENANT, String(body?.supplierId ?? '').trim(),
+    );
+    if (!supplier) throw new BadRequestException('请在资源台账建立并选择合作中的物料供应商');
     const t = now();
     const newId = `rb-${randomUUID().slice(0, 8)}`;
     this.db.run(
       `INSERT INTO lims_reagent_batch (id, tenant_id, reagent_id, batch_no, qty_in, qty_left, unit, produced_at,
-         expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at, supplier_id, supplier_name)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       newId, TENANT, reagentId, batchNo, qty, qty, String(body?.unit ?? r.unit ?? '瓶'),
       String(body?.producedAt ?? '').trim() || null, expireAt, String(body?.coaNo ?? '').trim() || null,
       'in_stock', String(body?.location ?? '').trim() || r.location || null,
-      actor?.name ?? actor?.account ?? '-', t, String(body?.note ?? '').trim() || null, t, t,
+      actor?.name ?? actor?.account ?? '-', t, String(body?.note ?? '').trim() || null, t, t, supplier.id, supplier.name,
     );
-    this.audit('reagent_batch', newId, 'reagent.batch_in', { reagentId, name: r.name, batchNo, qty, expireAt }, actor?.account ?? '-');
+    this.audit('reagent_batch', newId, 'reagent.batch_in', { reagentId, name: r.name, batchNo, qty, expireAt, supplier }, actor?.account ?? '-');
     return { ok: true, id: newId };
   }
 

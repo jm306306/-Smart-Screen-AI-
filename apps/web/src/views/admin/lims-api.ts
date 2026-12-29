@@ -833,6 +833,7 @@ export interface ReagentRow {
   createdAt: string; updatedAt: string;
 }
 export interface ReagentBatch {
+  supplierId: string | null; supplierName: string | null;
   id: string; batchNo: string; qtyIn: number; qtyLeft: number; unit: string | null;
   producedAt: string | null; expireAt: string | null; openedAt: string | null; coaNo: string | null;
   status: 'in_stock' | 'depleted' | 'quarantine' | 'scrapped';

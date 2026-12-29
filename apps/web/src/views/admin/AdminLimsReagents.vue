@@ -133,10 +133,10 @@
                 <button class="btn mini primary" type="button" @click="openBatchIn()">＋ 入库批次</button>
               </div>
               <table class="tbl sub">
-                <thead><tr><th>批号</th><th>入库</th><th>剩余</th><th>有效期</th><th>证书/COA</th><th>状态</th><th>操作</th></tr></thead>
+                <thead><tr><th>批号 / 到货供应商</th><th>入库</th><th>剩余</th><th>有效期</th><th>证书/COA</th><th>状态</th><th>操作</th></tr></thead>
                 <tbody>
                   <tr v-for="b in detail.batches" :key="b.id">
-                    <td class="mono">{{ b.batchNo }}</td>
+                    <td class="mono">{{ b.batchNo }}<br><small>{{ b.supplierName || '未记录' }}</small></td>
                     <td>{{ b.qtyIn }}</td>
                     <td><b>{{ b.qtyLeft }}</b></td>
                     <td>
@@ -202,7 +202,7 @@
             <label class="field"><span>级别</span><input v-model="materialForm.grade" class="input" placeholder="优级纯 / 色谱纯 / 有证标准物质" /></label>
             <label class="field"><span>CAS 号</span><input v-model="materialForm.cas" class="input" /></label>
             <label class="field"><span>单位</span><input v-model="materialForm.unit" class="input" placeholder="瓶 / 支 / 盒" /></label>
-            <label class="field"><span>供应商</span><input v-model="materialForm.supplier" class="input" /></label>
+            <label class="field"><span>历史供货信息（备注）</span><input v-model="materialForm.supplier" class="input" /></label>
             <label class="field"><span>目录号</span><input v-model="materialForm.catalogNo" class="input" /></label>
             <label class="field"><span>安全库存</span><input v-model="materialForm.minStock" class="input" type="number" min="0" step="0.1" /></label>
             <label class="field"><span>存放位置</span><input v-model="materialForm.location" class="input" /></label>
@@ -232,6 +232,13 @@
         </header>
         <div class="drawer__bd">
           <div class="rg-form">
+            <label class="field"><span>物料供应商<em>*</em></span>
+              <select v-model="batchForm.supplierId" class="input">
+                <option value="" disabled>请选择合作中的物料供应商</option>
+                <option v-for="s in vendors" :key="s.id" :value="s.id">{{ s.name }}</option>
+              </select>
+              <RouterLink to="/admin/lims/resources?kind=suppliers">维护供应商档案</RouterLink>
+            </label>
             <label class="field"><span>批号<em>*</em></span><input v-model="batchForm.batchNo" class="input" placeholder="厂家批号 / 内部批号" /></label>
             <label class="field"><span>入库量<em>*</em></span><input v-model="batchForm.qtyIn" class="input" type="number" min="0" step="0.1" /></label>
             <label class="field"><span>生产日期</span><input v-model="batchForm.producedAt" class="input" type="date" /></label>
@@ -315,7 +322,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import {
-  limsApi, limsReagentApi,
+  limsApi, limsReagentApi, limsResourceApi, type ResourceRow,
   type ReagentBatch, type ReagentDetail, type ReagentRow, type ReagentSummary,
   type TaskRow,
 } from './lims-api';
@@ -448,10 +455,18 @@ async function saveMaterial() {
 const batchOpen = ref(false);
 const batchForm = reactive<Record<string, any>>({});
 
-function openBatchIn() {
+const vendors = ref<ResourceRow[]>([]);
+async function openBatchIn() {
+  vendors.value = [];
   err.value = '';
-  Object.assign(batchForm, { batchNo: '', qtyIn: '', producedAt: '', expireAt: '', coaNo: '', location: '', note: '' });
+  Object.assign(batchForm, { supplierId: '', batchNo: '', qtyIn: '', producedAt: '', expireAt: '', coaNo: '', location: '', note: '' });
   batchOpen.value = true;
+  try {
+    const { rows } = await limsResourceApi.list('suppliers');
+    vendors.value = rows.filter(s => s.supplierType === '物料供应商' && s.status === '合作中');
+  } catch (e) {
+    err.value = e instanceof Error ? e.message : '供应商加载失败';
+  }
 }
 
 async function saveBatch() {

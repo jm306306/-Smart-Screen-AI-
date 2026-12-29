@@ -790,7 +790,7 @@ export const LIMS_MENU_CATALOG: LimsMenuCatalogItem[] = [
     key: 'resources',
     title: '资源管理',
     children: [
-      { key: 'organization', title: '组织架构', status: 'ready', purpose: '维护部门、岗位和职责', closeLoop: '岗位 → 权限 → 审核责任' },
+      { key: 'organization', title: '组织架构', status: 'planned', purpose: '维护部门、岗位和职责', closeLoop: '岗位 → 权限 → 审核责任' },
       { key: 'people', title: '人员管理', status: 'partial', purpose: '维护人员、资质、授权项目和有效期', closeLoop: '人员资质 → 能力评审 → 任务指派' },
       { key: 'people-signature', title: '人员签名与证书', status: 'planned', purpose: '维护签名图片、上岗证、授权项目和有效期', closeLoop: '人员能力 → 指派资格 → 签名责任' },
       { key: 'vehicles', title: '车辆管理', status: 'partial', purpose: '维护车辆、保险、年检和使用状态', closeLoop: '排单占用 → 现场使用 → 归还留痕' },

@@ -39,7 +39,7 @@
               <span class="chip chip--warn" v-if="summary.soon">30 天内到期 {{ summary.soon }}</span>
               <span class="chip chip--ok" v-if="!summary.expired && !summary.soon">有效期正常</span>
             </template>
-            <span class="chip chip--ok" v-else>客户档案</span>
+            <span class="chip chip--ok" v-else>{{ current.label }}</span>
           </div>
           <div class="res-search">
             <input v-model="keyword" class="input" :placeholder="searchPlaceholder" @keyup.enter="reload" />
@@ -265,7 +265,7 @@ const KINDS: KindConf[] = [
   },
   {
     key: 'suppliers', label: '供应商档案', ico: '🤝', desc: '分包 / 服务 / 物料',
-    hint: '供应商类型会被委托分包、仪器服务和试剂耗材采购引用，停用供应商不可用于新业务。',
+    hint: '试剂耗材入库只能选择合作中的物料供应商。停用或更名后，已有批次保留入库时的名称。',
     searchPlaceholder: '搜供应商名称、类型、联系人、电话',
     columns: [
       { key: 'name', label: '供应商名称', width: '220px', kind: 'strong' },
@@ -290,7 +290,7 @@ const KINDS: KindConf[] = [
 ];
 
 const route = useRoute();
-const kind = ref<ResourceKind>(route.query.kind === 'suppliers' ? 'suppliers' : 'equipment');
+const kind = ref<ResourceKind>(KINDS.find(k => k.key === route.query.kind)?.key ?? 'equipment');
 const keyword = ref('');
 const loading = ref(false);
 const data = ref<ResourceRow[]>([]);
@@ -329,6 +329,7 @@ async function prefetchSummaries() {
 
 function switchKind(k: ResourceKind) {
   if (kind.value === k) return;
+  data.value = [];
   kind.value = k;
   keyword.value = '';
   formOpen.value = false;
@@ -360,7 +361,7 @@ function openCreate() {
 function openEdit(row: ResourceRow) {
   editingId.value = row.id;
   blankForm();
-  for (const f of current.value.fields) form[f.key] = (row[f.key] as string) ?? '';
+  for (const f of current.value.fields) form[f.key] = String(row[f.key] ?? '');
   formOpen.value = true;
 }
 function closeForm() {

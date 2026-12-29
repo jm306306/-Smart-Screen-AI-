@@ -39,11 +39,10 @@ const routeMap: Record<string, string> = {
   'report-approve': '/admin/lims/reports',
   'report-done': '/admin/lims/reports',
   'report-attachments': '/admin/lims/reports',
-  organization: '/admin/lims/resources',
-  people: '/admin/lims/resources',
-  vehicles: '/admin/lims/resources',
+  people: '/admin/lims/resources?kind=certs',
+  vehicles: '/admin/lims/resources?kind=vehicles',
   equipment: '/admin/lims/resources',
-  clients: '/admin/lims/resources',
+  clients: '/admin/lims/resources?kind=customers',
   suppliers: '/admin/lims/resources?kind=suppliers',
   'reagent-ledger': '/admin/lims/reagents',
   'reagent-outbound': '/admin/lims/reagents',
@@ -59,7 +58,7 @@ const routeMap: Record<string, string> = {
 const catalog = computed(() => boot.value?.limsCatalog ?? []);
 function availablePath(key: string) {
   const path = routeMap[key];
-  const allowed = boot.value?.menuTree.some(g => g.items.some(m => m.path === path));
+  const allowed = boot.value?.menuTree.some(g => g.items.some(m => m.path === path?.split('?')[0]));
   if (path === '/lims/m') return boot.value?.user.perms.includes('lims:sampling') ? path : undefined;
   return allowed ? path : undefined;
 }
