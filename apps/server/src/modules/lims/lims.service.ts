@@ -7027,6 +7027,50 @@ export class LimsService implements OnModuleInit {
     return `${key}${d}${String(seq).padStart(4, '0')}`;
   }
 
+  /** 组织架构：部门与岗位主数据，所有读写均限定当前租户。 */
+  organization() {
+    const departments = this.db.all<any>(
+      `SELECT d.*, p.name AS parent_name FROM lims_department d
+       LEFT JOIN lims_department p ON p.id=d.parent_id AND p.tenant_id=d.tenant_id
+       WHERE d.tenant_id=? ORDER BY d.code,d.name`, TENANT,
+    ).map((r) => ({ id:r.id, code:r.code, name:r.name, parentId:r.parent_id, parentName:r.parent_name, manager:r.manager, status:r.status, note:r.note, createdAt:r.created_at, updatedAt:r.updated_at }));
+    const positions = this.db.all<any>(
+      `SELECT p.*, d.name AS department_name FROM lims_position p
+       LEFT JOIN lims_department d ON d.id=p.department_id AND d.tenant_id=p.tenant_id
+       WHERE p.tenant_id=? ORDER BY d.name,p.code,p.name`, TENANT,
+    ).map((r) => ({ id:r.id, code:r.code, name:r.name, departmentId:r.department_id, departmentName:r.department_name, responsibilities:r.responsibilities, status:r.status, note:r.note }));
+    return { departments, positions, summary:{ departments:departments.length, positions:positions.length, enabledDepartments:departments.filter(x=>x.status==='启用').length, enabledPositions:positions.filter(x=>x.status==='启用').length } };
+  }
+
+  upsertDepartment(id: string | null, body: any, actor: { account?: string; name?: string }) {
+    const code=String(body?.code??'').trim(), name=String(body?.name??'').trim();
+    if(!code || !name) throw new BadRequestException('部门编码和名称必填');
+    const parentId=String(body?.parentId??'').trim()||null;
+    if(parentId && (!this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,parentId))) throw new BadRequestException('上级部门不存在');
+    if(id && !this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,id)) throw new NotFoundException('部门不存在');
+    if(parentId===id) throw new BadRequestException('部门不能设置自己为上级');
+    let cursor=parentId; const seen=new Set<string>(id?[id]:[]);
+    while(cursor){if(seen.has(cursor)) throw new BadRequestException('部门层级不能形成循环');seen.add(cursor);cursor=this.db.get<any>('SELECT parent_id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,cursor)?.parent_id??null;}
+    if(this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND code=? AND id<>?',TENANT,code,id??'')) throw new ConflictException('部门编码已存在');
+    const values=[code,name,parentId,String(body?.manager??'').trim()||null,['启用','停用'].includes(body?.status)?body.status:'启用',String(body?.note??'').trim()||null,now()];
+    if(id) this.db.run('UPDATE lims_department SET code=?,name=?,parent_id=?,manager=?,status=?,note=?,updated_at=? WHERE tenant_id=? AND id=?',...values,TENANT,id);
+    else {id='dept-'+randomUUID().slice(0,10);this.db.run('INSERT INTO lims_department (id,tenant_id,code,name,parent_id,manager,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',id,TENANT,code,name,parentId,values[3],values[4],values[5],now(),now());}
+    this.audit('department',id,id?'department.save':'department.create',{code,name,parentId},actor?.account??'-'); return {ok:true,id};
+  }
+
+  upsertPosition(id: string | null, body: any, actor: { account?: string; name?: string }) {
+    const code=String(body?.code??'').trim(), name=String(body?.name??'').trim();
+    if(!code || !name) throw new BadRequestException('岗位编码和名称必填');
+    const departmentId=String(body?.departmentId??'').trim()||null;
+    if(departmentId && !this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=? AND status=\'启用\'',TENANT,departmentId)) throw new BadRequestException('请选择有效的所属部门');
+    if(id && !this.db.get('SELECT id FROM lims_position WHERE tenant_id=? AND id=?',TENANT,id)) throw new NotFoundException('岗位不存在');
+    if(this.db.get('SELECT id FROM lims_position WHERE tenant_id=? AND code=? AND id<>?',TENANT,code,id??'')) throw new ConflictException('岗位编码已存在');
+    const vals=[code,name,departmentId,String(body?.responsibilities??'').trim()||null,['启用','停用'].includes(body?.status)?body.status:'启用',String(body?.note??'').trim()||null];
+    if(id) this.db.run('UPDATE lims_position SET code=?,name=?,department_id=?,responsibilities=?,status=?,note=?,updated_at=? WHERE tenant_id=? AND id=?',...vals,now(),TENANT,id);
+    else {id='pos-'+randomUUID().slice(0,10);this.db.run('INSERT INTO lims_position (id,tenant_id,code,name,department_id,responsibilities,permission_profile,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,NULL,?,?,?,?)',id,TENANT,...vals,now(),now());}
+    this.audit('position',id,'position.save',{code,name,departmentId},actor?.account??'-'); return {ok:true,id};
+  }
+
   /** 只追加的审计：每条的 hash = f(上一条 hash + 本条内容)，verify 时逐条重算 */
   private audit(entity: string, entityId: string, action: string, detail: unknown, actor: string) {
     const prev = this.db.get<any>('SELECT hash FROM lims_audit WHERE tenant_id = ? ORDER BY rowid DESC LIMIT 1', TENANT)?.hash ?? '';
