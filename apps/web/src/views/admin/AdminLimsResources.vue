@@ -126,6 +126,7 @@
 
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
 import { limsResourceApi, type ResourceKind, type ResourceRow } from './lims-api';
 
 interface Col { key: string; label: string; width?: string; kind?: 'status' | 'date' | 'strong' | 'muted' | 'multiline' }
@@ -288,7 +289,8 @@ const KINDS: KindConf[] = [
   },
 ];
 
-const kind = ref<ResourceKind>('equipment');
+const route = useRoute();
+const kind = ref<ResourceKind>(route.query.kind === 'suppliers' ? 'suppliers' : 'equipment');
 const keyword = ref('');
 const loading = ref(false);
 const data = ref<ResourceRow[]>([]);
