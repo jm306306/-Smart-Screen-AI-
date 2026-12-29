@@ -1036,6 +1036,17 @@ export class LimsService implements OnModuleInit {
       );
     }
 
+    // 曲线原来只存一个手填批号字符串，跟试剂台账对不上：补一列真实批次 id，报表里能追到批次和效期。
+    const curveCols = has('lims_curve');
+    for (const [name, ddl] of [['reagent_batch_id', 'TEXT'], ['reagent_name', 'TEXT']] as Array<[string, string]>) {
+      if (!curveCols.has(name)) this.db.exec(`ALTER TABLE lims_curve ADD COLUMN ${name} ${ddl}`);
+    }
+    // 试剂领用要能答"这瓶用在哪张检测任务上"：补 task_id/task_no，老流水留空不追认。
+    const useCols = has('lims_reagent_use');
+    for (const [name, ddl] of [['task_id', 'TEXT'], ['task_no', 'TEXT'], ['sample_code', 'TEXT']] as Array<[string, string]>) {
+      if (!useCols.has(name)) this.db.exec(`ALTER TABLE lims_reagent_use ADD COLUMN ${name} ${ddl}`);
+    }
+
     this.seedEnv();
   }
 
@@ -3018,6 +3029,22 @@ export class LimsService implements OnModuleInit {
     };
   }
 
+  /** 曲线引用的标准物质批次：必须存在、没过期、还有量；返回展示用的批号与试剂名 */
+  private resolveCurveBatch(rawId: any): { id: string; batchNo: string; reagentName: string | null } | null {
+    const batchId = String(rawId ?? '').trim();
+    if (!batchId) return null;
+    const row = this.db.get<any>(
+      `SELECT b.id, b.batch_no, b.expire_at, b.qty_left, b.status, r.name AS reagent_name
+         FROM lims_reagent_batch b JOIN lims_reagent r ON r.id = b.reagent_id
+        WHERE b.tenant_id = ? AND b.id = ?`, TENANT, batchId,
+    );
+    if (!row) throw new BadRequestException('所选试剂批次不存在');
+    if (!['in_stock', 'in_use'].includes(String(row.status))) throw new BadRequestException(`批次 ${row.batch_no} 当前为「${row.status}」，不能用于配曲线`);
+    if (Number(row.qty_left ?? 0) <= 0) throw new BadRequestException(`批次 ${row.batch_no} 已用完，请换新批次`);
+    if (row.expire_at && row.expire_at < day()) throw new BadRequestException(`批次 ${row.batch_no} 已于 ${row.expire_at} 过期，不能用于配曲线`);
+    return { id: String(row.id), batchNo: String(row.batch_no), reagentName: row.reagent_name ?? null };
+  }
+
   private curveRow(r: any, today = day()) {
     const points = r.points ? JSON.parse(r.points) : [];
     const daysLeft = r.expires_at ? Math.round((new Date(`${r.expires_at}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86400000) : null;
@@ -3031,7 +3058,7 @@ export class LimsService implements OnModuleInit {
       xMin: r.x_min, xMax: r.x_max,
       status: r.status,
       statusLabel: { draft: '草稿', active: '启用中', retired: '已停用' }[r.status as string] ?? r.status,
-      instrument: r.instrument, reagentBatch: r.reagent_batch, operator: r.operator,
+      instrument: r.instrument, reagentBatch: r.reagent_batch, reagentBatchId: r.reagent_batch_id, reagentName: r.reagent_name, operator: r.operator,
       preparedAt: r.prepared_at, expiresAt: r.expires_at, daysLeft,
       isExpired: !!(r.expires_at && r.expires_at < today),
       note: r.note, createdBy: r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
@@ -3064,14 +3091,18 @@ export class LimsService implements OnModuleInit {
     const id = `cv-${randomUUID().slice(0, 8)}`;
     const code = this.nextNo('CUR');
     const name = String(body?.name ?? '').trim() || `${item.name} 标准曲线`;
+    // 批号优先按批次台账选：选错/过期/用完的批次不能用来做曲线，否则曲线背后的"标准物质"没法追。
+    const batch = this.resolveCurveBatch(body?.reagentBatchId);
     this.db.run(
       `INSERT INTO lims_curve (id, tenant_id, code, item_id, name, unit, points, fit, slope, intercept, r, r2, eq, x_min, x_max,
-        status, instrument, reagent_batch, operator, prepared_at, expires_at, note, created_by, created_at, updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?,?,?,?,?)`,
+        status, instrument, reagent_batch, reagent_batch_id, reagent_name, operator, prepared_at, expires_at, note, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?,?,?,?,?,?,?)`,
       id, TENANT, code, itemId, name, item.unit ?? '', JSON.stringify(res.points), fit,
       res.slope, res.intercept, res.r, res.r2, res.eq, res.xMin, res.xMax,
       body?.instrument ? String(body.instrument) : null,
-      body?.reagentBatch ? String(body.reagentBatch) : null,
+      batch ? `${batch.batchNo}${batch.reagentName ? ` ${batch.reagentName}` : ''}` : (body?.reagentBatch ? String(body.reagentBatch) : null),
+      batch?.id ?? null,
+      batch?.reagentName ?? null,
       body?.operator ? String(body.operator) : (actor?.name ?? null),
       body?.preparedAt ? String(body.preparedAt) : t.slice(0, 10),
       body?.expiresAt ? String(body.expiresAt) : null,
@@ -3097,17 +3128,20 @@ export class LimsService implements OnModuleInit {
     if (!['linear', 'linear_1x'].includes(fit)) throw new BadRequestException('拟合方式只能是线性或 1/x 加权线性');
     const points = body?.points ? this.normalizeCurvePoints(body.points) : JSON.parse(row.points);
     const res = fitCurve(points, fit as 'linear' | 'linear_1x');
+    const batch = this.resolveCurveBatch(body?.reagentBatchId);
     const t = now();
     this.db.run(
       `UPDATE lims_curve SET item_id=?, name=?, unit=?, points=?, fit=?, slope=?, intercept=?, r=?, r2=?, eq=?, x_min=?, x_max=?,
-        instrument=?, reagent_batch=?, operator=?, prepared_at=?, expires_at=?, note=?, updated_at=?
+        instrument=?, reagent_batch=?, reagent_batch_id=?, reagent_name=?, operator=?, prepared_at=?, expires_at=?, note=?, updated_at=?
         WHERE tenant_id=? AND id=?`,
       itemId,
       body?.name !== undefined ? String(body.name) : row.name,
       item.unit ?? '',
       JSON.stringify(res.points), fit, res.slope, res.intercept, res.r, res.r2, res.eq, res.xMin, res.xMax,
       body?.instrument !== undefined ? String(body.instrument) : row.instrument,
-      body?.reagentBatch !== undefined ? String(body.reagentBatch) : row.reagent_batch,
+      batch ? `${batch.batchNo}${batch.reagentName ? ` ${batch.reagentName}` : ''}` : (body?.reagentBatch !== undefined ? String(body.reagentBatch) : row.reagent_batch),
+      batch ? batch.id : (body?.reagentBatchId !== undefined ? (body.reagentBatchId ? String(body.reagentBatchId) : null) : row.reagent_batch_id),
+      batch ? batch.reagentName : (body?.reagentBatchId !== undefined ? null : row.reagent_name),
       body?.operator !== undefined ? String(body.operator) : row.operator,
       body?.preparedAt !== undefined ? String(body.preparedAt) : row.prepared_at,
       body?.expiresAt !== undefined ? (body.expiresAt ? String(body.expiresAt) : null) : row.expires_at,
@@ -4375,7 +4409,7 @@ export class LimsService implements OnModuleInit {
        WHERE u.tenant_id = ? AND u.reagent_id = ? ORDER BY u.created_at DESC LIMIT 30`, TENANT, id,
     ).map((u) => ({
       id: u.id, batchNo: u.batch_no, qty: Number(u.qty), purpose: u.purpose,
-      sampleCode: u.sample_code, actor: u.actor, createdAt: u.created_at,
+      sampleCode: u.sample_code, taskId: u.task_id, taskNo: u.task_no, actor: u.actor, createdAt: u.created_at,
     }));
     return { reagent: this.mapReagent(r, batches), batches: mapped, uses };
   }
@@ -4456,6 +4490,26 @@ export class LimsService implements OnModuleInit {
     return { ok: true, id: newId };
   }
 
+  /** 可选的试剂/标准物质批次：配曲线、配标液时只该看到"还能用"的，过期和用完的别让人选 */
+  usableReagentBatches() {
+    const rows = this.db.all<any>(
+      `SELECT b.id, b.batch_no, b.qty_left, b.unit, b.expire_at, b.status,
+              r.id AS reagent_id, r.name AS reagent_name, r.kind, r.grade, r.spec
+         FROM lims_reagent_batch b JOIN lims_reagent r ON r.id = b.reagent_id
+        WHERE b.tenant_id = ? AND b.status = 'in_stock' AND b.qty_left > 0
+          AND (b.expire_at IS NULL OR b.expire_at >= ?)
+        ORDER BY CASE WHEN b.expire_at IS NULL THEN 1 ELSE 0 END, b.expire_at, b.batch_no`,
+      TENANT, day(),
+    );
+    return {
+      rows: rows.map((b) => ({
+        id: b.id, batchNo: b.batch_no, qtyLeft: Number(b.qty_left), unit: b.unit,
+        expireAt: b.expire_at, reagentId: b.reagent_id, reagentName: b.reagent_name,
+        kind: b.kind, grade: b.grade, spec: b.spec,
+      })),
+    };
+  }
+
   consumeReagentBatch(batchId: string, body: any, actor: { account?: string; name?: string }) {
     const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
     if (!b) throw new NotFoundException('批次不存在');
@@ -4474,13 +4528,29 @@ export class LimsService implements OnModuleInit {
       left, left <= 0 ? 'depleted' : 'in_stock', t, t, TENANT, batchId,
     );
     const useId = `ru-${randomUUID().slice(0, 8)}`;
-    const sampleCode = String(body?.sampleCode ?? '').trim() || null;
+    // 领用必须能答"这瓶用在哪张检测任务上"：选中任务就带出任务号与样品编号，
+    // 账上不再只有一句自由文本用途，成本核算和追溯都能按任务归集。
+    const taskId = String(body?.taskId ?? '').trim() || null;
+    let taskNo: string | null = null;
+    let sampleCode = String(body?.sampleCode ?? '').trim() || null;
+    if (taskId) {
+      const task = this.db.get<any>(
+        `SELECT t.id, s.code AS sampleCode, i.code AS itemCode, e.no AS entrustNo
+           FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
+           JOIN lims_item i ON i.id = t.item_id JOIN lims_entrust e ON e.id = t.entrust_id
+          WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+      );
+      if (!task) throw new BadRequestException('所选检测任务不存在');
+      // 检测任务本身没有独立单号，对外就用"样品编号 · 项目编号"当它的账页标签
+      taskNo = `${task.sampleCode}·${task.itemCode}`;
+      sampleCode = sampleCode || task.sampleCode || null;
+    }
     this.db.run(
-      `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, actor, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?)`,
-      useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, actor?.account ?? '-', t,
+      `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, task_id, task_no, actor, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+      useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, taskId, taskNo, actor?.account ?? '-', t,
     );
-    this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode }, actor?.account ?? '-');
+    this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode, taskId, taskNo }, actor?.account ?? '-');
     return { ok: true, id: useId, left };
   }
 

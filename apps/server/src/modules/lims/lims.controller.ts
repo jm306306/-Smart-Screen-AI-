@@ -491,6 +491,13 @@ export class LimsController {
     return this.lims.listReagents({ keyword: q.keyword, kind: q.kind, alert: q.alert });
   }
 
+  /** 曲线配标要选真实批次：这里只列还能用（在库、未过期、有量）的批次，按效期升序（先用快到期的）
+   *  注意路由不能写成 reagents/batches：Express 里会和 reagents/:id 抢匹配（实测 404 物料不存在），故独立成 reagent-batches。 */
+  @Get('reagent-batches')
+  usableBatches() {
+    return this.lims.usableReagentBatches();
+  }
+
   @Post('reagents/batches/:id/consume')
   consumeReagent(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.consumeReagentBatch(id, body, this.who(req));

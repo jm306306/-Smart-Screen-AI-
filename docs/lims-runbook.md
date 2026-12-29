@@ -152,3 +152,15 @@ http://localhost:5173/#/lims/board
 - 审计动作 `sampling.plan.update` 里带 `points` 数量与 `samples:{before,after,added,removed}`
 - 修过一处查询缺陷：`GET sampling/entrusts/:id/samples` 原来用 LEFT JOIN 计划表，一件样品挂过两张计划就会在弹窗里出现两行；改为按"采样中 > 待执行 > 其它，同档取最近日期"取一张，一行一管
 - 实测：`CJ202612290007` 加入 `YP202612280161` → `added:["YP202612280161"]`；非法点位 400；空样品 400；跨计划 400；详情复核只剩本计划样品
+
+## 曲线绑批次与试剂领用挂任务验收点（2026-12-29）
+
+- 标准曲线不再手填批号：`GET /api/admin/lims/reagent-batches` 只返回 `in_stock/in_use`、`qty_left>0`、未过期的批次，按效期升序（先用快到期的），返回 `batchNo/reagentName/qtyLeft/unit/expireAt`
+  - 路由不能写成 `reagents/batches`：Express 里会被 `reagents/:id` 抢先匹配，实测返回 404「物料不存在」，故独立为 `reagent-batches`
+- 曲线保存传 `reagentBatchId` 时，服务端 `resolveCurveBatch` 校验批次存在、状态可用、有量、未过期；过期批次 400「批次 … 已于 … 过期，不能用于配曲线」，不存在 400「所选试剂批次不存在」
+- 落库同时写 `lims_curve.reagent_batch_id` 与展示值 `reagent_batch`（`批号 + 试剂名`）、`reagent_name`；列表卡片与详情都显示「标物 批号」，追溯链从曲线直接回到批次
+- 老曲线绑定的批次若已用完/过期，不在可选清单里：前端补一条只读项显示原批号，避免下拉回落成「不指定」把绑定清空
+- 试剂领用新增「用于检测任务」：`consumeReagentBatch` 校验 `taskId` 存在（关联 sample/item/entrust），写 `lims_reagent_use.task_id/task_no/sample_code`；`task_no` 形如 `YP202612280030·NH3N`（样品编号·项目编号）
+- 选中任务后前端自动带出样品编号；领用流水表列变为「任务 / 样品」，显示 `task_no` 与样品编号两行
+- 审计 `reagent.consume` 带 `taskId/taskNo`，可按任务归集试剂成本、也可反查「这瓶用在哪个样品的哪个项目」
+- 实测：可用批次 8 条 → 建曲线 `CUR202612290017`（GSB3161-2601 · COD 标准溶液，r=0.999998）；过期批次 400、不存在批次 400、不存在任务 400；UI 建 `CUR202612290018` 成功；领用 0.3 后批次余量 3.1→2.8，流水出现任务号

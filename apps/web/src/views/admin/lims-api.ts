@@ -723,7 +723,12 @@ export interface ReagentBatch {
 }
 export interface ReagentUse {
   id: string; batchNo: string; qty: number; purpose: string | null; sampleCode: string | null;
+  taskId?: string | null; taskNo?: string | null;
   actor: string | null; createdAt: string;
+}
+export interface UsableBatch {
+  id: string; batchNo: string; qtyLeft: number; unit: string | null; expireAt: string | null;
+  reagentId: string; reagentName: string; kind: ReagentKind; grade: string | null; spec: string | null;
 }
 export interface ReagentDetail { reagent: ReagentRow; batches: ReagentBatch[]; uses: ReagentUse[] }
 export interface ReagentSummary {
@@ -741,6 +746,7 @@ export const limsReagentApi = {
     return req<{ rows: ReagentRow[]; summary: ReagentSummary; alert: string }>(`/api/admin/lims/reagents${qs ? `?${qs}` : ''}`);
   },
   detail: (id: string) => req<ReagentDetail>(`/api/admin/lims/reagents/${id}`),
+  usableBatches: () => req<{ rows: UsableBatch[] }>('/api/admin/lims/reagent-batches'),
   create: (body: Record<string, unknown>) =>
     req<{ ok: boolean; id: string }>('/api/admin/lims/reagents', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, body: Record<string, unknown>) =>
@@ -764,7 +770,8 @@ export interface CurveRow {
   slope: number; intercept: number; r: number; r2: number; eq: string;
   xMin: number; xMax: number;
   status: 'draft' | 'active' | 'retired'; statusLabel: string;
-  instrument: string | null; reagentBatch: string | null; operator: string | null;
+  instrument: string | null; reagentBatch: string | null;
+  reagentBatchId?: string | null; reagentName?: string | null; operator: string | null;
   preparedAt: string | null; expiresAt: string | null; daysLeft: number | null;
   isExpired: boolean; note: string | null; createdBy: string; createdAt: string; updatedAt: string;
 }

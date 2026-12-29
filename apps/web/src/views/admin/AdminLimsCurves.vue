@@ -50,6 +50,7 @@
             </div>
             <div class="cv-item__name">{{ c.name }}</div>
             <div class="cv-item__sub">{{ c.itemName }} · {{ c.pointCount }} 点 · {{ c.fitLabel }}</div>
+            <div v-if="c.reagentBatch" class="cv-item__sub muted">标物 {{ c.reagentBatch }}</div>
             <div class="cv-item__eq mono">y = {{ c.eq }}</div>
             <div class="cv-item__foot">
               <span class="cv-r" :class="{ bad: c.r < minR }">r {{ c.r }}</span>
@@ -128,7 +129,19 @@
                 <input v-model="editor.instrument" class="cv-inp" :disabled="!editable" placeholder="例如 UV-1800" />
               </label>
               <label class="cv-field">
-                <span>标准物质批号</span>
+                <span>标准物质批次</span>
+                <select v-model="editor.reagentBatchId" class="cv-inp" :disabled="!editable">
+                  <option value="">不指定（手工批号）</option>
+                  <option v-for="b in batches" :key="b.id" :value="b.id">
+                    {{ b.batchNo }} · {{ b.reagentName }}
+                  </option>
+                </select>
+                <small v-if="selectedBatch" class="cv-hint">
+                  余量 {{ selectedBatch.qtyLeft }}{{ selectedBatch.unit || '' }}<template v-if="selectedBatch.expireAt"> · 效期 {{ selectedBatch.expireAt }}</template>
+                </small>
+              </label>
+              <label v-if="!editor.reagentBatchId" class="cv-field">
+                <span>批号（手工）</span>
                 <input v-model="editor.reagentBatch" class="cv-inp" :disabled="!editable" placeholder="例如 B-20261201" />
               </label>
               <label class="cv-field">
@@ -243,7 +256,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { limsCurveApi, type CurveApplyResult, type CurveDetail, type CurveMeta, type CurveRow } from './lims-api';
+import { limsCurveApi, limsReagentApi, type CurveApplyResult, type CurveDetail, type CurveMeta, type CurveRow, type UsableBatch } from './lims-api';
 
 interface RowDraft { level: string; x: string; y: string }
 
@@ -255,6 +268,8 @@ const keyword = ref('');
 const saving = ref(false);
 const toast = reactive({ text: '', kind: 'info' as 'info' | 'ok' | 'err' });
 
+const batches = ref<UsableBatch[]>([]);
+const selectedBatch = computed(() => batches.value.find((b) => b.id === editor.reagentBatchId) || null);
 const editor = reactive({
   id: '',
   code: '',
@@ -264,6 +279,7 @@ const editor = reactive({
   fit: 'linear' as 'linear' | 'linear_1x',
   instrument: '',
   reagentBatch: '',
+  reagentBatchId: '',
   operator: '',
   preparedAt: '',
   expiresAt: '',
@@ -375,6 +391,15 @@ function fillEditor(d: CurveDetail) {
   editor.fit = d.fit;
   editor.instrument = d.instrument ?? '';
   editor.reagentBatch = d.reagentBatch ?? '';
+  editor.reagentBatchId = d.reagentBatchId ?? '';
+  // 老曲线绑的批次可能已用完/过期，不在可选清单里：补一条只读项，避免下拉显示成“不指定”把原绑定清掉
+  if (editor.reagentBatchId && !batches.value.some((b) => b.id === editor.reagentBatchId)) {
+    batches.value.push({
+      id: editor.reagentBatchId, batchNo: d.reagentBatch || editor.reagentBatchId, qtyLeft: 0,
+      unit: null, expireAt: null, reagentId: '', reagentName: d.reagentName || '（已不可用批次）',
+      kind: 'standard', grade: null, spec: null,
+    });
+  }
   editor.operator = d.operator ?? '';
   editor.preparedAt = d.preparedAt ?? '';
   editor.expiresAt = d.expiresAt ?? '';
@@ -396,6 +421,7 @@ function newCurve() {
   editor.fit = 'linear';
   editor.instrument = '';
   editor.reagentBatch = '';
+  editor.reagentBatchId = '';
   editor.operator = '';
   editor.preparedAt = today();
   editor.expiresAt = '';
@@ -442,6 +468,7 @@ async function save() {
       fit: editor.fit,
       instrument: editor.instrument,
       reagentBatch: editor.reagentBatch,
+      reagentBatchId: editor.reagentBatchId || null,
       operator: editor.operator,
       preparedAt: editor.preparedAt,
       expiresAt: editor.expiresAt,
@@ -544,17 +571,25 @@ async function pick(id: string) {
   }
 }
 
+async function loadBatches() {
+  try {
+    batches.value = (await limsReagentApi.usableBatches()).rows;
+  } catch { batches.value = []; }
+}
+
 onMounted(async () => {
   try {
     meta.value = await limsCurveApi.meta();
   } catch (e: any) {
     say(e?.message ?? '读取曲线配置失败', 'err');
   }
-  await load();
+  await Promise.all([load(), loadBatches()]);
 });
 </script>
 
 <style scoped>
+.cv-hint { display: block; margin-top: 4px; color: #7c93a8; font-size: 11px; }
+.cv-item__sub.muted { color: #8ea3b6; }
 .cv-page { color: #163854; }
 .eyebrow { font-size: 11px; letter-spacing: .14em; color: #7c93a8; margin-bottom: 6px; }
 .cv-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }

@@ -158,14 +158,14 @@
             <div class="rg-sec">
               <div class="rg-sec__hd"><b>领用流水（最近 30 条）</b></div>
               <table class="tbl sub">
-                <thead><tr><th>时间</th><th>批号</th><th>数量</th><th>用途</th><th>样品</th><th>领用人</th></tr></thead>
+                <thead><tr><th>时间</th><th>批号</th><th>数量</th><th>用途</th><th>任务 / 样品</th><th>领用人</th></tr></thead>
                 <tbody>
                   <tr v-for="u in detail.uses" :key="u.id">
                     <td class="muted">{{ u.createdAt }}</td>
                     <td class="mono">{{ u.batchNo }}</td>
                     <td>{{ u.qty }}</td>
                     <td>{{ u.purpose || '—' }}</td>
-                    <td class="mono">{{ u.sampleCode || '—' }}</td>
+                    <td><span v-if="u.taskNo" class="mono">{{ u.taskNo }}</span><small v-if="u.sampleCode" class="rg-sub">{{ u.sampleCode }}</small><span v-if="!u.taskNo && !u.sampleCode">—</span></td>
                     <td>{{ u.actor || '—' }}</td>
                   </tr>
                   <tr v-if="!detail.uses.length"><td colspan="6" class="tbl-empty">还没有领用记录</td></tr>
@@ -260,6 +260,13 @@
         <div class="drawer__bd">
           <div class="rg-form">
             <label class="field"><span>领用量<em>*</em></span><input v-model="consumeForm.qty" class="input" type="number" min="0" step="0.1" /></label>
+            <label class="field field--full"><span>用于检测任务</span>
+              <select v-model="consumeForm.taskId" class="input" @change="onPickTask">
+                <option value="">不指定（仅记用途）</option>
+                <option v-for="t in taskOptions" :key="t.id" :value="t.id">{{ taskLabel(t) }}</option>
+              </select>
+              <small class="rg-hint">{{ taskLoading ? '任务加载中…' : '选中后自动带出样品编号，领用流水按任务可查' }}</small>
+            </label>
             <label class="field"><span>关联样品编号</span><input v-model="consumeForm.sampleCode" class="input" placeholder="如 YP202612290012" /></label>
             <label class="field field--full"><span>用途<em>*</em></span><input v-model="consumeForm.purpose" class="input" placeholder="如 COD 标准曲线配制 / 氨氮显色" /></label>
           </div>
@@ -308,8 +315,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
 import {
-  limsReagentApi,
+  limsApi, limsReagentApi,
   type ReagentBatch, type ReagentDetail, type ReagentRow, type ReagentSummary,
+  type TaskRow,
 } from './lims-api';
 
 const BATCH_LABEL: Record<string, string> = {
@@ -465,12 +473,34 @@ async function saveBatch() {
 const consumeOpen = ref(false);
 const consumeBatch = ref<ReagentBatch | null>(null);
 const consumeForm = reactive<Record<string, any>>({});
+const taskOptions = ref<TaskRow[]>([]);
+const taskLoading = ref(false);
+// 领用落到具体检测任务上：成本可按任务归集，也能反查“这瓶用在哪个样品的哪个项目”
+async function loadTaskOptions() {
+  if (taskOptions.value.length) return;
+  taskLoading.value = true;
+  try {
+    taskOptions.value = (await limsApi.tasks({ limit: 300 })).rows;
+  } catch {
+    taskOptions.value = [];
+  } finally {
+    taskLoading.value = false;
+  }
+}
+function taskLabel(t: TaskRow) {
+  return `${t.sampleCode} · ${t.itemName}`;
+}
+function onPickTask() {
+  const t = taskOptions.value.find((x) => x.id === consumeForm.taskId);
+  if (t?.sampleCode && !consumeForm.sampleCode) consumeForm.sampleCode = t.sampleCode;
+}
 
 function openConsume(b: ReagentBatch) {
   err.value = '';
   consumeBatch.value = b;
-  Object.assign(consumeForm, { qty: '', sampleCode: '', purpose: '' });
+  Object.assign(consumeForm, { qty: '', sampleCode: '', purpose: '', taskId: '' });
   consumeOpen.value = true;
+  void loadTaskOptions();
 }
 
 async function saveConsume() {
@@ -520,6 +550,8 @@ onMounted(load);
 </script>
 
 <style scoped>
+.rg-hint { display: block; margin-top: 4px; color: #7c93a8; font-size: 11px; }
+.rg-sub { display: block; margin-top: 2px; color: #7c93a8; font-size: 11px; }
 .rg-page{color:#163854}
 .eyebrow{font-size:11px;letter-spacing:.14em;color:#7c93a8;margin-bottom:6px}
 .rg-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:14px}
