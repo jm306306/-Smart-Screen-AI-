@@ -1,7 +1,7 @@
 import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { DatabaseService } from '../data-platform/db/database.service';
-import { DOMAINS, allMenus, allPerms, ALARM_DOMAIN, DEVICE_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
+import { DOMAINS, LIMS_MENU_CATALOG, allMenus, allPerms, ALARM_DOMAIN, DEVICE_DOMAIN, VIDEO_DOMAIN, SYSTEM_PERMS } from './domains';
 
 const TENANT = 'local-bjgd';
 const HOUR = 3600_000;
@@ -550,6 +550,7 @@ export class AdminService implements OnModuleInit {
         deptName: viewer?.deptName ?? '',
       },
       menuTree,
+      limsCatalog: LIMS_MENU_CATALOG,
       domains: DOMAINS,
       dicts,
       counts: this.counts(),

@@ -45,6 +45,7 @@ const router = createRouter({
         { path: 'hr/trainings', name: 'admin-hr-trainings', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '培训项目' } },
         { path: 'hr/snapshots', name: 'admin-hr-snapshots', component: () => import('./views/admin/AdminHrPage.vue'), meta: { title: '历史快照' } },
         { path: 'lims/dashboard', name: 'admin-lims-dashboard', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '工作台' } },
+        { path: 'lims/catalog', name: 'admin-lims-catalog', component: () => import('./views/admin/AdminLimsCatalog.vue'), meta: { title: 'LIMS 产品目录' } },
         { path: 'lims/entrusts', name: 'admin-lims-entrusts', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '委托任务单' } },
         { path: 'lims/samples', name: 'admin-lims-samples', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '样品管理' } },
         { path: 'lims/sampling', name: 'admin-lims-sampling', component: () => import('./views/admin/AdminLimsSamplingPage.vue'), meta: { title: '采样管理' } },

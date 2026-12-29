@@ -217,7 +217,15 @@ const returnTo = computed(() => {
         <i class="ico" />总览
       </RouterLink>
 
-      <template v-if="boot">
+      <template v-if="boot && lab && boot.limsCatalog?.length">
+        <RouterLink to="/admin/lims/catalog" class="side-item catalog-entry" :class="{ on: route.path === '/admin/lims/catalog' }"><i class="ico" />产品目录与闭环</RouterLink>
+        <details v-for="g in boot.limsCatalog" :key="g.key" class="side-group catalog-side-group" :open="g.children.some(m => m.key === route.query.item) || undefined">
+          <summary class="group-title catalog-summary">{{ g.title }}</summary>
+          <RouterLink v-for="m in g.children" :key="m.key" :to="{ path: '/admin/lims/catalog', query: { item: m.key } }" class="side-item catalog-side-item" :class="{ on: route.path === '/admin/lims/catalog' && route.query.item === m.key }"><i class="ico" /><span>{{ m.title }}</span><em :class="['catalog-status', m.status]">{{ m.status === 'ready' ? '已用' : m.status === 'partial' ? '部分' : '规划' }}</em></RouterLink>
+        </details>
+        <div class="group-title">已授权业务入口</div>
+      </template>
+      <template v-else-if="boot">
         <div v-for="g in visibleGroups" :key="g.group" class="side-group">
           <div class="group-title">{{ g.group }}</div>
           <RouterLink v-for="m in g.items" :key="m.key" :to="m.path" class="side-item" :class="{ on: route.path === m.path }">
@@ -372,6 +380,14 @@ const returnTo = computed(() => {
 .side-item.on { color: #eaf7ff; background: linear-gradient(90deg, rgba(57, 214, 246, 0.14), transparent); border-left-color: #39d6f6; }
 .ico { width: 5px; height: 5px; background: #39d6f6; transform: rotate(45deg); opacity: 0.7; }
 .side-item.on .ico { opacity: 1; box-shadow: 0 0 8px #39d6f6; }
+.catalog-entry { margin-bottom: 8px; border: 1px solid rgba(57, 214, 246, 0.26); background: rgba(57, 214, 246, 0.08); }
+.catalog-side-group { margin-top: 4px; }
+.catalog-summary { cursor: pointer; font-weight: 600; }
+.catalog-side-item { min-height: 27px; padding: 5px 10px; font-size: 11px; gap: 7px; }
+.catalog-side-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.catalog-status { margin-left: auto; padding: 1px 4px; border-radius: 4px; font-size: 9px; font-style: normal; color: #92a9c1; background: rgba(255,255,255,.06); }
+.catalog-status.ready { color: #76e2b0; }
+.catalog-status.partial { color: #ffd27a; }
 .project-group { border-top: 1px solid rgba(80,130,200,0.16); padding-top: 10px; }
 .side-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(80, 130, 200, 0.18); }
 .ad-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }

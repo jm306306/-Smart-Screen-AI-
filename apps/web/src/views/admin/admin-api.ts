@@ -36,6 +36,7 @@ export interface Bootstrap {
   productName: string;
   user: { id: string; name: string; role: string; perms: string[]; dataScope?: 'all' | 'dept'; deptId?: string; deptName?: string };
   menuTree: Array<{ group: string; items: DomainDef['menus'] }>;
+  limsCatalog?: Array<{ key: string; title: string; children: Array<{ key: string; title: string; status: 'ready' | 'partial' | 'planned'; purpose: string; closeLoop: string }> }>;
   domains: DomainDef[];
   dicts: Record<string, DictItem[]>;
   counts: { alarm: { total: number; active: number; l1: number; today: number }; cameras: { total: number; online: number } };
