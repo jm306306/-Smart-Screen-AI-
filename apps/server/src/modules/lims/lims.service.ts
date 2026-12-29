@@ -1556,11 +1556,22 @@ export class LimsService implements OnModuleInit {
     const entrust = this.db.get<any>("SELECT id, no, client, biz_type AS bizType FROM lims_entrust WHERE tenant_id = ? AND id = ?", TENANT, entrustId);
     if (!entrust) throw new NotFoundException('委托单不存在');
     const rows = this.db.all<any>(
+      // 一件样品可能历史上有过几张计划（改排/取消过），这里只回"当前最该看的那张"：
+      // 采样中 > 待执行 > 其他，同档取日期最近的，避免一件样品在弹窗里出现多行。
       `SELECT s.id, s.code, s.name, s.kind, s.status, s.container, s.amount_text AS amountText,
-              ps.plan_id AS planId, p.no AS planNo, p.status AS planStatus
+              (SELECT ps.plan_id FROM lims_sampling_plan_sample ps JOIN lims_sampling_plan p ON p.id = ps.plan_id
+                WHERE ps.sample_id = s.id AND p.status <> 'cancelled'
+                ORDER BY CASE p.status WHEN 'executing' THEN 0 WHEN 'planned' THEN 1 WHEN 'submitted' THEN 2 ELSE 3 END,
+                         p.plan_date DESC, p.created_at DESC LIMIT 1) AS planId,
+              (SELECT p.no FROM lims_sampling_plan_sample ps JOIN lims_sampling_plan p ON p.id = ps.plan_id
+                WHERE ps.sample_id = s.id AND p.status <> 'cancelled'
+                ORDER BY CASE p.status WHEN 'executing' THEN 0 WHEN 'planned' THEN 1 WHEN 'submitted' THEN 2 ELSE 3 END,
+                         p.plan_date DESC, p.created_at DESC LIMIT 1) AS planNo,
+              (SELECT p.status FROM lims_sampling_plan_sample ps JOIN lims_sampling_plan p ON p.id = ps.plan_id
+                WHERE ps.sample_id = s.id AND p.status <> 'cancelled'
+                ORDER BY CASE p.status WHEN 'executing' THEN 0 WHEN 'planned' THEN 1 WHEN 'submitted' THEN 2 ELSE 3 END,
+                         p.plan_date DESC, p.created_at DESC LIMIT 1) AS planStatus
          FROM lims_sample s
-         LEFT JOIN lims_sampling_plan_sample ps ON ps.sample_id = s.id
-         LEFT JOIN lims_sampling_plan p ON p.id = ps.plan_id AND p.status <> 'cancelled'
         WHERE s.tenant_id = ? AND s.entrust_id = ? ORDER BY s.code`, TENANT, entrustId,
     );
     return { entrust, rows };
@@ -1822,8 +1833,67 @@ export class LimsService implements OnModuleInit {
       schedule.conflicts.length && force ? 1 : 0, schedule.conflicts.length && force ? overrideReason : null,
       now(), TENANT, id,
     );
-    this.audit('sampling', id, 'sampling.plan.update', { planDate, window: startTime && endTime ? `${startTime}-${endTime}` : null, conflicts: schedule.conflicts.length, override: force }, actor?.account ?? '-');
-    return { id, conflicts: schedule.conflicts, warnings: schedule.warnings };
+    // 排单时间/车/仪器改了以后，还要能改"这趟到底采哪几管、各去哪个点"：
+    // 现场临时多带一管、少带一管、某管换点位都是常事，不能逼用户取消重排（取消就丢单号，客户对不上）。
+    let pointIds = this.db.all<any>('SELECT point_id AS pointId FROM lims_sampling_plan_point WHERE plan_id = ?', id).map((r) => String(r.pointId));
+    const pointChanged = Array.isArray(body?.pointIds);
+    if (pointChanged) {
+      const next: string[] = Array.from(new Set<string>((body.pointIds as any[]).map((x: any) => String(x)).filter(Boolean)));
+      if (!next.length) throw new BadRequestException('至少保留一个采样点');
+      const valid = this.db.all<any>(`SELECT id FROM lims_sampling_point WHERE tenant_id = ? AND id IN (${next.map(() => '?').join(',')})`, TENANT, ...next);
+      if (valid.length !== next.length) throw new BadRequestException('采样点中存在无效数据');
+      pointIds = next;
+    }
+    let sampleChange: { before: number; after: number; added: string[]; removed: string[] } | null = null;
+    let planSamples: Array<{ sampleId: string; pointId: string }> = [];
+    if (Array.isArray(body?.samples)) {
+      const entrustSamples = this.db.all<any>('SELECT id, code FROM lims_sample WHERE tenant_id = ? AND entrust_id = ?', TENANT, plan.entrust_id);
+      const codeOf = new Map(entrustSamples.map((s: any) => [String(s.id), String(s.code)]));
+      const seen = new Set<string>();
+      planSamples = body.samples.filter((x: any) => x && x.sampleId).map((x: any) => {
+        const sampleId = String(x.sampleId);
+        if (!codeOf.has(sampleId)) throw new BadRequestException(`样品 ${sampleId} 不属于该委托单`);
+        if (seen.has(sampleId)) throw new BadRequestException(`样品 ${codeOf.get(sampleId)} 在本计划里重复出现`);
+        seen.add(sampleId);
+        const pointId = String(x.pointId ?? '').trim();
+        if (pointId && !pointIds.includes(pointId)) throw new BadRequestException(`样品 ${codeOf.get(sampleId)} 选的采样点不在本计划里`);
+        return { sampleId, pointId: pointId || pointIds[0] };
+      });
+      if (!planSamples.length) throw new BadRequestException('计划至少要保留 1 件样品，全部撤掉请改状态为已取消');
+      // 同一管样品不能被两张还没采完的计划同时占着，否则两边现场都以为自己该采
+      const busy = this.db.all<any>(
+        `SELECT ps.sample_id AS sampleId, p.no FROM lims_sampling_plan_sample ps
+           JOIN lims_sampling_plan p ON p.id = ps.plan_id
+          WHERE ps.sample_id IN (${planSamples.map(() => '?').join(',')}) AND ps.plan_id <> ?
+            AND p.status IN ('planned','executing','submitted')`,
+        ...planSamples.map((s) => s.sampleId), id,
+      );
+      if (busy.length) throw new BadRequestException(`样品 ${codeOf.get(String(busy[0].sampleId))} 已排在 ${busy[0].no}，请先处理那张计划`);
+      const before = this.db.all<any>('SELECT sample_id AS sampleId FROM lims_sampling_plan_sample WHERE plan_id = ?', id).map((r) => String(r.sampleId));
+      const beforeSet = new Set(before);
+      const afterSet = new Set(planSamples.map((s) => s.sampleId));
+      sampleChange = {
+        before: before.length,
+        after: planSamples.length,
+        added: planSamples.filter((s) => !beforeSet.has(s.sampleId)).map((s) => codeOf.get(s.sampleId) ?? s.sampleId),
+        removed: before.filter((sid) => !afterSet.has(sid)).map((sid) => codeOf.get(sid) ?? sid),
+      };
+      this.db.transaction(() => {
+        this.db.run('DELETE FROM lims_sampling_plan_sample WHERE plan_id = ?', id);
+        for (const s of planSamples!) this.db.run('INSERT INTO lims_sampling_plan_sample (id, tenant_id, plan_id, sample_id, point_id, created_at) VALUES (?,?,?,?,?,?)', randomUUID(), TENANT, id, s.sampleId, s.pointId, now());
+      });
+    }
+    if (pointChanged) {
+      this.db.transaction(() => {
+        this.db.run('DELETE FROM lims_sampling_plan_point WHERE plan_id = ?', id);
+        for (const pid of pointIds) this.db.run('INSERT INTO lims_sampling_plan_point (id, tenant_id, plan_id, point_id) VALUES (?,?,?,?)', randomUUID(), TENANT, id, pid);
+      });
+    }
+    this.audit('sampling', id, 'sampling.plan.update', {
+      planDate, window: startTime && endTime ? `${startTime}-${endTime}` : null, conflicts: schedule.conflicts.length, override: force,
+      points: pointChanged ? pointIds.length : undefined, samples: sampleChange ?? undefined,
+    }, actor?.account ?? '-');
+    return { id, conflicts: schedule.conflicts, warnings: schedule.warnings, samples: sampleChange, points: pointIds };
   }
 
   updateSamplingPlan(id: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {

@@ -163,12 +163,64 @@ async function openDetail(p: Plan) {
   detail.value = p;
   planDetail.value = null;
   planDetailLoading.value = true;
+  adjustOpen.value = false;
+  void loadEntrustSamples(p.entrustId);
   try {
     planDetail.value = await request(`/api/admin/lims/sampling/plans/${p.id}`);
   } catch (e) {
     say(e instanceof Error ? e.message : '详情加载失败');
   } finally {
     planDetailLoading.value = false;
+  }
+}
+
+/* 待执行的计划要能改"这趟到底采哪几管、各去哪个点"：现场临时加减一管是常事，
+   别逼用户取消重排（取消就换单号，客户对不上）。改了写审计，样品清单立即刷新。 */
+const adjustOpen = ref(false);
+const adjustBusy = ref(false);
+const adjustRows = ref<Array<{ id: string; code: string; name: string; checked: boolean; pointId: string; busyText: string }>>([]);
+function startAdjust() {
+  if (!planDetail.value || detail.value?.status !== 'planned') return;
+  const cur = new Map<string, string>();
+  for (const s of planDetail.value.samples) cur.set(String(s.id), String(s.pointId ?? ''));
+  const pts = planDetail.value.points;
+  adjustRows.value = entrustSamples.value.map((s) => {
+    const onThis = cur.has(s.id);
+    const other = !onThis && s.planId && s.planId !== planDetail.value!.plan.id
+      && ['planned', 'executing', 'submitted'].includes(String(s.planStatus ?? ''));
+    return {
+      id: s.id, code: s.code, name: s.name, checked: onThis,
+      pointId: cur.get(s.id) || pts[0]?.id || '',
+      busyText: other ? `已在 ${s.planNo || '另一张计划'}` : '',
+    };
+  });
+  adjustOpen.value = true;
+}
+function toggleAdjustRow(id: string) {
+  const row = adjustRows.value.find((r) => r.id === id);
+  if (row) row.checked = !row.checked;
+}
+async function saveAdjust() {
+  if (!planDetail.value || !detail.value) return;
+  const picked = adjustRows.value.filter((r) => r.checked);
+  if (!picked.length) { say('至少要保留 1 件样品，全撤请把计划改成已取消'); return; }
+  adjustBusy.value = true;
+  try {
+    const res = await request<any>(`/api/admin/lims/sampling/plans/${detail.value.id}`, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ samples: picked.map((r) => ({ sampleId: r.id, pointId: r.pointId })) }),
+    });
+    const bits: string[] = [];
+    if (res?.samples?.added?.length) bits.push(`加入 ${res.samples.added.join('、')}`);
+    if (res?.samples?.removed?.length) bits.push(`移出 ${res.samples.removed.join('、')}`);
+    say(bits.length ? `已调整：${bits.join('；')}` : '样品没有变化');
+    adjustOpen.value = false;
+    await openDetail(detail.value);
+    await load();
+  } catch (e) {
+    say(e instanceof Error ? e.message : '调整失败');
+  } finally {
+    adjustBusy.value = false;
   }
 }
 watch(() => create.entrustId, (id) => { if (create.open) void loadEntrustSamples(id); });
@@ -413,9 +465,31 @@ onMounted(load);
             </div>
           </section>
           <section>
-            <h4>样品清单 <span class="sub">{{ planDetail?.samples.length ?? detail.sampleCount ?? 0 }} 件</span></h4>
+            <h4>
+              样品清单 <span class="sub">{{ planDetail?.samples.length ?? detail.sampleCount ?? 0 }} 件</span>
+              <button v-if="detail.status === 'planned' && !adjustOpen" type="button" class="mini" @click="startAdjust">调整样品</button>
+            </h4>
+            <div v-if="adjustOpen" class="adj-box">
+              <p class="adj-tip">勾选这趟实际要采的样品，并给每件指定本计划里的采样点；已排在其它未完成计划的样品保存时会被拒。</p>
+              <div class="adj-list">
+                <label v-for="r in adjustRows" :key="r.id" class="adj-row">
+                  <input type="checkbox" :checked="r.checked" @change="toggleAdjustRow(r.id)" />
+                  <span class="adj-code mono">{{ r.code }}</span>
+                  <span class="adj-name ellipsis" :title="r.name">{{ r.name }}</span>
+                  <select v-model="r.pointId" :disabled="!r.checked" class="adj-point">
+                    <option v-for="pt in planDetail?.points" :key="pt.id" :value="pt.id">{{ pt.code }} {{ pt.name }}</option>
+                  </select>
+                  <em v-if="r.busyText" class="adj-warn">{{ r.busyText }}</em>
+                </label>
+              </div>
+              <div class="adj-actions">
+                <span class="sub">{{ adjustRows.filter((r) => r.checked).length }} / {{ adjustRows.length }} 件已选</span>
+                <button type="button" class="btn ghost" @click="adjustOpen = false">取消</button>
+                <button type="button" class="btn" :disabled="adjustBusy" @click="saveAdjust">{{ adjustBusy ? '保存中…' : '保存调整' }}</button>
+              </div>
+            </div>
             <div v-if="planDetailLoading" class="empty-box">样品加载中…</div>
-            <div v-else-if="planDetail && planDetail.samples.length" class="sd-table-wrap">
+            <div v-else-if="!adjustOpen && planDetail && planDetail.samples.length" class="sd-table-wrap">
               <table class="sd-table">
                 <colgroup><col style="width:26%"><col style="width:30%"><col style="width:26%"><col style="width:18%"></colgroup>
                 <thead><tr><th>样品编号</th><th>样品名称</th><th>采样点</th><th>采集</th></tr></thead>
@@ -432,7 +506,7 @@ onMounted(load);
                 </tbody>
               </table>
             </div>
-            <div v-else class="empty-box">这张计划还没有挂样品；审核通过后不会回写采集信息。</div>
+            <div v-else-if="!adjustOpen" class="empty-box">这张计划还没有挂样品；审核通过后不会回写采集信息。</div>
           </section>
           <section>
             <h4>现场确认</h4>
@@ -698,6 +772,19 @@ onMounted(load);
   background-repeat:no-repeat;background-position:right 8px center}
 .ps-row select:disabled{background-color:#f4f8fb;color:#9fb2c2;cursor:not-allowed}
 .ps-empty,.ps-tip{font-size:11.5px;color:#8aa0b3;line-height:1.6}
+h4 .btn.mini{margin-left:8px;vertical-align:middle;font-weight:500}
+.adj-box{margin-top:9px;padding:10px 11px;border:1px solid #dbe7f3;border-radius:10px;background:#f8fbff}
+.adj-tip{margin:0 0 9px;font-size:11.5px;color:#5f7a90;line-height:1.6}
+.adj-list{max-height:224px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.adj-row{display:flex;align-items:center;gap:8px;padding:5px 7px;background:#fff;border:1px solid #e8eef5;border-radius:7px}
+.adj-row:hover{border-color:#bcd6f7}
+.adj-code{flex:0 0 104px;font-size:11.5px;color:#5f7a90}
+.adj-name{flex:1 1 auto;min-width:0;font-size:12px;color:#173a56}
+.adj-point{flex:0 0 132px;height:26px;border:1px solid #d7e4ee;border-radius:7px;background:#fff;color:#173a56;font-size:12px;padding:0 6px}
+.adj-point:disabled{background:#f4f8fb;color:#9fb2c2}
+.adj-warn{flex:0 0 auto;font-style:normal;font-size:10.5px;color:#b45309}
+.adj-actions{display:flex;align-items:center;gap:8px;margin-top:10px}
+.adj-actions .sub{margin-right:auto}
 .sd-table-wrap{max-height:262px;overflow:auto;border:1px solid #e8eef5;border-radius:8px}
 .sd-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:12px;color:#173a56}
 .sd-table th{position:sticky;top:0;background:#f4f8fb;color:#5f7a90;font-weight:600;font-size:11.5px;text-align:left;padding:7px 9px;border-bottom:1px solid #e3ecf3;z-index:1}
