@@ -1021,18 +1021,18 @@ export class LimsService implements OnModuleInit {
       this.db.run('INSERT INTO lims_category (id, tenant_id, code, name, matrix, standard_id) VALUES (?,?,?,?,?,?)', id, TENANT, code, name, matrix, stdId);
     }
 
-    const items: Array<[string, string, string, string, string, string, string, number, number]> = [
-      ['item-benzene', 'BENZENE', '苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.1, 3],
-      ['item-toluene', 'TOLUENE', '甲苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.2, 3],
-      ['item-pm10', 'PM10', '颗粒物（PM10）', 'cat-air', 'm-hj618', 'mg/m³', '≤', 0.15, 3],
-      ['item-cod', 'COD', '化学需氧量', 'cat-water', 'm-gb11914', 'mg/L', '≤', 100, 1],
-      ['item-nh3n', 'NH3N', '氨氮', 'cat-water', 'm-hj535', 'mg/L', '≤', 15, 2],
-      ['item-nmhc', 'NMHC', '非甲烷总烃', 'cat-gas', 'm-gb37822', 'mg/m³', '≤', 60, 2],
+    const items: Array<[string, string, string, string, string, string, string, number, number, number | null]> = [
+      ['item-benzene', 'BENZENE', '苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.1, 3, null],
+      ['item-toluene', 'TOLUENE', '甲苯', 'cat-air', 'm-hj644', 'mg/m³', '≤', 0.2, 3, null],
+      ['item-pm10', 'PM10', '颗粒物（PM10）', 'cat-air', 'm-hj618', 'mg/m³', '≤', 0.15, 3, null],
+      ['item-cod', 'COD', '化学需氧量', 'cat-water', 'm-gb11914', 'mg/L', '≤', 100, 1, null],
+      ['item-nh3n', 'NH3N', '氨氮', 'cat-water', 'm-hj535', 'mg/L', '≤', 15, 2, 0.5],
+      ['item-nmhc', 'NMHC', '非甲烷总烃', 'cat-gb37822', 'm-gb37822', 'mg/m³', '≤', 60, 2, null],
     ];
-    items.forEach(([id, code, name, catId, methodId, unit, op, limit, decimals], i) => {
+    items.forEach(([id, code, name, catId, methodId, unit, op, limit, decimals, lod], i) => {
       this.db.run(
-        'INSERT INTO lims_item (id, tenant_id, code, name, category_id, method_id, unit, limit_op, limit_value, decimals, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        id, TENANT, code, name, catId, methodId, unit, op, limit, decimals, i,
+        'INSERT INTO lims_item (id, tenant_id, code, name, category_id, method_id, unit, limit_op, limit_value, decimals, lod, sort) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, TENANT, code, name, catId, methodId, unit, op, limit, decimals, lod, i,
       );
     });
   }
