@@ -48,6 +48,14 @@ export const UNIT_CONVERSIONS: Array<{ from: string; to: string; factor: number 
 ];
 
 /**
+ * 人员授权项目按完整 token 匹配，避免项目代码 A12 错误命中 A123。
+ */
+export function staffCertificateCovers(items: unknown, itemCode: string, itemName: string): boolean {
+  const tokens = String(items ?? '').split(/[，,、；;\n\r\t]+|\s{2,}/).map((x) => x.trim()).filter(Boolean);
+  return tokens.includes(itemCode.trim()) || tokens.includes(itemName.trim());
+}
+
+/**
  * 数字修约按 GB/T 8170 的"四舍六入五成双"：
  * 5 后面没有有效数字时看前一位奇偶（银行家舍入），避免大量 0.5 一律进位造成的系统性偏高。
  */
@@ -3349,10 +3357,14 @@ export class LimsService implements OnModuleInit {
                AND (expire_date IS NULL OR expire_date >= ?)`,
             TENANT, assignee.account, day(),
           );
-          const itemsText = certs.map((c) => String(c.items ?? '')).join('；');
+          const itemsText = certs.map((c) => String(c.items ?? '')).filter((x) => x.trim()).join('；');
           if (itemsText.trim()) {
-            certCovered = itemsText.includes(task.item_code) || itemsText.includes(task.item_name);
-            if (!certCovered) certWarnings.push(`${assignee.name} 的上岗证未列明「${task.item_name}」，请确认授权范围`);
+            certCovered = certs.some((c) => staffCertificateCovers(c.items, task.item_code, task.item_name));
+            if (!certCovered) {
+              throw new BadRequestException(`${assignee.name} 的有效资质未明确授权「${task.item_name}（${task.item_code}）」；请补齐资质授权范围或更换检测人员`);
+            }
+          } else {
+            certWarnings.push(`${assignee.name} 的资质未维护授权项目范围，本次派工需人工核实`);
           }
         }
 
