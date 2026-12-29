@@ -618,6 +618,68 @@ CREATE INDEX IF NOT EXISTS idx_lims_cert_expire ON lims_staff_cert(tenant_id, ex
 CREATE INDEX IF NOT EXISTS idx_lims_customer_name ON lims_customer(tenant_id, name);
 CREATE INDEX IF NOT EXISTS idx_lims_vehicle_due ON lims_vehicle(tenant_id, inspection_due);
 
+-- 试剂 / 标准物质 / 耗材：主档 + 批次。评审要看"这一瓶什么时候过期、用在哪批样品"，
+-- 所以库存不放在主档上，而是按批次累加；领用单独留痕，不覆盖批次原始入库量。
+CREATE TABLE IF NOT EXISTS lims_reagent (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'reagent',      -- reagent 试剂 / standard 标准物质 / consumable 耗材
+  code TEXT,                                 -- 物料编号
+  name TEXT NOT NULL,
+  spec TEXT,                                 -- 规格 / 浓度
+  grade TEXT,                                -- 级别：优级纯 / 色谱纯 / 标准品
+  cas TEXT,
+  supplier TEXT,
+  catalog_no TEXT,
+  unit TEXT NOT NULL DEFAULT '瓶',
+  storage_cond TEXT,                         -- 保存条件
+  hazard TEXT,                               -- 危化品类别 / 警示
+  min_stock REAL DEFAULT 0,                  -- 低库存阈值（0=不预警）
+  location TEXT,
+  status TEXT NOT NULL DEFAULT '启用',        -- 启用 / 停用
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lims_reagent_batch (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  reagent_id TEXT NOT NULL,
+  batch_no TEXT NOT NULL,                    -- 厂家批号 / 内部批号
+  qty_in REAL NOT NULL DEFAULT 0,            -- 入库量（不随领用变化，用于核对）
+  qty_left REAL NOT NULL DEFAULT 0,          -- 当前剩余
+  unit TEXT,
+  produced_at TEXT,
+  expire_at TEXT,                            -- 有效期至；标准物质必填，耗材可空
+  opened_at TEXT,
+  coa_no TEXT,                               -- 证书 / COA 编号
+  status TEXT NOT NULL DEFAULT 'in_stock',   -- in_stock / depleted / quarantine / scrapped
+  location TEXT,
+  received_by TEXT,
+  received_at TEXT NOT NULL,
+  note TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+-- 领用流水：谁、何时、领多少、用在哪批样品/任务、用途。标准物质必须能倒查。
+CREATE TABLE IF NOT EXISTS lims_reagent_use (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  reagent_id TEXT NOT NULL,
+  batch_id TEXT NOT NULL,
+  qty REAL NOT NULL,
+  purpose TEXT,
+  sample_code TEXT,
+  actor TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_lims_reagent_kind ON lims_reagent(tenant_id, kind);
+CREATE INDEX IF NOT EXISTS idx_lims_reagent_batch_exp ON lims_reagent_batch(tenant_id, reagent_id, expire_at);
+CREATE INDEX IF NOT EXISTS idx_lims_reagent_use_batch ON lims_reagent_use(tenant_id, batch_id);
+
 -- 仪器数据导入：仪器导出的 CSV/Excel 不能直接进报告，必须先"解析成预览、人工核对、再确认写入"
 -- 所以一张表存两态：preview（解析完等人看）→ applied（已写入结果）/ discarded（放弃）
 CREATE TABLE IF NOT EXISTS lims_import (
@@ -687,6 +749,7 @@ export class LimsService implements OnModuleInit {
     this.seedStatic();
     this.ensureLabOrg();
     this.ensureResources();
+    this.ensureReagents();
     this.ensureCodeRules();
     this.seedDemo();
     this.seedSamplingPoints();
@@ -964,7 +1027,7 @@ export class LimsService implements OnModuleInit {
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
     const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:numbering', 'lims:numbering:update'];
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -3354,6 +3417,233 @@ export class LimsService implements OnModuleInit {
     return { ok: true, id: newId };
   }
 
+  // ── 试剂 / 标准物质 / 耗材：主档 + 批次 + 领用流水 ─────────────────
+  private readonly REAGENT_KIND_LABEL: Record<string, string> = {
+    reagent: '试剂', standard: '标准物质', consumable: '耗材',
+  };
+
+  private mapReagent(r: any, batches: any[]) {
+    const today = day();
+    const soonLimit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const live = batches.filter((b) => b.status === 'in_stock');
+    const stock = live.reduce((n, b) => n + Number(b.qty_left ?? 0), 0);
+    const qtyIn = batches.reduce((n, b) => n + Number(b.qty_in ?? 0), 0);
+    const expired = live.filter((b) => b.expire_at && String(b.expire_at).slice(0, 10) < today).length;
+    const soon = live.filter((b) => {
+      const d = b.expire_at ? String(b.expire_at).slice(0, 10) : '';
+      return d && d >= today && d <= soonLimit;
+    }).length;
+    const nearest = live
+      .map((b) => (b.expire_at ? String(b.expire_at).slice(0, 10) : ''))
+      .filter(Boolean)
+      .sort()[0] ?? null;
+    const minStock = Number(r.min_stock ?? 0);
+    return {
+      id: r.id, kind: r.kind, kindLabel: this.REAGENT_KIND_LABEL[r.kind] ?? r.kind,
+      code: r.code, name: r.name, spec: r.spec, grade: r.grade, cas: r.cas,
+      supplier: r.supplier, catalogNo: r.catalog_no, unit: r.unit || '瓶',
+      storageCond: r.storage_cond, hazard: r.hazard, minStock, location: r.location,
+      status: r.status, note: r.note,
+      stock: Math.round(stock * 1000) / 1000, qtyIn: Math.round(qtyIn * 1000) / 1000,
+      batchCount: live.length, totalBatches: batches.length,
+      expiredBatches: expired, soonBatches: soon,
+      nearestExpire: nearest,
+      expiryState: !nearest ? 'none' : nearest < today ? 'expired' : nearest <= soonLimit ? 'soon' : 'ok',
+      lowStock: minStock > 0 && stock <= minStock,
+      emptyStock: stock <= 0,
+      createdAt: r.created_at, updatedAt: r.updated_at,
+    };
+  }
+
+  listReagents(q: { keyword?: string; kind?: string; alert?: string }) {
+    const where = ['tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.kind && this.REAGENT_KIND_LABEL[q.kind]) { where.push('kind = ?'); params.push(q.kind); }
+    const kw = String(q.keyword ?? '').trim();
+    if (kw) {
+      where.push('(code LIKE ? OR name LIKE ? OR spec LIKE ? OR supplier LIKE ? OR cas LIKE ?)');
+      for (let i = 0; i < 5; i++) params.push(`%${kw}%`);
+    }
+    const masters = this.db.all<any>(
+      `SELECT * FROM lims_reagent WHERE ${where.join(' AND ')} ORDER BY status, name`, ...params,
+    );
+    const allBatches = this.db.all<any>(
+      'SELECT * FROM lims_reagent_batch WHERE tenant_id = ? ORDER BY expire_at', TENANT,
+    );
+    const byReagent = new Map<string, any[]>();
+    for (const b of allBatches) {
+      const arr = byReagent.get(b.reagent_id) ?? [];
+      arr.push(b);
+      byReagent.set(b.reagent_id, arr);
+    }
+    const all = masters.map((r) => this.mapReagent(r, byReagent.get(r.id) ?? []));
+    // 预警角标始终按全量算，切到"只看临期"时顶栏数字不会跟着缩水
+    const summary = {
+      total: all.length,
+      reagents: all.filter((r) => r.kind === 'reagent').length,
+      standards: all.filter((r) => r.kind === 'standard').length,
+      consumables: all.filter((r) => r.kind === 'consumable').length,
+      expiredBatches: all.reduce((n, r) => n + r.expiredBatches, 0),
+      soonBatches: all.reduce((n, r) => n + r.soonBatches, 0),
+      lowStock: all.filter((r) => r.lowStock).length,
+      emptyStock: all.filter((r) => r.emptyStock).length,
+    };
+    let rows = all;
+    const alert = String(q.alert ?? '').trim();
+    if (alert === 'expired') rows = all.filter((r) => r.expiredBatches > 0);
+    else if (alert === 'soon') rows = all.filter((r) => r.soonBatches > 0);
+    else if (alert === 'low') rows = all.filter((r) => r.lowStock);
+    else if (alert === 'empty') rows = all.filter((r) => r.emptyStock);
+    return { rows, summary, alert };
+  }
+
+  reagentDetail(id: string) {
+    const r = this.db.get<any>('SELECT * FROM lims_reagent WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!r) throw new NotFoundException('物料不存在');
+    const batches = this.db.all<any>(
+      'SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND reagent_id = ? ORDER BY expire_at, created_at', TENANT, id,
+    );
+    const today = day();
+    const soonLimit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const mapped = batches.map((b) => {
+      const exp = b.expire_at ? String(b.expire_at).slice(0, 10) : null;
+      return {
+        id: b.id, batchNo: b.batch_no, qtyIn: Number(b.qty_in), qtyLeft: Number(b.qty_left), unit: b.unit,
+        producedAt: b.produced_at, expireAt: exp, openedAt: b.opened_at, coaNo: b.coa_no,
+        status: b.status, location: b.location, receivedBy: b.received_by, receivedAt: b.received_at, note: b.note,
+        expiryState: !exp ? 'none' : exp < today ? 'expired' : exp <= soonLimit ? 'soon' : 'ok',
+      };
+    });
+    const uses = this.db.all<any>(
+      `SELECT u.*, b.batch_no FROM lims_reagent_use u JOIN lims_reagent_batch b ON b.id = u.batch_id
+       WHERE u.tenant_id = ? AND u.reagent_id = ? ORDER BY u.created_at DESC LIMIT 30`, TENANT, id,
+    ).map((u) => ({
+      id: u.id, batchNo: u.batch_no, qty: Number(u.qty), purpose: u.purpose,
+      sampleCode: u.sample_code, actor: u.actor, createdAt: u.created_at,
+    }));
+    return { reagent: this.mapReagent(r, batches), batches: mapped, uses };
+  }
+
+  upsertReagent(id: string | null, body: any, actor: { account?: string; name?: string }) {
+    const existing = id
+      ? this.db.get<any>('SELECT * FROM lims_reagent WHERE tenant_id = ? AND id = ?', TENANT, id)
+      : null;
+    if (id && !existing) throw new NotFoundException('物料不存在');
+    const pick = (camel: string, snake: string, fallback: string | null = null) => {
+      if (body && Object.prototype.hasOwnProperty.call(body, camel) && body[camel] !== undefined) {
+        const v = String(body[camel] ?? '').trim();
+        return v || fallback;
+      }
+      return existing ? (existing[snake] != null ? existing[snake] : fallback) : fallback;
+    };
+    const kind = pick('kind', 'kind', 'reagent') as string;
+    if (!this.REAGENT_KIND_LABEL[kind]) throw new BadRequestException('物料类型只能是试剂 / 标准物质 / 耗材');
+    const name = pick('name', 'name');
+    if (!name) throw new BadRequestException('物料名称必填');
+    const minStock = Number(pick('minStock', 'min_stock', '0') ?? 0);
+    if (!Number.isFinite(minStock) || minStock < 0) throw new BadRequestException('低库存阈值必须是非负数字');
+    const vals = [
+      kind, pick('code', 'code'), name, pick('spec', 'spec'), pick('grade', 'grade'), pick('cas', 'cas'),
+      pick('supplier', 'supplier'), pick('catalogNo', 'catalog_no'), pick('unit', 'unit', '瓶') || '瓶',
+      pick('storageCond', 'storage_cond'), pick('hazard', 'hazard'), minStock,
+      pick('location', 'location'), pick('status', 'status', '启用') || '启用', pick('note', 'note'),
+    ];
+    const t = now();
+    if (existing) {
+      this.db.run(
+        `UPDATE lims_reagent SET kind=?, code=?, name=?, spec=?, grade=?, cas=?, supplier=?, catalog_no=?,
+           unit=?, storage_cond=?, hazard=?, min_stock=?, location=?, status=?, note=?, updated_at=?
+         WHERE tenant_id=? AND id=?`,
+        ...vals, t, TENANT, id,
+      );
+      this.audit('reagent', id!, 'reagent.update', { name, kind, minStock }, actor?.account ?? '-');
+      return { ok: true, id };
+    }
+    const newId = `rg-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      `INSERT INTO lims_reagent (id, tenant_id, kind, code, name, spec, grade, cas, supplier, catalog_no, unit,
+         storage_cond, hazard, min_stock, location, status, note, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      newId, TENANT, ...vals, t, t,
+    );
+    this.audit('reagent', newId, 'reagent.create', { name, kind, minStock }, actor?.account ?? '-');
+    return { ok: true, id: newId };
+  }
+
+  addReagentBatch(reagentId: string, body: any, actor: { account?: string; name?: string }) {
+    const r = this.db.get<any>('SELECT * FROM lims_reagent WHERE tenant_id = ? AND id = ?', TENANT, reagentId);
+    if (!r) throw new NotFoundException('物料不存在');
+    if (r.status === '停用') throw new BadRequestException('物料已停用，不能入库');
+    const batchNo = String(body?.batchNo ?? '').trim();
+    if (!batchNo) throw new BadRequestException('批号必填');
+    const qty = Number(body?.qtyIn ?? body?.qty ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('入库量必须大于 0');
+    const expireAt = String(body?.expireAt ?? '').trim() || null;
+    if (expireAt && !/^\d{4}-\d{2}-\d{2}$/.test(expireAt)) throw new BadRequestException('有效期格式应为 YYYY-MM-DD');
+    if (r.kind === 'standard' && !expireAt) throw new BadRequestException('标准物质必须填有效期');
+    const dup = this.db.get<any>(
+      'SELECT id FROM lims_reagent_batch WHERE tenant_id = ? AND reagent_id = ? AND batch_no = ?', TENANT, reagentId, batchNo,
+    );
+    if (dup) throw new BadRequestException('该物料下已有相同批号，请核对后再入库');
+    const t = now();
+    const newId = `rb-${randomUUID().slice(0, 8)}`;
+    this.db.run(
+      `INSERT INTO lims_reagent_batch (id, tenant_id, reagent_id, batch_no, qty_in, qty_left, unit, produced_at,
+         expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      newId, TENANT, reagentId, batchNo, qty, qty, String(body?.unit ?? r.unit ?? '瓶'),
+      String(body?.producedAt ?? '').trim() || null, expireAt, String(body?.coaNo ?? '').trim() || null,
+      'in_stock', String(body?.location ?? '').trim() || r.location || null,
+      actor?.name ?? actor?.account ?? '-', t, String(body?.note ?? '').trim() || null, t, t,
+    );
+    this.audit('reagent_batch', newId, 'reagent.batch_in', { reagentId, name: r.name, batchNo, qty, expireAt }, actor?.account ?? '-');
+    return { ok: true, id: newId };
+  }
+
+  consumeReagentBatch(batchId: string, body: any, actor: { account?: string; name?: string }) {
+    const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
+    if (!b) throw new NotFoundException('批次不存在');
+    if (b.status !== 'in_stock') throw new BadRequestException('该批次已停用或已耗尽，不能领用');
+    const today = day();
+    if (b.expire_at && String(b.expire_at).slice(0, 10) < today) throw new BadRequestException('该批次已过期，不能领用');
+    const qty = Number(body?.qty ?? 0);
+    if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('领用量必须大于 0');
+    if (qty > Number(b.qty_left)) throw new BadRequestException(`领用量超过剩余库存（剩余 ${b.qty_left}）`);
+    const purpose = String(body?.purpose ?? '').trim();
+    if (!purpose) throw new BadRequestException('领用用途必填，便于追溯用在哪批样品');
+    const left = Math.round((Number(b.qty_left) - qty) * 1000) / 1000;
+    const t = now();
+    this.db.run(
+      'UPDATE lims_reagent_batch SET qty_left = ?, status = ?, opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE tenant_id = ? AND id = ?',
+      left, left <= 0 ? 'depleted' : 'in_stock', t, t, TENANT, batchId,
+    );
+    const useId = `ru-${randomUUID().slice(0, 8)}`;
+    const sampleCode = String(body?.sampleCode ?? '').trim() || null;
+    this.db.run(
+      `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, actor, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+      useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, actor?.account ?? '-', t,
+    );
+    this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode }, actor?.account ?? '-');
+    return { ok: true, id: useId, left };
+  }
+
+  patchReagentBatch(batchId: string, body: any, actor: { account?: string; name?: string }) {
+    const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
+    if (!b) throw new NotFoundException('批次不存在');
+    const status = String(body?.status ?? '').trim();
+    if (!['quarantine', 'scrapped', 'in_stock'].includes(status)) throw new BadRequestException('批次状态只能是隔离 / 报废 / 恢复可用');
+    const note = String(body?.note ?? '').trim();
+    if (status !== 'in_stock' && !note) throw new BadRequestException('隔离或报废必须填写原因');
+    const t = now();
+    this.db.run(
+      'UPDATE lims_reagent_batch SET status = ?, note = COALESCE(?, note), updated_at = ? WHERE tenant_id = ? AND id = ?',
+      status, note || null, t, TENANT, batchId,
+    );
+    this.audit('reagent_batch', batchId, 'reagent.batch_status', { from: b.status, to: status, note }, actor?.account ?? '-');
+    return { ok: true };
+  }
+
   /** 演示台账：对标第三方环境实验室常见设备/人员/客户，空库才灌，不覆盖客户改过的数据 */
   private ensureResources(): void {
     const t = now();
@@ -3396,6 +3686,74 @@ export class LimsService implements OnModuleInit {
       { name: '华能北京热电有限责任公司', shortName: '华能热电', industry: '电力/热力', level: 'B', salesperson: '周敏', contact: '赵工', phone: '13700000077', address: '北京市朝阳区王四营路 1 号', invoiceTitle: '华能北京热电有限责任公司', taxNo: '91110000MA00HN003Z', status: '合作中' },
       { name: '北京国贸物业管理有限公司', shortName: '国贸物业', industry: '商业物业', level: 'C', salesperson: '周敏', contact: '孙经理', phone: '13600000088', address: '北京市朝阳区建国门外大街 1 号', status: '合作中' },
     ]);
+  }
+
+  /** 试剂/标准物质演示数据：含临期、过期、低库存三种典型状态，空库才灌 */
+  private ensureReagents(): void {
+    const c = this.db.get<{ c: number }>('SELECT COUNT(*) AS c FROM lims_reagent WHERE tenant_id = ?', TENANT);
+    if (c && c.c > 0) return;
+    const t = now();
+    const d = (offset: number) => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+    const items: Array<{ m: any; batches: any[] }> = [
+      {
+        m: { kind: 'reagent', code: 'SJ-001', name: '重铬酸钾标准溶液', spec: '0.2500 mol/L', grade: '基准试剂', cas: '7778-50-9', supplier: '国药集团化学试剂', catalogNo: '10012018', unit: '瓶', storageCond: '常温避光', hazard: '氧化性/有毒', minStock: 2, location: '试剂柜 A-01', status: '启用' },
+        batches: [
+          { batchNo: '20260712-A', qty: 4, expire: d(120), coa: 'COA-2026-0712-A' },
+          { batchNo: '20250630-B', qty: 1, expire: d(-15), coa: 'COA-2025-0630-B' },
+        ],
+      },
+      {
+        m: { kind: 'standards', code: 'BZ-002', name: 'COD 标准溶液', spec: '500 mg/L', grade: '有证标准物质', supplier: '生态环境部标准样品研究所', catalogNo: 'GSB 07-3161-2014', unit: '支', storageCond: '2–8℃ 冷藏', hazard: '腐蚀性', minStock: 3, location: '标物冰箱 R-02', status: '启用' },
+        batches: [
+          { batchNo: 'GSB3161-2601', qty: 2, expire: d(18), coa: '证书 3161-2601' },
+        ],
+      },
+      {
+        m: { kind: 'reagent', code: 'SJ-014', name: '纳氏试剂', spec: '分析纯 500mL', grade: '分析纯', supplier: '天津科密欧化学试剂', unit: '瓶', storageCond: '常温避光', hazard: '剧毒（汞）', minStock: 1, location: '危化品柜 B-03', status: '启用' },
+        batches: [
+          { batchNo: 'KM-20260901', qty: 1, expire: d(200), coa: 'COA-260901' },
+        ],
+      },
+      {
+        m: { kind: 'standard', code: 'BZ-006', name: '氨氮标准贮备液', spec: '1000 mg/L', grade: '有证标准物质', supplier: '中国计量科学研究院', unit: '支', storageCond: '2–8℃ 冷藏', minStock: 2, location: '标物冰箱 R-01', status: '启用' },
+        batches: [
+          { batchNo: 'NIM-2605-11', qty: 1, expire: d(60), coa: 'NIM-Cert-2605' },
+        ],
+      },
+      {
+        m: { kind: 'consumable', code: 'HC-021', name: '0.45μm 水系滤膜', spec: '直径 47mm，50 片/盒', grade: '色谱级', supplier: '安谱实验科技', unit: '盒', storageCond: '干燥常温', minStock: 5, location: '耗材架 C-02', status: '启用' },
+        batches: [
+          { batchNo: 'AP-260810', qty: 12, expire: '', coa: '' },
+          { batchNo: 'AP-260415', qty: 3, expire: '', coa: '' },
+        ],
+      },
+      {
+        m: { kind: 'consumable', code: 'HC-033', name: '一次性无菌采样瓶', spec: '500mL 螺旋盖', grade: '灭菌', supplier: '海门实验器材', unit: '箱', storageCond: '常温干燥', minStock: 10, location: '耗材架 C-05', status: '启用' },
+        batches: [
+          { batchNo: 'HM-260901', qty: 6, expire: '', coa: '' },
+        ],
+      },
+    ];
+    for (const it of items) {
+      const id = `rg-seed-${randomUUID().slice(0, 8)}`;
+      const m = it.m;
+      this.db.run(
+        `INSERT INTO lims_reagent (id, tenant_id, kind, code, name, spec, grade, cas, supplier, catalog_no, unit,
+           storage_cond, hazard, min_stock, location, status, note, created_at, updated_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        id, TENANT, m.kind === 'standards' ? 'standard' : m.kind, m.code, m.name, m.spec, m.grade, m.cas ?? null,
+        m.supplier, m.catalogNo ?? null, m.unit, m.storageCond, m.hazard ?? null, m.minStock, m.location, m.status, null, t, t,
+      );
+      for (const b of it.batches) {
+        this.db.run(
+          `INSERT INTO lims_reagent_batch (id, tenant_id, reagent_id, batch_no, qty_in, qty_left, unit, produced_at,
+             expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          `rb-seed-${randomUUID().slice(0, 8)}`, TENANT, id, b.batchNo, b.qty, b.qty, m.unit, null,
+          b.expire || null, b.coa || null, 'in_stock', m.location, '王建国', t, null, t, t,
+        );
+      }
+    }
   }
 
   // ── 现场派工 ────────────────────────────────────────────────

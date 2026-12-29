@@ -55,6 +55,7 @@ const router = createRouter({
         { path: 'lims/resources', name: 'admin-lims-resources', component: () => import('./views/admin/AdminLimsResources.vue'), meta: { title: '资源台账' } },
         { path: 'lims/master-import', name: 'admin-lims-master-import', component: () => import('./views/admin/AdminLimsMasterImport.vue'), meta: { title: '基础资料导入' } },
         { path: 'lims/numbering', name: 'admin-lims-numbering', component: () => import('./views/admin/AdminLimsNumbering.vue'), meta: { title: '编号规则' } },
+        { path: 'lims/reagents', name: 'admin-lims-reagents', component: () => import('./views/admin/AdminLimsReagents.vue'), meta: { title: '试剂耗材' } },
         { path: 'lims/entrusts/:id/print', name: 'admin-lims-entrust-print', component: () => import('./views/admin/AdminLimsEntrustPrint.vue'), meta: { title: '委托单据' } },
         { path: 'video/cameras', name: 'admin-video-cameras', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频点位' } },
         { path: 'video/events', name: 'admin-video-events', component: () => import('./views/admin/AdminVideoPage.vue'), meta: { title: '视频事件' } },

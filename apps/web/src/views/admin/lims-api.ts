@@ -696,6 +696,59 @@ export const limsResourceApi = {
     req<{ ok: boolean; id: string }>(`/api/admin/lims/resources/${kind}/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
 };
 
+// ── 试剂 / 标准物质 / 耗材 ──────────────────────────────────
+export type ReagentKind = 'reagent' | 'standard' | 'consumable';
+export interface ReagentRow {
+  id: string; kind: ReagentKind; kindLabel: string;
+  code: string | null; name: string; spec: string | null; grade: string | null; cas: string | null;
+  supplier: string | null; catalogNo: string | null; unit: string;
+  storageCond: string | null; hazard: string | null; minStock: number; location: string | null;
+  status: string; note: string | null;
+  stock: number; qtyIn: number; batchCount: number; totalBatches: number;
+  expiredBatches: number; soonBatches: number; nearestExpire: string | null;
+  expiryState: 'ok' | 'soon' | 'expired' | 'none';
+  lowStock: boolean; emptyStock: boolean;
+  createdAt: string; updatedAt: string;
+}
+export interface ReagentBatch {
+  id: string; batchNo: string; qtyIn: number; qtyLeft: number; unit: string | null;
+  producedAt: string | null; expireAt: string | null; openedAt: string | null; coaNo: string | null;
+  status: 'in_stock' | 'depleted' | 'quarantine' | 'scrapped';
+  location: string | null; receivedBy: string | null; receivedAt: string; note: string | null;
+  expiryState: 'ok' | 'soon' | 'expired' | 'none';
+}
+export interface ReagentUse {
+  id: string; batchNo: string; qty: number; purpose: string | null; sampleCode: string | null;
+  actor: string | null; createdAt: string;
+}
+export interface ReagentDetail { reagent: ReagentRow; batches: ReagentBatch[]; uses: ReagentUse[] }
+export interface ReagentSummary {
+  total: number; reagents: number; standards: number; consumables: number;
+  expiredBatches: number; soonBatches: number; lowStock: number; emptyStock: number;
+}
+
+export const limsReagentApi = {
+  list: (q: { keyword?: string; kind?: string; alert?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.keyword?.trim()) p.set('keyword', q.keyword.trim());
+    if (q.kind) p.set('kind', q.kind);
+    if (q.alert) p.set('alert', q.alert);
+    const qs = p.toString();
+    return req<{ rows: ReagentRow[]; summary: ReagentSummary; alert: string }>(`/api/admin/lims/reagents${qs ? `?${qs}` : ''}`);
+  },
+  detail: (id: string) => req<ReagentDetail>(`/api/admin/lims/reagents/${id}`),
+  create: (body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>('/api/admin/lims/reagents', { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>(`/api/admin/lims/reagents/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  addBatch: (id: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string }>(`/api/admin/lims/reagents/${id}/batches`, { method: 'POST', body: JSON.stringify(body) }),
+  consume: (batchId: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean; id: string; left: number }>(`/api/admin/lims/reagents/batches/${batchId}/consume`, { method: 'POST', body: JSON.stringify(body) }),
+  patchBatch: (batchId: string, body: Record<string, unknown>) =>
+    req<{ ok: boolean }>(`/api/admin/lims/reagents/batches/${batchId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+};
+
 // ── 编号规则（委托单号 / 样品编号 / 报告编号）────────────────
 export interface CodeSegment { type: 'text' | 'date' | 'seq'; value?: string; format?: string }
 export interface CodeRule {

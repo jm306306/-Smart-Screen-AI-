@@ -425,6 +425,43 @@ export class LimsController {
     return this.lims.toggleStandard(id, this.who(req));
   }
 
+  // ── 试剂 / 标准物质 / 耗材：主档、批次、出入库 ──────────────
+  // 只认会话主体；入库/领用/隔离都写审计，库存由批次汇总而不是主档上改数字。
+  @Get('reagents')
+  listReagents(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listReagents({ keyword: q.keyword, kind: q.kind, alert: q.alert });
+  }
+
+  @Post('reagents/batches/:id/consume')
+  consumeReagent(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.consumeReagentBatch(id, body, this.who(req));
+  }
+
+  @Patch('reagents/batches/:id')
+  patchReagentBatch(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.patchReagentBatch(id, body, this.who(req));
+  }
+
+  @Get('reagents/:id')
+  reagentDetail(@Param('id') id: string) {
+    return this.lims.reagentDetail(id);
+  }
+
+  @Post('reagents')
+  createReagent(@Body() body: any, @Req() req: any) {
+    return this.lims.upsertReagent(null, body, this.who(req));
+  }
+
+  @Patch('reagents/:id')
+  updateReagent(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.upsertReagent(id, body, this.who(req));
+  }
+
+  @Post('reagents/:id/batches')
+  addReagentBatch(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.addReagentBatch(id, body, this.who(req));
+  }
+
   // ── 资源台账：仪器 / 人员资质 / 客户 ────────────────────────
   // 写操作同样只认会话主体，service 内按字段白名单落库并写审计。
   @Get('resources/:kind')

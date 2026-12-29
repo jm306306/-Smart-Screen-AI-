@@ -85,6 +85,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/standards$/, 'lims:standard'],
   ['PATCH', /^\/api\/admin\/lims\/standards\/[^/]+$/, 'lims:standard'],
   ['POST', /^\/api\/admin\/lims\/standards\/[^/]+\/toggle$/, 'lims:standard'],
+  // 试剂 / 标准物质 / 耗材：看账本用 resource，入库/领用/隔离会动物料和库存，单独收口到 resource:update
+  ['GET', /^\/api\/admin\/lims\/reagents/, 'lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/reagents/, 'lims:resource:update'],
+  ['PATCH', /^\/api\/admin\/lims\/reagents/, 'lims:resource:update'],
   // 资源台账（仪器/人员资质/客户）：查看与维护都要求 lims:resource，普通检测员不开放客户发票信息
   ['GET', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],
   ['POST', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],

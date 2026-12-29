@@ -20,7 +20,7 @@ export interface FieldDef {
   ellipsis?: boolean;
 }
 
-export type ActionKey = 'ack' | 'dispatch' | 'close' | 'suppress' | 'export' | 'preview' | 'playback';
+export type ActionKey = 'ack' | 'dispatch' | 'close' | 'suppress' | 'export' | 'preview' | 'playback' | 'reagent-manage';
 
 export interface ActionDef {
   key: ActionKey;
@@ -641,6 +641,7 @@ export const LIMS_DOMAIN: DomainDef = {
     { key: 'lims-quality', title: '质量与环境', path: '/admin/lims/quality', icon: 'shield', perm: 'lims:env', group: '检测实验室' },
     { key: 'lims-audit', title: '审计与签名', path: '/admin/lims/audit', icon: 'shield', perm: 'lims:audit', group: '检测实验室' },
     { key: 'lims-resources', title: '资源台账', path: '/admin/lims/resources', icon: 'database', perm: 'lims:resource', group: '资源管理' },
+    { key: 'lims-reagents', title: '试剂耗材', path: '/admin/lims/reagents', icon: 'flask', perm: 'lims:resource', group: '资源管理' },
     { key: 'lims-master-import', title: '基础资料导入', path: '/admin/lims/master-import', icon: 'file', perm: 'lims:resource:import', group: '资源管理' },
     { key: 'lims-numbering', title: '编号规则', path: '/admin/lims/numbering', icon: 'config', perm: 'lims:numbering', group: '资源管理' },
   ],
@@ -658,7 +659,9 @@ export const LIMS_DOMAIN: DomainDef = {
       ],
     },
   ],
-  actions: [],
+  actions: [
+    { key: 'reagent-manage', label: '试剂耗材入库/领用', perm: 'lims:resource:update' },
+  ],
   workflow: [],
   help: [
     { title: '一条检测数据要走几步', steps: [

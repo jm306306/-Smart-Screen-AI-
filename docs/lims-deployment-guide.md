@@ -211,6 +211,33 @@
 
 踩坑记录：页签恢复逻辑必须在 `tabs` 与 `loadTabs` 定义之后执行，否则 setup 阶段命中 TDZ 直接白屏（`Cannot access 'tabs' before initialization`）；明细区不要复用任务抽屉的深色 `.kv` 类，改独立 `.dkv`，否则浅色主题下灰底黑字不可读。
 
+#### 4.2.7 试剂 / 标准物质 / 耗材：批次账与出入库（2026-12-29 P0）
+
+评审看"料"这一本账时，问的不是"有没有试剂列表"，而是"这瓶什么时候过期、还剩多少、上次用在哪批样品"。所以库存不写在主档上，主档只存物料属性，库存和效期全部落在批次上，领用单独记流水。
+
+三张表：
+
+- `lims_reagent`：物料主档（`kind=reagent|standard|consumable`、编号、名称、规格、级别、CAS、供应商、目录号、单位、保存条件、危化警示、安全库存、存放位置、启停状态）。
+- `lims_reagent_batch`：批次（批号、入库量 `qty_in`、剩余 `qty_left`、生产/有效期、开封时间、证书 COA 编号、状态 `in_stock|depleted|quarantine|scrapped`、入库人与时间）。
+- `lims_reagent_use`：领用流水（批次、数量、用途、关联样品编号、领用人、时间）。
+
+接口：
+
+- `GET /api/admin/lims/reagents?keyword=&kind=&alert=`：列表返回每项库存合计、在库批次数、过期/临期批次数、最近效期、低库存与已用完标记；`summary` 始终按全量算，切"只看临期"时顶栏数字不缩水。
+- `GET /api/admin/lims/reagents/:id`：主档 + 批次（带 `expiryState`）+ 最近 30 条领用流水。
+- `POST /api/admin/lims/reagents`、`PATCH /api/admin/lims/reagents/:id`：建/改主档，名称必填、安全库存必须非负。
+- `POST /api/admin/lims/reagents/:id/batches`：入库，批号必填且同物料下不可重复，入库量 > 0；标准物质必须填有效期。
+- `POST /api/admin/lims/reagents/batches/:id/consume`：领用，校验批次在库、未过期、数量不超过剩余，用途必填；扣减后为 0 自动置 `depleted`，同时写流水与审计。
+- `PATCH /api/admin/lims/reagents/batches/:id`：隔离 / 报废 / 恢复可用，隔离和报废必须填原因。
+
+权限与审计：读（列表/明细）走 `lims:resource`，写（建改、入库、领用、隔离报废）走新增的 `lims:resource:update`，默认只给实验室主管/管理角色；动作分别写 `reagent.create`、`reagent.update`、`reagent.batch_in`、`reagent.consume`、`reagent.batch_status`，`reagent.consume` 的 detail 含扣减前后数量、用途和样品编号。菜单在"资源管理 → 试剂耗材"。
+
+口径说明：过期批次仍保留在账上（状态 `in_stock` 但展示"已过期"），不计入可用库存也不允许领用，等走报废流程；这与评审"过期物料要能看见、要有处置记录"的要求一致，不做静默删除。
+
+2026-12-29 Mac 本地实测：演示库 6 项物料共 8 个批次，其中 1 个过期、1 个 18 天内到期、5 项低于安全库存；`lab01` 调入库返回 `403`，`lab03` 建"总磷标准溶液"成功；标准物质不填有效期返回 `400`；正常入库 `3 支` 后领用 `99` 返回 `400`、缺用途返回 `400`、领用 `1.5 支` 成功且明细剩余为 `1.5`、领用流水 1 条；批次过期后"领用"按钮禁用、状态显示"已过期"。浏览器实测列表 7 行、左树 8 个分组计数与列表一致、"有过期批次"过滤为 1 行、批次抽屉正常渲染，控制台零报错，`vue-tsc --noEmit` 与 `vite build` 通过。
+
+**客户迁移口径**：老系统的试剂台账如果只有"当前库存"没有批次，导入时按"一个物料一个期初批次"落库（批号填 `期初-迁移`，有效期按客户提供的最早到期日），后续再按真实批次入库；领用流水从迁移时点开始记，历史领用不补造。
+
 ### 4.3 什么时候必须换 PostgreSQL（当前**未实现**）
 
 **先说清楚**：`SSAI_DB_DRIVER=postgres` 目前只影响"部署自检"的显示（会显示"postgres · 已配置"并判绿），**代码里没有 PG 驱动**。真正切库要改 `DatabaseService` 的实现。这一点必须在报价/交付时说清楚，不能拿环境变量当承诺。
