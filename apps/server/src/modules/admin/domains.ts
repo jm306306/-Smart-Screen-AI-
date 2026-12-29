@@ -750,7 +750,7 @@ export const LIMS_MENU_CATALOG: LimsMenuCatalogItem[] = [
       { key: 'source-review', title: '数据来源审查', status: 'partial', purpose: '审查手工录入、仪器导入、接口同步的数据来源', closeLoop: '来源确认 → 数据锁定 → 报告引用' },
       { key: 'subcontract-result', title: '分包结果录入', status: 'planned', purpose: '登记外部实验室分包项目、报告和资质', closeLoop: '分包审批 → 结果录入 → 资质和附件归档' },
       { key: 'instrument-capture', title: '诺图采集', status: 'planned', purpose: '接入仪器或采集终端自动读取数据', closeLoop: '采集 → 映射 → 校验 → 写入任务' },
-      { key: 'curve', title: '曲线管理', status: 'planned', purpose: '维护标准曲线、有效期、相关系数和适用项目', closeLoop: '曲线审核 → 结果计算 → 原始记录引用' },
+      { key: 'curve', title: '曲线管理', status: 'ready', purpose: '维护标准曲线、有效期、相关系数和适用项目', closeLoop: '曲线审核 → 结果计算 → 原始记录引用' },
       { key: 'comparison', title: '比对项目', status: 'planned', purpose: '管理能力验证、比对样和外部比对结果', closeLoop: '比对任务 → 结果审核 → 报告编制' },
     ],
   },
