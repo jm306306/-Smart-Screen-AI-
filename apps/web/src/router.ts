@@ -51,6 +51,7 @@ const router = createRouter({
         { path: 'lims/jobs', name: 'admin-lims-jobs', component: () => import('./views/admin/AdminLimsJobs.vue'), meta: { title: '现场派工' } },
         { path: 'lims/import', name: 'admin-lims-import', component: () => import('./views/admin/AdminLimsImport.vue'), meta: { title: '数据导入' } },
         { path: 'lims/quality', name: 'admin-lims-quality', component: () => import('./views/admin/AdminLimsQuality.vue'), meta: { title: '质量与环境' } },
+        { path: 'lims/curves', name: 'admin-lims-curves', component: () => import('./views/admin/AdminLimsCurves.vue'), meta: { title: '标准曲线' } },
         { path: 'lims/audit', name: 'admin-lims-audit', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '审计与签名' } },
         { path: 'lims/resources', name: 'admin-lims-resources', component: () => import('./views/admin/AdminLimsResources.vue'), meta: { title: '资源台账' } },
         { path: 'lims/master-import', name: 'admin-lims-master-import', component: () => import('./views/admin/AdminLimsMasterImport.vue'), meta: { title: '基础资料导入' } },

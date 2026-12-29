@@ -323,7 +323,7 @@ export const limsApi = {
     req<{ total: number; pass: number; fail: number; fails: QcRow[] }>(
       `/api/admin/lims/qc/summary${entrustId ? `?entrustId=${encodeURIComponent(entrustId)}` : ''}`,
     ),
-  createQc: (body: { taskId: string; kind: string; data: Record<string, number> }) =>
+  createQc: (body: { taskId: string; kind: string; data: Record<string, unknown> }) =>
     req<{ id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
       '/api/admin/lims/qc', { method: 'POST', body: JSON.stringify(body) },
     ),
@@ -747,6 +747,62 @@ export const limsReagentApi = {
     req<{ ok: boolean; id: string; left: number }>(`/api/admin/lims/reagents/batches/${batchId}/consume`, { method: 'POST', body: JSON.stringify(body) }),
   patchBatch: (batchId: string, body: Record<string, unknown>) =>
     req<{ ok: boolean }>(`/api/admin/lims/reagents/batches/${batchId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+};
+
+
+// ── 标准曲线（多点拟合）────────────────────────────────────────
+export interface CurvePoint { level: string; x: number; y: number }
+export interface CurveResidual { level: string; x: number; y: number; fitted: number; residual: number }
+export interface CurveRow {
+  id: string; code: string; name: string | null; itemId: string;
+  itemName: string; itemUnit: string; unit: string; decimals: number;
+  pointCount: number; fit: 'linear' | 'linear_1x'; fitLabel: string;
+  slope: number; intercept: number; r: number; r2: number; eq: string;
+  xMin: number; xMax: number;
+  status: 'draft' | 'active' | 'retired'; statusLabel: string;
+  instrument: string | null; reagentBatch: string | null; operator: string | null;
+  preparedAt: string | null; expiresAt: string | null; daysLeft: number | null;
+  isExpired: boolean; note: string | null; createdBy: string; createdAt: string; updatedAt: string;
+}
+export interface CurveDetail extends CurveRow {
+  points: CurvePoint[]; residuals: CurveResidual[]; canActivate: boolean;
+  lod?: number | null;
+}
+export interface CurveMeta {
+  items: Array<{ id: string; name: string; unit: string; decimals: number; lod: number | null; label: string }>;
+  fits: Array<{ key: 'linear' | 'linear_1x'; label: string; hint: string }>;
+  minPoints: number; minR: number; canManage: boolean;
+  summary: { total: number; active: number; draft: number };
+}
+export interface CurveApplyResult {
+  curveCode: string; eq: string; r: number; unit: string; decimals: number;
+  range: [number, number];
+  results: Array<{ response: number; concentration: number; inRange: boolean; belowZero: boolean }>;
+  notice: string;
+}
+
+export const limsCurveApi = {
+  meta: () => req<CurveMeta>('/api/admin/lims/curves/meta'),
+  list: (q: { itemId?: string; status?: string; keyword?: string; limit?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.itemId) p.set('itemId', q.itemId);
+    if (q.status) p.set('status', q.status);
+    if (q.keyword?.trim()) p.set('keyword', q.keyword.trim());
+    if (q.limit) p.set('limit', q.limit);
+    return req<{ rows: CurveRow[]; summary: { total: number; active: number; draft: number; retired: number; expiring: number; expired: number; lowR: number } }>(
+      `/api/admin/lims/curves${p.toString() ? `?${p}` : ''}`,
+    );
+  },
+  detail: (id: string) => req<CurveDetail>(`/api/admin/lims/curves/${id}`),
+  create: (body: Record<string, unknown>) =>
+    req<CurveDetail>('/api/admin/lims/curves', { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: Record<string, unknown>) =>
+    req<CurveDetail>(`/api/admin/lims/curves/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  activate: (id: string) => req<CurveDetail>(`/api/admin/lims/curves/${id}/activate`, { method: 'POST' }),
+  retire: (id: string, reason?: string) =>
+    req<CurveDetail>(`/api/admin/lims/curves/${id}/retire`, { method: 'POST', body: JSON.stringify({ reason: reason ?? '' }) }),
+  apply: (id: string, responses: number[]) =>
+    req<CurveApplyResult>(`/api/admin/lims/curves/${id}/apply`, { method: 'POST', body: JSON.stringify({ responses }) }),
 };
 
 // ── 编号规则（委托单号 / 样品编号 / 报告编号）────────────────

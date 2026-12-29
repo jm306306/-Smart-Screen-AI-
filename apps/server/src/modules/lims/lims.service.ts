@@ -121,6 +121,64 @@ export const QC_RULES = {
   blankLimitRatio: 0.1,
 };
 
+/** 标准曲线的一个浓度点：x=浓度，y=仪器响应值 */
+export type CurvePoint = { level?: string; x: number; y: number };
+
+/**
+ * 多点线性拟合（最小二乘）。
+ * - linear：普通最小二乘
+ * - linear_1x：1/x 加权，低浓度点权重更大（痕量分析常用，避免高点把低点"吃掉"）
+ * r 用未加权皮尔逊相关系数，和评审手上那把尺子一致；r² 直接由 r 平方得到。
+ */
+export function fitCurve(points: CurvePoint[], mode: 'linear' | 'linear_1x' = 'linear') {
+  const pts = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
+  if (pts.length < 3) throw new BadRequestException('标准曲线至少要有 3 个浓度点（常规做法 5–7 个）');
+  if (new Set(pts.map((p) => p.x)).size < 2) throw new BadRequestException('浓度点不能全一样，至少要有两个不同浓度');
+
+  const w = pts.map((p) => (mode === 'linear_1x' && p.x > 0 ? 1 / p.x : 1));
+  const sum = (arr: number[]) => arr.reduce((a, b) => a + b, 0);
+  const sw = sum(w);
+  const swx = sum(pts.map((p, i) => w[i] * p.x));
+  const swy = sum(pts.map((p, i) => w[i] * p.y));
+  const swxx = sum(pts.map((p, i) => w[i] * p.x * p.x));
+  const swxy = sum(pts.map((p, i) => w[i] * p.x * p.y));
+  const den = sw * swxx - swx * swx;
+  if (Math.abs(den) < 1e-12) throw new BadRequestException('浓度点过于集中，无法拟合，请拉开浓度梯度');
+
+  const slope = (sw * swxy - swx * swy) / den;
+  const intercept = (swxx * swy - swx * swxy) / den;
+
+  const mx = sum(pts.map((p) => p.x)) / pts.length;
+  const my = sum(pts.map((p) => p.y)) / pts.length;
+  const sxy = sum(pts.map((p) => (p.x - mx) * (p.y - my)));
+  const sxx = sum(pts.map((p) => (p.x - mx) ** 2));
+  const syy = sum(pts.map((p) => (p.y - my) ** 2));
+  const r = sxx === 0 || syy === 0 ? 0 : sxy / Math.sqrt(sxx * syy);
+
+  // 响应值偏差（残差）：评审会问"哪个点把 r 拉下来的"
+  const residuals = pts.map((p) => {
+    const fitted = slope * p.x + intercept;
+    return { level: p.level ?? '', x: p.x, y: p.y, fitted: round6(fitted), residual: round6(p.y - fitted) };
+  });
+
+  const xs = pts.map((p) => p.x);
+  return {
+    slope, intercept, r: Math.round(r * 1e6) / 1e6, r2: Math.round(r * r * 1e6) / 1e6,
+    eq: `${formatNum(slope)}x ${intercept >= 0 ? '+' : '−'} ${formatNum(Math.abs(intercept))}`,
+    xMin: Math.min(...xs), xMax: Math.max(...xs),
+    points: pts, residuals,
+  };
+}
+
+function round6(n: number) { return Math.round(n * 1e6) / 1e6; }
+/** 方程里不要出现 0.000012300004 这种尾巴：保留 6 位有效数字并去掉末尾 0 */
+function formatNum(n: number) {
+  if (n === 0) return '0';
+  const abs = Math.abs(n);
+  if (abs < 1e-6 || abs >= 1e6) return n.toExponential(4).replace(/e([+-])(\d)$/, 'e$10$2');
+  return String(Number(n.toPrecision(6)));
+}
+
 /** 报告状态机：编制（本系统里"编制"就是生成）→ 校核 → 审核 → 签发 */
 export const REPORT_FLOW = ['draft', 'checked', 'reviewed', 'approved'] as const;
 export type ReportStatus = (typeof REPORT_FLOW)[number] | 'void';
@@ -355,6 +413,32 @@ CREATE TABLE IF NOT EXISTS lims_qc (
   created_at TEXT NOT NULL
 );
 
+-- 标准曲线：多点拟合的结果必须自己存一份，不能只存一个 r。
+-- 评审要看的是"哪几个浓度点、什么拟合方式、方程是什么、有效期到哪天"，只有 r 是过不了评审的。
+CREATE TABLE IF NOT EXISTS lims_curve (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  name TEXT,
+  unit TEXT,
+  points TEXT NOT NULL,                    -- JSON [{level:'STD-1', x:浓度, y:响应值}]
+  fit TEXT NOT NULL DEFAULT 'linear',      -- linear / linear_1x（1/x 加权）
+  slope REAL, intercept REAL, r REAL, r2 REAL,
+  eq TEXT,
+  x_min REAL, x_max REAL,
+  status TEXT NOT NULL DEFAULT 'draft',    -- draft / active / retired
+  instrument TEXT,
+  reagent_batch TEXT,
+  operator TEXT,
+  prepared_at TEXT,
+  expires_at TEXT,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 -- 原始记录 / 谱图 / 照片：只存哈希 + 文件落盘，报告生成时把附件摘要冻进快照。
 -- 防篡改靠"上传时算 sha256 → 复核时重算对比"，文件被替换一个字节就露馅。
 CREATE TABLE IF NOT EXISTS lims_attach (
@@ -475,6 +559,7 @@ CREATE INDEX IF NOT EXISTS idx_lims_task_route_task ON lims_task_route(task_id, 
 CREATE INDEX IF NOT EXISTS idx_lims_report_status ON lims_report(tenant_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_sign_target ON lims_sign(target_type, target_id, signed_at);
 CREATE INDEX IF NOT EXISTS idx_lims_qc_task ON lims_qc(tenant_id, task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_lims_curve_item ON lims_curve(tenant_id, item_id, status);
 CREATE INDEX IF NOT EXISTS idx_lims_attach_entity ON lims_attach(tenant_id, entity, entity_id);
 CREATE INDEX IF NOT EXISTS idx_lims_audit_time ON lims_audit(tenant_id, created_at);
 
@@ -1046,9 +1131,11 @@ export class LimsService implements OnModuleInit {
     // lims:job（派单/撤回）单独发给主管角色，普通检测员只拿 lims:job:accept；
     // 这样"能看全所派工"和"只能接自己的单"是两套权限，不是靠前端藏按钮。
     // lims:import 给到检测员：真正天天面对仪器导出文件的是他们，主管不该替他们点"确认写入"
-    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import'];
+    const perms = ['admin:console', 'lims:entrust', 'lims:entrust:create', 'lims:sample:move', 'lims:task', 'lims:task:enter', 'lims:task:cross', 'lims:task:review', 'lims:task:approve', 'lims:report', 'lims:report:create', 'lims:report:check', 'lims:report:review', 'lims:report:approve', 'lims:audit', 'lims:env', 'lims:env:config', 'lims:standard', 'lims:job:accept', 'lims:import', 'lims:curve'];
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check'];
+    // lims:curve 是"能看曲线、能用曲线反算"，lims:curve:manage 才是"能建/能启停"——曲线是受控文件，
+    // 检测员天天要用，但不能自己改尺子。
+    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
@@ -2487,7 +2574,15 @@ export class LimsService implements OnModuleInit {
     if (!task) throw new BadRequestException('检测任务不存在');
     const kind = String(body?.kind ?? '').trim();
     if (!QC_KINDS.some((k) => k.key === kind)) throw new BadRequestException('质控类型只能是 空白样 / 平行样 / 加标回收 / 标准曲线');
-    const data = (body?.data ?? {}) as Record<string, unknown>;
+    let data = { ...((body?.data ?? {}) as Record<string, unknown>) };
+    // 标准曲线勾了"引用曲线库"就用库里的那把尺子，r 取拟合值，顺手把方程冻进质控记录
+    if (kind === 'curve' && data.curveId) {
+      const cv = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, String(data.curveId));
+      if (!cv) throw new BadRequestException('引用的标准曲线不存在');
+      if (cv.status !== 'active') throw new BadRequestException('只能引用"启用中"的标准曲线；草稿或已停用的曲线不能作为判定依据');
+      if (cv.expires_at && cv.expires_at < day()) throw new BadRequestException(`标准曲线 ${cv.code} 已于 ${cv.expires_at} 过期，请重新配制后再启用`);
+      data = { ...data, curveCode: cv.code, eq: cv.eq, slope: cv.slope, intercept: cv.intercept, r: cv.r };
+    }
     const { metric, verdict, reason } = this.evaluateQc(kind, data, task);
     const t = now();
     const id = `qc-${randomUUID().slice(0, 8)}`;
@@ -2535,15 +2630,29 @@ export class LimsService implements OnModuleInit {
       };
     }
     if (kind === 'spike') {
-      const base = num(data.base); const spiked = num(data.spiked); const added = num(data.added);
-      if (base === null || spiked === null || added === null) throw new BadRequestException('加标回收要填本底值、加标后测定值、加标量');
-      if (added <= 0) throw new BadRequestException('加标量必须大于 0');
-      const recovery = r2(((spiked - base) / added) * 100);
-      const pass = recovery >= QC_RULES.spikeLow && recovery <= QC_RULES.spikeHigh;
+      // 单点走老口径，多水平（低/中/高）一次性判：任一档超差即整条不通过
+      const rawLevels = Array.isArray(data.levels) && data.levels.length
+        ? (data.levels as any[])
+        : [{ level: '单点', base: data.base, spiked: data.spiked, added: data.added }];
+      const rows = rawLevels.map((lv, idx) => {
+        const base = num(lv?.base); const spiked = num(lv?.spiked); const added = num(lv?.added);
+        if (base === null || spiked === null || added === null) {
+          throw new BadRequestException(`加标第 ${idx + 1} 档要填本底值、加标后测定值、加标量`);
+        }
+        if (added <= 0) throw new BadRequestException(`加标第 ${idx + 1} 档的加标量必须大于 0`);
+        const recovery = r2(((spiked - base) / added) * 100);
+        return {
+          level: String(lv?.level ?? `第 ${idx + 1} 档`), base, spiked, added, recovery,
+          pass: recovery >= QC_RULES.spikeLow && recovery <= QC_RULES.spikeHigh,
+        };
+      });
+      const metric = r2(rows.reduce((acc, r) => acc + r.recovery, 0) / rows.length);
+      const pass = rows.every((r) => r.pass);
+      const brief = rows.map((r) => `${r.level} ${r.recovery}%${r.pass ? '' : '（超差）'}`).join('、');
       return {
-        metric: recovery,
+        metric,
         verdict: pass ? 'pass' : 'fail',
-        reason: `本底 ${base}、加标后 ${spiked}、加标量 ${added}${unit}，回收率 ${recovery}%（合格区间 ${QC_RULES.spikeLow}–${QC_RULES.spikeHigh}%）${pass ? '' : '，方法回收异常'}`,
+        reason: `${rows.length > 1 ? `${rows.length} 个加标水平：` : ''}${brief}，合格区间 ${QC_RULES.spikeLow}–${QC_RULES.spikeHigh}%，平均回收率 ${metric}%${pass ? '' : '，方法回收异常需查加标量与基体效应'}`,
       };
     }
     // curve
@@ -2556,6 +2665,260 @@ export class LimsService implements OnModuleInit {
       verdict: pass ? 'pass' : 'fail',
       reason: `标准曲线相关系数 r = ${r} ${pass ? '≥' : '＜'} ${QC_RULES.curveMinR}${pass ? '' : '，曲线不可用，需重做'}`,
     };
+  }
+
+  // ── 标准曲线（多点拟合 → 启用 → 反算浓度） ───────────────────
+
+  /** 曲线页的下拉与阈值：项目、拟合方式、判定口径一次给全，前端不再自己编 */
+  curveMeta(perms: string[] = []) {
+    const items = this.db.all<any>(
+      `SELECT id, name, unit, decimals, lod, limit_op AS limitOp, limit_value AS limitValue, method_id AS methodId
+         FROM lims_item WHERE tenant_id = ? ORDER BY sort, name`, TENANT,
+    );
+    const cnt = this.db.get<any>(
+      `SELECT SUM(CASE WHEN status='active' THEN 1 ELSE 0 END) AS active,
+              SUM(CASE WHEN status='draft' THEN 1 ELSE 0 END) AS draft,
+              COUNT(*) AS total FROM lims_curve WHERE tenant_id = ?`, TENANT,
+    );
+    return {
+      items: items.map((i) => ({
+        id: i.id, name: i.name, unit: i.unit ?? '', decimals: i.decimals ?? 2,
+        lod: i.lod, limitOp: i.limitOp, limitValue: i.limitValue,
+        label: `${i.name}${i.unit ? `（${i.unit}）` : ''}`,
+      })),
+      fits: [
+        { key: 'linear', label: '线性 y = ax + b', hint: '普通最小二乘，适用浓度跨度不大的常规项目' },
+        { key: 'linear_1x', label: '1/x 加权线性', hint: '低浓度点权重更高，痕量项目用这个' },
+      ],
+      minPoints: 3,
+      minR: QC_RULES.curveMinR,
+      canManage: perms.includes('*') || perms.includes('lims:curve:manage'),
+      summary: { total: cnt?.total ?? 0, active: cnt?.active ?? 0, draft: cnt?.draft ?? 0 },
+    };
+  }
+
+  listCurves(q: { itemId?: string; status?: string; keyword?: string; limit?: string }) {
+    const where = ['c.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.itemId) { where.push('c.item_id = ?'); params.push(q.itemId); }
+    if (q.status) { where.push('c.status = ?'); params.push(q.status); }
+    if (q.keyword) {
+      where.push('(c.code LIKE ? OR c.name LIKE ? OR i.name LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k);
+    }
+    const limit = Math.min(200, Math.max(1, Number(q.limit) || 100));
+    const rows = this.db.all<any>(
+      `SELECT c.*, i.name AS itemName, i.unit AS itemUnit, i.decimals AS decimals
+         FROM lims_curve c JOIN lims_item i ON i.id = c.item_id
+        WHERE ${where.join(' AND ')}
+        ORDER BY CASE c.status WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END, c.created_at DESC
+        LIMIT ${limit}`, ...params,
+    );
+    const today = day();
+    const mapped = rows.map((r) => this.curveRow(r, today));
+    return {
+      rows: mapped,
+      summary: {
+        total: mapped.length,
+        active: mapped.filter((r) => r.status === 'active').length,
+        draft: mapped.filter((r) => r.status === 'draft').length,
+        retired: mapped.filter((r) => r.status === 'retired').length,
+        expiring: mapped.filter((r) => r.daysLeft !== null && r.daysLeft >= 0 && r.daysLeft <= 30).length,
+        expired: mapped.filter((r) => r.isExpired).length,
+        lowR: mapped.filter((r) => Number(r.r) < QC_RULES.curveMinR).length,
+      },
+    };
+  }
+
+  private curveRow(r: any, today = day()) {
+    const points = r.points ? JSON.parse(r.points) : [];
+    const daysLeft = r.expires_at ? Math.round((new Date(`${r.expires_at}T00:00:00`).getTime() - new Date(`${today}T00:00:00`).getTime()) / 86400000) : null;
+    return {
+      id: r.id, code: r.code, name: r.name, itemId: r.item_id,
+      itemName: r.itemName, itemUnit: r.itemUnit ?? r.unit ?? '', unit: r.unit ?? r.itemUnit ?? '',
+      decimals: r.decimals ?? 2,
+      pointCount: Array.isArray(points) ? points.length : 0,
+      fit: r.fit, fitLabel: r.fit === 'linear_1x' ? '1/x 加权线性' : '线性',
+      slope: r.slope, intercept: r.intercept, r: r.r, r2: r.r2, eq: r.eq,
+      xMin: r.x_min, xMax: r.x_max,
+      status: r.status,
+      statusLabel: { draft: '草稿', active: '启用中', retired: '已停用' }[r.status as string] ?? r.status,
+      instrument: r.instrument, reagentBatch: r.reagent_batch, operator: r.operator,
+      preparedAt: r.prepared_at, expiresAt: r.expires_at, daysLeft,
+      isExpired: !!(r.expires_at && r.expires_at < today),
+      note: r.note, createdBy: r.created_by, createdAt: r.created_at, updatedAt: r.updated_at,
+    };
+  }
+
+  curveDetail(id: string) {
+    const row = this.db.get<any>(
+      `SELECT c.*, i.name AS itemName, i.unit AS itemUnit, i.decimals AS decimals, i.lod AS lod
+         FROM lims_curve c JOIN lims_item i ON i.id = c.item_id
+        WHERE c.tenant_id = ? AND c.id = ?`, TENANT, id,
+    );
+    if (!row) throw new BadRequestException('标准曲线不存在');
+    const base = this.curveRow(row);
+    const points = row.points ? JSON.parse(row.points) : [];
+    const fit = points.length >= 3 ? fitCurve(points, (row.fit as 'linear' | 'linear_1x') ?? 'linear') : null;
+    return { ...base, points, residuals: fit?.residuals ?? [], canActivate: Number(row.r) >= QC_RULES.curveMinR && row.status !== 'active' };
+  }
+
+  createCurve(body: any, actor: any) {
+    this.assertCurveEditor(actor);
+    const itemId = String(body?.itemId ?? '').trim();
+    const item = this.db.get<any>('SELECT * FROM lims_item WHERE tenant_id = ? AND id = ?', TENANT, itemId);
+    if (!item) throw new BadRequestException('先选一个检测项目，曲线要挂在项目上');
+    const fit = String(body?.fit ?? 'linear');
+    if (!['linear', 'linear_1x'].includes(fit)) throw new BadRequestException('拟合方式只能是线性或 1/x 加权线性');
+    const points = this.normalizeCurvePoints(body?.points);
+    const res = fitCurve(points, fit as 'linear' | 'linear_1x');
+    const t = now();
+    const id = `cv-${randomUUID().slice(0, 8)}`;
+    const code = this.nextNo('CUR');
+    const name = String(body?.name ?? '').trim() || `${item.name} 标准曲线`;
+    this.db.run(
+      `INSERT INTO lims_curve (id, tenant_id, code, item_id, name, unit, points, fit, slope, intercept, r, r2, eq, x_min, x_max,
+        status, instrument, reagent_batch, operator, prepared_at, expires_at, note, created_by, created_at, updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'draft',?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, code, itemId, name, item.unit ?? '', JSON.stringify(res.points), fit,
+      res.slope, res.intercept, res.r, res.r2, res.eq, res.xMin, res.xMax,
+      body?.instrument ? String(body.instrument) : null,
+      body?.reagentBatch ? String(body.reagentBatch) : null,
+      body?.operator ? String(body.operator) : (actor?.name ?? null),
+      body?.preparedAt ? String(body.preparedAt) : t.slice(0, 10),
+      body?.expiresAt ? String(body.expiresAt) : null,
+      body?.note ? String(body.note) : null,
+      actor?.account ?? '-', t, t,
+    );
+    this.audit('curve', id, 'curve.create', {
+      code, item: item.name, fit, points: res.points.length, slope: res.slope, intercept: res.intercept, r: res.r, eq: res.eq,
+    }, actor?.account ?? '-');
+    return this.curveDetail(id);
+  }
+
+  /** 只允许改草稿：启用中的曲线是"当时的尺子"，改了不及时的曲线就成两张皮了 */
+  updateCurve(id: string, body: any, actor: any) {
+    this.assertCurveEditor(actor);
+    const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new BadRequestException('标准曲线不存在');
+    if (row.status === 'active') throw new BadRequestException('启用中的曲线不能改点；先停用，再新建一条修订曲线（旧曲线留档）');
+    const itemId = body?.itemId ? String(body.itemId) : row.item_id;
+    const item = this.db.get<any>('SELECT * FROM lims_item WHERE tenant_id = ? AND id = ?', TENANT, itemId);
+    if (!item) throw new BadRequestException('检测项目不存在');
+    const fit = body?.fit ? String(body.fit) : row.fit;
+    if (!['linear', 'linear_1x'].includes(fit)) throw new BadRequestException('拟合方式只能是线性或 1/x 加权线性');
+    const points = body?.points ? this.normalizeCurvePoints(body.points) : JSON.parse(row.points);
+    const res = fitCurve(points, fit as 'linear' | 'linear_1x');
+    const t = now();
+    this.db.run(
+      `UPDATE lims_curve SET item_id=?, name=?, unit=?, points=?, fit=?, slope=?, intercept=?, r=?, r2=?, eq=?, x_min=?, x_max=?,
+        instrument=?, reagent_batch=?, operator=?, prepared_at=?, expires_at=?, note=?, updated_at=?
+        WHERE tenant_id=? AND id=?`,
+      itemId,
+      body?.name !== undefined ? String(body.name) : row.name,
+      item.unit ?? '',
+      JSON.stringify(res.points), fit, res.slope, res.intercept, res.r, res.r2, res.eq, res.xMin, res.xMax,
+      body?.instrument !== undefined ? String(body.instrument) : row.instrument,
+      body?.reagentBatch !== undefined ? String(body.reagentBatch) : row.reagent_batch,
+      body?.operator !== undefined ? String(body.operator) : row.operator,
+      body?.preparedAt !== undefined ? String(body.preparedAt) : row.prepared_at,
+      body?.expiresAt !== undefined ? (body.expiresAt ? String(body.expiresAt) : null) : row.expires_at,
+      body?.note !== undefined ? String(body.note) : row.note,
+      t, TENANT, id,
+    );
+    this.audit('curve', id, 'curve.update', { code: row.code, r: res.r, eq: res.eq, points: res.points.length }, actor?.account ?? '-');
+    return this.curveDetail(id);
+  }
+
+  /** 启用：同项目旧曲线自动停用（同一项目同一时刻只有一把有效的尺子） */
+  activateCurve(id: string, actor: any) {
+    this.assertCurveEditor(actor);
+    const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new BadRequestException('标准曲线不存在');
+    if (row.status === 'active') return this.curveDetail(id);
+    if (Number(row.r) < QC_RULES.curveMinR) {
+      throw new BadRequestException(`相关系数 r = ${row.r} 低于 ${QC_RULES.curveMinR}，曲线不能启用；要么重配浓度点，要么换拟合方式`);
+    }
+    const today = day();
+    if (row.expires_at && row.expires_at < today) throw new BadRequestException(`这条曲线已于 ${row.expires_at} 过期，不能启用`);
+    const olds = this.db.all<any>(
+      `SELECT id, code FROM lims_curve WHERE tenant_id = ? AND item_id = ? AND status = 'active' AND id <> ?`,
+      TENANT, row.item_id, id,
+    );
+    for (const o of olds) {
+      this.db.run(`UPDATE lims_curve SET status = 'retired', updated_at = ? WHERE tenant_id = ? AND id = ?`, now(), TENANT, o.id);
+    }
+    this.db.run(`UPDATE lims_curve SET status = 'active', updated_at = ? WHERE tenant_id = ? AND id = ?`, now(), TENANT, id);
+    this.audit('curve', id, 'curve.activate', {
+      code: row.code, r: row.r, eq: row.eq, itemId: row.item_id,
+      retired: olds.map((o) => o.code),
+    }, actor?.account ?? '-');
+    return this.curveDetail(id);
+  }
+
+  retireCurve(id: string, body: any, actor: any) {
+    this.assertCurveEditor(actor);
+    const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new BadRequestException('标准曲线不存在');
+    if (row.status !== 'active') throw new BadRequestException('只有启用中的曲线需要停用');
+    this.db.run(`UPDATE lims_curve SET status = 'retired', updated_at = ? WHERE tenant_id = ? AND id = ?`, now(), TENANT, id);
+    this.audit('curve', id, 'curve.retire', { code: row.code, reason: body?.reason ?? '' }, actor?.account ?? '-');
+    return this.curveDetail(id);
+  }
+
+  /** 用曲线把仪器响应反算成浓度：一线最常用的动作，必须给出是否落在曲线范围内 */
+  applyCurve(id: string, body: any, actor: any) {
+    const row = this.db.get<any>(
+      `SELECT c.*, i.name AS itemName, i.decimals AS decimals, i.unit AS itemUnit
+         FROM lims_curve c JOIN lims_item i ON i.id = c.item_id
+        WHERE c.tenant_id = ? AND c.id = ?`, TENANT, id,
+    );
+    if (!row) throw new BadRequestException('标准曲线不存在');
+    if (row.status !== 'active') throw new BadRequestException('只有启用中的曲线能做反算；草稿曲线请先启用');
+    const raw = Array.isArray(body?.responses) ? body.responses : [body?.response];
+    const responses: number[] = raw.map((v: unknown) => num(v)).filter((v: number | null): v is number => v !== null);
+    if (!responses.length) throw new BadRequestException('至少要给一个仪器响应值');
+    if (Math.abs(Number(row.slope)) < 1e-12) throw new BadRequestException('曲线斜率为 0，无法反算');
+    const dec = Number(row.decimals ?? 2);
+    const unit = row.itemUnit ?? row.unit ?? '';
+    const results = responses.map((y: number) => {
+      const x = (y - Number(row.intercept)) / Number(row.slope);
+      const concentration = Number(x.toFixed(dec));
+      return {
+        response: y, concentration,
+        inRange: x >= Number(row.x_min) && x <= Number(row.x_max),
+        belowZero: concentration < 0,
+      };
+    });
+    this.audit('curve', id, 'curve.apply', { code: row.code, responses, results }, actor?.account ?? '-');
+    const outCount = results.filter((item) => !item.inRange).length;
+    return {
+      curveCode: row.code, eq: row.eq, r: row.r, unit, decimals: dec,
+      range: [row.x_min, row.x_max], results,
+      notice: outCount ? `有 ${outCount} 个响应值反算后超出曲线范围 ${row.x_min}–${row.x_max}${unit}，需要稀释后重测` : '',
+    };
+  }
+
+  private normalizeCurvePoints(input: unknown): CurvePoint[] {
+    if (!Array.isArray(input)) throw new BadRequestException('曲线点要是数组：每行一个浓度和响应值');
+    const pts = input
+      .map((p: any, idx) => {
+        const x = num(p?.x); const y = num(p?.y);
+        if (x === null || y === null) return null;
+        if (x < 0) throw new BadRequestException(`第 ${idx + 1} 个点浓度为负，请核对`);
+        return { level: String(p?.level ?? `STD-${idx + 1}`), x, y } as CurvePoint;
+      })
+      .filter((p): p is CurvePoint => !!p);
+    if (pts.length < 3) throw new BadRequestException('填完整的浓度点至少要 3 个（空行会被忽略）');
+    const dup = pts.map((p) => p.x).filter((x, i, arr) => arr.indexOf(x) !== i);
+    if (dup.length) throw new BadRequestException(`浓度 ${dup[0]} 出现了两次，同一浓度只能有一个点`);
+    return pts.sort((a, b) => a.x - b.x);
+  }
+
+  private assertCurveEditor(actor: any) {
+    const perms: string[] = actor?.perms ?? [];
+    const ok = actor?.role === 'admin' || perms.includes('*') || perms.includes('lims:curve:manage');
+    if (!ok) throw new ForbiddenException('标准曲线属于受控文件，只有质量负责人（lims:curve:manage）能新建、改点、启用和停用');
   }
 
   // ── 原始记录 / 附件 ──────────────────────────────────────────

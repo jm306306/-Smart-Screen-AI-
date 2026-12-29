@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
+import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -297,24 +297,49 @@ const QC_KINDS = [
   { key: 'spike', label: '加标回收', hint: '回收率应在 80%–120% 之间' },
   { key: 'curve', label: '标准曲线', hint: '相关系数 r 应 ≥ 0.999' },
 ];
+interface QcLevel { label: string; base: string; spiked: string; added: string }
 const qc = reactive({
   open: false, saving: false, error: '', taskId: '', taskLabel: '', kind: 'blank',
   rows: [] as QcRow[],
-  form: { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '' },
+  curves: [] as CurveRow[],
+  form: { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '', curveId: '' },
+  levels: [
+    { label: '低', base: '', spiked: '', added: '' },
+    { label: '中', base: '', spiked: '', added: '' },
+    { label: '高', base: '', spiked: '', added: '' },
+  ] as QcLevel[],
   result: null as { verdict: 'pass' | 'fail'; reason: string; metric: number } | null,
 });
 const qcKindHint = computed(() => QC_KINDS.find((k) => k.key === qc.kind)?.hint ?? '');
+const qcCurveEq = computed(() => {
+  const c = qc.curves.find((x) => x.id === qc.form.curveId);
+  return c ? `y = ${c.eq} · 有效期至 ${c.expiresAt ?? '未设'} · 超过有效期不能引用` : '';
+});
+function addQcLevel() {
+  qc.levels.push({ label: `第 ${qc.levels.length + 1} 档`, base: '', spiked: '', added: '' });
+}
 
 function openQc(t: TaskRow) {
   qc.open = true;
   qc.taskId = t.id;
   qc.taskLabel = `${t.sampleCode} · ${t.itemName}`;
   qc.kind = 'blank';
-  qc.form = { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '' };
+  qc.form = { value: '', a: '', b: '', base: '', spiked: '', added: '', r: '', curveId: '' };
+  qc.levels = [
+    { label: '低', base: '', spiked: '', added: '' },
+    { label: '中', base: '', spiked: '', added: '' },
+    { label: '高', base: '', spiked: '', added: '' },
+  ];
   qc.result = null;
   qc.error = '';
   qc.rows = [];
+  qc.curves = [];
   limsApi.qc({ taskId: t.id }).then((r) => { qc.rows = r.rows; }).catch(() => { /* 读历史失败不影响录新的 */ });
+  // 标准曲线直接引用曲线库：r 与方程都从库里带，避免手抄错一位小数点
+  limsCurveApi.list({ status: 'active' }).then((r) => {
+    qc.curves = r.rows.filter((c) => !c.isExpired);
+    if (qc.curves.length) qc.form.curveId = qc.curves[0].id;
+  }).catch(() => { /* 没有曲线库权限就退回手填 r */ });
 }
 
 async function submitQc() {
@@ -326,11 +351,27 @@ async function submitQc() {
     return x;
   };
   try {
-    let data: Record<string, number>;
+    let data: Record<string, unknown>;
     if (qc.kind === 'blank') data = { value: numOr(qc.form.value, '空白样测定值') };
     else if (qc.kind === 'parallel') data = { a: numOr(qc.form.a, '平行 A 值'), b: numOr(qc.form.b, '平行 B 值') };
-    else if (qc.kind === 'spike') data = { base: numOr(qc.form.base, '本底值'), spiked: numOr(qc.form.spiked, '加标后测定值'), added: numOr(qc.form.added, '加标量') };
-    else data = { r: numOr(qc.form.r, '相关系数 r') };
+    else if (qc.kind === 'spike') {
+      // 只提交填了数的档；一档都不填就退回单点输入
+      const filled = qc.levels.filter((l) => String(l.base).trim() !== '' || String(l.spiked).trim() !== '' || String(l.added).trim() !== '');
+      if (filled.length) {
+        data = {
+          levels: filled.map((l, i) => ({
+            level: l.label || `第 ${i + 1} 档`,
+            base: numOr(l.base, `${l.label} 的本底值`),
+            spiked: numOr(l.spiked, `${l.label} 的加标后测定值`),
+            added: numOr(l.added, `${l.label} 的加标量`),
+          })),
+        };
+      } else {
+        data = { base: numOr(qc.form.base, '本底值'), spiked: numOr(qc.form.spiked, '加标后测定值'), added: numOr(qc.form.added, '加标量') };
+      }
+    } else {
+      data = qc.form.curveId ? { curveId: qc.form.curveId } : { r: numOr(qc.form.r, '相关系数 r') };
+    }
     qc.saving = true;
     const res = await limsApi.createQc({ taskId: qc.taskId, kind: qc.kind, data });
     qc.result = { verdict: res.verdict, reason: res.reason, metric: res.metric };
@@ -1566,12 +1607,33 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
               <label class="field"><span>平行 B 测定值</span><input v-model="qc.form.b" class="inp" type="number" placeholder="例如 10.1" /></label>
             </template>
             <template v-else-if="qc.kind === 'spike'">
-              <label class="field"><span>本底值</span><input v-model="qc.form.base" class="inp" type="number" placeholder="例如 10" /></label>
-              <label class="field"><span>加标后测定值</span><input v-model="qc.form.spiked" class="inp" type="number" placeholder="例如 19" /></label>
-              <label class="field"><span>加标量</span><input v-model="qc.form.added" class="inp" type="number" placeholder="例如 10" /></label>
+              <div class="qc-levels">
+                <div class="qc-levels-head">
+                  <b>加标水平</b>
+                  <span class="muted sm">低 / 中 / 高各一档最稳；只填一档就按单点判</span>
+                  <button class="btn mini" type="button" @click="addQcLevel">＋ 加一档</button>
+                </div>
+                <div v-for="(l, i) in qc.levels" :key="i" class="qc-level-row">
+                  <input v-model="l.label" class="inp" placeholder="档位" />
+                  <input v-model="l.base" class="inp" type="number" placeholder="本底值" />
+                  <input v-model="l.spiked" class="inp" type="number" placeholder="加标后测定值" />
+                  <input v-model="l.added" class="inp" type="number" placeholder="加标量" />
+                  <button class="btn mini ghost" type="button" :disabled="qc.levels.length <= 1" @click="qc.levels.splice(i, 1)">删</button>
+                </div>
+              </div>
             </template>
-            <label v-else class="field"><span>标准曲线相关系数 r</span>
-              <input v-model="qc.form.r" class="inp" type="number" step="0.0001" placeholder="例如 0.9996" /></label>
+            <template v-else>
+              <label v-if="qc.curves.length" class="field qc-curve-pick"><span>引用标准曲线 *</span>
+                <select v-model="qc.form.curveId" class="inp">
+                  <option v-for="c in qc.curves" :key="c.id" :value="c.id">{{ c.code }} · {{ c.itemName }} · r {{ c.r }}</option>
+                </select>
+                <small class="muted sm">{{ qcCurveEq }}</small>
+              </label>
+              <label v-else class="field"><span>标准曲线相关系数 r</span>
+                <input v-model="qc.form.r" class="inp" type="number" step="0.0001" placeholder="例如 0.9996" />
+                <small class="muted sm">曲线库里没有启用中的曲线，可先去「标准曲线」建一条再回来引用</small>
+              </label>
+            </template>
           </div>
           <div v-if="qc.result" class="qc-result" :class="qc.result.verdict === 'pass' ? 'ok' : 'bad'">
             <b>{{ qc.result.verdict === 'pass' ? '质控通过' : '质控未通过' }}</b>
@@ -2375,6 +2437,13 @@ watch(() => route.path, () => { statusFilter.value = ''; keyword.value = ''; voi
   color:#b8d4ea;font-size:12px;cursor:pointer}
 .qc-kind.on{background:#1d6f9c;border-color:#3fa7d6;color:#fff}
 .qc-form{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.qc-levels{grid-column:1/-1;display:flex;flex-direction:column;gap:6px;background:#f8fafc;border:1px solid #e6edf4;border-radius:8px;padding:8px 10px}
+.qc-levels-head{display:flex;align-items:center;gap:8px;font-size:12px;color:#334155}
+.qc-levels-head b{font-size:12.5px}
+.qc-levels-head .btn{margin-left:auto}
+.qc-level-row{display:grid;grid-template-columns:90px repeat(3,minmax(0,1fr)) 48px;gap:6px}
+.qc-level-row .inp{height:28px;padding:0 8px;font-size:12px;background:#fff}
+.qc-curve-pick{grid-column:1/-1}
 .qc-form .field{margin:0}
 .qc-result{display:flex;flex-direction:column;gap:2px;padding:9px 12px;border-radius:8px;font-size:12px;line-height:1.55}
 .qc-result.ok{background:rgba(20,120,80,.22);border:1px solid #2f8a63;color:#b7f0d6}

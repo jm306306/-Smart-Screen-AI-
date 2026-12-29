@@ -280,6 +280,50 @@ export class LimsController {
     return this.lims.createQc(body, this.who(req));
   }
 
+  // ── 标准曲线 ────────────────────────────────────────────────
+  // 一条曲线 = 浓度点 + 拟合方式 + 方程 + 有效期；启用后同项目旧曲线自动停用，
+  // 质控"标准曲线"可以引用它，反算浓度也走同一把尺子。
+
+  @Get('curves/meta')
+  curveMeta(@Req() req: any) {
+    return this.lims.curveMeta(this.who(req).perms);
+  }
+
+  @Get('curves')
+  curves(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listCurves({ itemId: q.itemId, status: q.status, keyword: q.keyword, limit: q.limit });
+  }
+
+  @Get('curves/:id')
+  curveDetail(@Param('id') id: string) {
+    return this.lims.curveDetail(id);
+  }
+
+  @Post('curves')
+  createCurve(@Body() body: any, @Req() req: any) {
+    return this.lims.createCurve(body, this.who(req));
+  }
+
+  @Patch('curves/:id')
+  updateCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.updateCurve(id, body, this.who(req));
+  }
+
+  @Post('curves/:id/activate')
+  activateCurve(@Param('id') id: string, @Req() req: any) {
+    return this.lims.activateCurve(id, this.who(req));
+  }
+
+  @Post('curves/:id/retire')
+  retireCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.retireCurve(id, body, this.who(req));
+  }
+
+  @Post('curves/:id/apply')
+  applyCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.applyCurve(id, body, this.who(req));
+  }
+
   // ── 原始记录 / 附件 ───────────────────────────────────────────
   // 附件上传后立刻算 sha256 入库，复核时重算对比 —— 这就是"防篡改"最硬的物证
 
