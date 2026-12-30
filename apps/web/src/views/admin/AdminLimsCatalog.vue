@@ -39,6 +39,7 @@ const routeMap: Record<string, string> = {
   'report-approve': '/admin/lims/reports',
   'report-done': '/admin/lims/reports',
   'report-attachments': '/admin/lims/reports',
+  organization: '/admin/lims/organization',
   people: '/admin/lims/resources?kind=certs',
   vehicles: '/admin/lims/resources?kind=vehicles',
   equipment: '/admin/lims/resources',
