@@ -818,6 +818,17 @@ export const limsResourceApi = {
     req<{ ok: boolean; id: string }>(`/api/admin/lims/resources/${kind}/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
 };
 
+export interface LimsDepartment { id:string; code:string; name:string; parentId:string|null; parentName:string|null; manager:string|null; status:string; note:string|null }
+export interface LimsPosition { id:string; code:string; name:string; departmentId:string|null; departmentName:string|null; responsibilities:string|null; status:string; note:string|null }
+export interface LimsOrganization { departments:LimsDepartment[]; positions:LimsPosition[]; summary:{departments:number;positions:number;enabledDepartments:number;enabledPositions:number} }
+export const limsOrganizationApi = {
+  get: () => req<LimsOrganization>('/api/admin/lims/organization'),
+  createDepartment: (body:Record<string,unknown>) => req<{ok:boolean;id:string}>('/api/admin/lims/organization/departments',{method:'POST',body:JSON.stringify(body)}),
+  updateDepartment: (id:string,body:Record<string,unknown>) => req<{ok:boolean;id:string}>(`/api/admin/lims/organization/departments/${id}`,{method:'PATCH',body:JSON.stringify(body)}),
+  createPosition: (body:Record<string,unknown>) => req<{ok:boolean;id:string}>('/api/admin/lims/organization/positions',{method:'POST',body:JSON.stringify(body)}),
+  updatePosition: (id:string,body:Record<string,unknown>) => req<{ok:boolean;id:string}>(`/api/admin/lims/organization/positions/${id}`,{method:'PATCH',body:JSON.stringify(body)}),
+};
+
 // ── 试剂 / 标准物质 / 耗材 ──────────────────────────────────
 export type ReagentKind = 'reagent' | 'standard' | 'consumable';
 export interface ReagentRow {
