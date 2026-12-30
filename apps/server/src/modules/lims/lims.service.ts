@@ -1002,6 +1002,12 @@ export class LimsService implements OnModuleInit {
     ];
     for (const [name, ddl] of add) if (!cols.has(name)) this.db.exec(`ALTER TABLE lims_report ADD COLUMN ${name} ${ddl}`);
 
+    // 人员主档关联：资质档案关联组织部门、岗位，老数据保持 NULL 不强行猜测归属。
+    const certCols = has('lims_staff_cert');
+    const certAdd: Array<[string, string]> = [['department_id', 'TEXT'], ['position_id', 'TEXT']];
+    for (const [name, ddl] of certAdd) if (!certCols.has(name)) this.db.exec(`ALTER TABLE lims_staff_cert ADD COLUMN ${name} ${ddl}`);
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_lims_staff_cert_org ON lims_staff_cert(tenant_id,department_id,position_id)');
+
     // 签名图快照：签的时候长什么样就存什么样，之后改档案不会改写历史签名
     const signCols = has('lims_sign');
     if (!signCols.has('signer_image')) this.db.exec('ALTER TABLE lims_sign ADD COLUMN signer_image TEXT');
@@ -5169,7 +5175,7 @@ export class LimsService implements OnModuleInit {
       table: 'lims_staff_cert', label: '人员资质', idPrefix: 'cert', defaultStatus: '有效', dueCol: 'expire_date',
       search: ['name', 'account', 'certNo', 'items'],
       fields: [
-        ['name', 'name'], ['account', 'account'], ['title', 'title'], ['certNo', 'cert_no'],
+        ['name', 'name'], ['account', 'account'], ['departmentId', 'department_id'], ['positionId', 'position_id'], ['title', 'title'], ['certNo', 'cert_no'],
         ['issuedBy', 'issued_by'], ['issuedDate', 'issued_date'], ['expireDate', 'expire_date'],
         ['items', 'items'], ['status', 'status'], ['note', 'note'],
       ],
@@ -5231,9 +5237,12 @@ export class LimsService implements OnModuleInit {
       where.push(`(${conf.search.map((c) => `${c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)} LIKE ?`).join(' OR ')})`);
       for (let i = 0; i < conf.search.length; i++) params.push(`%${kw}%`);
     }
+    const joins = kind === 'certs' ? ' LEFT JOIN lims_department d ON d.id=t.department_id AND d.tenant_id=t.tenant_id LEFT JOIN lims_position p ON p.id=t.position_id AND p.tenant_id=t.tenant_id ' : '';
+    const select = kind === 'certs' ? 'SELECT t.*, d.name AS department_name, p.name AS position_name FROM lims_staff_cert t' : `SELECT * FROM ${conf.table}`;
+    const tenantWhere = kind === 'certs' ? where.map(x=>x.replace(/\\btenant_id\\b/g,'t.tenant_id').replace(/\\bname\\b/g,'t.name').replace(/\\baccount\\b/g,'t.account').replace(/\\bcert_no\\b/g,'t.cert_no').replace(/\\bitems\\b/g,'t.items')).join(' AND ') : where.join(' AND ');
     const rows = this.db.all<any>(
-      `SELECT * FROM ${conf.table} WHERE ${where.join(' AND ')} ORDER BY updated_at DESC`, ...params,
-    ).map((r) => this.mapResourceRow(kind, r));
+      `${select}${joins} WHERE ${tenantWhere} ORDER BY ${kind === 'certs' ? 't.updated_at' : 'updated_at'} DESC`, ...params,
+    ).map((r) => ({...this.mapResourceRow(kind, r), ...(kind === 'certs' ? {departmentName:r.department_name??null,positionName:r.position_name??null} : {})}));
     const summary: Record<string, number> = { total: rows.length };
     if (conf.dueCol) {
       summary.expired = rows.filter((r) => r.expiryState === 'expired').length;
@@ -5265,6 +5274,21 @@ export class LimsService implements OnModuleInit {
       }
     }
 
+    if (kind === 'certs') {
+      if (merged.account) {
+        const user = this.db.get<any>('SELECT id,name FROM admin_user WHERE account=?', merged.account);
+        if (!user) throw new BadRequestException('关联登录账号不存在，请先在用户管理中创建账号');
+        if (String(user.name ?? '').trim() !== String(merged.name ?? '').trim()) throw new BadRequestException('人员姓名与登录账号姓名不一致');
+      }
+      if (merged.departmentId && !this.db.get("SELECT id FROM lims_department WHERE tenant_id=? AND id=? AND status='启用'", TENANT, merged.departmentId)) throw new BadRequestException('请选择有效的所属部门');
+      if (merged.positionId) {
+        const pos=this.db.get<any>("SELECT id,department_id FROM lims_position WHERE tenant_id=? AND id=? AND status='启用'",TENANT,merged.positionId);
+        if(!pos) throw new BadRequestException('请选择有效的岗位');
+        if(merged.departmentId && pos.department_id && pos.department_id!==merged.departmentId) throw new BadRequestException('岗位所属部门与人员所属部门不一致');
+        if(!merged.departmentId && pos.department_id) merged.departmentId=pos.department_id;
+      }
+      if (!['有效','过期','停用'].includes(merged.status ?? '')) throw new BadRequestException('人员资质状态无效');
+    }
     if (kind === 'vehicles') {
       if (!merged.plateNo) throw new BadRequestException('车牌号必填');
       merged.name = merged.plateNo;
