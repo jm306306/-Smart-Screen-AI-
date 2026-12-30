@@ -3268,6 +3268,46 @@ export class LimsService implements OnModuleInit {
     }).filter((u) => u.canEnter || u.canCross || u.canReview || u.canApprove || u.canAssign);
   }
 
+  /** 按检测项目推荐检测员：权限、证书有效期、授权范围均由服务端计算。 */
+  suggestTaskAssignees(itemId: string) {
+    const item = this.db.get<any>('SELECT id,code,name FROM lims_item WHERE tenant_id=? AND id=?', TENANT, String(itemId ?? '').trim());
+    if (!item) throw new NotFoundException('检测项目不存在');
+    const staff = this.taskStaff().filter(u => u.canEnter);
+    const today = day();
+    const rows = staff.map((u) => {
+      const certs = this.db.all<any>(
+        `SELECT c.id,c.cert_no,c.items,c.expire_date,c.status,c.department_id,c.position_id,
+                d.name AS department_name,p.name AS position_name
+           FROM lims_staff_cert c
+           LEFT JOIN lims_department d ON d.id=c.department_id AND d.tenant_id=c.tenant_id
+           LEFT JOIN lims_position p ON p.id=c.position_id AND p.tenant_id=c.tenant_id
+          WHERE c.tenant_id=? AND c.account=? ORDER BY c.updated_at DESC`,
+        TENANT, u.account,
+      );
+      const valid = certs.filter(c => c.status === '有效' && (!c.expire_date || c.expire_date >= today));
+      const covered = valid.filter(c => String(c.items ?? '').trim() && staffCertificateCovers(c.items, item.code, item.name));
+      const noScope = valid.filter(c => !String(c.items ?? '').trim());
+      const eligible = covered.length > 0;
+      const noCert = certs.length === 0;
+      const expiredOnly = certs.length > 0 && valid.length === 0;
+      const reason = eligible ? '有效资质覆盖该检测项目'
+        : noCert ? '未登记上岗证，需人工核实'
+        : expiredOnly ? '没有有效期内的资质'
+        : noScope.length ? '资质未维护授权项目范围，需人工核实'
+        : '有效资质未覆盖该检测项目';
+      const selected = covered[0] ?? noScope[0] ?? certs[0] ?? null;
+      return {
+        id:u.id, account:u.account, name:u.name, departmentId:selected?.department_id ?? null,
+        departmentName:selected?.department_name ?? null, positionId:selected?.position_id ?? null,
+        positionName:selected?.position_name ?? null, eligible, reason,
+        certificateNo:selected?.cert_no ?? null, expireDate:selected?.expire_date ?? null,
+        score: eligible ? 100 : noScope.length ? 45 : noCert ? 20 : 0,
+      };
+    }).sort((a,b) => b.score-a.score || a.name.localeCompare(b.name,'zh-CN'));
+    return { item:{id:item.id,code:item.code,name:item.name}, candidates:rows,
+      summary:{ total:rows.length, eligible:rows.filter(x=>x.eligible).length, manualReview:rows.filter(x=>!x.eligible && x.score>0).length, unavailable:rows.filter(x=>x.score===0).length } };
+  }
+
   /**
    * 检测派工 / 送审选人。
    * test=主管派检测员；cross/review/approve=上一环节责任人提交下一环节，也允许有派工权限的主管改派。
