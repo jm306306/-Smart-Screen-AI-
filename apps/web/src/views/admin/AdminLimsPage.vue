@@ -869,7 +869,18 @@ function printReport() {
     html, body { margin: 0 !important; padding: 0 !important; background: #fff !important; }
     .paper { width: 794px !important; box-sizing: border-box !important; margin: 0 !important;
       box-shadow: none !important; padding: 46px 52px 36px !important; }
-  </style></head><body>${el.outerHTML}</body></html>`);
+  /* V2.1 检测人员资质推荐 */
+.assignee-recommend{border:1px solid #dbe7f2;border-radius:9px;padding:10px;background:#f8fbff;display:flex;flex-direction:column;gap:8px}
+.recommend-head{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#1e3a5f;font-size:12px}
+.recommend-list{display:flex;flex-direction:column;gap:6px;max-height:230px;overflow:auto}
+.recommend-person{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:8px 10px;border:1px solid #dbe4ee;border-radius:7px;background:#fff;color:#334155;text-align:left;cursor:pointer}
+.recommend-person:disabled{opacity:.58;cursor:not-allowed;background:#f5f6f8}
+.recommend-person.selected{border-color:#2563eb;background:#eff6ff;box-shadow:inset 3px 0 #2563eb}
+.recommend-person-main,.recommend-person-meta{display:flex;flex-direction:column;gap:3px;min-width:0}
+.recommend-person-main b,.recommend-person-meta b{font-size:12px}
+.recommend-person small{font-size:10.5px;color:#64748b;line-height:1.45;white-space:normal}
+.recommend-person-meta{text-align:right;flex-shrink:0}
+</style></head><body>${el.outerHTML}</body></html>`);
   d.close();
   const win = f.contentWindow;
   if (!win) { f.remove(); say('打印失败：拿不到打印窗口'); return; }
