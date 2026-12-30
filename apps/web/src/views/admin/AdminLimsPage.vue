@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow } from './lims-api';
+import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow, type TaskAssigneeSuggestionResult } from './lims-api';
 import AdminLimsEntrustSign from './AdminLimsEntrustSign.vue';
 import AdminLimsEntrustReview from './AdminLimsEntrustReview.vue';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
@@ -45,6 +45,9 @@ const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
 const taskStaff = ref<TaskCandidate[]>([]);
+const assigneeSuggestions = ref<TaskAssigneeSuggestionResult | null>(null);
+const assigneeSuggestLoading = ref(false);
+const assigneeSuggestError = ref('');
 const selectedTaskIds = ref<string[]>([]);
 const taskTotal = ref(0);
 const taskHasMore = ref(false);
@@ -974,6 +977,18 @@ function canRoute(t: TaskRow, stage: RouteStage) {
   const expectedStatus = stage === 'cross' ? 'entered' : stage === 'review' ? 'crossed' : 'reviewed';
   return t.status === expectedStatus && can(perm);
 }
+async function loadAssigneeSuggestions(itemId: string) {
+  assigneeSuggestLoading.value = true;
+  assigneeSuggestError.value = '';
+  assigneeSuggestions.value = null;
+  try {
+    assigneeSuggestions.value = await limsApi.suggestTaskAssignees(itemId);
+  } catch (e: any) {
+    assigneeSuggestError.value = e?.message ?? '智能推荐暂不可用，可继续手动选择人员';
+  } finally {
+    assigneeSuggestLoading.value = false;
+  }
+}
 function openAssign(t: TaskRow | null, stage: RouteStage) {
   const ids = t ? [t.id] : selectedTaskIds.value.filter((id) => tasks.value.find((x) => x.id === id)?.status === 'pending');
   if (!ids.length) { say(stage === 'test' ? '请先勾选待录入任务' : '当前没有可提交的任务'); return; }
@@ -987,6 +1002,8 @@ function openAssign(t: TaskRow | null, stage: RouteStage) {
   assignDlg.note = '';
   if (!assignDlg.assigneeId && assignCandidates.value.length === 1) assignDlg.assigneeId = assignCandidates.value[0].id;
   if (current && !assignDlg.note) assignDlg.note = '';
+  assigneeSuggestions.value = null; assigneeSuggestError.value = ''; assigneeSuggestLoading.value = false;
+  if (stage === 'test' && t) void loadAssigneeSuggestions(t.itemId);
 }
 function toggleTask(id: string, checked: boolean) {
   const set = new Set(selectedTaskIds.value);
@@ -2167,6 +2184,31 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
         </header>
         <div class="body">
           <div v-if="assignDlg.error" class="err sm"><span>{{ assignDlg.error }}</span></div>
+          <section v-if="assignDlg.stage === 'test' && !assignDlg.batch" class="assignee-recommend">
+            <div class="recommend-head">
+              <b>智能人员推荐</b>
+              <span v-if="assigneeSuggestions" class="muted sm">匹配 {{ assigneeSuggestions.summary.eligible }} 人 · 待核实 {{ assigneeSuggestions.summary.manualReview }} 人</span>
+            </div>
+            <div v-if="assigneeSuggestLoading" class="muted sm">正在根据项目、权限和资质匹配人员…</div>
+            <div v-else-if="assigneeSuggestError" class="muted sm">{{ assigneeSuggestError }}</div>
+            <div v-else-if="assigneeSuggestions && !assigneeSuggestions.candidates.length" class="muted sm">暂无具备检测录入权限的候选人员。</div>
+            <div v-else-if="assigneeSuggestions" class="recommend-list">
+              <button v-for="u in assigneeSuggestions.candidates" :key="u.id" type="button"
+                class="recommend-person" :class="{ selected: assignDlg.assigneeId === u.id }"
+                :disabled="!u.eligible" :title="u.reason" @click="assignDlg.assigneeId = u.id">
+                <span class="recommend-person-main">
+                  <b>{{ u.name }}</b><small>{{ u.departmentName || '未设置部门' }} · {{ u.positionName || '未设置岗位' }}</small>
+                  <small>{{ u.reason }}</small>
+                </span>
+                <span class="recommend-person-meta">
+                  <b>{{ u.eligible ? '资质匹配' : u.score > 0 ? '需核实' : '不推荐' }}</b>
+                  <small>{{ u.certificateNo || '无证书档案' }}</small>
+                  <small>{{ u.expireDate ? '有效期至 ' + u.expireDate : '未记录有效期' }}</small>
+                </span>
+              </button>
+            </div>
+            <p class="muted sm">推荐仅作派工参考；不符合资质的人员不可从推荐列表选择。最终派工由服务端再次校验。</p>
+          </section>
           <label class="field">
             <span>{{ ROUTE_META[assignDlg.stage].label }} *</span>
             <select v-model="assignDlg.assigneeId" class="inp">
