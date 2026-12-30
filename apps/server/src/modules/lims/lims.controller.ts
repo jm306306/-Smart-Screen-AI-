@@ -274,6 +274,12 @@ export class LimsController {
   }
 
   /** 检测派工、提交校核/审核/批准并指定下一责任人；批量 ids 或单条 id 均可 */
+  /** 根据项目能力、人员权限与资质范围生成检测员候选名单。 */
+  @Get('tasks/suggest-assignees')
+  suggestTaskAssignees(@Query('itemId') itemId: string) {
+    return this.lims.suggestTaskAssignees(itemId);
+  }
+
   @Post('tasks/assign')
   assignTasks(@Body() body: any, @Req() req: any) {
     return this.lims.assignTasks(body, this.who(req));
