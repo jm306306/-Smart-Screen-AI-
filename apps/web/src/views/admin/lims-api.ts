@@ -202,6 +202,17 @@ export interface TaskCandidate {
 
 export type TaskRouteStage = 'test' | 'cross' | 'review' | 'approve';
 
+export interface TaskAssigneeSuggestion {
+  id: string; account: string; name: string; departmentId: string | null; departmentName: string | null;
+  positionId: string | null; positionName: string | null; eligible: boolean; reason: string;
+  certificateNo: string | null; expireDate: string | null; score: number;
+}
+export interface TaskAssigneeSuggestionResult {
+  item: { id: string; code: string; name: string };
+  candidates: TaskAssigneeSuggestion[];
+  summary: { total: number; eligible: number; manualReview: number; unavailable: number };
+}
+
 export interface AssignTasksBody {
   ids?: string[];
   id?: string;
@@ -383,6 +394,7 @@ export const limsApi = {
     req<{ result: string; judge: string; status: string; calc: CalcResult; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
       method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId }),
     }),
+  suggestTaskAssignees: (itemId: string) => req<TaskAssigneeSuggestionResult>(`/api/admin/lims/tasks/suggest-assignees?itemId=${encodeURIComponent(itemId)}`),
   assignTasks: (body: AssignTasksBody) =>
     req<{ ok: boolean; updated: number; ids: string[]; warnings?: string[] }>('/api/admin/lims/tasks/assign', {
       method: 'POST', body: JSON.stringify(body),
