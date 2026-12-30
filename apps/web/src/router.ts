@@ -44,6 +44,7 @@ const router = createRouter({
         { path: 'curves', name: 'admin-lims-curves', component: () => import('./views/admin/AdminLimsCurves.vue'), meta: { title: '标准曲线' } },
         { path: 'audit', name: 'admin-lims-audit', component: () => import('./views/admin/AdminLimsPage.vue'), meta: { title: '审计与签名' } },
         { path: 'resources', name: 'admin-lims-resources', component: () => import('./views/admin/AdminLimsResources.vue'), meta: { title: '资源台账' } },
+        { path: 'organization', name: 'admin-lims-organization', component: () => import('./views/admin/AdminLimsOrganization.vue'), meta: { title: '组织架构' } },
         { path: 'master-import', name: 'admin-lims-master-import', component: () => import('./views/admin/AdminLimsMasterImport.vue'), meta: { title: '基础资料导入' } },
         { path: 'numbering', name: 'admin-lims-numbering', component: () => import('./views/admin/AdminLimsNumbering.vue'), meta: { title: '编号规则' } },
         { path: 'reagents', name: 'admin-lims-reagents', component: () => import('./views/admin/AdminLimsReagents.vue'), meta: { title: '试剂耗材' } },
