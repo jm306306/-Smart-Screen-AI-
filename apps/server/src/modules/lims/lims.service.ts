@@ -1361,7 +1361,7 @@ export class LimsService implements OnModuleInit {
     // 商务信息、发票税号、资源台账和派工调度只发给主管/授权角色；普通检测员可建委托但不改商务条款
     // lims:curve 是"能看曲线、能用曲线反算"，lims:curve:manage 才是"能建/能启停"——曲线是受控文件，
     // 检测员天天要用，但不能自己改尺子。
-    const mgrPerms = [...perms, 'lims:entrust:update', 'lims:entrust:sign', 'lims:entrust:review', 'lims:entrust:review:decide', 'lims:sample:dispose:decide', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
+    const mgrPerms = [...perms, 'lims:org', 'lims:entrust:update', 'lims:entrust:sign', 'lims:entrust:review', 'lims:entrust:review:decide', 'lims:sample:dispose:decide', 'lims:job', 'lims:resource', 'lims:task:assign', 'lims:resource:import', 'lims:resource:update', 'lims:numbering', 'lims:numbering:update', 'lims:sampling', 'lims:sampling:create', 'lims:sampling:submit', 'lims:sampling:check', 'lims:curve:manage'];
     const upsertRole = (id: string, code: string, name: string, list: string[]) => {
       const row = this.db.get<{ id: string }>('SELECT id FROM admin_role WHERE id = ?', id);
       if (!row) {
