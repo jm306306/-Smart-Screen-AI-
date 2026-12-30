@@ -7027,8 +7027,15 @@ export class LimsService implements OnModuleInit {
     return `${key}${d}${String(seq).padStart(4, '0')}`;
   }
 
+  private assertOrgPermission(actor: { role?: string; perms?: string[] }) {
+    if (actor?.role !== 'admin' && !(actor?.perms ?? []).includes('*') && !(actor?.perms ?? []).includes('lims:org')) {
+      throw new ForbiddenException('没有组织架构管理权限');
+    }
+  }
+
   /** 组织架构：部门与岗位主数据，所有读写均限定当前租户。 */
-  organization() {
+  organization(actor: { role?: string; perms?: string[] }) {
+    this.assertOrgPermission(actor);
     const departments = this.db.all<any>(
       `SELECT d.*, p.name AS parent_name FROM lims_department d
        LEFT JOIN lims_department p ON p.id=d.parent_id AND p.tenant_id=d.tenant_id
@@ -7042,7 +7049,8 @@ export class LimsService implements OnModuleInit {
     return { departments, positions, summary:{ departments:departments.length, positions:positions.length, enabledDepartments:departments.filter(x=>x.status==='启用').length, enabledPositions:positions.filter(x=>x.status==='启用').length } };
   }
 
-  upsertDepartment(id: string | null, body: any, actor: { account?: string; name?: string }) {
+  upsertDepartment(id: string | null, body: any, actor: { account?: string; name?: string; role?: string; perms?: string[] }) {
+    this.assertOrgPermission(actor);
     const code=String(body?.code??'').trim(), name=String(body?.name??'').trim();
     if(!code || !name) throw new BadRequestException('部门编码和名称必填');
     const parentId=String(body?.parentId??'').trim()||null;
@@ -7058,7 +7066,8 @@ export class LimsService implements OnModuleInit {
     this.audit('department',id,id?'department.save':'department.create',{code,name,parentId},actor?.account??'-'); return {ok:true,id};
   }
 
-  upsertPosition(id: string | null, body: any, actor: { account?: string; name?: string }) {
+  upsertPosition(id: string | null, body: any, actor: { account?: string; name?: string; role?: string; perms?: string[] }) {
+    this.assertOrgPermission(actor);
     const code=String(body?.code??'').trim(), name=String(body?.name??'').trim();
     if(!code || !name) throw new BadRequestException('岗位编码和名称必填');
     const departmentId=String(body?.departmentId??'').trim()||null;
