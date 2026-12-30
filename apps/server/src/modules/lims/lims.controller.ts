@@ -619,7 +619,7 @@ export class LimsController {
   }
 
   @Get('organization')
-  organization() { return this.lims.organization(); }
+  organization(@Req() req:any) { return this.lims.organization(this.who(req)); }
 
   @Post('organization/departments')
   saveDepartment(@Body() body:any,@Req() req:any) { return this.lims.upsertDepartment(null,body,this.who(req)); }
