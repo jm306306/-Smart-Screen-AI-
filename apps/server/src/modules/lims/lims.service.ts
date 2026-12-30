@@ -5239,7 +5239,7 @@ export class LimsService implements OnModuleInit {
     }
     const joins = kind === 'certs' ? ' LEFT JOIN lims_department d ON d.id=t.department_id AND d.tenant_id=t.tenant_id LEFT JOIN lims_position p ON p.id=t.position_id AND p.tenant_id=t.tenant_id ' : '';
     const select = kind === 'certs' ? 'SELECT t.*, d.name AS department_name, p.name AS position_name FROM lims_staff_cert t' : `SELECT * FROM ${conf.table}`;
-    const tenantWhere = kind === 'certs' ? where.map(x=>x.replace(/\\btenant_id\\b/g,'t.tenant_id').replace(/\\bname\\b/g,'t.name').replace(/\\baccount\\b/g,'t.account').replace(/\\bcert_no\\b/g,'t.cert_no').replace(/\\bitems\\b/g,'t.items')).join(' AND ') : where.join(' AND ');
+    const tenantWhere = kind === 'certs' ? where.map(x => x.replaceAll('tenant_id','t.tenant_id').replaceAll('name','t.name').replaceAll('account','t.account').replaceAll('cert_no','t.cert_no').replaceAll('items','t.items')).join(' AND ') : where.join(' AND ');
     const rows = this.db.all<any>(
       `${select}${joins} WHERE ${tenantWhere} ORDER BY ${kind === 'certs' ? 't.updated_at' : 'updated_at'} DESC`, ...params,
     ).map((r) => ({...this.mapResourceRow(kind, r), ...(kind === 'certs' ? {departmentName:r.department_name??null,positionName:r.position_name??null} : {})}));
