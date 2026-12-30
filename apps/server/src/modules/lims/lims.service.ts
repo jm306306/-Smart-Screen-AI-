@@ -7056,14 +7056,22 @@ export class LimsService implements OnModuleInit {
     const parentId=String(body?.parentId??'').trim()||null;
     if(parentId && (!this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,parentId))) throw new BadRequestException('上级部门不存在');
     if(id && !this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,id)) throw new NotFoundException('部门不存在');
+    if(parentId && !this.db.get("SELECT id FROM lims_department WHERE tenant_id=? AND id=? AND status='启用'",TENANT,parentId)) throw new BadRequestException('上级部门必须处于启用状态');
     if(parentId===id) throw new BadRequestException('部门不能设置自己为上级');
     let cursor=parentId; const seen=new Set<string>(id?[id]:[]);
     while(cursor){if(seen.has(cursor)) throw new BadRequestException('部门层级不能形成循环');seen.add(cursor);cursor=this.db.get<any>('SELECT parent_id FROM lims_department WHERE tenant_id=? AND id=?',TENANT,cursor)?.parent_id??null;}
     if(this.db.get('SELECT id FROM lims_department WHERE tenant_id=? AND code=? AND id<>?',TENANT,code,id??'')) throw new ConflictException('部门编码已存在');
-    const values=[code,name,parentId,String(body?.manager??'').trim()||null,['启用','停用'].includes(body?.status)?body.status:'启用',String(body?.note??'').trim()||null,now()];
+    const isCreate=!id;
+    const nextStatus=['启用','停用'].includes(body?.status)?body.status:'启用';
+    if(id && nextStatus==='停用') {
+      const activeChild=this.db.get("SELECT id FROM lims_department WHERE tenant_id=? AND parent_id=? AND status='启用' LIMIT 1",TENANT,id);
+      const activePosition=this.db.get("SELECT id FROM lims_position WHERE tenant_id=? AND department_id=? AND status='启用' LIMIT 1",TENANT,id);
+      if(activeChild || activePosition) throw new BadRequestException('部门下仍有启用的子部门或岗位，请先调整其状态');
+    }
+    const values=[code,name,parentId,String(body?.manager??'').trim()||null,nextStatus,String(body?.note??'').trim()||null,now()];
     if(id) this.db.run('UPDATE lims_department SET code=?,name=?,parent_id=?,manager=?,status=?,note=?,updated_at=? WHERE tenant_id=? AND id=?',...values,TENANT,id);
     else {id='dept-'+randomUUID().slice(0,10);this.db.run('INSERT INTO lims_department (id,tenant_id,code,name,parent_id,manager,status,note,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',id,TENANT,code,name,parentId,values[3],values[4],values[5],now(),now());}
-    this.audit('department',id,id?'department.save':'department.create',{code,name,parentId},actor?.account??'-'); return {ok:true,id};
+    this.audit('department',id,isCreate?'department.create':'department.update',{code,name,parentId,status:nextStatus},actor?.account??'-'); return {ok:true,id};
   }
 
   upsertPosition(id: string | null, body: any, actor: { account?: string; name?: string; role?: string; perms?: string[] }) {
