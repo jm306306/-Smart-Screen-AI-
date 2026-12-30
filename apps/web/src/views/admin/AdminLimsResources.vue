@@ -99,7 +99,9 @@
             />
             <select v-else-if="f.type === 'select'" v-model="form[f.key]" class="input">
               <option value="" disabled>请选择</option>
-              <option v-for="o in f.options" :key="o" :value="o">{{ o }}</option>
+              <option v-if="f.key === 'departmentId'" value="">请选择部门</option>
+              <option v-if="f.key === 'positionId'" value="">请选择岗位</option>
+              <option v-for="o in (f.key === 'departmentId' ? departments.map(x => ({value:x.id,label:x.name})) : f.key === 'positionId' ? positions.filter(x => !form.departmentId || !x.departmentId || x.departmentId === form.departmentId).map(x => ({value:x.id,label:x.name})) : (f.options ?? []).map(x => ({value:x,label:x})))" :key="o.value" :value="o.value">{{ o.label }}</option>
             </select>
             <input
               v-else
@@ -127,7 +129,7 @@
 <script setup lang="ts">
 import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
-import { limsResourceApi, type ResourceKind, type ResourceRow } from './lims-api';
+import { limsResourceApi, limsOrganizationApi, type ResourceKind, type ResourceRow, type LimsDepartment, type LimsPosition } from './lims-api';
 
 interface Col { key: string; label: string; width?: string; kind?: 'status' | 'date' | 'strong' | 'muted' | 'multiline' }
 interface Field {
@@ -182,7 +184,9 @@ const KINDS: KindConf[] = [
     columns: [
       { key: 'name', label: '姓名', width: '90px', kind: 'strong' },
       { key: 'account', label: '登录账号', width: '90px', kind: 'muted' },
-      { key: 'title', label: '岗位/职称', width: '130px' },
+      { key: 'departmentName', label: '所属部门', width: '120px' },
+      { key: 'positionName', label: '所属岗位', width: '120px' },
+      { key: 'title', label: '职称', width: '110px' },
       { key: 'certNo', label: '上岗证编号', width: '140px', kind: 'muted' },
       { key: 'issuedDate', label: '授权日期', width: '110px', kind: 'muted' },
       { key: 'dueDate', label: '有效期至', width: '150px', kind: 'date' },
@@ -191,8 +195,10 @@ const KINDS: KindConf[] = [
     ],
     fields: [
       { key: 'name', label: '姓名', required: true },
-      { key: 'account', label: '登录账号', placeholder: '如 lab01，可空' },
-      { key: 'title', label: '岗位/职称' },
+      { key: 'account', label: '登录账号', placeholder: '需先在用户管理中创建，姓名必须一致' },
+      { key: 'departmentId', label: '所属部门', type: 'select' },
+      { key: 'positionId', label: '所属岗位', type: 'select' },
+      { key: 'title', label: '职称/专业技术职务' },
       { key: 'certNo', label: '上岗证编号' },
       { key: 'issuedBy', label: '授权/发证机构' },
       { key: 'issuedDate', label: '授权日期', type: 'date' },
@@ -294,6 +300,8 @@ const kind = ref<ResourceKind>(KINDS.find(k => k.key === route.query.kind)?.key 
 const keyword = ref('');
 const loading = ref(false);
 const data = ref<ResourceRow[]>([]);
+const departments = ref<LimsDepartment[]>([]);
+const positions = ref<LimsPosition[]>([]);
 const summaries = reactive<Record<string, Record<string, number>>>({
   equipment: {}, certs: {}, customers: {}, vehicles: {}, suppliers: {},
 });
@@ -422,7 +430,7 @@ const CellView = defineComponent({
 });
 
 onMounted(async () => {
-  await reload();
+  await Promise.all([reload(), limsOrganizationApi.get().then(x => { departments.value=x.departments; positions.value=x.positions; }).catch(() => undefined)]);
   await Promise.all(KINDS.filter((k) => k.key !== kind.value).map((k) => syncKind(k.key).catch(() => undefined)));
 });
 </script>
