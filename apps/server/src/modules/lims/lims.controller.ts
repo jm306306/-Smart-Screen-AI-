@@ -618,6 +618,21 @@ export class LimsController {
     return this.lims.addReagentBatch(id, body, this.who(req));
   }
 
+  @Get('organization')
+  organization() { return this.lims.organization(); }
+
+  @Post('organization/departments')
+  saveDepartment(@Body() body:any,@Req() req:any) { return this.lims.upsertDepartment(null,body,this.who(req)); }
+
+  @Patch('organization/departments/:id')
+  updateDepartment(@Param('id') id:string,@Body() body:any,@Req() req:any) { return this.lims.upsertDepartment(id,body,this.who(req)); }
+
+  @Post('organization/positions')
+  savePosition(@Body() body:any,@Req() req:any) { return this.lims.upsertPosition(null,body,this.who(req)); }
+
+  @Patch('organization/positions/:id')
+  updatePosition(@Param('id') id:string,@Body() body:any,@Req() req:any) { return this.lims.upsertPosition(id,body,this.who(req)); }
+
   // ── 资源台账：仪器 / 人员资质 / 客户 ────────────────────────
   // 写操作同样只认会话主体，service 内按字段白名单落库并写审计。
   @Get('resources/:kind')
