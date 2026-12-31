@@ -1,9 +1,13 @@
-import { createRouter, createWebHashHistory } from 'vue-router';
-import ScreenPage from './views/screen/ScreenPage.vue';
+import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router';
 
-const router = createRouter({
-  history: createWebHashHistory(),
-  routes: [
+/**
+ * 产品构建开关：`VITE_PRODUCT=lims` 只打 LIMS（屏智 LIMS 独立产品）。
+ * LIMS 与 SSAI（工业大屏中台）是两个产品，LIMS 产物不携带大屏/医疗/行业模板路由与静态资源。
+ */
+const limsOnly = import.meta.env.VITE_PRODUCT === 'lims';
+
+// ── LIMS 路由（两个产品共用，路径不变）──────────────────────────
+const limsRoutes: RouteRecordRaw[] = [
     { path: '/lims', redirect: '/admin/lims/dashboard' },
     { path: '/lims/login', component: () => import('./views/admin/LabLogin.vue') },
     // 报告验真页：客户扫码打开，不需要登录，所以放在 /admin/lims 之外
@@ -13,20 +17,6 @@ const router = createRouter({
     { path: '/lims/board', component: () => import('./views/admin/LabBoard.vue') },
     // 移动端：现场采样员 / 接样员用手机打开，独立 H5，不与后台同布局
     { path: '/lims/m', component: () => import('./views/mobile/LimsMobile.vue') },
-    { path: '/', name: 'screen', component: ScreenPage, meta: { title: '大屏预览', requiresAuth: true } },
-    {
-      path: '/assemble',
-      name: 'assemble',
-      component: () => import('./views/assemble/AssemblePage.vue'),
-      meta: { title: '对话装配' },
-    },
-    {
-      path: '/workbench',
-      name: 'workbench',
-      component: () => import('./views/workbench/WorkbenchPage.vue'),
-      meta: { title: '工作台' },
-    },
-    // LIMS 独立产品壳：路径保持 /admin/lims/*（深链、打印页、脚本不改），但菜单/品牌/登录与 SSAI 中台分离
     {
       path: '/admin/lims',
       component: () => import('./views/admin/LimsLayout.vue'),
@@ -56,6 +46,26 @@ const router = createRouter({
         { path: 'system/configs', name: 'lims-configs', component: () => import('./views/admin/AdminSystemPage.vue'), meta: { title: '系统配置' } },
       ],
     },
+];
+
+// ── SSAI 中台路由（大屏、装配、后台、医疗）──────────────────────
+// 用函数体而非顶层常量：LIMS 独立产物不调用它，Rollup 才不会沿动态 import 把大屏/医疗模块拉进来
+function ssaiRoutes(): RouteRecordRaw[] {
+  return [
+    { path: '/', name: 'screen', component: () => import('./views/screen/ScreenPage.vue'), meta: { title: '大屏预览', requiresAuth: true } },
+    {
+      path: '/assemble',
+      name: 'assemble',
+      component: () => import('./views/assemble/AssemblePage.vue'),
+      meta: { title: '对话装配' },
+    },
+    {
+      path: '/workbench',
+      name: 'workbench',
+      component: () => import('./views/workbench/WorkbenchPage.vue'),
+      meta: { title: '工作台' },
+    },
+    // LIMS 独立产品壳：路径保持 /admin/lims/*（深链、打印页、脚本不改），但菜单/品牌/登录与 SSAI 中台分离
     {
       path: '/admin',
       component: () => import('./views/admin/AdminLayout.vue'),
@@ -113,7 +123,17 @@ const router = createRouter({
       component: () => import('./views/login/LoginPage.vue'),
       meta: { title: '统一登录' },
     },
-  ],
+  ];
+}
+
+// LIMS 独立产物：未注册的路径一律回 LIMS 工作台
+const routes: RouteRecordRaw[] = limsOnly
+  ? [...limsRoutes, { path: '/', redirect: '/admin/lims/dashboard' }, { path: '/:pathMatch(.*)*', redirect: '/admin/lims/dashboard' }]
+  : [...limsRoutes, ...ssaiRoutes()];
+
+const router = createRouter({
+  history: createWebHashHistory(),
+  routes,
 });
 
 /**

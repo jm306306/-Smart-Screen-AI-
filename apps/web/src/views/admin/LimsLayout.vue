@@ -234,8 +234,10 @@ async function exitLab() {
 function reload() { location.reload(); }
 const groups = computed(() => boot.value?.menuTree ?? []);
 const title = computed(() => (route.meta?.title as string) ?? '工作台');
-/** 能否回到 SSAI 中台：只有平台管理员才有中台权限，实验室账号看不到这个入口 */
-const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
+/** 能否回到 SSAI 中台：只有平台管理员才有中台权限，实验室账号看不到这个入口；
+ *  LIMS 独立产品包（VITE_PRODUCT=lims）没有中台路由，这个入口整体不出现 */
+const limsStandalone = import.meta.env.VITE_PRODUCT === 'lims';
+const canOpenPlatform = computed(() => !limsStandalone && boot.value?.user.role === 'admin');
 </script>
 
 <template>

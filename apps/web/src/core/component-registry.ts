@@ -10,7 +10,12 @@ function reg(key: string, loader: () => Promise<unknown>): void {
   registry.set(key, defineAsyncComponent(loader as never));
 }
 
+// 产品开关：VITE_PRODUCT=lims 只打屏智 LIMS。LIMS 页面不使用装配组件注册表，
+// 整段 reg(...) 放在条件分支内，Rollup 才会裁掉大屏/医疗/GIS 三维等动态块。
+const limsOnly = import.meta.env.VITE_PRODUCT === 'lims';
+
 // 预置业务组件（对齐 package.json 技术栈）
+if (!limsOnly) {
 reg('PipelineMap', () => import('@/components/gis/PipelineMap.vue'));
 reg('DeviceFaultList', () => import('@/components/business/DeviceFaultList.vue'));
 reg('ChartBase', () => import('@/components/charts/ChartBase.vue'));
@@ -116,11 +121,12 @@ reg('AiCopilotPanel', () => import('@/components/ai/AiCopilotPanel.vue'));
 reg('AlarmAiDrawer', () => import('@/components/ai/AlarmAiDrawer.vue'));
 reg('AiAssistantOverlay', () => import('@/components/ai/AiAssistantOverlay.vue'));
 
+// 轨迹回放别名
+reg('GisTrack', () => import('@/components/gis/TrackReplay.vue'));
+reg('TrackMap', () => import('@/components/gis/TrackReplay.vue'));
+}
+
 /** 从资产库动态扩展注册（可由管理台/后端下发） */
 export function registerComponent(key: string, loader: () => Promise<unknown>): void {
   reg(key, loader);
 }
-
-// 轨迹回放别名
-reg('GisTrack', () => import('@/components/gis/TrackReplay.vue'));
-reg('TrackMap', () => import('@/components/gis/TrackReplay.vue'));
