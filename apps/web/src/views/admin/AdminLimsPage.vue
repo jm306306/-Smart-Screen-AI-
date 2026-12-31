@@ -1428,7 +1428,10 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                 <tbody>
                   <tr v-for="sm in entrustDetail?.samples ?? []" :key="sm.id">
                     <td class="mono">{{ sm.code }}</td>
-                    <td>{{ sm.name }}<div class="muted sm">{{ sm.categoryName || '未分类' }}</div></td>
+                    <td>{{ sm.name }}<div class="muted sm">{{ sm.categoryName || '未分类' }}</div>
+                      <!-- 手机端现场采样留痕：采样人 / 时间 / 地点（含定位）与实验室接样在同一条记录上 -->
+                      <div v-if="sm.collectedBy" class="muted sm">采样 {{ sm.collectedBy }} · {{ sm.collectedAt }}<template v-if="sm.collectedAddr"> · {{ sm.collectedAddr }}</template><template v-if="sm.collectedLat != null">（{{ sm.collectedLat }}, {{ sm.collectedLng }}）</template></div>
+                      <div v-if="sm.fieldNote" class="muted sm">现场备注：{{ sm.fieldNote }}</div></td>
                     <td>{{ sm.container || '—' }}<div class="muted sm">{{ sm.amountText || '—' }}</div></td>
                     <td>{{ sm.preservation || sm.cond || '按委托要求' }}</td>
                     <td class="mono">{{ sm.location || '待分配' }}</td>

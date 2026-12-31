@@ -2592,6 +2592,10 @@ export class LimsService implements OnModuleInit {
         container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
         anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
         fieldNote: s.field_note ?? null,
+        // 手机端现场采样留痕：后台详情与手机端看到的是同一组字段
+        collectedAt: s.collected_at ?? null, collectedBy: s.collected_by ?? null,
+        collectedLat: s.collected_lat ?? null, collectedLng: s.collected_lng ?? null,
+        collectedAddr: s.collected_addr ?? null,
       })),
       tasks: tasks.map((t) => ({
         id: t.id, sampleId: t.sample_id, itemCode: t.itemCode, itemName: t.itemName,

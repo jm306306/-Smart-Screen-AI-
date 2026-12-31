@@ -173,6 +173,8 @@ export interface EntrustDetail {
     receivedAt?: string | null; receivedBy?: string | null; cond?: string | null;
     preservation?: string | null; fieldNote?: string | null;
     container?: string | null; amountText?: string | null; location?: string | null; anomaly?: string | null;
+    collectedAt?: string | null; collectedBy?: string | null; collectedAddr?: string | null;
+    collectedLat?: number | null; collectedLng?: number | null;
   }>;
   tasks: Array<{
     id: string; sampleId: string; itemCode: string; itemName: string; unit: string | null;
