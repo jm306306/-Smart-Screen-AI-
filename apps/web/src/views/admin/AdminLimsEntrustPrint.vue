@@ -236,7 +236,7 @@
             </tbody>
           </table>
           <table class="line-table quote-line-table">
-            <thead><tr><th style="width:48px">序号</th><th>检测项目 / 费用项</th><th style="width:80px">单位</th><th style="width:120px">单价（元）</th><th style="width:100px">数量</th><th style="width:130px">小计（元）</th><th style="width:160px">备注</th></tr></thead>
+            <thead><tr><th style="width:44px">序号</th><th>检测项目 / 费用项</th><th style="width:56px">单位</th><th style="width:88px">单价（元）</th><th style="width:60px">数量</th><th style="width:96px">小计（元）</th><th style="width:120px">备注</th></tr></thead>
             <tbody>
               <tr v-for="(it, i) in quote?.items ?? []" :key="it.id">
                 <td>{{ i + 1 }}</td><td>{{ it.name }}</td><td>{{ it.unit || '项' }}</td>
@@ -449,7 +449,7 @@ onMounted(load);
 <style scoped>
 .ep-page { padding: 18px 22px 40px; color: #0f172a; }
 .ep-actions { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
-.tabs { display: flex; background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 3px; }
+.tabs { display: flex; flex: 0 0 auto; white-space: nowrap; background: #fff; border: 1px solid #e2e8f0; border-radius: 9px; padding: 3px; }
 .tabs button { border: 0; background: transparent; padding: 7px 14px; border-radius: 7px; font-size: 13px; color: #475569; cursor: pointer; }
 .tabs button.on { background: #1d4ed8; color: #fff; font-weight: 700; }
 .spacer { flex: 1; }

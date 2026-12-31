@@ -3075,7 +3075,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .page .tbl :is(td,th){padding:13px 10px;border-color:#e0e9f1;font-size:13px}
 .page .tbl tr:hover td{background:#f3f9fd}
 .page :is(.filters,.head,.row1,.row2){flex-wrap:wrap}
-.page .dash-card{padding:14px 16px;border-top:3px solid #2e93c2;gap:6px;border-radius:10px;position:relative;overflow:hidden}
+.page .dash-card{min-height:0;padding:12px 16px 11px;border-top:3px solid #2e93c2;gap:4px;border-radius:10px;position:relative;overflow:hidden}
 .page .dash-card::after{content:'';position:absolute;right:-18px;top:-18px;width:64px;height:64px;border-radius:50%;background:currentColor;opacity:.06;pointer-events:none}
 .page .dash-card b{font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}
 .page .dash-card span{font-size:12.5px}
