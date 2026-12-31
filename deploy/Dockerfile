@@ -18,7 +18,6 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 COPY packages/core-schema/package.json packages/core-schema/
-COPY packages/mcp-server/package.json packages/mcp-server/
 RUN pnpm install --frozen-lockfile
 
 COPY . .
