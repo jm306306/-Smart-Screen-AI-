@@ -11,6 +11,8 @@ const storage = () => {
   return { getItem:k=>entries.get(k), setItem:(k,v)=>entries.set(k,v), removeItem:k=>entries.delete(k) };
 };
 global.window = new EventTarget();
+window.setTimeout = (...args)=>setTimeout(...args).unref();
+window.clearTimeout = clearTimeout;
 global.localStorage = storage();
 global.sessionStorage = storage();
 global.document = {querySelector:()=>null};
@@ -34,11 +36,22 @@ const api = {
   },
   adminApi:new Proxy({}, {get:(_,name)=>async()=>{calls.push(name);return []}}),
 };
+const pendingCurve = {id:'cv1',status:'pending',points:[],submittedBy:'lab03',version:'v1'};
+let reviewer = 'lab03', decision;
+const curveModule = {
+  limsCurveApi:{
+    meta:async()=>({account:reviewer,canManage:true,items:[]}),
+    list:async()=>({rows:[pendingCurve]}),
+    detail:async id=>({...pendingCurve,id}),
+    decide:async (...args)=>{decision=args;return {...pendingCurve,status:'active'}},
+  },
+  limsReagentApi:{usableBatches:async()=>({rows:[]})}
+};
 function evaluate(src) {
   const code = ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports = {};
   new Function('exports','require',code)(exports, name=>({
-    vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({push:q=>navigation.push(q)})}, './admin-api':api, '@/stores/screen':{},
+    vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({push:q=>navigation.push(q)})}, './admin-api':api, './lims-api':curveModule, '@/stores/screen':{},
   })[name]);
   return exports;
 }
@@ -101,6 +114,21 @@ async function mount(file) {
   close();
   const redirects = [];
   global.location = {hash:'#'+route.path,pathname:'/',replace:url=>redirects.push(url)};
+  route.query = {focus:'cv1'};
+  [vm,close] = await mount('AdminLimsCurves.vue');
+  assert.equal(vm.editor.id,'cv1');
+  assert.equal(vm.editable,false);
+  assert.equal(vm.independent,false);
+  close();
+  reviewer = 'admin';
+  [vm,close] = await mount('AdminLimsCurves.vue');
+  assert.equal(vm.independent,true);
+  vm.opinion = '通过';
+  await vm.decide('activate');
+  assert.deepEqual(decision,['cv1','activate','v1','通过']);
+  assert.equal(vm.editor.status,'active');
+  close();
+  route.query = {};
   const client = evaluate(read('admin-api.ts'));
   global.fetch = async()=>({status:403});
   await client.adminFetch('/api/admin/users');

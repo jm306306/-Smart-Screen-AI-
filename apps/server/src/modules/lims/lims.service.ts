@@ -1026,6 +1026,7 @@ export class LimsService implements OnModuleInit {
     // 检测派工与送审责任人：老任务允许为空，空值表示按角色权限抢单/签发，不破坏历史演示流程。
     const taskCols = has('lims_task');
     const taskAdd: Array<[string, string]> = [
+      ['curve_source','TEXT'],
       ['tester_id', 'TEXT'], ['tester_name', 'TEXT'],
       ['cross_owner_id', 'TEXT'], ['cross_owner_name', 'TEXT'],
       ['review_owner_id', 'TEXT'], ['review_owner_name', 'TEXT'],
@@ -1137,7 +1138,9 @@ export class LimsService implements OnModuleInit {
 
     // 曲线原来只存一个手填批号字符串，跟试剂台账对不上：补一列真实批次 id，报表里能追到批次和效期。
     const curveCols = has('lims_curve');
-    for (const [name, ddl] of [['reagent_batch_id', 'TEXT'], ['reagent_name', 'TEXT']] as Array<[string, string]>) {
+    for (const [name, ddl] of [['reagent_batch_id', 'TEXT'], ['reagent_name', 'TEXT'],
+      ['review_id','TEXT'], ['edited_by','TEXT'], ['submitted_by','TEXT'], ['submitted_at','TEXT'],
+      ['reviewed_by','TEXT'], ['reviewed_at','TEXT'], ['review_note','TEXT']] as Array<[string, string]>) {
       if (!curveCols.has(name)) this.db.exec(`ALTER TABLE lims_curve ADD COLUMN ${name} ${ddl}`);
     }
     // 试剂领用要能答"这瓶用在哪张检测任务上"：补 task_id/task_no，老流水留空不追认。
@@ -3235,7 +3238,7 @@ export class LimsService implements OnModuleInit {
         sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,
         itemId: t.item_id, itemCode: t.itemCode, itemName: t.itemName,
         unit: t.itemUnit ?? t.unit, limitOp: t.limitOp, limitValue: t.limitValue,
-        analyst: t.analyst, analystId: t.analyst_id, result: t.result, judge: t.judge, status: t.status,
+        analyst: t.analyst, analystId: t.analyst_id, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, status: t.status,
         testerId: t.tester_id, testerName: t.tester_name,
         crossOwnerId: t.cross_owner_id, crossOwnerName: t.cross_owner_name,
         reviewOwnerId: t.review_owner_id, reviewOwnerName: t.review_owner_name,
@@ -3689,11 +3692,19 @@ export class LimsService implements OnModuleInit {
    * 结果录入。只允许 pending / entered 两个状态写——签过字再改就是篡改。
    * 判定按限值自动算，算不出来（比如"未检出"这种文字结果）记 na，不硬判。
    */
-  enterResult(taskId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
+  enterResult(taskId: string, body: any, actor: { id?: string; account?: string; name?: string; role?: string; perms?: string[] }) {
+    if (body?.curveId !== undefined) {
+      if (actor.role !== 'admin' && !actor.perms?.includes('lims:curve')) throw new ForbiddenException('无标准曲线引用权限');
+      return this.db.transaction(() => this.storeResult(taskId, body, actor));
+    }
+    return this.storeResult(taskId, body, actor);
+  }
+
+  private storeResult(taskId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
     // 离线补传：手机可能把同一条重放好几次（网络抖、切后台、用户手点两下），
     // 同一个 clientReqId 只落一次；内容不一样就明确拒绝，而不是悄悄覆盖
     const clientReqId = String(body?.clientReqId ?? '').trim();
-    const payloadHash = sha1(JSON.stringify({ taskId, result: String(body?.result ?? ''), unit: body?.unit ?? null }));
+    const payloadHash = sha1(JSON.stringify({ taskId, result: String(body?.result ?? ''), unit: body?.unit ?? null, curveId:body?.curveId, response:body?.response }));
     const idemKey = clientReqId ? `${actor?.account ?? '-'}:task.result:${clientReqId}` : '';
     if (idemKey) {
       const hit = this.db.get<any>('SELECT payload, response FROM lims_idem WHERE key = ?', idemKey);
@@ -3718,7 +3729,20 @@ export class LimsService implements OnModuleInit {
     if (task.status !== 'pending' && task.status !== 'entered') {
       throw new ForbiddenException(`当前已到「${TASK_STATUS_LABEL[task.status as TaskStatus]}」，结果已锁定；如需改数请提交变更申请`);
     }
-    const result = String(body?.result ?? '').trim();
+    let result = String(body?.result ?? '').trim();
+    let curveSource = null;
+    if (body?.curveId !== undefined) {
+      const cv = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id=? AND id=?',TENANT,String(body.curveId));
+      if (!cv || cv.item_id !== task.item_id) throw new BadRequestException('曲线与检测项目不匹配');
+      if (body.unit && body.unit !== task.itemUnit) throw new BadRequestException('曲线结果必须使用项目单位');
+      const calc = this.applyCurve(cv.id, {response:body.response}, actor);
+      const point = calc.results[0];
+      if (!point.inRange || point.belowZero) throw new BadRequestException('响应值超出曲线范围，请稀释或复测');
+      result = String(point.concentration);
+      curveSource = {id:cv.id,code:cv.code,eq:cv.eq,r:cv.r,slope:cv.slope,intercept:cv.intercept,range:calc.range,
+        response:point.response,concentration:point.concentration,unit:calc.unit,reviewedBy:cv.reviewed_by,revision:cv.review_id,
+        instrument:cv.instrument,reagentBatch:cv.reagent_batch};
+    }
     if (!result) throw new BadRequestException('结果不能为空');
     if (result.length > 40) throw new BadRequestException('结果过长');
     // 录入即走计算引擎（换算 → 修约 → 检出限 → 判定），保证"存下来的就是判定过的"
@@ -3727,11 +3751,11 @@ export class LimsService implements OnModuleInit {
     const stored = calc.display;
     const t = now();
     this.db.run(
-      "UPDATE lims_task SET result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
-      stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
+      "UPDATE lims_task SET curve_source = ?, result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
+      curveSource ? JSON.stringify(curveSource) : null, stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
     );
-    this.audit('task', taskId, 'task.result', { result: stored, judge, calc: calc.steps, clientReqId: clientReqId || null }, actor?.account ?? '-');
-    const out = { id: taskId, result: stored, judge, status: 'entered', calc };
+    this.audit('task', taskId, 'task.result', { result: stored, judge, curveSource, calc: calc.steps, clientReqId: clientReqId || null }, actor?.account ?? '-');
+    const out = { id: taskId, result: stored, judge, curveSource, status: 'entered', calc };
     if (idemKey) {
       this.db.run(
         'INSERT OR REPLACE INTO lims_idem (key, actor, action, payload, response, created_at) VALUES (?,?,?,?,?,?)',
@@ -3788,7 +3812,7 @@ export class LimsService implements OnModuleInit {
 
     const t = now();
     const payload = {
-      taskId, step: stepKey, result: task.result, unit: task.unit ?? null, judge: task.judge, analyst: task.analyst ?? null,
+      taskId, step: stepKey, curveSource: task.curve_source ?? undefined, result: task.result, unit: task.unit ?? null, judge: task.judge, analyst: task.analyst ?? null,
     };
     const payloadHash = sha1(JSON.stringify(payload));
     const prevHash = last?.hash ?? '';
@@ -3896,6 +3920,7 @@ export class LimsService implements OnModuleInit {
     if (kind === 'curve' && data.curveId) {
       const cv = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, String(data.curveId));
       if (!cv) throw new BadRequestException('引用的标准曲线不存在');
+      if (cv.item_id !== task.item_id) throw new BadRequestException('曲线与质控任务项目不匹配');
       if (cv.status !== 'active') throw new BadRequestException('只能引用"启用中"的标准曲线；草稿或已停用的曲线不能作为判定依据');
       if (cv.expires_at && cv.expires_at < day()) throw new BadRequestException(`标准曲线 ${cv.code} 已于 ${cv.expires_at} 过期，请重新配制后再启用`);
       data = { ...data, curveCode: cv.code, eq: cv.eq, slope: cv.slope, intercept: cv.intercept, r: cv.r };
@@ -4052,11 +4077,12 @@ export class LimsService implements OnModuleInit {
     const batchId = String(rawId ?? '').trim();
     if (!batchId) return null;
     const row = this.db.get<any>(
-      `SELECT b.id, b.batch_no, b.expire_at, b.qty_left, b.status, r.name AS reagent_name
+      `SELECT b.id, b.batch_no, b.expire_at, b.qty_left, b.status, r.name AS reagent_name, r.status AS materialStatus
          FROM lims_reagent_batch b JOIN lims_reagent r ON r.id = b.reagent_id
         WHERE b.tenant_id = ? AND b.id = ?`, TENANT, batchId,
     );
     if (!row) throw new BadRequestException('所选试剂批次不存在');
+    if (row.materialStatus === '停用') throw new BadRequestException('标准物料已停用');
     if (!['in_stock', 'in_use'].includes(String(row.status))) throw new BadRequestException(`批次 ${row.batch_no} 当前为「${row.status}」，不能用于配曲线`);
     if (Number(row.qty_left ?? 0) <= 0) throw new BadRequestException(`批次 ${row.batch_no} 已用完，请换新批次`);
     if (row.expire_at && row.expire_at < day()) throw new BadRequestException(`批次 ${row.batch_no} 已于 ${row.expire_at} 过期，不能用于配曲线`);
@@ -4075,7 +4101,9 @@ export class LimsService implements OnModuleInit {
       slope: r.slope, intercept: r.intercept, r: r.r, r2: r.r2, eq: r.eq,
       xMin: r.x_min, xMax: r.x_max,
       status: r.status,
-      statusLabel: { draft: '草稿', active: '启用中', retired: '已停用' }[r.status as string] ?? r.status,
+      version: r.review_id ?? '', submittedBy:r.submitted_by, submittedAt:r.submitted_at, editedBy:r.edited_by,
+      reviewedBy:r.reviewed_by, reviewedAt:r.reviewed_at, reviewNote:r.review_note,
+      statusLabel: { draft: '草稿', pending: '待审核', active: '启用中', retired: '已停用' }[r.status as string] ?? r.status,
       instrument: r.instrument, reagentBatch: r.reagent_batch, reagentBatchId: r.reagent_batch_id, reagentName: r.reagent_name, operator: r.operator,
       preparedAt: r.prepared_at, expiresAt: r.expires_at, daysLeft,
       isExpired: !!(r.expires_at && r.expires_at < today),
@@ -4093,7 +4121,7 @@ export class LimsService implements OnModuleInit {
     const base = this.curveRow(row);
     const points = row.points ? JSON.parse(row.points) : [];
     const fit = points.length >= 3 ? fitCurve(points, (row.fit as 'linear' | 'linear_1x') ?? 'linear') : null;
-    return { ...base, points, residuals: fit?.residuals ?? [], canActivate: Number(row.r) >= QC_RULES.curveMinR && row.status !== 'active' };
+    return { ...base, points, residuals: fit?.residuals ?? [], canActivate: Number(row.r) >= QC_RULES.curveMinR && row.status === 'pending' };
   }
 
   createCurve(body: any, actor: any) {
@@ -4138,7 +4166,8 @@ export class LimsService implements OnModuleInit {
     this.assertCurveEditor(actor);
     const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, id);
     if (!row) throw new BadRequestException('标准曲线不存在');
-    if (row.status === 'active') throw new BadRequestException('启用中的曲线不能改点；先停用，再新建一条修订曲线（旧曲线留档）');
+    if (row.status !== 'draft') throw new ConflictException('只有草稿允许修改');
+    if (body?.version !== (row.review_id ?? '')) throw new ConflictException('草稿已变化，请重新打开');
     const itemId = body?.itemId ? String(body.itemId) : row.item_id;
     const item = this.db.get<any>('SELECT * FROM lims_item WHERE tenant_id = ? AND id = ?', TENANT, itemId);
     if (!item) throw new BadRequestException('检测项目不存在');
@@ -4149,10 +4178,10 @@ export class LimsService implements OnModuleInit {
     const batch = this.resolveCurveBatch(body?.reagentBatchId);
     const t = now();
     this.db.run(
-      `UPDATE lims_curve SET item_id=?, name=?, unit=?, points=?, fit=?, slope=?, intercept=?, r=?, r2=?, eq=?, x_min=?, x_max=?,
+      `UPDATE lims_curve SET edited_by=?, review_id=?, item_id=?, name=?, unit=?, points=?, fit=?, slope=?, intercept=?, r=?, r2=?, eq=?, x_min=?, x_max=?,
         instrument=?, reagent_batch=?, reagent_batch_id=?, reagent_name=?, operator=?, prepared_at=?, expires_at=?, note=?, updated_at=?
         WHERE tenant_id=? AND id=?`,
-      itemId,
+      actor.account, randomUUID(), itemId,
       body?.name !== undefined ? String(body.name) : row.name,
       item.unit ?? '',
       JSON.stringify(res.points), fit, res.slope, res.intercept, res.r, res.r2, res.eq, res.xMin, res.xMax,
@@ -4170,30 +4199,59 @@ export class LimsService implements OnModuleInit {
     return this.curveDetail(id);
   }
 
-  /** 启用：同项目旧曲线自动停用（同一项目同一时刻只有一把有效的尺子） */
-  activateCurve(id: string, actor: any) {
+  private validateCurve(row: any) {
+    if (!Number.isFinite(row.r) || row.r < QC_RULES.curveMinR || !(row.slope > 0)) {
+      throw new BadRequestException('拟合未达标，不能提交或启用');
+    }
+    for (const date of [row.prepared_at, row.expires_at]) {
+      if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+          new Date(date).toISOString().slice(0,10) !== date)) throw new BadRequestException('曲线日期无效');
+    }
+    if (row.prepared_at > day() || (row.expires_at && row.expires_at < day())) throw new BadRequestException('曲线尚未生效或已过期');
+    this.resolveCurveBatch(row.reagent_batch_id);
+  }
+
+  reviewCurve(id: string, step: 'submit' | 'reject' | 'activate', body: any, actor: any) {
     this.assertCurveEditor(actor);
-    const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id = ? AND id = ?', TENANT, id);
-    if (!row) throw new BadRequestException('标准曲线不存在');
-    if (row.status === 'active') return this.curveDetail(id);
-    if (Number(row.r) < QC_RULES.curveMinR) {
-      throw new BadRequestException(`相关系数 r = ${row.r} 低于 ${QC_RULES.curveMinR}，曲线不能启用；要么重配浓度点，要么换拟合方式`);
-    }
-    const today = day();
-    if (row.expires_at && row.expires_at < today) throw new BadRequestException(`这条曲线已于 ${row.expires_at} 过期，不能启用`);
-    const olds = this.db.all<any>(
-      `SELECT id, code FROM lims_curve WHERE tenant_id = ? AND item_id = ? AND status = 'active' AND id <> ?`,
-      TENANT, row.item_id, id,
-    );
-    for (const o of olds) {
-      this.db.run(`UPDATE lims_curve SET status = 'retired', updated_at = ? WHERE tenant_id = ? AND id = ?`, now(), TENANT, o.id);
-    }
-    this.db.run(`UPDATE lims_curve SET status = 'active', updated_at = ? WHERE tenant_id = ? AND id = ?`, now(), TENANT, id);
-    this.audit('curve', id, 'curve.activate', {
-      code: row.code, r: row.r, eq: row.eq, itemId: row.item_id,
-      retired: olds.map((o) => o.code),
-    }, actor?.account ?? '-');
-    return this.curveDetail(id);
+    return this.db.transaction(() => {
+      const row = this.db.get<any>('SELECT * FROM lims_curve WHERE tenant_id=? AND id=?', TENANT, id);
+      if (!row) throw new NotFoundException('标准曲线不存在');
+      const t = now();
+      if (step === 'submit') {
+        if (row.status !== 'draft') throw new ConflictException('只有草稿能提交审核');
+        if (body?.version !== (row.review_id ?? '')) throw new ConflictException('草稿已更新，请重新打开');
+        this.validateCurve(row);
+        const revision = randomUUID();
+        this.db.run(`UPDATE lims_curve SET status='pending', review_id=?, submitted_by=?, submitted_at=?,
+          reviewed_by=NULL, reviewed_at=NULL, review_note=NULL, updated_at=? WHERE tenant_id=? AND id=?`,
+          revision, actor.account, t, t, TENANT, id);
+        this.audit('curve',id,'curve.submit',{revision,code:row.code,eq:row.eq,r:row.r},actor.account);
+      } else {
+        if (row.status !== 'pending' || !row.review_id || body?.version !== row.review_id) {
+          throw new ConflictException('待审核版本已变化，请重新打开');
+        }
+        if ([row.created_by,row.edited_by,row.submitted_by].includes(actor.account)) {
+          throw new ForbiddenException('创建人、最后编辑人和提交人均不能审核这条曲线');
+        }
+        const note = String(body?.note ?? '').trim();
+        if (!note || note.length > 500) throw new BadRequestException('请填写 1 至 500 字审核意见');
+        const retired: string[] = [];
+        if (step === 'activate') {
+          this.validateCurve(row);
+          const old = this.db.all<{id:string;code:string}>(
+            "SELECT id,code FROM lims_curve WHERE tenant_id=? AND item_id=? AND status='active'", TENANT, row.item_id);
+          for (const other of old) {
+            this.db.run("UPDATE lims_curve SET status='retired',updated_at=? WHERE tenant_id=? AND id=?",t,TENANT,other.id);
+            this.audit('curve',other.id,'curve.retire',{replacement:row.code},actor.account);
+            retired.push(other.code);
+          }
+        }
+        this.db.run('UPDATE lims_curve SET status=?,reviewed_by=?,reviewed_at=?,review_note=?,updated_at=? WHERE tenant_id=? AND id=?',
+          step === 'activate' ? 'active' : 'draft',actor.account,t,note,t,TENANT,id);
+        this.audit('curve',id,'curve.'+step,{code:row.code,revision:row.review_id,submittedBy:row.submitted_by,note,retired},actor.account);
+      }
+      return this.curveDetail(id);
+    });
   }
 
   retireCurve(id: string, body: any, actor: any) {
@@ -4215,9 +4273,11 @@ export class LimsService implements OnModuleInit {
     );
     if (!row) throw new BadRequestException('标准曲线不存在');
     if (row.status !== 'active') throw new BadRequestException('只有启用中的曲线能做反算；草稿曲线请先启用');
+    if (row.expires_at && row.expires_at < day()) throw new BadRequestException('标准曲线已过期');
     const raw = Array.isArray(body?.responses) ? body.responses : [body?.response];
     const responses: number[] = raw.map((v: unknown) => num(v)).filter((v: number | null): v is number => v !== null);
-    if (!responses.length) throw new BadRequestException('至少要给一个仪器响应值');
+    if (!responses.length || responses.length !== raw.length || raw.some((v:unknown) =>
+        typeof v !== 'number' && (typeof v !== 'string' || !v.trim()))) throw new BadRequestException('请输入有效的仪器响应值');
     if (Math.abs(Number(row.slope)) < 1e-12) throw new BadRequestException('曲线斜率为 0，无法反算');
     const dec = Number(row.decimals ?? 2);
     const unit = row.itemUnit ?? row.unit ?? '';
@@ -4440,7 +4500,7 @@ export class LimsService implements OnModuleInit {
       sampleMap.get(t.sample_id).rows.push({
         itemCode: t.itemCode, itemName: t.itemName, methodCode: t.methodCode, methodName: t.methodName,
         unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
-        result: t.result, judge: t.judge, analyst: t.analyst,
+        curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, analyst: t.analyst,
       });
     }
     const pass = tasks.filter((t) => t.judge === 'pass').length;

@@ -181,7 +181,12 @@ export interface EntrustDetail {
   }>;
 }
 
+export interface CurveSource {
+  id: string; code: string; eq: string; r: number; unit: string; response: number; concentration: number;
+  instrument: string | null; reagentBatch: string | null; reviewedBy: string | null;
+}
 export interface TaskRow {
+  curveSource?: CurveSource | null;
   id: string; entrustId: string; entrustNo: string; client: string; dueAt: string | null;
   sampleId: string; sampleCode: string; sampleName: string; sampleKind: string;
   itemId: string; itemCode: string; itemName: string;
@@ -279,7 +284,7 @@ export interface ReportSnapshot {
   } | null;
   samples: Array<{
     sampleId?: string; code: string; name: string; kind: string;
-    rows: Array<{ itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
+    rows: Array<{ curveSource?: CurveSource | null; itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
   }>;
 }
 export interface ReportDetail {
@@ -390,9 +395,9 @@ export const limsApi = {
     req<CalcResult>(`/api/admin/lims/tasks/${id}/calc`, {
       method: 'POST', body: JSON.stringify({ value, unit }),
     }),
-  enterResult: (id: string, result: string, unit?: string, clientReqId?: string) =>
-    req<{ result: string; judge: string; status: string; calc: CalcResult; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
-      method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId }),
+  enterResult: (id: string, result: string, unit?: string, clientReqId?: string, source?: {curveId:string; response:number}) =>
+    req<{ result: string; judge: string; status: string; calc: CalcResult; curveSource?: CurveSource | null; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
+      method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId, ...source }),
     }),
   suggestTaskAssignees: (itemId: string) => req<TaskAssigneeSuggestionResult>(`/api/admin/lims/tasks/suggest-assignees?itemId=${encodeURIComponent(itemId)}`),
   assignTasks: (body: AssignTasksBody) =>
@@ -913,7 +918,9 @@ export interface CurveRow {
   pointCount: number; fit: 'linear' | 'linear_1x'; fitLabel: string;
   slope: number; intercept: number; r: number; r2: number; eq: string;
   xMin: number; xMax: number;
-  status: 'draft' | 'active' | 'retired'; statusLabel: string;
+  version: string; submittedBy: string | null; submittedAt: string | null; editedBy: string | null;
+  reviewedBy: string | null; reviewedAt: string | null; reviewNote: string | null;
+  status: 'draft' | 'pending' | 'active' | 'retired'; statusLabel: string;
   instrument: string | null; reagentBatch: string | null;
   reagentBatchId?: string | null; reagentName?: string | null; operator: string | null;
   preparedAt: string | null; expiresAt: string | null; daysLeft: number | null;
@@ -924,6 +931,7 @@ export interface CurveDetail extends CurveRow {
   lod?: number | null;
 }
 export interface CurveMeta {
+  account: string;
   items: Array<{ id: string; name: string; unit: string; decimals: number; lod: number | null; label: string }>;
   fits: Array<{ key: 'linear' | 'linear_1x'; label: string; hint: string }>;
   minPoints: number; minR: number; canManage: boolean;
@@ -953,7 +961,8 @@ export const limsCurveApi = {
     req<CurveDetail>('/api/admin/lims/curves', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, body: Record<string, unknown>) =>
     req<CurveDetail>(`/api/admin/lims/curves/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-  activate: (id: string) => req<CurveDetail>(`/api/admin/lims/curves/${id}/activate`, { method: 'POST' }),
+  decide: (id: string, step: 'submit' | 'activate' | 'reject', version: string, note: string) =>
+    req<CurveDetail>(`/api/admin/lims/curves/${id}/${step}`, { method: 'POST', body: JSON.stringify({version,note}) }),
   retire: (id: string, reason?: string) =>
     req<CurveDetail>(`/api/admin/lims/curves/${id}/retire`, { method: 'POST', body: JSON.stringify({ reason: reason ?? '' }) }),
   apply: (id: string, responses: number[]) =>

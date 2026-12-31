@@ -620,7 +620,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:numbering', '编号规则查看'],
   ['lims:numbering:update', '编号规则修改'],
   ['lims:curve', '标准曲线查看 / 反算浓度'],
-  ['lims:curve:manage', '标准曲线新建 / 改点 / 启停'],
+  ['lims:curve:manage', '标准曲线编制、提交、独立审核及启停'],
   ['project:create', '一键创建项目'],
   ['project:binding:update', '修改页面数据源'],
   ['project:publish', '发布项目'],

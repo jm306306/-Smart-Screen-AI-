@@ -405,7 +405,8 @@ function openQc(t: TaskRow) {
   qc.curves = [];
   limsApi.qc({ taskId: t.id }).then((r) => { qc.rows = r.rows; }).catch(() => { /* 读历史失败不影响录新的 */ });
   // 标准曲线直接引用曲线库：r 与方程都从库里带，避免手抄错一位小数点
-  limsCurveApi.list({ status: 'active' }).then((r) => {
+  if (can('lims:curve')) limsCurveApi.list({ itemId: t.itemId, status: 'active' }).then((r) => {
+    if (qc.taskId !== t.id) return;
     qc.curves = r.rows.filter((c) => !c.isExpired);
     if (qc.curves.length) qc.form.curveId = qc.curves[0].id;
   }).catch(() => { /* 没有曲线库权限就退回手填 r */ });
@@ -481,19 +482,28 @@ function openCurveEntry(t: TaskRow) {
   curveEntry.curves = [];
   curveEntry.curveId = '';
   limsCurveApi.list({ itemId: t.itemId, status: 'active' }).then((r) => {
+    if (curveEntry.taskId !== t.id) return;
     curveEntry.curves = r.rows.filter((c) => !c.isExpired);
     if (curveEntry.curves.length) curveEntry.curveId = curveEntry.curves[0].id;
   }).catch(() => { /* 没曲线权限就提示去建，不挡录结果 */ });
 }
 
+watch(() => [curveEntry.resp, curveEntry.curveId, curveEntry.taskId], () => {
+  curveEntry.result = null;
+  curveEntry.error = '';
+}, { flush:'sync' });
+
 async function runCurveEntry() {
-  const values = curveEntry.resp.split(/[\s,，;；]+/).map((x) => Number(x.trim())).filter((n) => Number.isFinite(n));
-  if (!values.length) { curveEntry.error = '把仪器读数粘进来再反算'; return; }
+  const { taskId, curveId, resp } = curveEntry;
+  const values = curveEntry.resp.split(/[\s,，;；]+/).filter(Boolean).map(Number);
+  if (!values.length || !values.every(Number.isFinite)) { curveEntry.error = '把仪器读数粘进来再反算'; return; }
   if (!curveEntry.curveId) { curveEntry.error = '这个项目还没有启用中的曲线'; return; }
   curveEntry.loading = true;
   curveEntry.error = '';
   try {
-    curveEntry.result = await limsCurveApi.apply(curveEntry.curveId, values);
+    const result = await limsCurveApi.apply(curveId, values);
+    if (curveEntry.taskId !== taskId || curveEntry.curveId !== curveId || curveEntry.resp !== resp) return;
+    curveEntry.result = result;
     if (curveEntry.result.notice) curveEntry.error = curveEntry.result.notice;
   } catch (e: any) {
     curveEntry.result = null;
@@ -503,24 +513,21 @@ async function runCurveEntry() {
   }
 }
 
-/** 回填：先写进输入框，再走原来的 saveResult，换算、判定、审计一条链都不绕开 */
 async function applyCurveEntry() {
-  if (!curveEntry.result || !curveEntry.result.results.length) return;
-  const t = tasks.value.find((x) => x.id === curveEntry.taskId);
-  if (!t) { curveEntry.error = '这一行已经不在当前列表里，刷新后再试'; return; }
-  if (curveEntry.result.results.length !== 1) { curveEntry.error = '一次只回填一条结果；多条读数请先核对再逐条录'; return; }
-  const value = String(curveEntry.result.results[0].concentration);
-  draft[t.id] = value;
+  if (!curveEntrySingle.value || curveEntry.saving || !curveEntry.result) return;
+  const point = curveEntry.result.results[0];
+  if (!point.inRange || point.belowZero) return;
+  const t = tasks.value.find(x=>x.id===curveEntry.taskId);
+  if (!t) { curveEntry.error = '任务列表已变化，请刷新'; return; }
   curveEntry.saving = true;
   try {
-    const ok = await saveResult(t);
-    if (ok) {
-      curveEntry.open = false;
-      say(`已按 ${curveEntry.result.curveCode} 反算并保存：${value} ${t.unit ?? ''}`);
-    }
-  } finally {
-    curveEntry.saving = false;
-  }
+    const res = await limsApi.enterResult(t.id, '', undefined, undefined, {curveId:curveEntry.curveId,response:point.response});
+    draft[t.id] = res.result;
+    Object.assign(t, {result:res.result,judge:res.judge,status:res.status,curveSource:res.curveSource});
+    curveEntry.open = false;
+    say('已按 ' + res.curveSource?.code + ' 保存结果 ' + res.result);
+  } catch (e) { curveEntry.error = (e as Error).message; }
+  finally { curveEntry.saving = false; }
 }
 
 // ── 原始记录 / 附件 ─────────────────────────────────────────
@@ -682,6 +689,7 @@ async function runCalc() {
  */
 async function saveResult(t: TaskRow, silent = false): Promise<boolean> {
   const value = (draft[t.id] ?? '').trim();
+  if (t.curveSource && value === t.result) return true;
   if (!value) { if (!silent) say('先填结果再保存'); return false; }
   try {
     const res = await limsApi.enterResult(t.id, value);
@@ -689,6 +697,7 @@ async function saveResult(t: TaskRow, silent = false): Promise<boolean> {
     // 而且再按一次回车就会把空值当新值提交（校验挡住，但白跑一次）。
     draft[t.id] = res.result ?? value;
     t.result = res.result;
+    t.curveSource = res.curveSource;
     t.judge = res.judge;
     t.status = res.status;
     t.enteredAt = new Date().toISOString();
@@ -880,6 +889,7 @@ function printReport() {
 .recommend-person-main b,.recommend-person-meta b{font-size:12px}
 .recommend-person small{font-size:10.5px;color:#64748b;line-height:1.45;white-space:normal}
 .recommend-person-meta{text-align:right;flex-shrink:0}
+.curve-proof { color:#1d4ed8; font-size:12px; cursor:pointer; white-space:normal; overflow-wrap:anywhere; }
 </style></head><body>${el.outerHTML}</body></html>`);
   d.close();
   const win = f.contentWindow;
@@ -1577,6 +1587,12 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
               <td>
                 <input v-if="t.status === 'pending' || t.status === 'entered'" v-model="draft[t.id]" class="inp sm" :data-tid="t.id" :placeholder="t.result || '填结果'" @keyup.enter="saveResult(t)" @paste="onPasteColumn(t, $event)" />
                 <span v-else class="mono">{{ t.result }}</span>
+                <details v-if="t.curveSource" class="curve-proof">
+                  <summary>{{ t.curveSource.code }}</summary>
+                  <div>响应 {{ t.curveSource.response }} · {{ t.curveSource.eq }}</div>
+                  <div>r = {{ t.curveSource.r }} · 审核 {{ t.curveSource.reviewedBy || '历史记录' }}</div>
+                  <div>仪器 {{ t.curveSource.instrument || '未填' }} · 批号 {{ t.curveSource.reagentBatch || '未填' }}</div>
+                </details>
               </td>
               <td>
                 <span v-if="t.judge === 'pass'" class="st-ok">合格</span>
@@ -1613,7 +1629,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                 <button v-if="t.status === 'reviewed' && canRoute(t, 'approve')" class="btn mini ghost" @click="openAssign(t, 'approve')">{{ t.approveOwnerName ? '改派批准' : '提交批准' }}</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.approveOwnerName && me.id && t.approveOwnerId !== me.id ? `已指定 ${t.approveOwnerName}` : '')" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
-                <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter')" class="btn mini ghost" title="按启用的标准曲线把仪器响应值反算成浓度" @click="openCurveEntry(t)">曲线反算</button>
+                <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter') && can('lims:curve')" class="btn mini ghost" title="按启用的标准曲线把仪器响应值反算成浓度" @click="openCurveEntry(t)">曲线反算</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
                 <button class="btn mini ghost" @click="openAttach(t)">附件</button>
                 <button class="btn mini ghost" @click="openSigns(t)">签名链</button>
@@ -1910,7 +1926,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
         </div>
         <footer>
           <button class="btn ghost" @click="curveEntry.open = false">关闭</button>
-          <button class="btn primary" :class="{ loading: curveEntry.saving }" :disabled="!curveEntrySingle" @click="applyCurveEntry">回填并保存</button>
+          <button class="btn primary" :class="{ loading: curveEntry.saving }" :disabled="curveEntry.saving || !curveEntrySingle || !curveEntry.result?.results[0]?.inRange || curveEntry.result?.results[0]?.belowZero" @click="applyCurveEntry">回填并保存</button>
         </footer>
       </div>
     </div>
@@ -1995,7 +2011,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
                     <td>{{ row.itemName }}<span class="p-code">{{ row.itemCode }}</span></td>
                     <td>{{ row.methodCode || '—' }}</td>
                     <td>{{ row.limitOp }} {{ row.limitValue }} {{ row.unit }}</td>
-                    <td class="p-result">{{ row.result }} {{ row.unit }}</td>
+                    <td class="p-result">{{ row.result }} {{ row.unit }}<small v-if="row.curveSource" style="display:block">{{ row.curveSource.code }} · 响应 {{ row.curveSource.response }}</small></td>
                     <td :class="row.judge === 'fail' ? 'p-fail' : ''">{{ row.judge === 'pass' ? '合格' : row.judge === 'fail' ? '超标' : '不判定' }}</td>
                   </tr>
                 </tbody>

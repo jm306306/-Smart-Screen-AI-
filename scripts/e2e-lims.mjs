@@ -152,6 +152,50 @@ async function main() {
   // ── 5. 质控：超差 → 拦截出报告 → 复测通过 ─────────────────
   head('5. 质控规则与出报告门禁（先超差、再复测）');
   const qcTask = tasks.find((t) => t.sampleId === samples[0].id && t.itemCode === 'COD');
+  // 切换项目启用曲线只允许在回归脚本创建的本地独立库中执行。
+  let usedCurve;
+  if (process.env.LIMS_TEST_FIXTURES === '1' && new URL(BASE).hostname === '127.0.0.1') {
+    const root = '/admin/lims/curves';
+    const points = [0,50,100].map(x=>({x,y:x*2+1}));
+    const create = async (extra={}) => (await post(root,{itemId:cod.id,points,...extra},lab3.token)).data;
+    const review = (row,step,token=admin.token) => post(root+'/'+row.id+'/'+step,{version:row.version,note:'回归审核'},token);
+    const submit = row=>review(row,'submit',lab3.token);
+    const expired = await create({expiresAt:'2000-01-01'});
+    check('过期草稿无法提交',(await submit(expired)).status===400);
+    const weak = await create({points:[{x:0,y:0},{x:1,y:4},{x:2,y:3}]});
+    check('低相关系数拒绝提交',(await submit(weak)).status===400);
+    const draft = await create();
+    check('草稿不可直接启用',(await review(draft,'activate')).status===409);
+    const pending = (await submit(draft)).data;
+    check('提交审核冻结草稿',pending.status==='pending' && (await patch(root+'/'+draft.id,{name:'不应写入'},lab3.token)).status===409);
+    const inBox = async token=>(await get('/admin/lims/inbox',token)).data.rows.some(r=>r.kind==='curve' && r.refId===draft.id);
+    check('审核待办排除本人',(await inBox(admin.token)) && !(await inBox(lab3.token)));
+    check('本人不能审批',(await review(pending,'activate',lab3.token)).status===403);
+    check('检测员不能审批',(await review(pending,'activate',lab1.token)).status===403);
+    const rejected = (await review(pending,'reject')).data;
+    check('驳回保留意见',rejected.status==='draft' && rejected.reviewNote==='回归审核');
+    const edit = await patch(root+'/'+draft.id,{name:'修改后',version:rejected.version},lab3.token);
+    check('驳回后可修改',edit.data.name==='修改后',msg(edit));
+    const current = (await submit(edit.data)).data;
+    check('拒绝旧版本审批',(await review(pending,'activate')).status===409);
+    usedCurve = (await review(current,'activate')).data;
+    check('独立审核并启用',usedCurve.status==='active' && usedCurve.reviewedBy==='admin' && !(await inBox(admin.token)));
+    const url = '/admin/lims/tasks/'+qcTask.id+'/result';
+    const input = {curveId:draft.id,response:94,result:'999'};
+    const other = tasks.find(t=>t.itemCode==='NH3N');
+    check('不同项目不能混用曲线',(await patch('/admin/lims/tasks/'+other.id+'/result',input,lab3.token)).status===400);
+    check('质控引用校验项目',(await post('/admin/lims/qc',{taskId:other.id,kind:'curve',data:{curveId:draft.id}},lab3.token)).status===400);
+    check('超范围禁止写入',(await patch(url,{...input,response:222},lab3.token)).status===400);
+    const saved = await patch(url,input,lab3.token);
+    check('服务端依原始响应重算并保存来源',saved.data.result==='46.5' && saved.data.curveSource?.response===94,msg(saved));
+    const replacement = (await submit(await create())).data;
+    const next = await review(replacement,'activate');
+    check('新曲线启用后旧曲线自动停用',next.data.status==='active' && (await get(root+'/'+draft.id,lab3.token)).data.status==='retired');
+    check('旧曲线不可再用于检测',(await patch(url,input,lab3.token)).status===400);
+    check('旧曲线禁止修改',(await patch(root+'/'+draft.id,{name:'不可修改'},lab3.token)).status===409);
+    const rows = (await get('/admin/lims/tasks?entrustId='+entId,lab3.token)).data.rows;
+    check('历史任务保留原曲线',rows.find(t=>t.id===qcTask.id)?.curveSource?.id===draft.id);
+  }
   const qcFail = await post('/admin/lims/qc', { taskId: qcTask.id, kind: 'parallel', data: { a: 46.5, b: 78.2 } }, lab3.token);
   check('平行样超差判 fail', qcFail.data?.verdict === 'fail', qcFail.data?.reason);
   const blockedReport = await post('/admin/lims/reports', { entrustId: entId }, admin.token);
@@ -214,6 +258,7 @@ async function main() {
     `${s1.data?.status ?? msg(s1)} → ${s2.data?.status ?? msg(s2)} → ${s3.data?.status ?? msg(s3)}`);
   const repDetail = await get(`/admin/lims/reports/${repId}`, admin.token);
   const rd = repDetail.data ?? {};
+  if (usedCurve) check('报告快照保留旧曲线和原始响应',rd.snapshot?.samples.some(s=>s.rows.some(r=>r.curveSource?.id===usedCurve.id && r.curveSource.response===94)));
   // 字段名以接口为准：verify.code（16 位大写十六进制）/ verify.qr（二维码 base64）。
   // 原来这里用 `??` 兜底，code 有值就绿了，等于没验到二维码——断言必须两项都硬判。
   check('报告详情含验真码与二维码',

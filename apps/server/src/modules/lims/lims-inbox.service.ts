@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -75,6 +75,13 @@ export class LimsInboxService implements OnModuleInit {
         if (review && (!can('lims:env:config') || user.account===a.actor)) continue;
         add('alarm',a.id,a.op || 'open',review?'环境整改待复核':a.action==='reject'?'环境整改已退回':'环境超标待整改',
           a.name+' · '+(a.reasons || '超标'),'quality',a.created_at || a.recorded_at,true);
+      }
+    }
+    if (can('lims:curve') && can('lims:curve:manage')) {
+      const pending = this.db.all<any>("SELECT * FROM lims_curve WHERE tenant_id=? AND status='pending'", TENANT);
+      for (const c of pending) {
+        if ([c.created_by,c.edited_by,c.submitted_by].includes(user.account)) continue;
+        add('curve',c.id,c.review_id,'标准曲线待审核',c.code+' · '+c.name,'curves',c.submitted_at);
       }
     }
     if (can('lims:report')) {

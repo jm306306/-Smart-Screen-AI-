@@ -403,7 +403,7 @@ export class LimsController {
 
   @Get('curves/meta')
   curveMeta(@Req() req: any) {
-    return this.lims.curveMeta(this.who(req).perms);
+    return { ...this.lims.curveMeta(this.who(req).perms), account: this.who(req).account };
   }
 
   @Get('curves')
@@ -426,9 +426,19 @@ export class LimsController {
     return this.lims.updateCurve(id, body, this.who(req));
   }
 
+  @Post('curves/:id/submit')
+  submitCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.reviewCurve(id, 'submit', body, this.who(req));
+  }
+
+  @Post('curves/:id/reject')
+  rejectCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.reviewCurve(id, 'reject', body, this.who(req));
+  }
+
   @Post('curves/:id/activate')
-  activateCurve(@Param('id') id: string, @Req() req: any) {
-    return this.lims.activateCurve(id, this.who(req));
+  activateCurve(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.reviewCurve(id, 'activate', body, this.who(req));
   }
 
   @Post('curves/:id/retire')

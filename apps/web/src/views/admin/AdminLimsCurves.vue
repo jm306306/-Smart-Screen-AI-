@@ -5,8 +5,8 @@
         <div class="eyebrow">LAB / CALIBRATION</div>
         <h2>标准曲线</h2>
         <p>
-          一条曲线 = 浓度点 + 拟合方式 + 方程 + 有效期。启用后同项目旧曲线自动停用；
-          质控里的「标准曲线」直接引用它，检测结果的反算也走同一把尺子——评审要的就是这条链。
+          保存草稿后提交审核，由另一名有权限的人员审核通过并启用。同项目旧曲线自动停用。
+          历史检测结果保留原曲线编号和响应值。
         </p>
       </div>
       <div class="cv-head-ops">
@@ -73,7 +73,7 @@
         </div>
 
         <template v-else>
-          <div class="cv-card">
+          <div class="cv-card" @input="editable && (editor.dirty = true)" @change="editable && (editor.dirty = true)">
             <div class="cv-card__hd">
               <div class="cv-title">
                 <b>{{ editor.id ? editor.code : '新建标准曲线' }}</b>
@@ -93,10 +93,10 @@
                   v-if="meta?.canManage && editor.id && editor.status === 'draft'"
                   class="btn primary"
                   type="button"
-                  :disabled="saving || !canActivate"
-                  :title="canActivate ? '启用后同项目旧曲线自动停用' : `r 需 ≥ ${minR} 才能启用`"
-                  @click="activate"
-                >启用这条曲线</button>
+                  :disabled="saving || editor.dirty || !canActivate"
+                  :title="editor.dirty ? '请先保存修改' : canActivate ? '提交后草稿锁定' : `r 需 ≥ ${minR} 才能启用`"
+                  @click="decide('submit')"
+                >提交审核</button>
                 <button
                   v-if="meta?.canManage && editor.status === 'active'"
                   class="btn danger"
@@ -107,6 +107,18 @@
               </div>
             </div>
 
+            <div v-if="current?.submittedBy" class="cv-review">
+              <span>提交人 {{ current.submittedBy }} · {{ current.submittedAt }}</span>
+              <span v-if="current.reviewedBy">{{ editor.status === 'draft' ? '已退回' : '已通过' }} · {{ current.reviewedBy }} · {{ current.reviewedAt }} · {{ current.reviewNote }}</span>
+              <template v-if="editor.status === 'pending' && meta?.canManage">
+                <span v-if="!independent">请由创建人、最后编辑人和提交人以外的人员审核。</span>
+                <template v-else>
+                  <textarea v-model.trim="opinion" class="cv-inp" rows="2" maxlength="500" aria-label="审核意见" placeholder="填写审核意见或退回原因"></textarea>
+                  <div><button class="btn ghost" :disabled="saving || !opinion" @click="decide('reject')">退回修改</button>
+                  <button class="btn primary" :disabled="saving || !opinion || current.isExpired" @click="decide('activate')">审核通过并启用</button></div>
+                </template>
+              </template>
+            </div>
             <div class="cv-form">
               <label class="cv-field">
                 <span>检测项目 *</span>
@@ -256,13 +268,15 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import { useRoute } from 'vue-router';
+const route = useRoute();
 import { limsCurveApi, limsReagentApi, type CurveApplyResult, type CurveDetail, type CurveMeta, type CurveRow, type UsableBatch } from './lims-api';
 
 interface RowDraft { level: string; x: string; y: string }
 
 const meta = ref<CurveMeta | null>(null);
 const rows = ref<CurveRow[]>([]);
-const summary = reactive({ total: 0, active: 0, draft: 0, retired: 0, expiring: 0, expired: 0, lowR: 0 });
+const summary = reactive({ pending: 0, total: 0, active: 0, draft: 0, retired: 0, expiring: 0, expired: 0, lowR: 0 });
 const status = ref('');
 const keyword = ref('');
 const saving = ref(false);
@@ -273,7 +287,7 @@ const selectedBatch = computed(() => batches.value.find((b) => b.id === editor.r
 const editor = reactive({
   id: '',
   code: '',
-  status: 'draft' as 'draft' | 'active' | 'retired',
+  status: 'draft' as 'draft' | 'pending' | 'active' | 'retired',
   itemId: '',
   name: '',
   fit: 'linear' as 'linear' | 'linear_1x',
@@ -291,11 +305,18 @@ const editor = reactive({
 const apply = reactive({ text: '', result: null as CurveApplyResult | null, error: '', loading: false });
 
 const minR = computed(() => meta.value?.minR ?? 0.999);
+const current = ref<CurveDetail>();
+const opinion = ref('');
+const independent = computed(() => {
+  const row = current.value;
+  return !!row && ![row.createdBy,row.editedBy,row.submittedBy].includes(meta.value?.account ?? '');
+});
 const editable = computed(() => (meta.value?.canManage ?? false) && editor.status === 'draft');
 
 const STATUS_TABS = computed(() => [
   { key: '', label: '全部', count: summary.total, bad: false },
   { key: 'active', label: '启用中', count: summary.active, bad: false },
+  { key: 'pending', label: '待审核', count: summary.pending, bad: false },
   { key: 'draft', label: '草稿', count: summary.draft, bad: false },
   { key: 'retired', label: '已停用', count: summary.retired, bad: false },
   { key: 'expiring', label: '临期/过期', count: summary.expiring + summary.expired, bad: true },
@@ -308,7 +329,7 @@ function say(text: string, kind: 'info' | 'ok' | 'err' = 'info') {
 }
 
 function statusLabel(s: string) {
-  return { draft: '草稿', active: '启用中', retired: '已停用' }[s] ?? s;
+  return { draft: '草稿', pending: '待审核', active: '启用中', retired: '已停用' }[s] ?? s;
 }
 
 function unitOf(itemId: string) {
@@ -383,6 +404,8 @@ function blankRows(): RowDraft[] {
 }
 
 function fillEditor(d: CurveDetail) {
+  current.value = d;
+  opinion.value = '';
   editor.id = d.id;
   editor.code = d.code;
   editor.status = d.status;
@@ -413,6 +436,8 @@ function fillEditor(d: CurveDetail) {
 
 function newCurve() {
   if (!meta.value?.canManage) { say('只有质量负责人能新建曲线', 'err'); return; }
+  current.value = undefined;
+  opinion.value = '';
   editor.id = '';
   editor.code = '';
   editor.status = 'draft';
@@ -463,6 +488,7 @@ async function save() {
   saving.value = true;
   try {
     const body = {
+      version: current.value?.version ?? '',
       itemId: editor.itemId,
       name: editor.name,
       fit: editor.fit,
@@ -482,7 +508,7 @@ async function save() {
     } else {
       const d = await limsCurveApi.create(body);
       fillEditor(d);
-      say(`已建 ${d.code}（草稿），r = ${d.r}；确认无误后点「启用这条曲线」`, 'ok');
+      say(`已建 ${d.code}（草稿），r = ${d.r}；确认无误后点「提交审核」`, 'ok');
     }
     await load();
   } catch (e: any) {
@@ -492,19 +518,17 @@ async function save() {
   }
 }
 
-async function activate() {
-  if (!editor.id) return;
+async function decide(step: 'submit' | 'activate' | 'reject') {
+  if (!current.value || saving.value) return;
   saving.value = true;
   try {
-    const d = await limsCurveApi.activate(editor.id);
+    const d = await limsCurveApi.decide(editor.id, step, current.value.version, opinion.value);
     fillEditor(d);
-    say(`${d.code} 已启用；同项目旧曲线已自动停用`, 'ok');
+    say({submit:'已提交审核',activate:'已启用，同项目旧曲线已停用',reject:'已退回草稿'}[step], 'ok');
+    status.value = '';
     await load();
-  } catch (e: any) {
-    say(e?.message ?? '启用失败', 'err');
-  } finally {
-    saving.value = false;
-  }
+  } catch (e: any) { say(e?.message ?? '操作失败', 'err'); }
+  finally { saving.value = false; }
 }
 
 async function retire() {
@@ -528,9 +552,8 @@ async function runApply() {
     .split(/[\s,，;；]+/)
     .map((t) => t.trim())
     .filter(Boolean)
-    .map((t) => Number(t))
-    .filter((n) => Number.isFinite(n));
-  if (!values.length) { apply.error = '填一个或多个响应值再点反算'; return; }
+    .map((t) => Number(t));
+  if (!values.length || !values.every(Number.isFinite)) { apply.result = null; apply.error = '填一个或多个响应值再点反算'; return; }
   apply.loading = true;
   apply.error = '';
   try {
@@ -550,6 +573,7 @@ async function load() {
     const all = res.rows;
     summary.total = all.length;
     summary.active = all.filter((r) => r.status === 'active').length;
+    summary.pending = all.filter(r=>r.status === 'pending').length;
     summary.draft = all.filter((r) => r.status === 'draft').length;
     summary.retired = all.filter((r) => r.status === 'retired').length;
     summary.expired = all.filter((r) => r.status === 'active' && r.isExpired).length;
@@ -584,6 +608,7 @@ onMounted(async () => {
     say(e?.message ?? '读取曲线配置失败', 'err');
   }
   await Promise.all([load(), loadBatches()]);
+  if (typeof route.query.focus === 'string') await pick(route.query.focus);
 });
 </script>
 
@@ -640,6 +665,9 @@ onMounted(async () => {
 
 .cv-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid #dbe6f0; color: #5c7183; background: #f8fafc; }
 .cv-badge.active { color: #067647; border-color: #b7e4c7; background: #f0fbf4; }
+.cv-review { display:grid; gap:9px; padding:12px; margin:12px 0; font-size:13px; color:#1e40af; background:#eff6ff; border-radius:8px; overflow-wrap:anywhere; }
+.cv-review .btn { margin-right:8px; }
+.cv-badge.pending { background:#eff6ff; border-color:#bfdbfe; color:#1d4ed8; }
 .cv-badge.draft { color: #b45309; border-color: #f3d9a4; background: #fffbf0; }
 .cv-badge.retired { color: #667085; border-color: #e4e7ec; background: #f9fafb; }
 

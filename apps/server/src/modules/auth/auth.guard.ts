@@ -96,9 +96,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/curves(\/meta|\/[^/]+)?$/, 'lims:curve'],
   ['POST', /^\/api\/admin\/lims\/curves$/, 'lims:curve:manage'],
   ['PATCH', /^\/api\/admin\/lims\/curves\/[^/]+$/, 'lims:curve:manage'],
-  ['POST', /^\/api\/admin\/lims\/curves\/[^/]+\/(activate|retire)$/, 'lims:curve:manage'],
+  ['POST', /^\/api\/admin\/lims\/curves\/[^/]+\/(submit|reject|activate|retire)$/, 'lims:curve:manage'],
   // 反算浓度是检测员的日常动作，跟录结果同一口径
-  ['POST', /^\/api\/admin\/lims\/curves\/[^/]+\/apply$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/curves\/[^/]+\/apply$/, 'lims:curve'],
   // 原始记录 / 附件：挂在检测任务上（读取跟随 lims:task，上传跟随录入权限）
   ['GET', /^\/api\/admin\/lims\/attachments(\/[^/]+\/raw)?$/, 'lims:task'],
   ['POST', /^\/api\/admin\/lims\/attachments$/, 'lims:task:enter'],
