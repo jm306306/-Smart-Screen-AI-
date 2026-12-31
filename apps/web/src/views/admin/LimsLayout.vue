@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getBootstrap, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
+import { getBootstrap, leaveLab, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
 
 /**
  * 屏智 LIMS 独立后台壳。
@@ -76,33 +76,90 @@ function fmtAt(s: string) {
   return sameDay ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : `${d.getMonth() + 1}/${d.getDate()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-onMounted(async () => {
+let mounted = false;
+let pending = false;
+const accessKey = computed(() => JSON.stringify([boot.value?.user.id, boot.value?.user.role, boot.value?.user.perms]));
+const folded = ref<string[]>([]);
+const side = ref<HTMLElement>();
+const key = (name: string) => 'lims_' + name + ':' + boot.value?.user.id;
+
+function toggleGroup(name: string) {
+  folded.value = folded.value.includes(name) ? folded.value.filter(n => n !== name) : [...folded.value, name];
+  try { localStorage.setItem(key('folded'), JSON.stringify(folded.value)); } catch { /* private browsing */ }
+}
+function allowed(path: string) {
+  if (!boot.value) return false;
+  if (path === '/admin/lims/catalog') return true;
+  const menuPath = /^\/admin\/lims\/entrusts\/[^/]+\/print$/.test(path) ? '/admin/lims/entrusts' : path;
+  return groups.value.some(g => g.items.some(item => item.path === menuPath));
+}
+function selectPath(path: string, reveal = true) {
+  if (!allowed(path)) return;
+  const group = groups.value.find(g => g.items.some(m => m.path === path));
+  if (reveal && group && folded.value.includes(group.group)) toggleGroup(group.group);
+  pushTab(path);
+  void nextTick(() => {
+    side.value?.querySelector('.side-item.on')?.scrollIntoView({ block: 'nearest' });
+    document.querySelector('.ad-tabs .ad-tab.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
+}
+async function syncAccess() {
+  if (pending || !mounted) return;
+  pending = true;
   try {
-    boot.value = await getBootstrap();
+    const data = await getBootstrap(true, 'lims');
+    if (!mounted) return;
+    const switched = boot.value?.user.id !== data.user.id;
+    boot.value = data;
+    error.value = '';
+    if (switched) {
+      bell.rows = [];
+      bell.unread = 0;
+      bell.open = false;
+      loadTabs();
+      folded.value = [];
+      try {
+        const names = JSON.parse(localStorage.getItem(key('folded')) || '[]');
+        if (Array.isArray(names)) folded.value = names.filter(n => typeof n === 'string');
+      } catch { /* ignore invalid preferences */ }
+    }
+    tabs.value = tabs.value.filter(t => allowed(t.path));
+    reloadTabs();
+    saveTabs();
+    selectPath(route.path, false);
   } catch (e: any) {
     error.value = e?.message ?? '加载失败';
-    return;
-  }
-  await loadNotices(true);
-  bellTimer = setInterval(() => { void loadNotices(true); }, 60000);
+    if (error.value.includes('没有后台访问权限')) { boot.value = null; tabs.value = []; }
+  } finally { pending = false; }
+}
+onMounted(() => {
+  mounted = true;
+  window.addEventListener('lims-permissions', syncAccess);
+  window.addEventListener('focus', syncAccess);
+  void syncAccess().then(() => { if (mounted && boot.value) void loadNotices(true); });
+  bellTimer = setInterval(() => { void syncAccess(); if (boot.value) void loadNotices(true); }, 60000);
 });
-onBeforeUnmount(() => { if (bellTimer) clearInterval(bellTimer); });
+onBeforeUnmount(() => {
+  mounted = false;
+  if (bellTimer) clearInterval(bellTimer);
+  window.removeEventListener('lims-permissions', syncAccess);
+  window.removeEventListener('focus', syncAccess);
+});
 
 /* ---------- 多页签：开过的页面留在页签条上，一线按单据来回切 ---------- */
 type LimsTab = { path: string; title: string };
-const TABS_KEY = 'lims_tabs';
 const tabs = ref<LimsTab[]>([]);
 const tabPath = computed(() => route.path);
 
 function loadTabs() {
   try {
-    const raw = sessionStorage.getItem(TABS_KEY);
+    const raw = sessionStorage.getItem(key('tabs'));
     const arr = raw ? (JSON.parse(raw) as LimsTab[]) : [];
     tabs.value = Array.isArray(arr) ? arr.filter((t) => t && typeof t.path === 'string' && t.path.startsWith('/admin/lims/')) : [];
   } catch { tabs.value = []; }
 }
 function saveTabs() {
-  try { sessionStorage.setItem(TABS_KEY, JSON.stringify(tabs.value)); } catch { /* 隐私模式 */ }
+  try { sessionStorage.setItem(key('tabs'), JSON.stringify(tabs.value)); } catch { /* 隐私模式 */ }
 }
 function menuTitle(path: string) {
   for (const g of boot.value?.menuTree ?? []) {
@@ -139,14 +196,18 @@ function reloadTabs() {
   });
   if (changed) saveTabs();
 }
-watch(() => route.path, (p) => { if (p.startsWith('/admin/lims/')) pushTab(p); });
-watch(boot, () => reloadTabs());
-loadTabs();
-if (route.path.startsWith('/admin/lims/')) pushTab(route.path);
+watch(() => route.path, path => {
+  selectPath(path);
+  void syncAccess().then(() => selectPath(route.path));
+});
 
 async function exitLab() {
-  const res = await fetch('/api/auth/logout', { method: 'POST' });
-  if (res.ok) location.replace(location.pathname + '#/lims/login');
+  try {
+    const res = await fetch('/api/auth/logout', { method: 'POST' });
+    if (!res.ok && res.status !== 401) throw new Error();
+    try { sessionStorage.removeItem(key('tabs')); } catch { /* private browsing */ }
+    leaveLab();
+  } catch { error.value = '退出失败，请检查网络后重试'; }
 }
 
 function reload() { location.reload(); }
@@ -158,7 +219,7 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
 
 <template>
   <div class="lims-shell">
-    <aside class="ad-side">
+    <aside ref="side" class="ad-side">
       <div class="brand">
         <span class="brand-mark" />
         <div>
@@ -173,8 +234,10 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
 
       <template v-if="boot">
         <div v-for="g in groups.filter(g => g.group !== '总览')" :key="g.group" class="side-group">
-          <div class="group-title">{{ g.group }}</div>
-          <RouterLink v-for="m in g.items" :key="m.key" :to="m.path" class="side-item" :class="{ on: route.path === m.path }">
+          <button type="button" class="group-title" :aria-expanded="!folded.includes(g.group)" @click="toggleGroup(g.group)">
+            {{ g.group }}<span aria-hidden="true">⌄</span>
+          </button>
+          <RouterLink v-for="m in g.items" v-show="!folded.includes(g.group)" :key="m.key" :to="m.path" class="side-item" :class="{ on: route.path === m.path }">
             <i class="ico" />{{ m.title }}
           </RouterLink>
         </div>
@@ -247,7 +310,9 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
         <RouterLink to="/admin/lims/dashboard" class="ad-tabs-home" title="回到工作台">⌂</RouterLink>
       </div>
       <div class="ad-body" :class="{ 'has-tabs': tabs.length }">
-        <RouterView />
+        <p v-if="error" role="alert">{{ error }}</p>
+        <RouterView v-if="allowed(route.path)" :key="accessKey + route.path" />
+        <p v-else-if="boot" role="alert">当前账号无权访问此页面，请从左侧选择已授权的菜单。</p>
       </div>
     </main>
   </div>
@@ -271,6 +336,9 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
 .brand b { display: block; font-size: 17px; color: #eaf7ff; letter-spacing: 1px; }
 .brand small { font-size: 10px; color: #7d9dc4; letter-spacing: 1px; }
 .side-group { margin-top: 12px; }
+.group-title { display: flex; justify-content: space-between; align-items: center; width: 100%; background: transparent; border: 0; cursor: pointer; }
+.group-title:hover, .group-title:focus-visible { color: #39d6f6; }
+.group-title[aria-expanded="false"] span { transform: rotate(-90deg); }
 .group-title { font-size: 16px; font-weight: 600; line-height: 24px; color: #d5e8ff; padding: 6px 10px; }
 .side-item {
   display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 10px;

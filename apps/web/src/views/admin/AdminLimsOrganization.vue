@@ -27,7 +27,7 @@
       </table>
     </div>
     <div v-if="opened" class="mask" @click.self="opened=false"><section class="dialog">
-      <header><div><h3>{{editing?'编辑':'新建'}}{{tab==='departments'?'部门':'岗位'}}</h3><p>保存后写入组织架构审计记录。</p></div><button class="close" @click="opened=false">×</button></header>
+      <header><div><h3>{{editingId?'编辑':'新建'}}{{tab==='departments'?'部门':'岗位'}}</h3><p>保存后写入组织架构审计记录。</p></div><button class="close" @click="opened=false">×</button></header>
       <div class="form">
         <label><span>{{tab==='departments'?'部门':'岗位'}}编码 *</span><input v-model="form.code" placeholder="例如 LAB-TEST"></label>
         <label><span>{{tab==='departments'?'部门':'岗位'}}名称 *</span><input v-model="form.name" placeholder="请输入名称"></label>

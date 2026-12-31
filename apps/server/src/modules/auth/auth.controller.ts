@@ -51,7 +51,8 @@ export class AuthController {
 
   @Post('logout')
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) res: any) {
+  logout(@Req() req: any, @Res({ passthrough: true }) res: any) {
+    this.auth.logout(req);
     res.clearCookie('ssai_sess', { path: '/' });
     return { code: 200, data: null, message: '已退出' };
   }

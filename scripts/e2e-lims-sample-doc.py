@@ -8,7 +8,8 @@ import sys
 import urllib.error
 import urllib.request
 
-BASE = 'http://localhost:3000/api'
+import os
+BASE = os.environ.get('SSAI_BASE', 'http://localhost:3000/api')
 PASS = FAIL = 0
 
 

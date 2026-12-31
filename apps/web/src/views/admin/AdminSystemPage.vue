@@ -31,18 +31,19 @@ const form = ref<Record<string, any>>({});
 const confirmState = ref<ConfirmState>({ open: false, title: '', message: '', danger: false });
 let pendingConfirm: null | (() => Promise<void>) = null;
 
-onMounted(async () => {
-  try {
-    boot.value = await getBootstrap();
-    permissionGroups.value = await adminApi.permissions();
-    roleOptions.value = await adminApi.roles();
-  } catch (e: any) {
-    error.value = e?.message ?? '基础数据加载失败';
-  }
-  await load();
-});
+function can(permission: string) {
+  const user = boot.value?.user;
+  return !!user && (user.role === 'admin' || user.perms.includes(permission));
+}
+const createPerm = computed(() => ({ users: 'system:user:create', roles: 'system:role:create', dicts: 'system:dict:create' }[resource.value] ?? ''));
+const canAssign = computed(() => can('system:role'));
+const canCreate = computed(() => can(createPerm.value) && (resource.value !== 'users' || canAssign.value));
+onMounted(load);
 
 watch(resource, () => {
+  modal.value.open = false;
+  confirmState.value.open = false;
+  rows.value = [];
   keyword.value = '';
   auditResult.value = '';
   page.value = 1;
@@ -116,11 +117,13 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
+    boot.value = await getBootstrap();
     if (resource.value === 'users') {
       rows.value = await adminApi.users();
-      if (!roleOptions.value.length) roleOptions.value = await adminApi.roles();
+      roleOptions.value = canAssign.value && (can('system:user:create') || can('system:user:update')) ? await adminApi.roles() : [];
     } else if (resource.value === 'roles') {
       rows.value = await adminApi.roles();
+      if (can('system:role:create') || can('system:role:update')) permissionGroups.value = await adminApi.permissions();
     } else if (resource.value === 'dicts') {
       rows.value = await adminApi.dicts();
     } else if (resource.value === 'configs') {
@@ -278,7 +281,7 @@ async function save() {
       } else {
         await adminApi.updateUser(modal.value.row.id, {
           name: form.value.name.trim(), org: form.value.org.trim(), phone: form.value.phone.trim(),
-          roleIds: form.value.roleIds, status: form.value.status,
+          ...(canAssign.value ? { roleIds: form.value.roleIds } : {}), status: form.value.status,
         });
         notify('用户信息已更新');
       }
@@ -310,7 +313,7 @@ async function save() {
     }
     modal.value.open = false;
     await load();
-    if (resource.value === 'users' || resource.value === 'roles') roleOptions.value = await adminApi.roles();
+    if (lims.value) window.dispatchEvent(new Event('lims-permissions'));
   } catch (e: any) {
     formError.value = e?.message ?? '保存失败';
   } finally {
@@ -403,7 +406,7 @@ function goPage(next: number) {
           <button v-if="keyword" class="clear" title="清空" @click="resetSearch">×</button>
         </div>
         <button class="btn ghost" :class="{ loading }" @click="load">刷新</button>
-        <button v-if="createLabel" class="btn primary" @click="openCreate">＋ {{ createLabel }}</button>
+        <button v-if="createLabel && canCreate" class="btn primary" @click="openCreate">＋ {{ createLabel }}</button>
       </div>
     </div>
 
@@ -454,11 +457,11 @@ function goPage(next: number) {
             <td class="dim">{{ u.org || '—' }}</td>
             <td class="mono dim">{{ u.phone || '—' }}</td>
             <td><div class="chips"><i v-for="r in u.roleNames" :key="r">{{ r }}</i><span v-if="!u.roleNames?.length" class="dim">未分配</span></div></td>
-            <td><button class="status-btn" :class="u.status === 'enabled' ? 'on' : 'off'" @click="toggleUserStatus(u)"><span />{{ u.status === 'enabled' ? '启用' : '停用' }}</button></td>
+            <td><button class="status-btn" :disabled="!can('system:user:update') || u.id === 'u-admin'" :class="u.status === 'enabled' ? 'on' : 'off'" @click="toggleUserStatus(u)"><span />{{ u.status === 'enabled' ? '启用' : '停用' }}</button></td>
             <td><div class="ops">
-              <button class="op" @click="openEdit(u)">编辑</button>
-              <button class="op" @click="openPassword(u)">重置密码</button>
-              <button class="op danger" :disabled="u.id === 'u-admin'" @click="askDelete('user', u)">删除</button>
+              <button class="op" v-if="can('system:user:update')" @click="openEdit(u)">编辑</button>
+              <button class="op" v-if="can('system:user:reset')" @click="openPassword(u)">重置密码</button>
+              <button class="op danger" :disabled="u.id === 'u-admin'" v-if="can('system:user:delete')" @click="askDelete('user', u)">删除</button>
             </div></td>
           </tr>
           <tr v-if="!visibleRows.length"><td colspan="7" class="empty">没有匹配的账号，试试调整关键词</td></tr>
@@ -481,10 +484,10 @@ function goPage(next: number) {
                 <div class="chips"><i v-for="p in r.perms.slice(0, 6)" :key="p">{{ p }}</i><b v-if="r.perms.length > 6" class="more">+{{ r.perms.length - 6 }}</b></div>
               </div>
             </td>
-            <td><button class="status-btn" :class="r.status === 'enabled' ? 'on' : 'off'" :disabled="r.code === 'admin'" @click="toggleRoleStatus(r)"><span />{{ r.status === 'enabled' ? '启用' : '停用' }}</button></td>
+            <td><button class="status-btn" :class="r.status === 'enabled' ? 'on' : 'off'" :disabled="!can('system:role:update') || r.code === 'admin'" @click="toggleRoleStatus(r)"><span />{{ r.status === 'enabled' ? '启用' : '停用' }}</button></td>
             <td><div class="ops">
-              <button class="op" :disabled="r.code === 'admin'" @click="openEdit(r)">编辑权限</button>
-              <button class="op danger" :disabled="r.code === 'admin' || r.memberCount > 0" :title="r.memberCount > 0 ? '仍有用户使用，不能删除' : ''" @click="askDelete('role', r)">删除</button>
+              <button class="op" :disabled="r.code === 'admin'" v-if="can('system:role:update')" @click="openEdit(r)">编辑权限</button>
+              <button class="op danger" :disabled="r.code === 'admin' || r.memberCount > 0" :title="r.memberCount > 0 ? '仍有用户使用，不能删除' : ''" v-if="can('system:role:delete')" @click="askDelete('role', r)">删除</button>
             </div></td>
           </tr>
           <tr v-if="!visibleRows.length"><td colspan="6" class="empty">没有匹配的角色</td></tr>
@@ -497,7 +500,7 @@ function goPage(next: number) {
           <div class="dict-h">
             <b>{{ type }}</b><span>{{ items.length }} 项</span>
             <span class="grow" />
-            <button class="op" @click="form = { dictType: type, label: '', value: '', color: 'idle', sortNo: 99 }; modal = { open: true, type: 'dict', mode: 'create', row: null }">＋ 新增项</button>
+            <button class="op" v-if="can('system:dict:create')" @click="form = { dictType: type, label: '', value: '', color: 'idle', sortNo: 99 }; modal = { open: true, type: 'dict', mode: 'create', row: null }">＋ 新增项</button>
           </div>
           <div class="dict-items">
             <div v-for="i in items" :key="i.id" class="dict-item">
@@ -505,8 +508,8 @@ function goPage(next: number) {
               <span class="dict-label">{{ i.label }}</span>
               <em>{{ i.value }}</em>
               <span class="dict-ops">
-                <button class="op" @click="openEdit(i)">编辑</button>
-                <button class="op danger" @click="askDelete('dict', i)">删除</button>
+                <button class="op" v-if="can('system:dict:update')" @click="openEdit(i)">编辑</button>
+                <button class="op danger" v-if="can('system:dict:delete')" @click="askDelete('dict', i)">删除</button>
               </span>
             </div>
           </div>
@@ -521,8 +524,8 @@ function goPage(next: number) {
           <tr v-for="c in visibleRows" :key="c.key">
             <td class="mono">{{ c.key }}</td>
             <td class="dim">{{ c.label }}</td>
-            <td><input v-model="editingConfig[c.key]" class="inp wide" /></td>
-            <td><button class="btn mini primary" @click="saveConfig(c.key)">保存</button></td>
+            <td><input :disabled="!can('system:config:update')" v-model="editingConfig[c.key]" class="inp wide" /></td>
+            <td><button class="btn mini primary" v-if="can('system:config:update')" @click="saveConfig(c.key)">保存</button></td>
           </tr>
           <tr v-if="!visibleRows.length"><td colspan="4" class="empty">没有匹配的配置项</td></tr>
         </tbody>
@@ -573,7 +576,7 @@ function goPage(next: number) {
                   <button :class="{ on: form.status === 'disabled' }" @click="form.status = 'disabled'">停用</button>
                 </div>
               </label>
-              <div class="field span2">
+              <div v-if="canAssign" class="field span2">
                 <span>角色分配 <em>*</em><i class="field-note">已选 {{ selectedRoleCount }} 个</i></span>
                 <div class="role-pick">
                   <button v-for="r in roleOptions" :key="r.id" class="role-opt" :class="{ on: (form.roleIds ?? []).includes(r.id) }" @click="toggleRole(r.id)">

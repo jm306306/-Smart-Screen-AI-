@@ -18,7 +18,7 @@ async function login() {
     });
     if (!response.ok) throw Error(response.status === 401 ? '账号或密码不正确' : '登录服务异常');
     const { data: { user } } = await response.json();
-    if (user.role !== 'admin' && !user.perms?.includes('lims:entrust')) {
+    if (user.role !== 'admin' && (!user.perms?.includes('lims:entrust') || !user.perms?.includes('admin:console'))) {
       await fetch('/api/auth/logout', { method: 'POST' });
       throw Error('请使用已授权的实验室账号');
     }
@@ -27,7 +27,7 @@ async function login() {
     useAuthStore().logout();
     sessionStorage.removeItem('inner_business_token');
     const next = String(route.query.next || '');
-    await router.replace(next === '/lims/board' || /^\/admin\/lims\/[a-z]+(\/[a-z]+)?$/.test(next) ? next : '/admin/lims/dashboard');
+    await router.replace(next === '/lims/board' || next === '/lims/m' || /^\/admin\/lims\/[a-z-]+(\/[a-z-]+)?$/.test(next) ? next : '/admin/lims/dashboard');
   } catch (e) { error.value = e instanceof Error ? e.message : '请检查服务连接'; }
   finally { password.value = ''; busy.value = false; }
 }
@@ -51,7 +51,7 @@ async function login() {
       <label>实验室账号<input v-model="account" required autocomplete="username" placeholder="请输入账号"></label>
       <label>登录密码<input v-model="password" required type="password" autocomplete="current-password" placeholder="请输入密码"></label>
       <button :disabled="busy">{{ busy ? '正在验证…' : '登录' }}</button>
-      <div role="alert">{{ error }}</div>
+      <div role="alert">{{ error || (route.query.denied ? '当前账号没有实验室访问权限' : route.query.expired ? '登录已过期，请重新登录' : '') }}</div>
       <p class="m-entry">现场采样 / 接样：手机上打开 <a href="#/lims/m">/lims/m</a></p>
     </form>
   </main>

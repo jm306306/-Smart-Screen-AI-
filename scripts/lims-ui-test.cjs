@@ -1,0 +1,83 @@
+// Exercise the real Vue setup functions with a memory renderer, no browser dependency.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const req = require('node:module').createRequire(require.resolve('../apps/web/package.json'));
+const vue = req('vue');
+const {parse, compileScript} = req('vue/compiler-sfc');
+const ts = req('typescript');
+const read = name => fs.readFileSync(__dirname+'/../apps/web/src/views/admin/'+name, 'utf8');
+const storage = () => {
+  const entries = new Map();
+  return { getItem:k=>entries.get(k), setItem:(k,v)=>entries.set(k,v), removeItem:k=>entries.delete(k) };
+};
+global.window = new EventTarget();
+global.localStorage = storage();
+global.sessionStorage = storage();
+global.document = {querySelector:()=>null};
+const route = vue.reactive({path:'/admin/lims/system/users',name:'lims-users',meta:{}});
+const user = {id:'readonly',role:'lab',perms:['system:user']};
+let boot = {user, menuTree:[{group:'系统设置',items:[{path:route.path,title:'用户管理'}]}]};
+const calls = [];
+const api = {
+  getBootstrap:async()=>boot,
+  noticeApi:{list:async()=>({rows:[],summary:{unread:0,total:0}})},
+  adminApi:new Proxy({}, {get:(_,name)=>async()=>{calls.push(name);return []}}),
+};
+function evaluate(src) {
+  const code = ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+  const exports = {};
+  new Function('exports','require',code)(exports, name=>({
+    vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({})}, './admin-api':api, '@/stores/screen':{},
+  })[name]);
+  return exports;
+}
+const {createApp} = vue.createRenderer({
+  createElement:()=>({}),createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){},
+});
+const tick = () => new Promise(r=>setImmediate(r));
+async function mount(file) {
+  const component = evaluate(compileScript(parse(read(file),{filename:file}).descriptor,{id:'test'}).content).default;
+  component.render = ()=>null;
+  const app = createApp(component);
+  const vm = app.mount({}).$.setupState;
+  await tick();
+  return [vm,()=>app.unmount()];
+}
+(async()=>{
+  let [vm,close] = await mount('LimsLayout.vue');
+  assert(vm.allowed(route.path));
+  assert.equal(vm.tabs.length,1);
+  vm.toggleGroup('系统设置');
+  close();
+  [vm,close] = await mount('LimsLayout.vue');
+  assert.deepEqual(vm.folded,['系统设置']);
+  vm.selectPath(route.path);
+  assert.deepEqual(vm.folded,[]);
+  vm.toggleGroup('系统设置');
+  boot = {user:{id:'other',role:'lab',perms:[]},menuTree:[]};
+  await vm.syncAccess();
+  assert(!vm.allowed(route.path));
+  assert.deepEqual(vm.tabs,[]);
+  assert.deepEqual(vm.folded,[]);
+  close();
+  boot = {user,menuTree:[]};
+  [vm,close] = await mount('AdminSystemPage.vue');
+  assert.deepEqual(calls,['users']);
+  assert(!vm.canCreate && !vm.can('system:user:update'));
+  close();
+  boot = {user:{id:'admin',role:'admin',perms:[]},menuTree:[]};
+  [vm,close] = await mount('AdminSystemPage.vue');
+  assert(vm.canCreate && vm.can('system:user:update'));
+  close();
+  const redirects = [];
+  global.location = {hash:'#'+route.path,pathname:'/',replace:url=>redirects.push(url)};
+  const client = evaluate(read('admin-api.ts'));
+  global.fetch = async()=>({status:403});
+  await client.adminFetch('/api/admin/users');
+  assert.equal(redirects.length,0);
+  global.fetch = async()=>({status:401});
+  await Promise.all([client.adminFetch('/api/admin/users'),client.adminFetch('/api/admin/roles')]);
+  assert.equal(redirects.length,1);
+  assert.match(redirects[0],/lims\/login\?expired=1/);
+  console.log('LIMS component and session checks passed');
+})().catch(e=>{console.error(e);process.exit(1)});

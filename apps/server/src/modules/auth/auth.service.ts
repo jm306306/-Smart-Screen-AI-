@@ -22,6 +22,7 @@ export interface SessionUser {
   role: Role;
   perms: string[];
   exp: number;
+  sid?: string;
   /** 行级数据范围：未带即 all，兼容老 token */
   dataScope?: 'all' | 'dept';
   deptId?: string;
@@ -71,7 +72,8 @@ export class AuthService {
   login(account: string, password: string): LoginResult | null {
     const u = this.admin.verifyCredentials(account, password);
     if (!u) return null;
-    const token = this.sign({ sub: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName });
+    const sid = this.admin.startSession(u.id, Math.floor(Date.now() / 1000) + this.ttlSec);
+    const token = this.sign({ sid, sub: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName });
     return {
       token,
       user: { id: u.id, account: u.account, name: u.name, role: u.role, perms: u.perms, dataScope: u.dataScope, deptId: u.deptId, deptName: u.deptName },
@@ -128,7 +130,10 @@ export class AuthService {
       const user = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionUser;
       if (!user?.exp || user.exp < Math.floor(Date.now() / 1000)) return null;
       if (!['admin', 'hr', 'deptmgr', 'gm', 'lab', 'operator', 'inner', 'doctor', 'patient'].includes(user.role)) return null;
-      return user;
+      if (['inner', 'doctor', 'patient'].includes(user.role)) return user;
+      const current = user.sid && this.admin.sessionUser(user.sub, user.sid);
+      if (!current) return null;
+      return { ...user, ...current };
     } catch {
       return null;
     }
@@ -148,6 +153,11 @@ export class AuthService {
       if (u) return u;
     }
     return null;
+  }
+
+  logout(req: { headers: Record<string, any> }) {
+    const user = this.fromRequest(req);
+    if (user?.sid) this.admin.endSession(user.sid);
   }
 
   cookieOf(header: string | undefined, name: string): string {

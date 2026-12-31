@@ -15,7 +15,7 @@ function hashPassword(password: string, salt = randomBytes(16).toString('hex')):
   return `${salt}:${scryptSync(password, salt, 32).toString('hex')}`;
 }
 
-function parseIds(raw: unknown): string[] {
+export function parseIds(raw: unknown): string[] {
   if (!raw) return [];
   if (Array.isArray(raw)) return raw.map(String).filter(Boolean);
   const text = String(raw).trim();
@@ -117,6 +117,9 @@ export class AdminService implements OnModuleInit {
 
   onModuleInit(): void {
     this.db.exec(ADMIN_SCHEMA);
+    this.db.exec(`CREATE TABLE IF NOT EXISTS admin_session (
+      sid TEXT PRIMARY KEY, user_id TEXT NOT NULL, exp INTEGER NOT NULL
+    ); CREATE INDEX IF NOT EXISTS admin_session_user ON admin_session(user_id);`);
     this.ensureColumn('admin_user', 'password_hash', 'TEXT');
     // 行级数据范围：角色上声明"能看多少"，用户上绑定"属于哪个部门"
     this.ensureColumn('admin_role', 'data_scope', "TEXT DEFAULT 'all'");
@@ -482,16 +485,48 @@ export class AdminService implements OnModuleInit {
     const calc = scryptSync(password, salt, 32);
     const expect = Buffer.from(hash, 'hex');
     if (calc.length !== expect.length || !timingSafeEqual(calc, expect)) return null;
-    const roleIds = parseIds(row.role_ids);
+    return this.activeUser(row.id);
+  }
+
+  startSession(id: string, exp: number) {
+    const sid = randomUUID();
+    this.db.run('DELETE FROM admin_session WHERE exp <= ?', Math.floor(Date.now() / 1000));
+    this.db.run('INSERT INTO admin_session VALUES (?, ?, ?)', sid, id, exp);
+    return sid;
+  }
+
+  endSession(sid: string) {
+    this.db.run('DELETE FROM admin_session WHERE sid = ?', sid);
+  }
+
+  sessionUser(id: string, sid: string) {
+    if (!this.db.get('SELECT sid FROM admin_session WHERE user_id = ? AND sid = ? AND exp > ?', id, sid, Math.floor(Date.now() / 1000))) return null;
+    return this.activeUser(id);
+  }
+
+  private activeUser(id: string): {
+    id: string; account: string; name: string;
+    role: 'admin' | 'hr' | 'deptmgr' | 'gm' | 'lab' | 'operator';
+    perms: string[];
+    dataScope: 'all' | 'dept';
+    deptId?: string;
+    deptName?: string;
+  } | null {
+    const row = this.db.get<{ id: string; account: string; name: string; role_ids: string; dept_id: string | null }>(
+      "SELECT id, account, name, role_ids, dept_id FROM admin_user WHERE id = ? AND status = 'enabled'", id);
+    if (!row) return null;
+    const roleIds: string[] = [];
     const perms = new Set<string>();
     let dataScope: 'all' | 'dept' = 'all';
-    for (const rid of roleIds) {
-      const role = this.db.get<{ perms: string; data_scope: string | null }>('SELECT perms, data_scope FROM admin_role WHERE id = ?', rid);
+    for (const rid of parseIds(row.role_ids)) {
+      const role = this.db.get<{ perms: string; data_scope: string | null }>("SELECT perms, data_scope FROM admin_role WHERE id = ? AND status = 'enabled'", rid);
       if (!role) continue;
+      roleIds.push(rid);
       for (const p of parseIds(role.perms)) perms.add(p);
       // 多角色取最严：只要有一个角色是"本部门"，就按本部门算
       if (role.data_scope === 'dept') dataScope = 'dept';
     }
+    if (!roleIds.length) return null;
     // 角色决定会话能进哪个域。这里必须显式白名单：
     // 旧写法是「不是 r-hr 就当 admin」，等于把 r-duty / r-hse / r-shift 这些站点角色
     // 全部升格成超级管理员——值班员能删员工、能看审计，这是售卖前必须堵的洞。
@@ -503,7 +538,7 @@ export class AdminService implements OnModuleInit {
           ? 'deptmgr'
           : roleIds.includes('r-gm')
             ? 'gm'
-            : roleIds.includes('r-lab')
+            : roleIds.includes('r-lab') || (perms.has('admin:console') && perms.has('lims:entrust'))
               ? 'lab'
               : 'operator';
     const deptId = dataScope === 'dept' ? (row.dept_id ?? '__none__') : undefined;
@@ -759,18 +794,20 @@ export class AdminService implements OnModuleInit {
   }
 
   updateUser(id: string, body: { name?: string; org?: string; phone?: string; roleIds?: string[]; status?: string; actor?: string }) {
-    const row = this.db.get<{ id: string; name: string; status: string }>('SELECT id, name, status FROM admin_user WHERE id = ?', id);
+    const row = this.db.get<{ id: string; name: string; status: string; org: string; phone: string }>('SELECT id, name, status, org, phone FROM admin_user WHERE id = ?', id);
     if (!row) throw new NotFoundException(`用户不存在：${id}`);
     const name = body.name === undefined ? row.name : String(body.name).trim();
     if (name.length < 2 || name.length > 32) throw new BadRequestException('姓名长度需为 2~32 位');
     const status = body.status === undefined ? row.status : (body.status === 'disabled' ? 'disabled' : 'enabled');
     if (id === 'u-admin' && status === 'disabled') throw new BadRequestException('内置管理员不可停用');
     const roleIds = body.roleIds === undefined ? undefined : this.assertRoleIds(body.roleIds);
+    if (id === 'u-admin' && roleIds && !roleIds.includes('r-admin')) throw new BadRequestException('内置管理员必须保留管理员角色');
     const currentRoleIds = parseIds(this.db.get<{ role_ids: string }>('SELECT role_ids FROM admin_user WHERE id = ?', id)?.role_ids);
     this.db.run(
       'UPDATE admin_user SET name = ?, org = ?, phone = ?, role_ids = ?, status = ? WHERE id = ?',
-      name, String(body.org ?? '').trim(), this.validatePhone(body.phone), JSON.stringify(roleIds ?? currentRoleIds), status, id,
+      name, String(body.org ?? row.org ?? '').trim(), body.phone === undefined ? row.phone : this.validatePhone(body.phone), JSON.stringify(roleIds ?? currentRoleIds), status, id,
     );
+    if (status === 'disabled') this.db.run('DELETE FROM admin_session WHERE user_id = ?', id);
     this.audit(body.actor || 'admin', 'system.user.update', 'user', id, { name, roleIds: roleIds ?? currentRoleIds, status }, 'ok');
     return { ok: true, id };
   }
@@ -792,6 +829,7 @@ export class AdminService implements OnModuleInit {
     if (!this.db.get('SELECT id FROM admin_user WHERE id = ?', id)) throw new NotFoundException(`用户不存在：${id}`);
     const value = this.validatePassword(password);
     this.db.run('UPDATE admin_user SET password_hash = ? WHERE id = ?', hashPassword(value), id);
+    this.db.run('DELETE FROM admin_session WHERE user_id = ?', id);
     // 审计只记“已重置”，不记录口令本身
     this.audit(actor, 'system.user.reset_password', 'user', id, { reset: true }, 'ok');
     return { ok: true, id };

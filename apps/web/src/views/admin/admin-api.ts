@@ -4,7 +4,7 @@ import { useScreenStore } from '@/stores/screen';
 
 /** 后台所有请求统一带 token：裸 fetch 不带头会被鉴权层当匿名/内网角色拒掉 */
 export function authHeaders(extra?: HeadersInit): Record<string, string> {
-  const token = location.hash.startsWith('#/admin/lims') ? '' : useScreenStore().token;
+  const token = isLab() ? '' : useScreenStore().token;
   return {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -47,27 +47,62 @@ export interface Bootstrap {
 const cacheByProduct: Partial<Record<'ssai' | 'lims', Bootstrap>> = {};
 
 function currentProduct(): 'ssai' | 'lims' {
-  return location.hash.startsWith('#/admin/lims') ? 'lims' : 'ssai';
+  return isLab() ? 'lims' : 'ssai';
 }
 
-export async function getBootstrap(force = false): Promise<Bootstrap> {
-  const product = currentProduct();
+function isLab() {
+  return /^#\/(admin\/lims|lims\/(board|m))(?:[/?]|$)/.test(location.hash);
+}
+
+let generation = 0;
+let leaving = false;
+export function clearBootstrap() {
+  generation++;
+  leaving = false;
+  cacheByProduct.ssai = undefined;
+  cacheByProduct.lims = undefined;
+}
+
+export function leaveLab(expired = false) {
+  if (leaving) return;
+  clearBootstrap();
+  leaving = true;
+  try { sessionStorage.removeItem('lims_tabs'); } catch { /* private browsing */ }
+  const next = location.hash.slice(1).split('?')[0];
+  const query = expired ? '?expired=1&next=' + encodeURIComponent(next) : '';
+  location.replace(location.pathname + '#/lims/login' + query);
+}
+
+export async function adminFetch(url: string, init?: RequestInit) {
+  const version = generation;
+  const lab = isLab();
+  const res = await fetch(url, init);
+  if (lab && isLab() && version === generation) {
+    if (res.status === 401) leaveLab(true);
+    if (res.status === 403 && !url.startsWith('/api/admin/bootstrap')) {
+      window.dispatchEvent(new Event('lims-permissions'));
+    }
+  }
+  return res;
+}
+
+export async function getBootstrap(force = false, product = currentProduct()): Promise<Bootstrap> {
   const cached = cacheByProduct[product];
   if (cached && !force) return cached;
-  // LIMS 后台用会话 Cookie 鉴权（独立登录页），不带大屏的 Bearer token
+  const version = generation;
   const token = product === 'lims' ? '' : useScreenStore().token;
-  const res = await fetch(`/api/admin/bootstrap?product=${product}`, {
+  const res = await adminFetch(`/api/admin/bootstrap?product=${product}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
-  if (!res.ok) throw new Error(`bootstrap ${res.status}`);
-  cacheByProduct[product] = (await res.json()) as Bootstrap;
-  return cacheByProduct[product]!;
+  if (!res.ok) throw new Error(res.status === 403 ? '当前账号没有后台访问权限' : `bootstrap ${res.status}`);
+  const data: Bootstrap = await res.json();
+  if (version !== generation) throw new Error('会话已切换');
+  cacheByProduct[product] = data;
+  return data;
 }
 
-export function clearBootstrap() { cacheByProduct.ssai = undefined; cacheByProduct.lims = undefined; }
-
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
+  const res = await adminFetch(url, {
     ...init,
     headers: authHeaders(init?.headers),
   });

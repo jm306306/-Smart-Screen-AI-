@@ -5,10 +5,10 @@
  * 这里特别重要的一点：签名请求只带"步骤 + 密码 + 意见"，不带签名人——
  * 签名人由服务端从会话取，前端说自己是谁不算数。
  */
-import { authHeaders } from './admin-api';
+import { adminFetch, authHeaders } from './admin-api';
 
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, { ...init, headers: authHeaders(init?.headers) });
+  const res = await adminFetch(url, { ...init, headers: authHeaders(init?.headers) });
   if (!res.ok) {
     let msg = `HTTP ${res.status}`;
     try {
@@ -470,7 +470,7 @@ export const limsApi = {
   uploadAttach: async (file: File, entity: 'task' | 'report', entityId: string, note?: string) => {
     const p = new URLSearchParams({ entity, entityId, name: file.name });
     if (note) p.set('note', note);
-    const res = await fetch(`/api/admin/lims/attachments?${p}`, {
+    const res = await adminFetch(`/api/admin/lims/attachments?${p}`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
       body: file,
@@ -663,7 +663,7 @@ export const limsQualityApi = {
     ),
   /** 缩略图：raw 接口要带登录态，`<img src>` 带不了 header，所以先取 blob 再转 objectURL */
   photoBlob: async (id: string): Promise<Blob> => {
-    const res = await fetch(`/api/admin/lims/attachments/${id}/raw`, { headers: authHeaders() });
+    const res = await adminFetch(`/api/admin/lims/attachments/${id}/raw`, { headers: authHeaders() });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.blob();
   },
@@ -790,7 +790,7 @@ export const limsImportApi = {
   upload: async (file: File, source = ''): Promise<ImportBatch> => {
     const p = new URLSearchParams({ filename: file.name });
     if (source.trim()) p.set('source', source.trim());
-    const res = await fetch(`/api/admin/lims/import/instrument?${p}`, {
+    const res = await adminFetch(`/api/admin/lims/import/instrument?${p}`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
       body: file,
@@ -1013,7 +1013,7 @@ export const limsMasterImportApi = {
   meta: () => req<MasterImportMeta>('/api/admin/lims/import/master/meta'),
   upload: async (file: File, kind: string): Promise<MasterImportBatch> => {
     const p = new URLSearchParams({ kind, filename: file.name });
-    const res = await fetch(`/api/admin/lims/import/master?${p}`, {
+    const res = await adminFetch(`/api/admin/lims/import/master?${p}`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': file.type || 'application/octet-stream' }),
       body: file,

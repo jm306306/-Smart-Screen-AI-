@@ -1,6 +1,7 @@
 import json, urllib.request, urllib.error, sys
 
-BASE = 'http://localhost:3000/api'
+import os
+BASE = os.environ.get('SSAI_BASE', 'http://localhost:3000/api')
 
 def call(method, path, body=None, token=None):
     data = json.dumps(body).encode() if body is not None else None

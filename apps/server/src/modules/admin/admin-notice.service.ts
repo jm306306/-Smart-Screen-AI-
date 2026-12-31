@@ -81,7 +81,7 @@ export class AdminNoticeService {
     const roleIds: string[] = parseIds(u.role_ids);
     if (roleIds.includes('r-admin')) return true;
     for (const rid of roleIds) {
-      const role = this.db.get<any>('SELECT perms FROM admin_role WHERE id = ?', rid);
+      const role = this.db.get<any>("SELECT perms FROM admin_role WHERE id = ? AND status = 'enabled'", rid);
       if (!role) continue;
       const perms: string[] = (() => {
         try { return JSON.parse(role.perms ?? '[]'); } catch { return []; }

@@ -4,7 +4,7 @@ import { ObjectStore } from '../../common/object-store';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as XLSX from 'xlsx';
-import { AdminService } from '../admin/admin.service';
+import { AdminService, parseIds } from '../admin/admin.service';
 import { DatabaseService } from '../data-platform/db/database.service';
 
 /**
@@ -1375,8 +1375,6 @@ export class LimsService implements OnModuleInit {
           'INSERT INTO admin_role (id, code, name, perms, status, data_scope, created_at) VALUES (?,?,?,?,?,?,?)',
           id, code, name, JSON.stringify(list), 'enabled', 'all', now(),
         );
-      } else {
-        this.db.run('UPDATE admin_role SET perms = ? WHERE id = ?', JSON.stringify(list), id);
       }
     };
     upsertRole('r-lab', 'lab', '实验室', perms);
@@ -1392,11 +1390,9 @@ export class LimsService implements OnModuleInit {
       // 密码走 admin 域同一套 scrypt；这里直接调 AdminService 的重置能力，避免两套哈希
       this.db.run(
         'INSERT INTO admin_user (id, account, name, org, phone, role_ids, status, password_hash, dept_id, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        id, account, name, '实验室', phone, 'r-lab', 'enabled', null, 'd-lab', now(),
+        id, account, name, '实验室', phone, id === 'u-lab03' ? 'r-lab,r-lab-mgr' : 'r-lab', 'enabled', null, 'd-lab', now(),
       );
     }
-    // 王建国是技术负责人，兼调度：多挂一个 r-lab-mgr 角色（登录时按 role_ids 合并 perms）
-    this.db.run("UPDATE admin_user SET role_ids = 'r-lab,r-lab-mgr' WHERE id = 'u-lab03'");
     // 密码统一由 admin 域补：这里只声明"这些账号该有密码"，不自己算哈希
     this.admin.ensureLabPasswords?.(users.map((u) => u[0]));
   }
@@ -2452,11 +2448,11 @@ export class LimsService implements OnModuleInit {
 
   private hasPerm(actor: { account?: string } | undefined, perm: string): boolean {
     if (!actor?.account) return false;
-    const u = this.db.get<any>('SELECT role_ids FROM admin_user WHERE account = ?', actor.account);
+    const u = this.db.get<any>("SELECT role_ids FROM admin_user WHERE status = 'enabled' AND account = ?", actor.account);
     if (!u) return false;
-    const ids = String(u.role_ids || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const ids = parseIds(u.role_ids);
     if (!ids.length) return false;
-    const rows = this.db.all<any>(`SELECT perms FROM admin_role WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    const rows = this.db.all<any>(`SELECT perms FROM admin_role WHERE status = 'enabled' AND id IN (${ids.map(() => '?').join(',')})`, ...ids);
     return rows.some((r) => { try { return JSON.parse(r.perms || '[]').includes(perm); } catch { return false; } });
   }
 
@@ -3247,14 +3243,14 @@ export class LimsService implements OnModuleInit {
 
   /** 可作为检测/校核/审核/批准责任人的账号；候选资格按真实角色权限合并，不看前端传参。 */
   taskStaff() {
-    const roleRows = this.db.all<{ id: string; perms: string | null }>('SELECT id, perms FROM admin_role');
+    const roleRows = this.db.all<{ id: string; perms: string | null }>("SELECT id, perms FROM admin_role WHERE status = 'enabled'");
     const rolePerms = new Map(roleRows.map((r) => {
       try { return [r.id, JSON.parse(r.perms ?? '[]') as string[]]; } catch { return [r.id, [] as string[]]; }
     }));
     return this.db.all<any>(
       `SELECT id, account, name, role_ids FROM admin_user WHERE status = 'enabled' ORDER BY account`,
     ).map((u) => {
-      const roleIds = String(u.role_ids ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+      const roleIds = parseIds(u.role_ids);
       const perms = new Set<string>();
       for (const rid of roleIds) for (const p of rolePerms.get(rid) ?? []) perms.add(p);
       return {

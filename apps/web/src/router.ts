@@ -140,7 +140,11 @@ router.beforeEach(async (to) => {
   if (to.path.startsWith('/admin/lims/') || to.path === '/lims/board' || to.path === '/lims/m') {
     try {
       const res = await fetch('/api/auth/me');
-      if (res.ok && (await res.json()).data?.user) return true;
+      const user = res.ok && (await res.json()).data?.user;
+      if (user && (user.role === 'admin' || (user.perms?.includes('admin:console') && user.perms?.includes('lims:entrust')))) return true;
+      const { clearBootstrap } = await import('./views/admin/admin-api');
+      clearBootstrap();
+      if (user) return { path: '/lims/login', query: { denied: '1' } };
     } catch { /* 登录页提供重新连接入口 */ }
     return { path: '/lims/login', query: { next: to.path } };
   }
