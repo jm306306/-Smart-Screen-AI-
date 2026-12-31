@@ -6267,8 +6267,8 @@ export class LimsService implements OnModuleInit {
       { plateNo: '京Q·C720', brandModel: '长城皮卡', vehicleType: '辅助运输车', status: '维修', seats: '5', mileage: '72105', inspectionDue: '2026-11-30', insuranceDue: '2026-12-25', keeper: '张伟', note: '轮胎与刹车保养，暂停长途派单' },
     ]);
     seed('customers', [
-      { name: '北京京诚环保科技有限公司', shortName: '京诚环保', industry: '环保技术服务', level: 'A', salesperson: '尚云', contact: '李工', phone: '13800000031', email: 'li@jingcheng-demo.cn', address: '北京市朝阳区建国路 88 号', invoiceTitle: '北京京诚环保科技有限公司', taxNo: '91110105MA00JC001X', bankName: '中国建设银行北京朝阳支行', bankAccount: '1100 1000 0000 0001', status: '合作中' },
-      { name: '北京清源水务集团有限公司', shortName: '清源水务', industry: '水务/污水处理', level: 'A', salesperson: '尚云', contact: '王科长', phone: '13900000042', email: 'wang@qingyuan-water.cn', address: '北京市海淀区云水北路 12 号', invoiceTitle: '北京清源水务集团有限公司', taxNo: '91110108MA00QY002Y', bankName: '中国工商银行北京海淀支行', bankAccount: '0200 0000 0000 0002', status: '合作中' },
+      { name: '北京京诚环保科技有限公司', shortName: '京诚环保', industry: '环保技术服务', level: 'A', salesperson: '高远', contact: '李工', phone: '13800000031', email: 'li@jingcheng-demo.cn', address: '北京市朝阳区建国路 88 号', invoiceTitle: '北京京诚环保科技有限公司', taxNo: '91110105MA00JC001X', bankName: '中国建设银行北京朝阳支行', bankAccount: '1100 1000 0000 0001', status: '合作中' },
+      { name: '北京清源水务集团有限公司', shortName: '清源水务', industry: '水务/污水处理', level: 'A', salesperson: '高远', contact: '王科长', phone: '13900000042', email: 'wang@qingyuan-water.cn', address: '北京市海淀区云水北路 12 号', invoiceTitle: '北京清源水务集团有限公司', taxNo: '91110108MA00QY002Y', bankName: '中国工商银行北京海淀支行', bankAccount: '0200 0000 0000 0002', status: '合作中' },
       { name: '华能北京热电有限责任公司', shortName: '华能热电', industry: '电力/热力', level: 'B', salesperson: '周敏', contact: '赵工', phone: '13700000077', address: '北京市朝阳区王四营路 1 号', invoiceTitle: '华能北京热电有限责任公司', taxNo: '91110000MA00HN003Z', status: '合作中' },
       { name: '北京国贸物业管理有限公司', shortName: '国贸物业', industry: '商业物业', level: 'C', salesperson: '周敏', contact: '孙经理', phone: '13600000088', address: '北京市朝阳区建国门外大街 1 号', status: '合作中' },
     ]);
