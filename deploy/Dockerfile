@@ -21,10 +21,11 @@ COPY packages/core-schema/package.json packages/core-schema/
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-# 先构建被服务端引用的公共包，再构建服务端与前端（前端产物由 nginx 容器挂载发布）
+# 先构建被服务端引用的公共包，再构建服务端。
+# 前端不在这里构建：Vite 构建峰值内存 >2G，2G 小机上会 OOM；前端在开发机/CI 执行
+# `pnpm --filter @ssai/web build` 后把 apps/web/dist 发布到 nginx（见 docker-compose.yml 的 bind mount）。
 RUN pnpm --filter @ssai/core-schema build \
- && pnpm --filter @ssai/server build \
- && pnpm --filter @ssai/web build
+ && pnpm --filter @ssai/server build
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
