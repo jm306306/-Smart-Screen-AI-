@@ -17,10 +17,15 @@ WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
+COPY packages/core-schema/package.json packages/core-schema/
+COPY packages/mcp-server/package.json packages/mcp-server/
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-RUN pnpm --filter @ssai/server build
+# 先构建被服务端引用的公共包，再构建服务端与前端（前端产物由 nginx 容器挂载发布）
+RUN pnpm --filter @ssai/core-schema build \
+ && pnpm --filter @ssai/server build \
+ && pnpm --filter @ssai/web build
 
 FROM node:22-bookworm-slim AS runtime
 ENV NODE_ENV=production
