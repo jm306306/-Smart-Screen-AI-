@@ -208,6 +208,9 @@ export class AuthGuard implements CanActivate {
     const path = String(req.path ?? req.url ?? '').split('?')[0];
     const method = String(req.method ?? 'GET').toUpperCase();
 
+    // 登录契约端点只返回项目登录配置，不包含密钥或用户数据；登录前必须允许读取，
+    // 否则前端无法先解析登录地址再登录，形成 401 初始化死锁。仅开放精确 GET 路由。
+    if (method === 'GET' && /^\\/api\\/assets\\/auth\\/[^/]+\\/endpoints$/.test(path)) return true;
     if (PUBLIC_PREFIXES.some((p) => path.startsWith(p))) return true;
 
     const user = this.auth.fromRequest(req);
