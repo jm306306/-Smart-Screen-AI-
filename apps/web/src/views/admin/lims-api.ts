@@ -93,7 +93,7 @@ export interface SampleEvent {
 
 export interface SampleDetail {
   sample: SampleRow & {
-    cond?: string | null; fieldNote?: string | null; receivedBy?: string | null;
+    cond?: string | null; fieldNote?: string | null; receiveNote?: string | null; receivedBy?: string | null;
     collectedAt?: string | null; collectedBy?: string | null; collectedAddr?: string | null;
     storedAt?: string | null; storedBy?: string | null;
     entrust?: { id: string; no: string; client: string; bizType: string };
@@ -171,7 +171,7 @@ export interface EntrustDetail {
   samples: Array<{
     id: string; code: string; name: string; kind: string; categoryName: string | null; status: string;
     receivedAt?: string | null; receivedBy?: string | null; cond?: string | null;
-    preservation?: string | null; fieldNote?: string | null;
+    preservation?: string | null; fieldNote?: string | null; receiveNote?: string | null;
     container?: string | null; amountText?: string | null; location?: string | null; anomaly?: string | null;
     collectedAt?: string | null; collectedBy?: string | null; collectedAddr?: string | null;
     collectedLat?: number | null; collectedLng?: number | null;
@@ -588,7 +588,7 @@ export interface MobileSample {
   receivedLat: number | null; receivedLng: number | null;
   collectedAt: string | null; collectedBy: string | null;
   collectedLat: number | null; collectedLng: number | null; collectedAddr: string | null;
-  fieldNote: string | null; categoryName: string | null;
+  fieldNote: string | null; receiveNote: string | null; reviewStatus:string; categoryName: string | null;
   container?: string | null; amountText?: string | null; preservation?: string | null;
   location?: string | null; anomaly?: string | null;
   entrust: { id: string; no: string; client: string; bizType: string };

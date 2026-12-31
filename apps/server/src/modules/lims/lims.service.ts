@@ -1062,7 +1062,7 @@ export class LimsService implements OnModuleInit {
     const sampleAdd: Array<[string, string]> = [
       ['collected_at', 'TEXT'], ['collected_by', 'TEXT'], ['collected_lat', 'REAL'], ['collected_lng', 'REAL'],
       ['collected_addr', 'TEXT'], ['received_by', 'TEXT'], ['received_lat', 'REAL'], ['received_lng', 'REAL'],
-      ['cond', 'TEXT'], ['field_note', 'TEXT'],
+      ['cond', 'TEXT'], ['field_note', 'TEXT'], ['receive_note', 'TEXT'],
       ['container', 'TEXT'], ['amount_text', 'TEXT'], ['preservation', 'TEXT'], ['location', 'TEXT'],
       ['anomaly', 'TEXT'], ['stored_at', 'TEXT'], ['stored_by', 'TEXT'],
     ];
@@ -2601,7 +2601,7 @@ export class LimsService implements OnModuleInit {
         receivedAt: s.received_at ?? null, receivedBy: s.received_by ?? null, cond: s.cond ?? null,
         container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
         anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
-        fieldNote: s.field_note ?? null,
+        fieldNote: s.field_note ?? null, receiveNote:s.receive_note ?? null,
         // 手机端现场采样留痕：后台详情与手机端看到的是同一组字段
         collectedAt: s.collected_at ?? null, collectedBy: s.collected_by ?? null,
         collectedLat: s.collected_lat ?? null, collectedLng: s.collected_lng ?? null,
@@ -3012,10 +3012,10 @@ export class LimsService implements OnModuleInit {
   }
 
   /** 评审通过前不允许排采样计划 */
-  private assertEntrustApprovedForSampling(e: any) {
+  private assertEntrustApprovedForSampling(e: any, action = '创建采样计划') {
     const st = e.review_status ?? 'approved';
     if (st === 'pending' || st === 'reviewing') {
-      throw new BadRequestException(`委托 ${e.no} 尚未通过评审（${REVIEW_LABEL[st]}），不能创建采样计划`);
+      throw new BadRequestException(`委托 ${e.no} 尚未通过评审（${REVIEW_LABEL[st]}），不能${action}`);
     }
   }
   /** 发起客户签署：补合同号（没有才补，已有不覆盖）→ 生成一次性令牌 → 等客户在手机上签 */
@@ -3600,8 +3600,8 @@ export class LimsService implements OnModuleInit {
         ['sample', 'sampling', 'compare'].includes(String(body?.bizType)) ? String(body.bizType) : 'sample',
         'received', body?.dueAt ? String(body.dueAt) : null, String(body?.note ?? '').trim() || null,
         actor?.name ?? '-', t, t,
-        // 新建即"待提交评审"；E2E/历史兼容：允许调用方显式传 skipReview 跳过（仅自检脚本使用）
-        body?.skipReview === true ? 'approved' : 'pending',
+        // 评审状态由服务端控制。
+        'pending',
       );
       for (let i = 1; i <= sampleCount; i += 1) {
         const sampleId = `sam-${randomUUID().slice(0, 8)}`;
@@ -3614,11 +3614,8 @@ export class LimsService implements OnModuleInit {
           fieldSampling ? 'sampled' : 'received',
           fieldSampling ? null : t,
           fieldSampling ? null : (actor?.name ?? '-'),
-          fieldSampling ? (body?.collectedAt ? String(body.collectedAt) : t) : null,
-          fieldSampling ? (actor?.name ?? '-') : null,
-          fieldSampling ? (body?.lat === undefined ? null : Number(body.lat)) : null,
-          fieldSampling ? (body?.lng === undefined ? null : Number(body.lng)) : null,
-          fieldSampling ? (String(body?.addr ?? '').trim() || null) : null,
+          // 委托只创建样品，采样记录由现场人员或采样计划确认后写入。
+          null, null, null, null, null,
           t,
         );
         for (const item of itemRows) {
@@ -3630,7 +3627,7 @@ export class LimsService implements OnModuleInit {
       }
     });
     this.audit('entrust', id, 'entrust.create', { no, client, sampleCount, items: itemRows.map((i) => i.code) }, actor?.account ?? '-');
-    return { id, no, sampleCount, taskCount: sampleCount * itemRows.length, reviewStatus: body?.skipReview === true ? 'approved' : 'pending' };
+    return { id, no, sampleCount, taskCount: sampleCount * itemRows.length, reviewStatus: 'pending' };
   }
 
   /**
@@ -3732,12 +3729,14 @@ export class LimsService implements OnModuleInit {
 
     const task = this.db.get<any>(
       `SELECT t.*, i.limit_op AS limitOp, i.limit_value AS limitValue, i.unit AS itemUnit,
-              s.received_at AS sampleReceivedAt, s.status AS sampleStatus, s.code AS sampleCode
+              e.no, e.review_status, s.received_at AS sampleReceivedAt, s.status AS sampleStatus, s.code AS sampleCode
          FROM lims_task t JOIN lims_item i ON i.id = t.item_id
          JOIN lims_sample s ON s.id = t.sample_id
+         JOIN lims_entrust e ON e.id = t.entrust_id
         WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
     );
     if (!task) throw new NotFoundException('检测任务不存在');
+    this.assertEntrustApprovedForSampling(task,'录入检测结果');
     // 接样门禁：现场采回来的样品没做接样确认，不许直接录结果（否则"样品到没到实验室"永远说不清）
     if (!task.sampleReceivedAt) {
       throw new BadRequestException(`样品 ${task.sampleCode} 还没接样确认，先在移动端扫码接样`);
@@ -5035,7 +5034,7 @@ export class LimsService implements OnModuleInit {
   /** 样品卡片：扫码/点开都走它，字段和移动端一屏对得上 */
   private sampleCard(sampleId: string) {
     const s = this.db.get<any>(
-      `SELECT s.*, e.no AS entrustNo, e.client, e.biz_type AS bizType, e.preservation AS entrustPreservation,
+      `SELECT s.*, e.review_status AS reviewStatus, e.no AS entrustNo, e.client, e.biz_type AS bizType, e.preservation AS entrustPreservation,
               c.name AS categoryName
          FROM lims_sample s JOIN lims_entrust e ON e.id = s.entrust_id
          LEFT JOIN lims_category c ON c.id = s.category_id
@@ -5054,7 +5053,7 @@ export class LimsService implements OnModuleInit {
       receivedLat: s.received_lat, receivedLng: s.received_lng,
       collectedAt: s.collected_at, collectedBy: s.collected_by,
       collectedLat: s.collected_lat, collectedLng: s.collected_lng, collectedAddr: s.collected_addr,
-      fieldNote: s.field_note,
+      receiveNote: s.receive_note, reviewStatus:s.reviewStatus ?? 'approved', fieldNote: s.field_note,
       container: s.container ?? null, amountText: s.amount_text ?? null, location: s.location ?? null,
       anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
       storedAt: s.stored_at ?? null, storedBy: s.stored_by ?? null,
@@ -5087,18 +5086,32 @@ export class LimsService implements OnModuleInit {
   }
 
   /** 现场采样留痕：GPS 是"确实到过现场"的最低成本证据，采不到就明确记 null，不编坐标 */
+  private samplePosition(body:any) {
+    const lat = body?.lat == null ? null : Number(body.lat);
+    const lng = body?.lng == null ? null : Number(body.lng);
+    if ((lat===null)!==(lng===null) || (lat!==null && lng!==null &&
+        (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat)>90 || Math.abs(lng)>180 ||
+        !String(body.lat).trim() || !String(body.lng).trim()))) throw new BadRequestException('经纬度必须成对且在有效范围内');
+    return {lat,lng};
+  }
+
   collectSample(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
     const card = this.sampleCard(sampleId);
     if (card.status !== 'sampled') throw new BadRequestException(`样品当前是「${card.status}」，只有待接样的样品能补采采样信息`);
-    const lat = body?.lat === undefined || body?.lat === null ? null : Number(body.lat);
-    const lng = body?.lng === undefined || body?.lng === null ? null : Number(body.lng);
-    const t = body?.takenAt ? String(body.takenAt) : now();
+    this.assertEntrustApprovedForSampling({no:card.entrust.no,review_status:card.reviewStatus},'采样登记');
+    if (card.collectedAt) throw new ConflictException('已有采样记录，不能覆盖');
+    const {lat,lng} = this.samplePosition(body);
+    const t = body?.takenAt ? String(body.takenAt).replace('T',' ') : now();
+    const stamp = Date.parse(t.replace(' ','T')+'+08:00');
+    if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(t) || !Number.isFinite(stamp) ||
+        new Date(stamp+28800000).toISOString().slice(0,19).replace('T',' ') !== t || t > now())
+      throw new BadRequestException('采样时间无效或晚于当前时间');
     this.db.run(
       `UPDATE lims_sample SET collected_at = ?, collected_by = ?, collected_lat = ?, collected_lng = ?,
               collected_addr = ?, field_note = ? WHERE tenant_id = ? AND id = ?`,
       t, actor?.name ?? '-', lat, lng, String(body?.addr ?? '').trim() || null, String(body?.note ?? '').trim() || null, TENANT, sampleId,
     );
-    this.audit('sample', sampleId, 'sample.collect', { at: t, lat, lng, addr: body?.addr ?? null, by: actor?.name }, actor?.account ?? '-');
+    this.audit('sample', sampleId, 'sample.collect', { at: t, lat, lng, addr: body?.addr ?? null, note:body?.note ?? null, by: actor?.name }, actor?.account ?? '-');
     return this.sampleCard(sampleId);
   }
 
@@ -5109,8 +5122,10 @@ export class LimsService implements OnModuleInit {
   receiveSample(sampleId: string, body: any, actor: { id?: string; account?: string; name?: string }) {
     const card = this.sampleCard(sampleId);
     if (card.status !== 'sampled') throw new BadRequestException(`样品当前是「${card.status}」，不需要重复接样`);
-    const lat = body?.lat === undefined || body?.lat === null ? null : Number(body.lat);
-    const lng = body?.lng === undefined || body?.lng === null ? null : Number(body.lng);
+    this.assertEntrustApprovedForSampling({no:card.entrust.no,review_status:card.reviewStatus},'接样');
+    if (!card.collectedAt || !card.collectedBy) throw new BadRequestException('请先完成现场采样登记');
+    if (card.collectedAt > now()) throw new BadRequestException('采样时间晚于接样时间');
+    const {lat,lng} = this.samplePosition(body);
     const cond = String(body?.cond ?? 'normal').trim();
     if (!['normal', 'cold', 'frozen', 'damaged', 'leak', 'insufficient', 'label_missing'].includes(cond)) {
       throw new BadRequestException('样品状态/运输条件取值不合法');
@@ -5126,7 +5141,7 @@ export class LimsService implements OnModuleInit {
       `UPDATE lims_sample SET status = 'received', received_at = ?, received_by = ?, received_lat = ?, received_lng = ?,
               cond = ?, preservation = COALESCE(?, preservation), container = COALESCE(?, container),
               amount_text = COALESCE(?, amount_text), anomaly = COALESCE(?, anomaly),
-              field_note = COALESCE(?, field_note)
+              receive_note = ?
         WHERE tenant_id = ? AND id = ?`,
       t, actor?.name ?? '-', lat, lng, cond, preservation, container, amountText, anomaly, fieldNote, TENANT, sampleId,
     );
@@ -6288,6 +6303,7 @@ export class LimsService implements OnModuleInit {
     if (!assignee) throw new BadRequestException('派工要指定人');
     const entrust = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
     if (!entrust) throw new NotFoundException('委托单不存在');
+    this.assertEntrustApprovedForSampling(entrust,'现场派工');
     const staff = this.fieldStaff().find((x) => x.account === assignee);
     if (!staff) throw new BadRequestException(`${assignee} 不是实验室的在用账号，派不了工`);
     const open = this.db.get<any>(
@@ -6364,11 +6380,7 @@ export class LimsService implements OnModuleInit {
       throw new BadRequestException(`当前是「${FIELD_JOB_LABEL[job.status as FieldJobStatus] ?? job.status}」，不是待接单`);
     }
     if (job.assignee !== actor?.account) throw new ForbiddenException('这张单派给别人了，接不了');
-    let lat = body?.lat === undefined ? null : Number(body.lat);
-    let lng = body?.lng === undefined ? null : Number(body.lng);
-    if ((lat !== null && Number.isNaN(lat)) || (lng !== null && Number.isNaN(lng))) {
-      throw new BadRequestException('定位坐标不合法');
-    }
+    let {lat,lng} = this.samplePosition(body);
     // (0,0) 是浏览器拿不到真实定位时的默认值（几内亚湾），存下来就是假坐标。
     // 宁可留空让审计知道"这次没定位到"，也不能在留痕里写一个不存在的位置。
     if (lat !== null && lng !== null && Math.abs(lat) < 0.5 && Math.abs(lng) < 0.5) { lat = null; lng = null; }

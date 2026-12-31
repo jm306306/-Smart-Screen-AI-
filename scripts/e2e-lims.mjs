@@ -90,7 +90,7 @@ async function main() {
   const ent = await post('/admin/lims/entrusts', {
     client: `E2E 自检客户 ${new Date().toISOString().slice(11, 19)}`,
     bizType: 'sampling', categoryId: water.id, itemIds: [cod.id, nh3.id],
-    sampleCount: 2, fieldSampling: true, note: 'e2e 脚本自动创建，请勿手工修改',
+    sampleCount: 2, skipReview:true, note: 'e2e 脚本自动创建，请勿手工修改',
   }, admin.token);
   const entId = ent.data?.id;
   check('委托单创建', ent.status < 300 && Boolean(entId), `${ent.data?.no} · ${ent.data?.taskCount} 条任务`);
@@ -100,7 +100,7 @@ async function main() {
   const tasks = (detail.data?.tasks ?? []).map((t) => ({ ...t }));
   check('委托下样品与任务落地', samples.length === 2 && tasks.length === 4,
     `样品 ${samples.map((s) => s.code).join(',')} · 任务 ${tasks.length}`);
-  check('现场采样样品初始为「已采样、未接样」', samples.every((s) => s.status === 'sampled'),
+  check('现场样品建单不代填采样人和时间', samples.every((s) => s.status === 'sampled' && !s.collectedBy && !s.collectedAt),
     samples.map((s) => s.status).join('/'));
 
   // 第二张单（给错密码断言与仪器导入用），建完先不接样
@@ -111,6 +111,27 @@ async function main() {
   const d2 = await get(`/admin/lims/entrusts/${ent2.data?.id}`, admin.token);
   const s2s = d2.data?.samples?.[0];
   const ent2TaskId = d2.data?.tasks?.[0]?.id;
+  const sampleUrl = '/admin/lims/samples/'+samples[0].id;
+  check('新单不能跳过评审',ent.data.reviewStatus==='pending');
+  check('未评审不能派工',/评审/.test(msg(await post('/admin/lims/field-jobs',{entrustId:entId,assignee:'lab03'},admin.token))));
+  check('未评审不能采样',/评审/.test(msg(await post(sampleUrl+'/collect',{},lab3.token))));
+  check('未评审不能接样',/评审/.test(msg(await post(sampleUrl+'/receive',{},lab3.token))));
+  check('未评审送样单不得录入',/评审/.test(msg(await patch('/admin/lims/tasks/'+ent2TaskId+'/result',{result:'40'},lab1.token))));
+  for(const id of [entId,ent2.data.id]){
+    const path='/admin/lims/entrusts/'+id+'/review/';
+    await post(path+'submit',{},admin.token);
+    const approved=await post(path+'decide',{verdict:'approve',password:lab3.password,opinion:'验收测试'},lab3.token);
+    check('独立评审通过',approved.data?.reviewStatus==='approved',msg(approved));
+  }
+  const job=await post('/admin/lims/field-jobs',{entrustId:entId,assignee:'lab03'},admin.token);
+  check('通过评审后派工',job.data?.status==='dispatched',msg(job));
+  const jobPath='/admin/lims/field-jobs/'+job.data?.id;
+  check('其他人不能代接单',(await post(jobPath+'/accept',{},admin.token)).status===403);
+  check('无效接单坐标被拒',(await post(jobPath+'/accept',{lat:120,lng:31},lab3.token)).status===400);
+  check('指定人员接单',(await post(jobPath+'/accept',{},lab3.token)).data?.status==='accepted');
+  check('未采样不能接样',/采样/.test(msg(await post(sampleUrl+'/receive',{},lab3.token))));
+  check('拒绝异常定位',(await post(sampleUrl+'/collect',{lat:94,lng:30},lab3.token)).status===400);
+  check('拒绝未来采样',(await post(sampleUrl+'/collect',{takenAt:'2099-12-01 00:00:00'},lab3.token)).status===400);
   await patch(`/admin/lims/tasks/${ent2TaskId}/result`, { result: '40', unit: 'mg/L' }, lab1.token);
 
   // ── 2. 接样门禁 ────────────────────────────────────────────
@@ -123,9 +144,19 @@ async function main() {
   const scan = await post('/admin/lims/scan', { code: samples[0].code.toLowerCase() }, lab3.token);
   check('扫码命中样品（大小写不敏感）', scan.data?.kind === 'sample', `kind=${scan.data?.kind}`);
   for (const s of samples) {
-    const rec = await post(`/admin/lims/samples/${s.id}/receive`, {
+    const path='/admin/lims/samples/'+s.id;
+    const collected=await post(path+'/collect',{note:'现场记录',addr:'一号点位'},lab3.token);
+    check('现场登记成功',!!collected.data?.collectedAt,msg(collected));
+    check('采样记录不可覆盖',(await post(path+'/collect',{},lab3.token)).status===409);
+    if(s.id===samples.at(-1).id) {
+      const finished=await post(jobPath+'/done',{note:'现场采集完成'},lab3.token);
+      check('现场报完工不自动接样',finished.data?.status==='done' && finished.data?.pendingReceive===1,msg(finished));
+    }
+    const rec = await post(`/admin/lims/samples/${s.id}/receive`, {note:'接样记录',
       lat: 39.9042, lng: 116.4074, addr: '北京市朝阳区北苑路 甲 1 号（实验室接样台）',
     }, lab3.token);
+    check('采样与接样备注分别保留',rec.data?.fieldNote==='现场记录' && rec.data?.receiveNote==='接样记录');
+    check('禁止重复接样',(await post(path+'/receive',{},lab3.token)).status===400);
     if (rec.status >= 300) bad(`接样 ${s.code}`, msg(rec)); else ok(`接样 ${s.code}`, `status=${rec.data?.status ?? 'received'}`);
   }
 

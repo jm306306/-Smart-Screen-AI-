@@ -54,6 +54,8 @@ const sheet = ref(false);
 const busy = ref(false);
 const cond = ref('normal');
 const fieldNote = ref('');
+const receiveNote = ref('');
+const collectionAddr = ref('');
 const receiveContainer = ref('');
 const receiveAmount = ref('');
 const receivePreservation = ref('');
@@ -484,6 +486,8 @@ async function openCard(s: MobileSample) {
   sheet.value = true;
   cond.value = s.cond ?? 'normal';
   fieldNote.value = s.fieldNote ?? '';
+  collectionAddr.value = s.collectedAddr ?? '';
+  receiveNote.value = s.receiveNote ?? '';
   receiveContainer.value = s.container ?? '';
   receiveAmount.value = s.amountText ?? '';
   receivePreservation.value = s.preservation ?? '';
@@ -603,9 +607,11 @@ async function flushEnvQueue() {
 async function doReceive() {
   if (!sample.value) return;
   busy.value = true;
-  if (!gps.value && !gpsBusy.value) gps.value = await locate(5000);
+  const targetId = sample.value.id;
+  gps.value = await locate(5000);
+  if (sample.value?.id !== targetId) { busy.value=false; return; }
   const body = {
-    lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null, cond: cond.value, note: fieldNote.value,
+    lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null, cond: cond.value, note: receiveNote.value,
     container: receiveContainer.value, amountText: receiveAmount.value,
     preservation: receivePreservation.value, anomaly: receiveAnomaly.value,
   };
@@ -633,16 +639,18 @@ async function doReceive() {
 async function doCollect() {
   if (!sample.value) return;
   busy.value = true;
-  if (!gps.value && !gpsBusy.value) gps.value = await locate(6000);
+  const targetId = sample.value.id;
+  gps.value = await locate(6000);
+  if (sample.value?.id !== targetId) { busy.value=false; return; }
   const body = {
     lat: gps.value?.lat ?? null, lng: gps.value?.lng ?? null,
-    addr: fieldNote.value ? '' : '', note: fieldNote.value || undefined,
-    takenAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+    addr: collectionAddr.value.trim(), note: fieldNote.value || undefined,
+    takenAt: new Date(Date.now()+8*3600000).toISOString().slice(0, 19).replace('T', ' '),
   };
   try {
     if (!navigator.onLine) throw new Error('offline');
     sample.value = await limsMobileApi.collect(sample.value.id, body);
-    showToast('采样留痕已写入（含定位）');
+    showToast(gps.value ? '已登记采样和定位' : '已登记采样，未获取定位');
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     if (msg === 'offline' || !navigator.onLine || msg.includes('Failed to fetch')) {
@@ -741,7 +749,6 @@ async function createFieldEntrust() {
   if (!form.value.itemIds.length) return showToast('至少选一个检测项目', 'warn');
   creating.value = true;
   try {
-    if (!gps.value) gps.value = await locate(6000);
     const r = await limsApi.createEntrust({
       client: form.value.client.trim(),
       contractNo: form.value.contractNo.trim() || undefined,
@@ -749,12 +756,9 @@ async function createFieldEntrust() {
       categoryId: form.value.categoryId,
       sampleCount: Number(form.value.count) || 1,
       itemIds: form.value.itemIds,
-      fieldSampling: true,
-      lat: gps.value?.lat ?? null,
-      lng: gps.value?.lng ?? null,
-      addr: form.value.note.trim() || undefined,
+      note: form.value.note.trim() || undefined,
     });
-    showToast(`${r.no} 已建单，${r.sampleCount} 个样品待接样`);
+    showToast(`${r.no} 已建单，请在后台完成委托评审后扫码采样`);
     form.value.client = '';
     form.value.contractNo = '';
     form.value.itemIds = [];
@@ -934,7 +938,7 @@ const actionText: Record<string, string> = {
               <i v-if="i < (home?.lifecycle?.length ?? 0) - 1" class="lm-life__bar" />
             </div>
           </div>
-          <p class="lm-tip">待接样 = 现场已取但实验室未确认；不接样就录不了结果，这是链路的第一道门。</p>
+          <p class="lm-tip">待接样列表包含尚未采样的委托。先完成评审和采样登记，再由实验室确认接样。</p>
         </div>
 
         <div class="lm-card">
@@ -1075,7 +1079,7 @@ const actionText: Record<string, string> = {
         </div>
 
         <div class="lm-card">
-          <div class="lm-card__hd"><h3>现场采样登记</h3><span class="lm-muted">建单即带 GPS</span></div>
+          <div class="lm-card__hd"><h3>现场采样委托</h3><span class="lm-muted">评审后登记采样</span></div>
           <label class="lm-field"><span>客户 / 点位</span><input v-model="form.client" class="lm-input" placeholder="如：北京城市排水集团 来广营排放口" /></label>
           <label class="lm-field"><span>合同号（可空）</span><input v-model="form.contractNo" class="lm-input" placeholder="HT-2026-xxxx" /></label>
           <label class="lm-field"><span>样品类别</span>
@@ -1099,9 +1103,9 @@ const actionText: Record<string, string> = {
             <label class="lm-field"><span>样品数</span><input v-model.number="form.count" type="number" min="1" max="20" class="lm-input" /></label>
             <label class="lm-field"><span>采样地点备注</span><input v-model="form.note" class="lm-input" placeholder="排放口 / 池号" /></label>
           </div>
-          <p class="lm-tip">当前定位：{{ geoText(gps) }}</p>
+          <p class="lm-tip">建单只保存委托信息。评审通过后，扫码登记实际采样地点和时间。</p>
           <button class="lm-btn lm-btn--block" type="button" :disabled="creating" @click="createFieldEntrust">
-            {{ creating ? '提交中…' : '建单并登记采样（待接样）' }}
+            {{ creating ? '提交中…' : '创建待评审委托' }}
           </button>
         </div>
       </section>
@@ -1341,11 +1345,13 @@ const actionText: Record<string, string> = {
       <div class="lm-kv">
         <div><span>采样</span><b>{{ fmt(sample.collectedAt) }}</b></div>
         <div><span>采样人</span><b>{{ sample.collectedBy ?? '—' }}</b></div>
-        <div><span>采样定位</span><b>{{ sample.collectedLat && sample.collectedLng ? `${sample.collectedLat}, ${sample.collectedLng}` : '未记录' }}</b></div>
+        <div><span>采样定位</span><b>{{ sample.collectedLat != null && sample.collectedLng != null ? `${sample.collectedLat}, ${sample.collectedLng}` : '未记录' }}</b></div>
         <div><span>采样地点</span><b>{{ sample.collectedAddr ?? '—' }}</b></div>
         <div><span>接样</span><b>{{ fmt(sample.receivedAt) }}</b></div>
+        <div v-if="sample.fieldNote"><span>采样备注</span><b>{{ sample.fieldNote }}</b></div>
+        <div v-if="sample.receiveNote"><span>接样备注</span><b>{{ sample.receiveNote }}</b></div>
         <div><span>接样人</span><b>{{ sample.receivedBy ?? '—' }}</b></div>
-        <div><span>接样定位</span><b>{{ sample.receivedLat && sample.receivedLng ? `${sample.receivedLat}, ${sample.receivedLng}` : '未记录' }}</b></div>
+        <div><span>接样定位</span><b>{{ sample.receivedLat != null && sample.receivedLng != null ? `${sample.receivedLat}, ${sample.receivedLng}` : '未记录' }}</b></div>
         <div><span>外观状态</span><b>{{ condText[sample.cond ?? ''] ?? '—' }}</b></div>
       </div>
 
@@ -1386,6 +1392,14 @@ const actionText: Record<string, string> = {
       </div>
 
       <template v-if="sample.status === 'sampled'">
+        <p v-if="sample.reviewStatus !== 'approved'" class="lm-tip">委托尚未通过评审，请先在后台完成评审。</p>
+        <p v-else-if="!canPerm('lims:sample:move')" class="lm-tip">当前账号无采样、接样权限。</p>
+        <template v-else-if="!sample.collectedAt">
+          <label class="lm-field"><span>实际采样地点</span><input v-model="collectionAddr" class="lm-input" placeholder="点位名称或地址" /></label>
+          <label class="lm-field"><span>现场备注</span><input v-model="fieldNote" class="lm-input" placeholder="记录现场情况" /></label>
+          <button class="lm-btn" type="button" :disabled="busy" @click="doCollect">{{ busy ? '登记中…' : '确认现场采样' }}</button>
+        </template>
+        <template v-else>
         <label class="lm-field"><span>运输/外观状态</span>
           <select v-model="cond" class="lm-input">
             <option value="normal">包装完好、状态正常</option>
@@ -1411,12 +1425,13 @@ const actionText: Record<string, string> = {
         <label class="lm-field"><span>异常说明（可空）</span>
           <input v-model="receiveAnomaly" class="lm-input" placeholder="温度记录缺失、破损、缺量等" />
         </label>
-        <label class="lm-field"><span>接样备注（可空）</span><input v-model="fieldNote" class="lm-input" placeholder="如：冰袋运输，到样 4℃" /></label>
+        <label class="lm-field"><span>接样备注（可空）</span><input v-model="receiveNote" class="lm-input" placeholder="如：冰袋运输，到样 4℃" /></label>
         <p class="lm-tip">定位：{{ geoText(gps) }}（{{ gps ? '已取到' : '未取到，坐标留空' }}）</p>
         <div class="lm-actions">
-          <button class="lm-btn lm-btn--ghost" type="button" :disabled="busy" @click="doCollect">只补采样留痕</button>
+
           <button class="lm-btn" type="button" :disabled="busy" @click="doReceive">{{ busy ? '提交中…' : '确认接样入库' }}</button>
         </div>
+        </template>
       </template>
 
       <div class="lm-actions">
