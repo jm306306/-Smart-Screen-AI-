@@ -9,6 +9,7 @@ type ConfirmState = { open: boolean; title: string; message: string; danger: boo
 
 const boot = ref<Bootstrap | null>(null);
 const route = useRoute();
+const lims = computed(() => String(route.name).startsWith('lims-'));
 const resource = computed(() => route.path.split('/').pop() ?? 'users');
 const rows = ref<any[]>([]);
 const roleOptions = ref<any[]>([]);
@@ -388,7 +389,7 @@ function goPage(next: number) {
 </script>
 
 <template>
-  <div class="page">
+  <div class="page" :class="{ lims }">
     <div class="head">
       <div class="head-copy">
         <div class="eyebrow">SYSTEM / {{ resource.toUpperCase() }}</div>
@@ -551,7 +552,7 @@ function goPage(next: number) {
 
     <!-- 新增 / 编辑 -->
     <Teleport to="body">
-      <div v-if="modal.open" class="dlg-mask" @click.self="closeModal">
+      <div v-if="modal.open" class="dlg-mask" :class="{ lims }" @click.self="closeModal">
         <div class="dlg" :class="'dlg-' + modal.type">
           <header class="dlg-h">
             <div><b>{{ modalTitle }}</b><small>{{ modal.type === 'user' ? '账号、组织与角色分配' : modal.type === 'role' ? '权限按能力域分组勾选' : modal.type === 'dict' ? '同类型下字典值唯一' : '新密码需同时包含字母与数字' }}</small></div>
@@ -640,7 +641,7 @@ function goPage(next: number) {
       </div>
 
       <!-- 删除确认 -->
-      <div v-if="confirmState.open" class="dlg-mask" @click.self="confirmState.open = false">
+      <div v-if="confirmState.open" class="dlg-mask" :class="{ lims }" @click.self="confirmState.open = false">
         <div class="dlg dlg-confirm">
           <header class="dlg-h"><div><b>{{ confirmState.title }}</b><small>不可撤销，请确认影响范围</small></div><button class="dlg-close" @click="confirmState.open = false">×</button></header>
           <div class="dlg-body"><p class="confirm-text">{{ confirmState.message }}</p></div>
@@ -796,4 +797,49 @@ function goPage(next: number) {
 .dlg-f { display: flex; align-items: center; gap: 8px; padding: 11px 18px; border-top: 1px solid rgba(80, 130, 200, 0.22); background: rgba(8, 18, 32, 0.6); }
 .dlg-note { flex: 1; font-size: 10.5px; color: #6f8fb6; }
 .confirm-text { margin: 4px 0; font-size: 12px; line-height: 1.8; color: #cfe3fa; }
+
+/* LIMS 与中台共享页面，两个 Teleport 遮罩也需要独立的主题入口。 */
+.lims { color-scheme: light; color: #334155; }
+.lims .head, .lims .head-actions { flex-wrap: wrap; }
+.lims .head-actions { max-width: 100%; }
+.lims :is(.head-copy b, .meta-line b, .role-name, .dict-h b, .dict-label, .dlg-h b, .role-opt b, .perm-group header b) { color: #0f172a; }
+.lims :is(.head-copy p, .meta-line, .muted, .dim, .loading, .empty, .pager, .dict-h span, .dict-item em, .dlg-h small, .field-note, .hint, .role-opt em, .perm-group header em, .perm-opt em, .dict-preview span, .dict-preview em, .pwd-tip, .dlg-note, .clear, .dlg-close, .search-ico, .chips .more) { color: #475569; font-size: 12px; }
+.lims :is(.mono, .eyebrow, .act, .num, .perm-count, .op, .tick) { color: #1d4ed8; }
+.lims :is(.search, .inp, .btn, .role-opt, .color-opt, .dict-item, .seg button) {
+  background: #fff; color: #334155; border-color: #cbd5e1; border-radius: 8px; font-size: 13px;
+}
+.lims :is(.search, .inp, .btn:not(.mini)) { height: 34px; box-sizing: border-box; max-width: 100%; }
+.lims .search input { color: #334155; font-size: 13px; }
+.lims .search input::placeholder, .lims .inp::placeholder { color: #64748b; }
+.lims .search:focus-within, .lims .inp:focus { border-color: #2563eb; box-shadow: 0 0 0 3px #dbeafe; }
+.lims .inp:disabled { color: #64748b; background: #f1f5f9; }
+.lims .dlg-close { font-size: 18px; }
+.lims .dict-h { color: #334155; }
+.lims .btn { font-weight: 600; }
+.lims .btn.primary, .lims .seg button.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
+.lims .btn.primary:hover { background: #1e40af; }
+.lims .btn.danger { color: #fff; background: #b91c1c; border-color: #b91c1c; }
+.lims .btn:not(.primary,.danger):enabled:hover, .lims .op:hover, .lims .dlg-close:hover, .lims .perm-opt:hover { color: #1e40af; background: #eff6ff; }
+.lims .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: auto; }
+.lims .tbl { font-size: 12.5px; }
+.lims .tbl th, .lims .perm-group header, .lims .dlg-f { background: #f8fafc; color: #475569; border-color: #e2e8f0; font-weight: 600; }
+.lims .tbl td { color: #334155; border-color: #f1f5f9; }
+.lims .tbl tbody tr:hover { background: #f8fbff; }
+.lims .chips i, .lims .status-btn.off, .lims .st-offline { background: #f1f5f9; color: #475569; border-color: #cbd5e1; border-radius: 5px; }
+.lims .perm-cell .chips i, .lims .st-idle { color: #1e40af; background: #eff6ff; border-color: #bfdbfe; }
+.lims .status-btn.on, .lims .st-ok, .lims .toast { color: #047857; background: #ecfdf5; border-color: #a7f3d0; }
+.lims .meta-line .ok { color: #047857; }
+.lims .tag, .lims .st-warn { color: #92400e; background: #fffbeb; }
+.lims .op { font-size: 12px; white-space: nowrap; }
+.lims .op.danger, .lims .op.danger:hover, .lims :is(.err, .err button, .field em, .form-err, .st-alarm) { color: #b91c1c; }
+.lims .op:disabled { color: #94a3b8; background: transparent; }
+.lims.dlg-mask { background: rgba(15,23,42,.42); }
+.lims .dlg { background: #fff; border: 0; border-radius: 12px; overflow: hidden; max-width: 94vw; box-shadow: 0 20px 60px rgba(15,23,42,.2); }
+.lims .dlg-h { background: #fff; border-color: #e2e8f0; }
+.lims .dlg-h b { font-size: 17px; }
+.lims :is(.field > span, .confirm-text, .perm-opt) { color: #334155; font-size: 12.5px; }
+.lims :is(.seg, .perm-group) { border-radius: 8px; border-color: #cbd5e1; overflow: hidden; }
+.lims .role-opt.on, .lims .color-opt.on, .lims .perm-opt.on, .lims .dict-item:hover {
+  background: #eff6ff; color: #1e40af; border-color: #2563eb; box-shadow: none;
+}
 </style>
