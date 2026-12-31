@@ -1,0 +1,21 @@
+# 屏智 LIMS 公网演示站点：静态包 + /api 反代；根路径直接进 LIMS
+# 注意：站点地址必须写 :8088（按端口匹配），不能写 http://127.0.0.1:8088，
+# 否则隧道转发的 Host（公网域名）匹配不到，Caddy 会返回空 200。
+{
+	auto_https off
+	admin off
+}
+
+:8088 {
+	bind 127.0.0.1
+	root * {$LIMS_WEB_DIST}
+	redir / /#/admin/lims/dashboard 302
+	# /api 一律反代，不能落到 SPA 的 index.html 回退
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}
