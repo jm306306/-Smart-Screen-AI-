@@ -1,3 +1,4 @@
 deploy/lims-demo/app.db
 deploy/lims-demo/accounts.txt
 deploy/lims-demo/*.log
+deploy/lims-demo/id_lhr*

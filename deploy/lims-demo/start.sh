@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 屏智 LIMS 公网演示：一键拉起 + 看门狗
-#   node 后端(3000, 独立库 app.db) → caddy 静态站(8088, /api 反代) → pinggy SSH 隧道(公网 https)
+#   node 后端(3000, 独立库 app.db) → caddy 静态站(8088, /api 反代) → localhost.run SSH 隧道(公网 https)
 # 用法：bash start.sh            # 启动并常驻看门狗（必须 setsid nohup 运行）
 #      bash start.sh status     # 查看状态与公网地址
 #      bash start.sh stop       # 全部停止
@@ -22,14 +22,15 @@ start_caddy() {
     nohup $CADDY run --config "$DIR/Caddyfile" --adapter caddyfile >> "$DIR/caddy.out" 2>&1 &
 }
 start_tunnel() {
-  # pinggy 免费隧道：地址 60 分钟有效，到期 ssh 自动退出，由看门狗重新拉起（地址会变）
-  nohup ssh -p 443 -o StrictHostKeyChecking=no -o ServerAliveInterval=30 \
-    -R0:localhost:$PORT a.pinggy.io >> "$DIR/tunnel.log" 2>&1 &
+  # localhost.run：用专用密钥建隧道，无浏览器提示页；地址随连接变化，重连后用 status 查新地址
+  [ -f "$DIR/id_lhr" ] || ssh-keygen -q -t ed25519 -N "" -f "$DIR/id_lhr" -C lims-demo
+  nohup ssh -i "$DIR/id_lhr" -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o ServerAliveInterval=30 \
+    -R 80:localhost:$PORT ssh.localhost.run >> "$DIR/tunnel.log" 2>&1 &
 }
 
 alive_node()   { pgrep -f "node .*apps/server/dist/main.js" >/dev/null; }
 alive_caddy()  { pgrep -f "caddy run --config $DIR/Caddyfile" >/dev/null; }
-alive_tunnel() { pgrep -f "ssh .*-R0:localhost:$PORT a.pinggy.io" >/dev/null; }
+alive_tunnel() { pgrep -f "ssh .*-R 80:localhost:$PORT ssh.localhost.run" >/dev/null; }
 
 # 按进程名精确 kill，避免 pkill -f 的模式匹配到当前命令行把自己杀掉
 kill_caddy() { for p in $(pgrep -x caddy); do grep -q "$DIR/Caddyfile" "/proc/$p/cmdline" 2>/dev/null && kill "$p"; done; }
@@ -40,13 +41,13 @@ case "$cmd" in
     echo "node:   $(alive_node && echo UP || echo DOWN)"
     echo "caddy:  $(alive_caddy && echo UP || echo DOWN)"
     echo "tunnel: $(alive_tunnel && echo UP || echo DOWN)"
-    echo "public: $(grep -oE 'https://[a-z0-9.-]*\.free\.pinggy\.net' "$DIR/tunnel.log" 2>/dev/null | tail -1)"
+    echo "public: $(grep -oE 'https://[a-z0-9.-]*\.lhr\.life' "$DIR/tunnel.log" 2>/dev/null | tail -1)"
     ;;
   stop)
     [ -f "$DIR/supervisor.pid" ] && kill "$(cat "$DIR/supervisor.pid")" 2>/dev/null && rm -f "$DIR/supervisor.pid"
     alive_node && pkill -f "node .*apps/server/dist/main.js"
     alive_caddy && kill_caddy
-    alive_tunnel && pkill -f "ssh .*-R0:localhost:$PORT a.pinggy.io"
+    alive_tunnel && pkill -f "ssh .*-R 80:localhost:$PORT ssh.localhost.run"
     echo stopped
     ;;
   start)
