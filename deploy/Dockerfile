@@ -37,6 +37,8 @@ COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps/server/node_modules ./apps/server/node_modules
 COPY --from=build /app/apps/server/dist ./apps/server/dist
 COPY --from=build /app/apps/server/package.json ./apps/server/package.json
+# node_modules 里的 @ssai/core-schema 是指向 packages/ 的软链，包本体（含 dist）必须一起带过来
+COPY --from=build /app/packages/core-schema ./packages/core-schema
 COPY deploy ./deploy
 
 # 不用 root 跑；数据目录归属它，容器重建后挂卷还在
