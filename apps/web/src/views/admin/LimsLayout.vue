@@ -24,7 +24,7 @@ const bell = reactive({
 });
 let bellTimer: ReturnType<typeof setInterval> | null = null;
 
-const filters = { all:'全部', equipment:'设备到期', stock:'库存预警', alarm:'环境整改', curve:'曲线审核', report:'报告签批' };
+const filters = { all:'全部', equipment:'设备到期', stock:'库存预警', alarm:'环境整改', qc:'质控异常', curve:'曲线审核', report:'报告签批' };
 const filter = ref<keyof typeof filters>('all');
 const unreadOnly = ref(false);
 const page = ref(1);

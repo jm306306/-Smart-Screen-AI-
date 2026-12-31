@@ -1024,6 +1024,14 @@ export class LimsService implements OnModuleInit {
     if (!itemCols.has('lod')) this.db.exec('ALTER TABLE lims_item ADD COLUMN lod REAL');
 
     // 检测派工与送审责任人：老任务允许为空，空值表示按角色权限抢单/签发，不破坏历史演示流程。
+    const qcCols = has('lims_qc');
+    for (const col of ['author_id','previous_id','review_state','review_note','reviewed_by','reviewed_at']) {
+      if (!qcCols.has(col)) this.db.exec('ALTER TABLE lims_qc ADD COLUMN '+col+' TEXT');
+    }
+    this.db.exec(`CREATE VIEW IF NOT EXISTS lims_qc_current AS
+      SELECT * FROM (SELECT q.*, COUNT(*) OVER (PARTITION BY tenant_id,task_id,kind) AS historyCount, ROW_NUMBER() OVER (
+        PARTITION BY tenant_id,task_id,kind ORDER BY created_at DESC,rowid DESC) AS rn FROM lims_qc q)
+      WHERE rn=1`);
     const taskCols = has('lims_task');
     const taskAdd: Array<[string, string]> = [
       ['curve_source','TEXT'],
@@ -3868,6 +3876,8 @@ export class LimsService implements OnModuleInit {
         itemName: r.itemName, unit: r.unit ?? '', kind: r.kind,
         kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
         metric: r.metric, verdict: r.verdict, reason: r.reason,
+        previousId:r.previous_id, authorId:r.author_id, reviewState:r.review_state,
+        reviewNote:r.review_note, reviewedBy:r.reviewed_by, reviewedAt:r.reviewed_at,
         data: r.data ? JSON.parse(r.data) : null, createdBy: r.created_by, createdAt: r.created_at,
       })),
       kinds: QC_KINDS,
@@ -3883,30 +3893,42 @@ export class LimsService implements OnModuleInit {
     const params: unknown[] = [TENANT];
     if (entrustId) { where.push('t.entrust_id = ?'); params.push(entrustId); }
     const rows = this.db.all<any>(
-      `SELECT q.*, s.code AS sampleCode, i.name AS itemName
-         FROM lims_qc q JOIN lims_task t ON t.id = q.task_id
+      `SELECT q.*, t.entrust_id, s.code AS sampleCode, i.name AS itemName
+         FROM lims_qc_current q JOIN lims_task t ON t.id = q.task_id
          JOIN lims_sample s ON s.id = t.sample_id JOIN lims_item i ON i.id = q.item_id
         WHERE ${where.join(' AND ')}
-        ORDER BY q.created_at DESC, q.rowid DESC`, ...params,
+        ORDER BY q.created_at DESC, q.id DESC`, ...params,
     );
-    const latest = new Map<string, any>();
-    for (const r of rows) {
-      const key = `${r.task_id}|${r.kind}`;
-      if (!latest.has(key)) latest.set(key, r);   // 已按时间倒序，第一条就是最新
-    }
-    const effective = [...latest.values()];
-    const fails = effective.filter((r) => r.verdict === 'fail').map((r) => ({
+    const effective = rows;
+    const fails = effective.filter((r) => r.verdict === 'fail' || r.review_state === 'pending' || r.review_state === 'returned').map((r) => ({
       id: r.id, taskId: r.task_id, sampleCode: r.sampleCode, itemName: r.itemName,
       kind: r.kind, kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
-      metric: r.metric, reason: r.reason, createdAt: r.created_at,
+      reviewState:r.review_state, metric: r.metric, reason: r.review_state === 'pending' ? '复测待复核' : r.review_state === 'returned' ? r.review_note : r.reason, createdAt: r.created_at,
     }));
     return {
       total: effective.length,
-      pass: effective.filter((r) => r.verdict === 'pass').length,
+      pass: effective.length - fails.length,
       fail: fails.length,
       fails,
-      records: rows.length,
+      records: rows.reduce((n,r)=>n+r.historyCount,0),
+      current: rows.map(r=>({taskId:r.task_id,entrustId:r.entrust_id,kind:r.kind,verdict:r.verdict,reviewState:r.review_state})),
     };
+  }
+
+  reviewQc(id: string, body: any, actor: {id?: string; account?: string}) {
+    const note = String(body?.note ?? '').trim();
+    const state = body?.decision;
+    if (!note || note.length > 500 || !['approved','returned'].includes(state)) throw new BadRequestException('请选择复核结论并填写 1–500 字意见');
+    const row = this.db.get<any>('SELECT * FROM lims_qc_current WHERE tenant_id=? AND id=?',TENANT,id);
+    if (row?.review_state !== 'pending') throw new ConflictException('复测记录已处理或不是最新记录');
+    if (!actor.id || actor.id === row.author_id) throw new ForbiddenException('复测人不能复核本人记录');
+    const at = now();
+    this.db.transaction(() => {
+      this.db.run('UPDATE lims_qc SET review_state=?,review_note=?,reviewed_by=?,reviewed_at=? WHERE id=? AND tenant_id=?',
+        state,note,actor.account,at,id,TENANT);
+      this.audit('task',row.task_id,'qc.review',{id,previousId:row.previous_id,state,note},actor.account ?? '-');
+    });
+    return {id,reviewState:state};
   }
 
   createQc(body: any, actor: { id?: string; account?: string; name?: string }) {
@@ -3932,13 +3954,17 @@ export class LimsService implements OnModuleInit {
     }
     const { metric, verdict, reason } = this.evaluateQc(kind, data, task);
     const t = now();
+    const previous = this.db.get<any>('SELECT * FROM lims_qc_current WHERE tenant_id=? AND task_id=? AND kind=?',TENANT,taskId,kind);
+    if (previous?.review_state === 'pending') throw new ConflictException('本类型复测待复核，请先处理');
+    const previousId = previous?.verdict === 'fail' || previous?.review_state === 'returned' ? previous.id : null;
+    const reviewState = previousId && verdict === 'pass' ? 'pending' : null;
     const id = `qc-${randomUUID().slice(0, 8)}`;
     this.db.run(
-      'INSERT INTO lims_qc (id, tenant_id, task_id, item_id, kind, data, metric, verdict, reason, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      id, TENANT, taskId, task.item_id, kind, JSON.stringify(data), metric, verdict, reason, actor?.name ?? '-', t,
+      'INSERT INTO lims_qc (id, tenant_id, task_id, item_id, kind, data, metric, verdict, reason, created_by, created_at, author_id, previous_id, review_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, taskId, task.item_id, kind, JSON.stringify(data), metric, verdict, reason, actor?.name ?? '-', t, actor.id ?? null, previousId, reviewState,
     );
-    this.audit('task', taskId, 'qc.create', { kind, metric, verdict, reason, sample: task.sampleCode, item: task.itemName }, actor?.account ?? '-');
-    return { id, kind, metric, verdict, reason, createdAt: t };
+    this.audit('task', taskId, 'qc.create', { id, previousId, reviewState, kind, metric, verdict, reason, sample: task.sampleCode, item: task.itemName }, actor?.account ?? '-');
+    return { id, kind, metric, verdict, reason, reviewState, previousId, createdAt: t };
   }
 
   /** 四类规则集中在这里：阈值来自 QC_RULES，判定理由写成人话，别让客户猜 */
@@ -4472,25 +4498,8 @@ export class LimsService implements OnModuleInit {
     // 质控不过 -> 数据不可用 -> 不许出报告。这条比"批准"更硬：批准是人对了，质控是数对了。
     // 先查质控再查批准：数据本身不成立的话，讨论"谁批的"没有意义。
     // 判定按"同任务同类型最新一条"算，超差复测后补的通过记录可以把这条挡住。
-    const qcRowsAll = this.db.all<any>(
-      `SELECT q.kind, q.metric, q.reason, q.task_id, q.verdict, s.code AS sampleCode, i.name AS itemName
-         FROM lims_qc q
-         JOIN lims_task t ON t.id = q.task_id
-         JOIN lims_sample s ON s.id = t.sample_id
-         JOIN lims_item i ON i.id = q.item_id
-        WHERE t.entrust_id = ?
-        ORDER BY q.created_at DESC, q.rowid DESC`, entrustId,
-    );
-    const latestQc = new Map<string, any>();
-    for (const q of qcRowsAll) {
-      const key = `${q.task_id}|${q.kind}`;
-      if (!latestQc.has(key)) latestQc.set(key, q);
-    }
-    const qcFail = [...latestQc.values()].filter((q) => q.verdict === 'fail');
-    if (qcFail.length) {
-      const brief = qcFail.slice(0, 3).map((q) => `${q.sampleCode}/${q.itemName} ${QC_KINDS.find((k) => k.key === q.kind)?.label ?? q.kind}未通过`).join('、');
-      throw new BadRequestException(`有 ${qcFail.length} 条质控未通过（${brief}${qcFail.length > 3 ? ' 等' : ''}），按质控规则这批数据不能出报告`);
-    }
+    const blocked = this.qcSummary(entrustId).fails;
+    if (blocked.length) throw new BadRequestException(`有 ${blocked.length} 条质控未通过或复测未完成复核（${blocked[0].sampleCode}/${blocked[0].itemName}），不能出报告`);
     const notApproved = tasks.filter((t) => t.status !== 'approved');
     if (notApproved.length) {
       throw new BadRequestException(
@@ -4741,6 +4750,7 @@ export class LimsService implements OnModuleInit {
     if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
     if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
 
+    if (this.qcSummary(r.entrust_id).fail) throw new BadRequestException('质控未通过或复测待复核，暂停报告签批');
     const t = now();
     const payloadHash = sha1(JSON.stringify({ reportId: id, step: stepKey, snapshot: sha1(r.snapshot) }));
     const prevHash = last?.hash ?? '';
@@ -4820,7 +4830,7 @@ export class LimsService implements OnModuleInit {
       pendingReview: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND status = 'crossed'"),
       pendingApprove: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND status = 'reviewed'"),
       fail: one("SELECT COUNT(*) AS c FROM lims_task WHERE tenant_id = ? AND judge = 'fail'"),
-      qcFail: one("SELECT COUNT(*) AS c FROM lims_qc WHERE tenant_id = ? AND verdict = 'fail'"),
+      qcFail: this.qcSummary().fail,
       reportsPending: one("SELECT COUNT(*) AS c FROM lims_report WHERE tenant_id = ? AND status IN ('draft','checked','reviewed')"),
       reportsToday: one("SELECT COUNT(*) AS c FROM lims_report WHERE tenant_id = ? AND status = 'approved' AND substr(issued_at,1,10) = substr(datetime('now','localtime'),1,10)"),
     };

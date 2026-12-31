@@ -336,7 +336,7 @@ const qcByEntrust = ref<Record<string, { total: number; pass: number; fail: numb
 const qcFailTotal = computed(() => Object.values(qcByEntrust.value).reduce((n, x) => n + x.fail, 0));
 
 async function loadQcMap() {
-  const res = await limsApi.qc({});
+  const res = await limsApi.qcSummary();
   const byTask: Record<string, { total: number; pass: number; fail: number }> = {};
   const byEntrust: Record<string, { total: number; pass: number; fail: number }> = {};
   const seen = new Set<string>();
@@ -345,12 +345,12 @@ async function loadQcMap() {
     m[k].total += 1;
     if (ok) m[k].pass += 1; else m[k].fail += 1;
   };
-  for (const q of res.rows) {
-    // 同一任务同一类型以最新一条为准（服务端已按时间倒序）：复测通过后不再算"未通过"，但记录仍留档
+  for (const q of res.current) {
+    // 同一任务同一类型以最新一条为准（服务端已按时间倒序）：复测经复核后不再算"未通过"，但记录仍留档
     const key = `${q.taskId}|${q.kind}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const ok = q.verdict === 'pass';
+    const ok = q.verdict === 'pass' && !['pending','returned'].includes(q.reviewState || '');
     bump(byTask, q.taskId, ok);
     if (q.entrustId) bump(byEntrust, q.entrustId, ok);
   }
@@ -388,6 +388,20 @@ function addQcLevel() {
   qc.levels.push({ label: `第 ${qc.levels.length + 1} 档`, base: '', spiked: '', added: '' });
 }
 
+const opinions = reactive<Record<string,string>>({});
+async function decideQc(row:QcRow, decision:'approved'|'returned') {
+  if (qc.saving) return;
+  qc.error = '';
+  qc.saving = true;
+  try {
+    await limsApi.reviewQc(row.id,decision,opinions[row.id]);
+    qc.result = null;
+    qc.rows = (await limsApi.qc({taskId:qc.taskId})).rows;
+    await loadQcMap();
+    say(decision==='approved'?'复核通过':'已退回复测');
+  } catch(e:any) { qc.error = e.message || '复核失败'; }
+  finally { qc.saving = false; }
+}
 function openQc(t: TaskRow) {
   qc.open = true;
   qc.taskId = t.id;
@@ -444,10 +458,10 @@ async function submitQc() {
     }
     qc.saving = true;
     const res = await limsApi.createQc({ taskId: qc.taskId, kind: qc.kind, data });
-    qc.result = { verdict: res.verdict, reason: res.reason, metric: res.metric };
+    qc.result = res.reviewState ? null : { verdict: res.verdict, reason: res.reason, metric: res.metric };
     qc.rows = (await limsApi.qc({ taskId: qc.taskId })).rows;
     await loadQcMap();
-    say(res.verdict === 'pass' ? '质控通过，这批数据可以出报告' : '质控未通过：数据不可用，报告生成会被拦截');
+    say(res.reviewState ? '复测合格，等待其他审核人复核' : res.verdict === 'pass' ? '本次质控通过' : '质控未通过：数据不可用，报告生成会被拦截');
   } catch (e: any) {
     qc.error = e?.message ?? '录质控失败';
   } finally {
@@ -1247,9 +1261,16 @@ onMounted(async () => {
   if (can('lims:task')) limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
   syncQuery();
   await reloadAll();
+  focusQc();
   if (tab.value === 'reports' && typeof route.query.focus === 'string') await openReport({id:route.query.focus} as ReportRow);
 });
-watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keyword.value = ''; void load(); });
+function focusQc() {
+  if (tab.value !== 'tasks' || !route.query.focus) return;
+  const task = tasks.value.find(t=>t.id===route.query.focus);
+  if (task) openQc(task);
+  else say('当前列表未找到该任务，请按样品编号查询');
+}
+watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; keyword.value = ''; await load(); focusQc(); });
 </script>
 
 <template>
@@ -1879,16 +1900,25 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
             <div class="qc-hist-head"><b>这个任务的历史质控</b><span class="muted sm">只追加：复测补一条新记录，旧记录留着给评审看</span></div>
             <div v-if="!qc.rows.length" class="muted sm">还没有质控记录</div>
             <div v-for="r in qc.rows" :key="r.id" class="qc-hist-row">
+              <strong v-if="r.reviewState">{{ r.reviewState==='pending'?'待复核':r.reviewState==='returned'?'已退回':'复核通过' }}</strong>
               <span class="badge" :class="r.verdict === 'pass' ? 'st-ok' : 'st-alarm'">{{ r.verdict === 'pass' ? '通过' : '未通过' }}</span>
               <span class="sm">{{ r.kindLabel }}</span>
-              <span class="sm dim grow">{{ r.reason }}</span>
+              <span class="sm dim grow">{{ r.reason }} · {{ r.createdBy }}</span>
+              <div v-if="r.previousId" class="qc-comparison">
+                <span>上次指标 {{ qc.rows.find(x=>x.id===r.previousId)?.metric ?? '详见历史' }} → 本次 {{ r.metric }}</span>
+                <span v-if="r.reviewNote">{{ r.reviewedBy }} · {{ r.reviewedAt }} · {{ r.reviewNote }}</span>
+                <template v-if="r.reviewState==='pending' && can('lims:task:review') && me.id!==r.authorId">
+                  <input v-model.trim="opinions[r.id]" maxlength="500" placeholder="填写复核意见" />
+                  <button v-for="d in (['returned','approved'] as const)" :key="d" class="btn mini ghost" :disabled="qc.saving || !opinions[r.id]" @click="decideQc(r,d)">{{ d==='approved'?'复核通过':'退回复测' }}</button>
+                </template>
+              </div>
               <span class="muted sm mono">{{ r.createdAt }}</span>
             </div>
           </div>
         </div>
         <footer>
           <button class="btn ghost" @click="qc.open = false">关闭</button>
-          <button class="btn primary" :class="{ loading: qc.saving }" @click="submitQc">判定并保存</button>
+          <button v-if="can('lims:task:enter')" class="btn primary" :disabled="qc.saving" :class="{ loading: qc.saving }" @click="submitQc">判定并保存</button>
         </footer>
       </div>
     </div>
@@ -2765,7 +2795,7 @@ watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keywor
 .qc-result b{font-size:13px}
 .qc-hist{border-top:1px dashed rgba(120,170,210,.35);padding-top:10px;display:flex;flex-direction:column;gap:6px}
 .qc-hist-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cfe3fa}
-.qc-hist-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
+.qc-comparison{order:1;width:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}.qc-comparison input{padding:6px;border:1px solid #bccadb;border-radius:4px}.qc-hist-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
 .sample-tbl{min-width:1180px}
 .sample-tbl th:nth-child(4),.sample-tbl td:nth-child(4){max-width:190px}
 .sample-tbl td{vertical-align:top}

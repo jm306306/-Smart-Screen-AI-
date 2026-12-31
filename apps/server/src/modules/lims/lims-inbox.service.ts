@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -75,6 +75,17 @@ export class LimsInboxService implements OnModuleInit {
         if (review && (!can('lims:env:config') || user.account===a.actor)) continue;
         add('alarm',a.id,a.op || 'open',review?'环境整改待复核':a.action==='reject'?'环境整改已退回':'环境超标待整改',
           a.name+' · '+(a.reasons || '超标'),'quality',a.created_at || a.recorded_at,true);
+      }
+    }
+    if (can('lims:task')) {
+      const exceptions = this.db.all<any>(`SELECT q.*,s.code,i.name FROM lims_qc_current q
+        JOIN lims_task t ON t.id=q.task_id JOIN lims_sample s ON s.id=t.sample_id JOIN lims_item i ON i.id=q.item_id
+        WHERE q.tenant_id=? AND (q.verdict='fail' OR q.review_state IN ('pending','returned'))`, TENANT);
+      for (const q of exceptions) {
+        const pending = q.review_state === 'pending';
+        if (pending ? !can('lims:task:review') || q.author_id === user.id : !can('lims:task:enter')) continue;
+        add('qc',q.task_id,q.id+'-'+(q.review_state || 'fail'),pending?'质控复测待复核':'质控异常待复测',
+          [q.code,q.name,q.review_note || q.reason].join(' · '),'tasks',q.reviewed_at || q.created_at,true);
       }
     }
     if (can('lims:curve') && can('lims:curve:manage')) {

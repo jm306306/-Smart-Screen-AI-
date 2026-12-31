@@ -461,11 +461,13 @@ export const limsApi = {
     return req<{ rows: QcRow[]; kinds: QcKind[]; rules: QcRules }>(`/api/admin/lims/qc${p.toString() ? `?${p}` : ''}`);
   },
   qcSummary: (entrustId?: string) =>
-    req<{ total: number; pass: number; fail: number; fails: QcRow[] }>(
+    req<{ total: number; pass: number; fail: number; fails: QcRow[]; current: Pick<QcRow, "taskId" | "entrustId" | "kind" | "verdict" | "reviewState">[] }>(
       `/api/admin/lims/qc/summary${entrustId ? `?entrustId=${encodeURIComponent(entrustId)}` : ''}`,
     ),
+  reviewQc: (id:string,decision:'approved'|'returned',note:string) =>
+    req(`/api/admin/lims/qc/${id}/review`,{method:'POST',body:JSON.stringify({decision,note})}),
   createQc: (body: { taskId: string; kind: string; data: Record<string, unknown> }) =>
-    req<{ id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
+    req<{ reviewState?:string; id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
       '/api/admin/lims/qc', { method: 'POST', body: JSON.stringify(body) },
     ),
   // ── 原始记录 / 附件 ──
@@ -499,6 +501,8 @@ export const limsApi = {
 export interface QcKind { key: string; label: string; hint: string }
 export interface QcRules { parallelMaxRpd: number; spikeLow: number; spikeHigh: number; curveMinR: number; blankLimitRatio: number }
 export interface QcRow {
+  previousId?:string; authorId?:string; reviewState?:'pending'|'returned'|'approved';
+  reviewNote?:string; reviewedBy?:string; reviewedAt?:string;
   id: string; taskId: string; entrustId?: string; sampleCode?: string; sampleName?: string;
   itemName?: string; unit?: string; kind: string; kindLabel?: string;
   metric: number; verdict: 'pass' | 'fail'; reason: string;

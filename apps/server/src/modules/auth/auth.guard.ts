@@ -91,6 +91,7 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['DELETE', /^\/api\/admin\/lims\/signature$/, 'lims:task'],
   // 质控：录质控的人就是做检测的人，所以跟录入同一个权限口径；报告页只读汇总
   ['GET', /^\/api\/admin\/lims\/qc(\/summary)?$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/qc\/[^/]+\/review$/, 'lims:task:review'],
   ['POST', /^\/api\/admin\/lims\/qc$/, 'lims:task:enter'],
   // 标准曲线：看曲线跟质量域（lims:env），新建/改点/启停是受控动作，收口到质量负责人 lims:env:config
   ['GET', /^\/api\/admin\/lims\/curves(\/meta|\/[^/]+)?$/, 'lims:curve'],

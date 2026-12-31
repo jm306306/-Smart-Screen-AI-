@@ -202,6 +202,17 @@ async function main() {
   check('质控未通过 → 不许出报告', blockedReport.status === 400 && /质控/.test(msg(blockedReport)), msg(blockedReport));
   const qcPass = await post('/admin/lims/qc', { taskId: qcTask.id, kind: 'parallel', data: { a: 46.5, b: 46.9 } }, lab3.token);
   check('复测平行样通过（同任务同类型以最新一条为准）', qcPass.data?.verdict === 'pass', qcPass.data?.reason);
+  const repeat = (b=46.9)=>post('/admin/lims/qc',{taskId:qcTask.id,kind:'parallel',data:{a:46.5,b}},lab3.token);
+  const decideQc = (id,decision='approved',token=admin.token)=>post('/admin/lims/qc/'+id+'/review',{decision,note:'复核原始数据'},token);
+  const qcInbox = async token=>(await get('/admin/lims/inbox',token)).data.rows.some(x=>x.kind==='qc' && x.refId===qcTask.id);
+  check('复测关联失败记录',qcPass.data?.previousId===qcFail.data?.id && qcPass.data?.reviewState==='pending');
+  check('复核待办排除本人',await qcInbox(admin.token) && !await qcInbox(lab3.token));
+  check('禁止覆盖待复核记录',(await repeat()).status===409);
+  check('禁止本人复核',(await decideQc(qcPass.data.id,'approved',lab3.token)).status===403);
+  check('退回继续拦截',(await decideQc(qcPass.data.id,'returned')).data.reviewState==='returned' && await qcInbox(lab3.token));
+  const corrected = await repeat();
+  check('拒绝旧记录',(await decideQc(qcPass.data.id)).status===409);
+  check('复核关闭待办',(await decideQc(corrected.data.id)).status<300 && !await qcInbox(admin.token));
   const qcSummary = await get(`/admin/lims/qc/summary?entrustId=${entId}`, lab1.token);
   check('质控汇总可查', qcSummary.status < 300, JSON.stringify(qcSummary.data).slice(0, 90));
 
@@ -248,6 +259,14 @@ async function main() {
     return res.data.rows.find(n => n.kind === 'report' && n.refId === repId);
   };
   check('草稿进入校核待办', (await pendingReport(admin.token))?.title === '报告待校核');
+  if (process.env.LIMS_TEST_FIXTURES === '1' && new URL(BASE).hostname === '127.0.0.1') {
+    const attempt=()=>post(`/admin/lims/reports/${repId}/sign`,{step:'check',password:admin.password},admin.token);
+    await repeat(80);
+    check('出报告后新增质控失败仍拦截签批',/质控/.test(msg(await attempt())));
+    const fresh=await repeat();
+    check('复测待复核仍拦截签批',/质控/.test(msg(await attempt())));
+    check('复核后恢复签批',(await decideQc(fresh.data.id)).status<300);
+  }
   const s1 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'check', password: admin.password }, admin.token);
   check('校核后排除本人，交给其他审核人', !(await pendingReport(admin.token)) && (await pendingReport(lab3.token))?.title === '报告待审核');
   const s2 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'review', password: lab3.password }, lab3.token);

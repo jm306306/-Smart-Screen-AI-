@@ -48,7 +48,7 @@ const curveModule = {
   limsReagentApi:{usableBatches:async()=>({rows:[]})}
 };
 function evaluate(src) {
-  const code = ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
+  const code = ts.transpileModule(src.replaceAll('import.meta.env.VITE_PRODUCT', JSON.stringify(process.env.VITE_PRODUCT ?? 'platform')),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports = {};
   new Function('exports','require',code)(exports, name=>({
     vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({push:q=>navigation.push(q)})}, './admin-api':api, './lims-api':curveModule, '@/stores/screen':{},

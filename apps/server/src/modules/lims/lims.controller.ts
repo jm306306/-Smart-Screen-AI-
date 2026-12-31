@@ -392,6 +392,11 @@ export class LimsController {
     return this.lims.qcSummary(q.entrustId);
   }
 
+  @Post('qc/:id/review')
+  reviewQc(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.reviewQc(id, body, this.who(req));
+  }
+
   @Post('qc')
   createQc(@Body() body: any, @Req() req: any) {
     return this.lims.createQc(body, this.who(req));
