@@ -270,12 +270,15 @@ const returnTo = computed(() => {
 .brand b { display: block; font-size: 13px; letter-spacing: 1px; }
 .brand small { font-size: 10px; color: #7d9dc4; letter-spacing: 1px; }
 .side-group { margin-top: 12px; }
-.group-title { font-size: 10.5px; color: #6f8fb6; letter-spacing: 1.6px; padding: 6px 10px; }
+.group-title { font-size: 16px; font-weight: 600; line-height: 24px; color: #d5e8ff; padding: 6px 10px; }
 .side-item {
-  display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px;
-  color: #a9c6e8; font-size: 12.5px; text-decoration: none; border-left: 2px solid transparent;
+  display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px;
+  color: #a9c6e8; font-size: 14px; text-decoration: none; border-left: 2px solid transparent;
   transition: background 0.15s, color 0.15s;
 }
+.side-item.home { font-size: 16px; font-weight: 600; }
+.side-group .side-item { padding: 4px 8px 4px 18px; line-height: 20px; overflow-wrap: anywhere; box-sizing: border-box; }
+.side-item .ico { flex-shrink: 0; }
 .side-item:hover { background: rgba(57, 214, 246, 0.06); color: #dff2ff; }
 .side-item.on { color: #eaf7ff; background: linear-gradient(90deg, rgba(57, 214, 246, 0.14), transparent); border-left-color: #39d6f6; }
 .ico { width: 5px; height: 5px; background: #39d6f6; transform: rotate(45deg); opacity: 0.7; }
