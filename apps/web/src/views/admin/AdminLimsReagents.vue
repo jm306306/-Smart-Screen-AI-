@@ -1,5 +1,7 @@
 <template>
   <div class="rg-page">
+    <LimsOperationDialog v-if="operation" kind="returns" :target="operation.id" :title="operation.batchNo + ' · 退库'"
+      :issued="operation.qty" :unit="operation.unit" @close="operation = undefined" @saved="refreshDetail" />
     <header class="rg-head">
       <div>
         <div class="eyebrow">LAB / REAGENTS</div>
@@ -8,7 +10,7 @@
       </div>
       <div class="rg-head-ops">
         <span v-if="summary.total" class="rg-total">共 {{ summary.total }} 项物料</span>
-        <button class="btn primary" type="button" @click="openMaterial()">＋ 新建物料</button>
+        <button class="btn primary" type="button" v-if="writable" @click="openMaterial()">＋ 新建物料</button>
       </div>
     </header>
 
@@ -42,7 +44,7 @@
             <b>{{ a.count }}</b>
           </button>
         </div>
-        <p class="rg-nav__note">库存 = 所有在库批次剩余量之和；过期批次不计入可用库存，但保留在账上待报废。</p>
+        <p class="rg-nav__note">可用库存只统计启用物料的有效在库批次。过期、隔离和报废批次保留记录。</p>
       </aside>
 
       <section class="rg-main">
@@ -65,7 +67,7 @@
             <thead>
               <tr>
                 <th>物料编号</th><th>名称 / 规格</th><th>类别</th><th>级别</th>
-                <th>库存</th><th>安全库存</th><th>最近效期</th><th>批次</th><th>存放</th><th>状态</th><th>操作</th>
+                <th>可用库存</th><th>安全库存</th><th>最近效期</th><th>批次</th><th>存放</th><th>状态</th><th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -92,7 +94,7 @@
                 <td><span class="badge" :class="r.status === '启用' ? 'st-ok' : 'st-idle'">{{ r.status }}</span></td>
                 <td class="ops" @click.stop>
                   <button class="link-btn" type="button" @click="openDetail(r.id)">批次</button>
-                  <button class="link-btn" type="button" @click="openMaterial(r)">编辑</button>
+                  <button class="link-btn" type="button" v-if="writable" @click="openMaterial(r)">编辑</button>
                 </td>
               </tr>
             </tbody>
@@ -118,7 +120,7 @@
             <div class="rg-meta">
               <div><label>规格</label><span>{{ detail.reagent.spec || '—' }}</span></div>
               <div><label>级别</label><span>{{ detail.reagent.grade || '—' }}</span></div>
-              <div><label>库存 / 单位</label><span><b>{{ detail.reagent.stock }}</b> {{ detail.reagent.unit }}</span></div>
+              <div><label>可用库存 / 单位</label><span><b>{{ detail.reagent.stock }}</b> {{ detail.reagent.unit }}</span></div>
               <div><label>安全库存</label><span>{{ detail.reagent.minStock || '不预警' }}</span></div>
               <div><label>存放条件</label><span>{{ detail.reagent.storageCond || '—' }}</span></div>
               <div><label>存放位置</label><span>{{ detail.reagent.location || '—' }}</span></div>
@@ -130,7 +132,7 @@
             <div class="rg-sec">
               <div class="rg-sec__hd">
                 <b>批次与效期</b>
-                <button class="btn mini primary" type="button" @click="openBatchIn()">＋ 入库批次</button>
+                <button class="btn mini primary" type="button" v-if="writable" @click="openBatchIn()">＋ 入库批次</button>
               </div>
               <table class="tbl sub">
                 <thead><tr><th>批号 / 到货供应商</th><th>入库</th><th>剩余</th><th>有效期</th><th>证书/COA</th><th>状态</th><th>操作</th></tr></thead>
@@ -146,8 +148,8 @@
                     <td class="muted">{{ b.coaNo || '—' }}</td>
                     <td><span class="badge" :class="batchTone(b)">{{ batchLabel(b) }}</span></td>
                     <td class="ops">
-                      <button class="link-btn" type="button" :disabled="b.status !== 'in_stock' || b.expiryState === 'expired'" @click="openConsume(b)">领用</button>
-                      <button class="link-btn" type="button" :disabled="b.status === 'depleted'" @click="openBatchStatus(b)">隔离/报废</button>
+                      <button class="link-btn" type="button" :disabled="detail.reagent.status === '停用' || b.status !== 'in_stock' || b.expiryState === 'expired'" v-if="writable" @click="openConsume(b)">领用</button>
+                      <button class="link-btn" type="button" :disabled="b.status === 'depleted' || b.status === 'scrapped'" v-if="writable" @click="openBatchStatus(b)">隔离/报废</button>
                     </td>
                   </tr>
                   <tr v-if="!detail.batches.length"><td colspan="7" class="tbl-empty">还没有批次，先入库</td></tr>
@@ -156,9 +158,9 @@
             </div>
 
             <div class="rg-sec">
-              <div class="rg-sec__hd"><b>领用流水（最近 30 条）</b></div>
+              <div class="rg-sec__hd"><b>领用与退库流水</b></div>
               <table class="tbl sub">
-                <thead><tr><th>时间</th><th>批号</th><th>数量</th><th>用途</th><th>任务 / 样品</th><th>领用人</th></tr></thead>
+                <thead><tr><th>时间</th><th>批号</th><th>数量</th><th>用途</th><th>任务 / 样品</th><th>领用人</th><th>已退 / 操作</th></tr></thead>
                 <tbody>
                   <tr v-for="u in detail.uses" :key="u.id">
                     <td class="muted">{{ u.createdAt }}</td>
@@ -167,8 +169,9 @@
                     <td>{{ u.purpose || '—' }}</td>
                     <td><span v-if="u.taskNo" class="mono">{{ u.taskNo }}</span><small v-if="u.sampleCode" class="rg-sub">{{ u.sampleCode }}</small><span v-if="!u.taskNo && !u.sampleCode">—</span></td>
                     <td>{{ u.actor || '—' }}</td>
+                    <td>{{ u.returned }} {{ u.unit }} <button type="button" class="link-btn" @click="operation = u">{{ writable && u.returned < u.qty ? '退库' : '履历' }}</button></td>
                   </tr>
-                  <tr v-if="!detail.uses.length"><td colspan="6" class="tbl-empty">还没有领用记录</td></tr>
+                  <tr v-if="!detail.uses.length"><td colspan="7" class="tbl-empty">还没有领用记录</td></tr>
                 </tbody>
               </table>
             </div>
@@ -204,7 +207,7 @@
             <label class="field"><span>单位</span><input v-model="materialForm.unit" class="input" placeholder="瓶 / 支 / 盒" /></label>
             <label class="field"><span>历史供货信息（备注）</span><input v-model="materialForm.supplier" class="input" /></label>
             <label class="field"><span>目录号</span><input v-model="materialForm.catalogNo" class="input" /></label>
-            <label class="field"><span>安全库存</span><input v-model="materialForm.minStock" class="input" type="number" min="0" step="0.1" /></label>
+            <label class="field"><span>安全库存</span><input v-model="materialForm.minStock" class="input" type="number" min="0" step="0.001" /></label>
             <label class="field"><span>存放位置</span><input v-model="materialForm.location" class="input" /></label>
             <label class="field"><span>存放条件</span><input v-model="materialForm.storageCond" class="input" placeholder="2–8℃ 冷藏 / 常温避光" /></label>
             <label class="field"><span>危化品警示</span><input v-model="materialForm.hazard" class="input" placeholder="如 剧毒（汞）" /></label>
@@ -240,7 +243,7 @@
               <RouterLink to="/admin/lims/resources?kind=suppliers">维护供应商档案</RouterLink>
             </label>
             <label class="field"><span>批号<em>*</em></span><input v-model="batchForm.batchNo" class="input" placeholder="厂家批号 / 内部批号" /></label>
-            <label class="field"><span>入库量<em>*</em></span><input v-model="batchForm.qtyIn" class="input" type="number" min="0" step="0.1" /></label>
+            <label class="field"><span>入库量<em>*</em></span><input v-model="batchForm.qtyIn" class="input" type="number" min="0" step="0.001" /></label>
             <label class="field"><span>生产日期</span><input v-model="batchForm.producedAt" class="input" type="date" /></label>
             <label class="field"><span>有效期至{{ detail?.reagent.kind === 'standard' ? '（标准物质必填）' : '' }}</span><input v-model="batchForm.expireAt" class="input" type="date" /></label>
             <label class="field"><span>证书 / COA 编号</span><input v-model="batchForm.coaNo" class="input" /></label>
@@ -266,7 +269,7 @@
         </header>
         <div class="drawer__bd">
           <div class="rg-form">
-            <label class="field"><span>领用量<em>*</em></span><input v-model="consumeForm.qty" class="input" type="number" min="0" step="0.1" /></label>
+            <label class="field"><span>领用量<em>*</em></span><input v-model="consumeForm.qty" class="input" type="number" min="0" step="0.001" /></label>
             <label class="field field--full"><span>用于检测任务</span>
               <select v-model="consumeForm.taskId" class="input" @change="onPickTask">
                 <option value="">不指定（仅记用途）</option>
@@ -320,6 +323,8 @@
 </template>
 
 <script setup lang="ts">
+import LimsOperationDialog from './LimsOperationDialog.vue';
+import { getBootstrap } from './admin-api';
 import { computed, onMounted, reactive, ref } from 'vue';
 import {
   limsApi, limsReagentApi, limsResourceApi, type ResourceRow,
@@ -327,6 +332,8 @@ import {
   type TaskRow,
 } from './lims-api';
 
+const operation = ref<import('./lims-api').ReagentUse>();
+const writable = ref(false);
 const BATCH_LABEL: Record<string, string> = {
   in_stock: '在库', depleted: '已用完', quarantine: '隔离', scrapped: '已报废',
 };
@@ -561,7 +568,11 @@ async function saveStatus() {
   }
 }
 
-onMounted(load);
+onMounted(async () => {
+  const { user } = await getBootstrap();
+  writable.value = user.role === 'admin' || user.perms.includes('lims:resource:update');
+  await load();
+});
 </script>
 
 <style scoped>

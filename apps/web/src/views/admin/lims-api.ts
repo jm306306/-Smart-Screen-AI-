@@ -614,6 +614,7 @@ export interface EnvPoint {
   series: Array<{ t: string; temp: number | null; humidity: number | null; pressure: number | null }>;
 }
 export interface EnvAlarm {
+  stage: "open" | "correct" | "reject" | "close";
   id: string; pointId: string; pointName: string; pointCode: string;
   temp: number | null; humidity: number | null; pressure: number | null;
   reasons: string | null; recorder: string | null; recordedAt: string;
@@ -864,6 +865,7 @@ export interface ReagentBatch {
   expiryState: 'ok' | 'soon' | 'expired' | 'none';
 }
 export interface ReagentUse {
+  returned: number; unit: string;
   id: string; batchNo: string; qty: number; purpose: string | null; sampleCode: string | null;
   taskId?: string | null; taskNo?: string | null;
   actor: string | null; createdAt: string;
@@ -1057,4 +1059,15 @@ export const limsPublicSignApi = {
     publicReq<{ ok: boolean; signStatus: EntrustSignStatus; signedAt: string; payloadHash: string; next: string }>(
       `/api/public/lims/sign/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
     ),
+};
+
+export type OperationKind = 'equipment' | 'returns' | 'alarms';
+export interface LabOperation {
+  id: string; action: string; actor: string; at: string; note: string;
+  qty: number | null; evidence: string | null;
+}
+export const operationApi = {
+  list: (kind: OperationKind, id: string) => req<LabOperation[]>(`/api/admin/lims/operations/${kind}/${encodeURIComponent(id)}`),
+  add: (kind: OperationKind, id: string, data: Record<string, unknown>) =>
+    req<{id: string}>(`/api/admin/lims/operations/${kind}/${encodeURIComponent(id)}`, {method:'POST',body:JSON.stringify(data)}),
 };

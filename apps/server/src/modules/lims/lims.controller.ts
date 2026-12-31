@@ -440,6 +440,16 @@ export class LimsController {
 
   // ── 检测环境监控 ────────────────────────────────────────────
 
+  @Get('operations/:kind/:id')
+  history(@Param('kind') kind: string, @Param('id') id: string) {
+    return this.lims.operationHistory(kind, id);
+  }
+
+  @Post('operations/:kind/:id')
+  operate(@Param('kind') kind: string, @Param('id') id: string, @Body() body: unknown, @Req() req: any) {
+    return this.lims.recordOperation(kind, id, body, this.who(req));
+  }
+
   @Get('env')
   env(@Query('hours') hours?: string) {
     return this.lims.envOverview(Math.min(168, Math.max(1, Number(hours) || 24)));

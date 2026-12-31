@@ -671,6 +671,13 @@ CREATE TABLE IF NOT EXISTS lims_position (
 CREATE INDEX IF NOT EXISTS idx_lims_department_parent ON lims_department(tenant_id,parent_id);
 CREATE INDEX IF NOT EXISTS idx_lims_position_dept ON lims_position(tenant_id,department_id);
 
+CREATE TABLE IF NOT EXISTS lims_operation (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, kind TEXT NOT NULL, target TEXT NOT NULL,
+  action TEXT NOT NULL, note TEXT NOT NULL, actor TEXT NOT NULL, created_at TEXT NOT NULL,
+  qty REAL, evidence TEXT, reading_mark INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_lims_operation_target ON lims_operation(tenant_id, kind, target);
+
 CREATE TABLE IF NOT EXISTS lims_equipment (
   id TEXT PRIMARY KEY,
   tenant_id TEXT NOT NULL,
@@ -1833,8 +1840,9 @@ export class LimsService implements OnModuleInit {
       const eq = this.db.get<any>('SELECT * FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
       if (!eq) throw new BadRequestException('所选仪器不存在');
       if (eq.status !== '在用') throw new BadRequestException(`仪器 ${eq.code} 当前为「${eq.status}」，不能安排采样`);
+      if (!eq.calibrate_due || (eq.verify_due && eq.verify_due < day())) throw new BadRequestException('仪器缺少校准有效期或期间核查已逾期');
       if (eq.calibrate_due && eq.calibrate_due < day()) throw new BadRequestException(`仪器 ${eq.code} 校准有效期已于 ${eq.calibrate_due} 到期，不能带到现场`);
-      const soon = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const soon = new Date(Date.parse(day()) + 30 * 86400000).toISOString().slice(0, 10);
       if (eq.calibrate_due && eq.calibrate_due <= soon) warnings.push(`仪器 ${eq.code} 校准将于 ${eq.calibrate_due} 到期`);
     }
 
@@ -5003,6 +5011,109 @@ export class LimsService implements OnModuleInit {
 
   // ── 检测环境监控 ────────────────────────────────────────────
 
+  // 三种流程统一保存追加式履历。版本由最后一条操作 ID 表示，拒绝重复提交和过期表单。
+  operationHistory(kind: string, id: string) {
+    return this.db.all<{id:string; action:string; note:string; actor:string; at:string; qty:number|null; evidence:string|null}>(
+      `SELECT id, action, note, actor, created_at AS at, qty, evidence FROM lims_operation
+        WHERE tenant_id=? AND kind=? AND target=? ORDER BY rowid DESC`, TENANT, kind, id);
+  }
+
+  recordOperation(kind: string, id: string, body: any, actor: { account?: string; role?: string; perms?: string[] }) {
+    const account = actor.account;
+    if (!account) throw new ForbiddenException('需要实名账号');
+    const action = String(body?.action ?? '');
+    const note = String(body?.note ?? '').trim();
+    if (!note || note.length > 500) throw new BadRequestException('请填写 1 至 500 字操作说明');
+    return this.db.transaction(() => {
+      const last = this.operationHistory(kind, id)[0];
+      if (body?.version !== (last?.id ?? '')) throw new ConflictException('记录已更新，请关闭后重新打开');
+      let evidence = '';
+      let readingMark: number | null = null;
+      let qty: number | null = null;
+      const at = now();
+      if (kind === 'equipment') {
+        const eq = this.db.get<any>('SELECT * FROM lims_equipment WHERE tenant_id=? AND id=?', TENANT, id);
+        if (!eq) throw new NotFoundException('设备不存在');
+        if (eq.status === '报废') throw new BadRequestException('报废设备不能操作');
+        if (action === 'use') {
+          if (eq.status !== '在用' || !eq.calibrate_due || eq.calibrate_due < day() || (eq.verify_due && eq.verify_due < day())) {
+            throw new BadRequestException('请检查在用状态、校准有效期和期间核查期限');
+          }
+          evidence = '操作时校准有效期至 ' + eq.calibrate_due;
+        } else if (action === 'repair' || action === 'restore') {
+          if (action === 'repair' ? eq.status === '维修' : eq.status !== '维修') throw new ConflictException('设备状态已改变');
+          const status = action === 'repair' ? '维修' : '在用';
+          this.db.run('UPDATE lims_equipment SET status=?, updated_at=? WHERE tenant_id=? AND id=?', status, at, TENANT, id);
+          evidence = eq.status + ' → ' + status;
+        } else if (action === 'calibrate' || action === 'verify') {
+          const due = String(body.due ?? '');
+          if (!/^\d{4}-\d\d-\d\d$/.test(due) || !Number.isFinite(Date.parse(due)) ||
+              new Date(due).toISOString().slice(0,10) !== due || due <= day()) throw new BadRequestException('下次到期日必须是未来的有效日期');
+          if (action === 'calibrate') {
+            const org = String(body.org ?? '').trim();
+            if (!org || org.length > 100) throw new BadRequestException('请填写校准机构');
+            this.db.run('UPDATE lims_equipment SET calibrate_org=?, calibrate_date=?, calibrate_due=?, updated_at=? WHERE tenant_id=? AND id=?',
+              org, day(), due, at, TENANT, id);
+            evidence = org + ' · 校准有效期至 ' + due;
+          } else {
+            this.db.run('UPDATE lims_equipment SET verify_due=?, updated_at=? WHERE tenant_id=? AND id=?', due, at, TENANT, id);
+            evidence = '下次核查 ' + due;
+          }
+        } else throw new BadRequestException('设备操作无效');
+      } else if (kind === 'returns' && action === 'return') {
+        const row = this.db.get<any>(`SELECT u.qty, b.*, r.status AS material_status FROM lims_reagent_use u
+          JOIN lims_reagent_batch b ON b.id=u.batch_id AND b.tenant_id=u.tenant_id
+          JOIN lims_reagent r ON r.id=u.reagent_id AND r.tenant_id=u.tenant_id
+          WHERE u.tenant_id=? AND u.id=?`, TENANT, id);
+        if (!row) throw new NotFoundException('领用流水不存在');
+        if (!['in_stock','depleted'].includes(row.status) || row.material_status === '停用' || (row.expire_at && row.expire_at < day())) {
+          throw new BadRequestException('停用、过期、隔离或报废的批次不能退回可用库存');
+        }
+        qty = this.stockQuantity(body.qty);
+        const returned = this.db.get<{n:number}>("SELECT COALESCE(SUM(qty),0) AS n FROM lims_operation WHERE tenant_id=? AND kind='returns' AND target=?", TENANT, id)!.n;
+        const left = Math.round((row.qty_left + qty) * 1000) / 1000;
+        if (Math.round((qty + returned)*1000) > Math.round(row.qty*1000) || left > row.qty_in) throw new BadRequestException('退库量超过该笔可退数量');
+        this.db.run("UPDATE lims_reagent_batch SET qty_left=?, status='in_stock', updated_at=? WHERE tenant_id=? AND id=?", left, at, TENANT, row.id);
+        evidence = row.batch_no + ' · 退库后库存 ' + left + ' ' + row.unit;
+      } else if (kind === 'alarms') {
+        const alarm = this.db.get<any>("SELECT * FROM lims_env_reading WHERE tenant_id=? AND id=? AND verdict='fail'", TENANT, id);
+        if (!alarm) throw new NotFoundException('超标记录不存在');
+        if (action === 'correct') {
+          // 记录提交整改时的读数边界，防止同一秒内的旧数据被当作复测。
+          readingMark = this.db.get<{n:number}>('SELECT MAX(rowid) AS n FROM lims_env_reading WHERE tenant_id=? AND point_id=?', TENANT, alarm.point_id)!.n;
+          if (last && last.action !== 'reject') throw new ConflictException('该报警不在待整改状态');
+        } else if (action === 'close' || action === 'reject') {
+          if (actor.role !== 'admin' && !actor.perms?.includes('lims:env:config')) throw new ForbiddenException('需要环境复核权限');
+          if (last?.action !== 'correct') throw new ConflictException('请先提交整改');
+          if (account === last.actor) throw new ForbiddenException('整改人不能复核本人提交的整改');
+          if (action === 'close') {
+            const reading = this.db.get<any>(`SELECT * FROM lims_env_reading WHERE tenant_id=? AND point_id=? AND recorded_at<=?
+              AND rowid > (SELECT reading_mark FROM lims_operation WHERE id=?)
+              ORDER BY recorded_at DESC, rowid DESC LIMIT 1`, TENANT, alarm.point_id, at, last.id);
+            if (!reading || reading.verdict !== 'pass' || reading.recorded_at < last.at || reading.recorded_at < alarm.recorded_at ||
+                (alarm.temp != null && reading.temp == null) || (alarm.humidity != null && reading.humidity == null)) {
+              throw new BadRequestException('请先在同一点位补录整改后的合格复测，覆盖原温湿度项目');
+            }
+            evidence = '复测 ' + reading.recorded_at + ' · ' + reading.id;
+          }
+        } else throw new BadRequestException('整改操作无效');
+      } else throw new BadRequestException('未知流程');
+      const opId = randomUUID();
+      this.db.run('INSERT INTO lims_operation (id, tenant_id, kind, target, action, note, actor, created_at, qty, evidence, reading_mark) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+        opId, TENANT, kind, id, action, note, account, at, qty, evidence, readingMark);
+      this.audit(kind, id, kind + '.' + action, {opId, note, qty, evidence}, account);
+      return { id: opId };
+    });
+  }
+
+  private stockQuantity(raw: unknown) {
+    const value = Number(raw);
+    if (!Number.isFinite(value) || value <= 0 || !Number.isSafeInteger(Math.round(value * 1000)) || Math.round(value * 1000) / 1000 !== value) {
+      throw new BadRequestException('数量必须大于零，最多三位小数');
+    }
+    return value;
+  }
+
   /**
    * 点位 + 最新读数 + 近 N 小时曲线。判定在写入时算好落库（verdict 列），
    * 阈值后来被改也不会把历史结论改掉——审计要的是"当时怎么判的"。
@@ -5039,11 +5150,13 @@ export class LimsService implements OnModuleInit {
     });
     // 报警记录：超标的那几条，按时间倒序，带处理状态（现在只做"看到"，处置留到 v2）
     const alarms = this.db.all<any>(
-      `SELECT r.*, p.name AS pointName, p.code AS pointCode FROM lims_env_reading r
+      `SELECT r.*, p.name AS pointName, p.code AS pointCode,
+         (SELECT action FROM lims_operation o WHERE o.kind='alarms' AND o.target=r.id AND o.tenant_id=r.tenant_id ORDER BY o.rowid DESC LIMIT 1) AS stage
+         FROM lims_env_reading r
          JOIN lims_env_point p ON p.id = r.point_id
-        WHERE r.tenant_id = ? AND r.verdict = 'fail' ORDER BY r.recorded_at DESC LIMIT 50`, TENANT,
+        WHERE r.tenant_id = ? AND r.verdict = 'fail' ORDER BY r.recorded_at DESC, r.rowid DESC`, TENANT,
     ).map((r) => ({
-      id: r.id, pointId: r.point_id, pointName: r.pointName, pointCode: r.pointCode,
+      id: r.id, stage: r.stage ?? 'open', pointId: r.point_id, pointName: r.pointName, pointCode: r.pointCode,
       temp: r.temp, humidity: r.humidity, pressure: r.pressure,
       reasons: r.reasons, recorder: r.recorder, recordedAt: r.recorded_at,
     }));
@@ -5254,7 +5367,8 @@ export class LimsService implements OnModuleInit {
     if (conf.dueCol) {
       const due = r[conf.dueCol] ? String(r[conf.dueCol]).slice(0, 10) : null;
       const today = day();
-      const limit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+      const limit = new Date(Date.parse(day()) + 30 * 86400000).toISOString().slice(0, 10);
+      if (kind === 'equipment') out.verifyState = !r.verify_due ? 'none' : r.verify_due < today ? 'expired' : r.verify_due <= limit ? 'soon' : 'ok';
       out.dueDate = due;
       out.expiryState = !due ? 'none' : due < today ? 'expired' : due <= limit ? 'soon' : 'ok';
     }
@@ -5282,8 +5396,8 @@ export class LimsService implements OnModuleInit {
     ).map((r) => ({ ...this.mapResourceRow(kind, r), ...(kind === 'certs' ? { departmentName: r.department_name ?? null, positionName: r.position_name ?? null } : {}) }));
     const summary: Record<string, number> = { total: rows.length };
     if (conf.dueCol) {
-      summary.expired = rows.filter((r) => r.expiryState === 'expired').length;
-      summary.soon = rows.filter((r) => r.expiryState === 'soon').length;
+      summary.expired = rows.filter((r) => r.expiryState === 'expired' || r.verifyState === 'expired').length;
+      summary.soon = rows.filter((r) => r.expiryState !== 'expired' && r.verifyState !== 'expired' && (r.expiryState === 'soon' || r.verifyState === 'soon')).length;
     }
     return { kind, label: conf.label, rows, summary };
   }
@@ -5332,7 +5446,16 @@ export class LimsService implements OnModuleInit {
     } else if (!merged.name) {
       throw new BadRequestException('名称必填');
     }
-    if (kind === 'equipment' && !merged.code) throw new BadRequestException('资产编号必填');
+    if (kind === 'equipment') {
+      if (!merged.code) throw new BadRequestException('资产编号必填');
+      if (!['在用','维修','停用','报废'].includes(merged.status ?? '')) throw new BadRequestException('仪器状态无效');
+      if (existing?.status === '报废' && merged.status !== '报废') throw new BadRequestException('已报废仪器不可恢复');
+      for (const date of [merged.calibrateDue, merged.calibrateDate, merged.verifyDue]) {
+        if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date)) {
+          throw new BadRequestException('请输入有效的校准、核查日期');
+        }
+      }
+    }
     if (['departments','positions'].includes(kind) && !merged.code) throw new BadRequestException('编码必填');
     if (kind === 'departments' && merged.parentId) {
       if (merged.parentId === id) throw new BadRequestException('部门不能将自身设为上级部门');
@@ -5385,9 +5508,10 @@ export class LimsService implements OnModuleInit {
 
   private mapReagent(r: any, batches: any[]) {
     const today = day();
-    const soonLimit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const soonLimit = new Date(Date.parse(day()) + 30 * 86400000).toISOString().slice(0, 10);
     const live = batches.filter((b) => b.status === 'in_stock');
-    const stock = live.reduce((n, b) => n + Number(b.qty_left ?? 0), 0);
+    const available = live.filter(b => r.status !== '停用' && (!b.expire_at || b.expire_at >= today));
+    const stock = available.reduce((n, b) => n + Number(b.qty_left ?? 0), 0);
     const qtyIn = batches.reduce((n, b) => n + Number(b.qty_in ?? 0), 0);
     const expired = live.filter((b) => b.expire_at && String(b.expire_at).slice(0, 10) < today).length;
     const soon = live.filter((b) => {
@@ -5465,7 +5589,7 @@ export class LimsService implements OnModuleInit {
       'SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND reagent_id = ? ORDER BY expire_at, created_at', TENANT, id,
     );
     const today = day();
-    const soonLimit = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+    const soonLimit = new Date(Date.parse(day()) + 30 * 86400000).toISOString().slice(0, 10);
     const mapped = batches.map((b) => {
       const exp = b.expire_at ? String(b.expire_at).slice(0, 10) : null;
       return {
@@ -5476,10 +5600,12 @@ export class LimsService implements OnModuleInit {
       };
     });
     const uses = this.db.all<any>(
-      `SELECT u.*, b.batch_no FROM lims_reagent_use u JOIN lims_reagent_batch b ON b.id = u.batch_id
-       WHERE u.tenant_id = ? AND u.reagent_id = ? ORDER BY u.created_at DESC LIMIT 30`, TENANT, id,
+      `SELECT u.*, b.batch_no, b.unit,
+       (SELECT COALESCE(SUM(qty),0) FROM lims_operation o WHERE o.kind='returns' AND o.target=u.id AND o.tenant_id=u.tenant_id) AS returned
+       FROM lims_reagent_use u JOIN lims_reagent_batch b ON b.id = u.batch_id
+       WHERE u.tenant_id = ? AND u.reagent_id = ? ORDER BY u.created_at DESC, u.rowid DESC`, TENANT, id,
     ).map((u) => ({
-      id: u.id, batchNo: u.batch_no, qty: Number(u.qty), purpose: u.purpose,
+      id: u.id, batchNo: u.batch_no, qty: Number(u.qty), unit: u.unit, returned: Math.round(u.returned * 1000) / 1000, purpose: u.purpose,
       sampleCode: u.sample_code, taskId: u.task_id, taskNo: u.task_no, actor: u.actor, createdAt: u.created_at,
     }));
     return { reagent: this.mapReagent(r, batches), batches: mapped, uses };
@@ -5537,10 +5663,10 @@ export class LimsService implements OnModuleInit {
     if (r.status === '停用') throw new BadRequestException('物料已停用，不能入库');
     const batchNo = String(body?.batchNo ?? '').trim();
     if (!batchNo) throw new BadRequestException('批号必填');
-    const qty = Number(body?.qtyIn ?? body?.qty ?? 0);
+    const qty = this.stockQuantity(body?.qtyIn ?? body?.qty);
     if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('入库量必须大于 0');
     const expireAt = String(body?.expireAt ?? '').trim() || null;
-    if (expireAt && !/^\d{4}-\d{2}-\d{2}$/.test(expireAt)) throw new BadRequestException('有效期格式应为 YYYY-MM-DD');
+    if (expireAt && (!/^\d{4}-\d{2}-\d{2}$/.test(expireAt) || !Number.isFinite(Date.parse(expireAt)) || new Date(expireAt).toISOString().slice(0,10) !== expireAt)) throw new BadRequestException('有效期格式应为 YYYY-MM-DD');
     if (r.kind === 'standard' && !expireAt) throw new BadRequestException('标准物质必须填有效期');
     const dup = this.db.get<any>(
       'SELECT id FROM lims_reagent_batch WHERE tenant_id = ? AND reagent_id = ? AND batch_no = ?', TENANT, reagentId, batchNo,
@@ -5572,7 +5698,7 @@ export class LimsService implements OnModuleInit {
       `SELECT b.id, b.batch_no, b.qty_left, b.unit, b.expire_at, b.status,
               r.id AS reagent_id, r.name AS reagent_name, r.kind, r.grade, r.spec
          FROM lims_reagent_batch b JOIN lims_reagent r ON r.id = b.reagent_id
-        WHERE b.tenant_id = ? AND b.status = 'in_stock' AND b.qty_left > 0
+        WHERE b.tenant_id = ? AND r.status <> '停用' AND b.status = 'in_stock' AND b.qty_left > 0
           AND (b.expire_at IS NULL OR b.expire_at >= ?)
         ORDER BY CASE WHEN b.expire_at IS NULL THEN 1 ELSE 0 END, b.expire_at, b.batch_no`,
       TENANT, day(),
@@ -5587,53 +5713,58 @@ export class LimsService implements OnModuleInit {
   }
 
   consumeReagentBatch(batchId: string, body: any, actor: { account?: string; name?: string }) {
-    const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
-    if (!b) throw new NotFoundException('批次不存在');
-    if (b.status !== 'in_stock') throw new BadRequestException('该批次已停用或已耗尽，不能领用');
-    const today = day();
-    if (b.expire_at && String(b.expire_at).slice(0, 10) < today) throw new BadRequestException('该批次已过期，不能领用');
-    const qty = Number(body?.qty ?? 0);
-    if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('领用量必须大于 0');
-    if (qty > Number(b.qty_left)) throw new BadRequestException(`领用量超过剩余库存（剩余 ${b.qty_left}）`);
-    const purpose = String(body?.purpose ?? '').trim();
-    if (!purpose) throw new BadRequestException('领用用途必填，便于追溯用在哪批样品');
-    const left = Math.round((Number(b.qty_left) - qty) * 1000) / 1000;
-    const t = now();
-    this.db.run(
-      'UPDATE lims_reagent_batch SET qty_left = ?, status = ?, opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE tenant_id = ? AND id = ?',
-      left, left <= 0 ? 'depleted' : 'in_stock', t, t, TENANT, batchId,
-    );
-    const useId = `ru-${randomUUID().slice(0, 8)}`;
-    // 领用必须能答"这瓶用在哪张检测任务上"：选中任务就带出任务号与样品编号，
-    // 账上不再只有一句自由文本用途，成本核算和追溯都能按任务归集。
-    const taskId = String(body?.taskId ?? '').trim() || null;
-    let taskNo: string | null = null;
-    let sampleCode = String(body?.sampleCode ?? '').trim() || null;
-    if (taskId) {
-      const task = this.db.get<any>(
-        `SELECT t.id, s.code AS sampleCode, i.code AS itemCode, e.no AS entrustNo
-           FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
-           JOIN lims_item i ON i.id = t.item_id JOIN lims_entrust e ON e.id = t.entrust_id
-          WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+    return this.db.transaction(() => {
+      const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
+      if (!b) throw new NotFoundException('批次不存在');
+      if (this.db.get("SELECT id FROM lims_reagent WHERE tenant_id=? AND id=? AND status='停用'", TENANT, b.reagent_id)) throw new BadRequestException('物料已停用');
+      if (b.status !== 'in_stock') throw new BadRequestException('该批次已停用或已耗尽，不能领用');
+      const today = day();
+      if (b.expire_at && String(b.expire_at).slice(0, 10) < today) throw new BadRequestException('该批次已过期，不能领用');
+      const qty = this.stockQuantity(body?.qty);
+      if (!Number.isFinite(qty) || qty <= 0) throw new BadRequestException('领用量必须大于 0');
+      if (qty > Number(b.qty_left)) throw new BadRequestException(`领用量超过剩余库存（剩余 ${b.qty_left}）`);
+      const purpose = String(body?.purpose ?? '').trim();
+      if (!purpose) throw new BadRequestException('领用用途必填，便于追溯用在哪批样品');
+      const left = Math.round((Number(b.qty_left) - qty) * 1000) / 1000;
+      const t = now();
+      const useId = `ru-${randomUUID().slice(0, 8)}`;
+      // 领用必须能答"这瓶用在哪张检测任务上"：选中任务就带出任务号与样品编号，
+      // 账上不再只有一句自由文本用途，成本核算和追溯都能按任务归集。
+      const taskId = String(body?.taskId ?? '').trim() || null;
+      let taskNo: string | null = null;
+      let sampleCode = String(body?.sampleCode ?? '').trim() || null;
+      if (taskId) {
+        const task = this.db.get<any>(
+          `SELECT t.id, s.code AS sampleCode, i.code AS itemCode, e.no AS entrustNo
+             FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
+             JOIN lims_item i ON i.id = t.item_id JOIN lims_entrust e ON e.id = t.entrust_id
+            WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
+        );
+        if (!task) throw new BadRequestException('所选检测任务不存在');
+        // 检测任务本身没有独立单号，对外就用"样品编号 · 项目编号"当它的账页标签
+        taskNo = `${task.sampleCode}·${task.itemCode}`;
+        sampleCode = sampleCode || task.sampleCode || null;
+      }
+      this.db.run(
+        'UPDATE lims_reagent_batch SET qty_left = ?, status = ?, opened_at = COALESCE(opened_at, ?), updated_at = ? WHERE tenant_id = ? AND id = ?',
+        left, left <= 0 ? 'depleted' : 'in_stock', t, t, TENANT, batchId,
       );
-      if (!task) throw new BadRequestException('所选检测任务不存在');
-      // 检测任务本身没有独立单号，对外就用"样品编号 · 项目编号"当它的账页标签
-      taskNo = `${task.sampleCode}·${task.itemCode}`;
-      sampleCode = sampleCode || task.sampleCode || null;
-    }
-    this.db.run(
-      `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, task_id, task_no, actor, created_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, taskId, taskNo, actor?.account ?? '-', t,
-    );
-    this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode, taskId, taskNo }, actor?.account ?? '-');
-    return { ok: true, id: useId, left };
+      this.db.run(
+        `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, task_id, task_no, actor, created_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+        useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, taskId, taskNo, actor?.account ?? '-', t,
+      );
+      this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode, taskId, taskNo }, actor?.account ?? '-');
+      return { ok: true, id: useId, left };
+    });
   }
 
   patchReagentBatch(batchId: string, body: any, actor: { account?: string; name?: string }) {
     const b = this.db.get<any>('SELECT * FROM lims_reagent_batch WHERE tenant_id = ? AND id = ?', TENANT, batchId);
     if (!b) throw new NotFoundException('批次不存在');
     const status = String(body?.status ?? '').trim();
+    if (b.status === 'scrapped') throw new BadRequestException('报废批次不能重新启用');
+    if (status === 'in_stock' && (b.qty_left <= 0 || (b.expire_at && b.expire_at < day()))) throw new BadRequestException('耗尽或过期批次不可恢复为在库');
     if (!['quarantine', 'scrapped', 'in_stock'].includes(status)) throw new BadRequestException('批次状态只能是隔离 / 报废 / 恢复可用');
     const note = String(body?.note ?? '').trim();
     if (status !== 'in_stock' && !note) throw new BadRequestException('隔离或报废必须填写原因');
@@ -5948,14 +6079,17 @@ export class LimsService implements OnModuleInit {
       if (car.status !== '可用') throw new BadRequestException(`车辆 ${car.plate_no} 当前为「${car.status}」，不能排单`);
       if (car.inspection_due && car.inspection_due < day()) warnings.push(`车辆 ${car.plate_no} 年检已到期，请先更新台账`);
     }
+    const plannedDay = String(body?.plannedEndAt || body?.plannedAt || day()).slice(0, 10);
+    const validThrough = plannedDay > day() ? plannedDay : day();
     for (const id of instrumentIds) {
       const eq = this.db.get<any>('SELECT * FROM lims_equipment WHERE tenant_id = ? AND id = ?', TENANT, id);
       if (!eq) throw new BadRequestException('所选仪器不存在');
       if (eq.status !== '在用') throw new BadRequestException(`仪器 ${eq.code} 当前为「${eq.status}」，不能安排采样`);
-      if (eq.calibrate_due && eq.calibrate_due < day()) {
-        throw new BadRequestException(`仪器 ${eq.code} 校准有效期已于 ${eq.calibrate_due} 到期，不能用于出数`);
+      if (!eq.calibrate_due || (eq.verify_due && eq.verify_due < validThrough)) throw new BadRequestException('仪器缺少校准有效期或期间核查已逾期');
+      if (eq.calibrate_due && eq.calibrate_due < validThrough) {
+        throw new BadRequestException(`仪器 ${eq.code} 校准有效期于 ${eq.calibrate_due} 到期，无法覆盖排单时间`);
       }
-      if (eq.calibrate_due && eq.calibrate_due <= new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10)) {
+      if (eq.calibrate_due && eq.calibrate_due <= new Date(Date.parse(day()) + 30 * 86400000).toISOString().slice(0, 10)) {
         warnings.push(`仪器 ${eq.code} 校准将于 ${eq.calibrate_due} 到期`);
       }
     }

@@ -80,6 +80,7 @@ with tempfile.TemporaryDirectory(prefix='lims-test-') as tmp:
             assert db.execute("SELECT perms FROM admin_role WHERE id='r-lab-mgr'").fetchone()[0].endswith(' ')
         db.close()
         run('node', 'scripts/lims-access.mjs')
+        run('node', 'scripts/lims-operations.mjs')
         run('node', 'scripts/e2e-lims.mjs')
         run(sys.executable, 'scripts/e2e-lims-review.py')
         run(sys.executable, 'scripts/e2e-lims-sample-doc.py')

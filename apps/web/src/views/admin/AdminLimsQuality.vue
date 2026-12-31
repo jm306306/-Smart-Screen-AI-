@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import LimsOperationDialog from './LimsOperationDialog.vue';
+import { getBootstrap } from './admin-api';
 /**
  * 质量与环境（LIMS 后台）
  *
@@ -16,6 +18,11 @@ import ChartBase from '@/components/charts/ChartBase.vue';
 import { limsQualityApi, type EnvOverview, type StdRow } from './lims-api';
 
 type Tab = 'env' | 'std';
+const operation = ref<import('./lims-api').EnvAlarm>();
+const canConfigure = ref(false);
+const canStandard = ref(false);
+const showClosed = ref(false);
+const stages = {open:'待整改',correct:'待复核',reject:'已退回',close:'已关闭'};
 const tab = ref<Tab>('env');
 
 const toast = reactive({ text: '', kind: 'info' as 'info' | 'ok' | 'err' });
@@ -28,6 +35,7 @@ function say(text: string, kind: 'info' | 'ok' | 'err' = 'info') {
 
 /* ── 环境监控 ── */
 const env = ref<EnvOverview | null>(null);
+const alarms = computed(() => (env.value?.alarms ?? []).filter(a => showClosed.value || a.stage !== 'close'));
 const envLoading = ref(false);
 const hours = ref(24);
 const activePointId = ref('');
@@ -176,12 +184,19 @@ async function toggleStd(row: StdRow) {
 
 const fmtSize = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(0)}KB` : `${n}B`);
 
-onMounted(async () => { await Promise.all([loadEnv(), loadStd()]); });
+onMounted(async () => {
+  const { user } = await getBootstrap();
+  canConfigure.value = user.role === 'admin' || user.perms.includes('lims:env:config');
+  canStandard.value = user.role === 'admin' || user.perms.includes('lims:standard');
+  await Promise.all([loadEnv(), canStandard.value && loadStd()]);
+});
 onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </script>
 
 <template>
   <div class="page">
+    <LimsOperationDialog v-if="operation" kind="alarms" :target="operation.id" :title="operation.pointName + ' · ' + stages[operation.stage]"
+      @close="operation = undefined" @saved="loadEnv" />
     <div class="head">
       <div class="head-copy">
         <b>{{ tab === 'env' ? '检测环境监控' : '标准库与版本' }}</b>
@@ -191,7 +206,7 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
       <div class="head-actions">
         <div class="seg">
           <button class="chip" :class="{ on: tab === 'env' }" @click="tab = 'env'">环境监控<em v-if="env">{{ env.summary.failToday }}</em></button>
-          <button class="chip" :class="{ on: tab === 'std' }" @click="tab = 'std'">标准库<em v-if="std">{{ std.summary.total }}</em></button>
+          <button v-if="canStandard" class="chip" :class="{ on: tab === 'std' }" @click="tab = 'std'">标准库<em v-if="std">{{ std.summary.total }}</em></button>
         </div>
         <template v-if="tab === 'env'">
           <select v-model.number="hours" class="sel" @change="loadEnv">
@@ -214,7 +229,7 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
         <div class="kpi"><span>监测点位</span><b>{{ env.summary.online }}<i>/{{ env.summary.points }}</i></b><small>在用 / 全部</small></div>
         <div class="kpi"><span>今日读数</span><b>{{ env.summary.readingsToday }}</b><small>自动 + 手工</small></div>
         <div class="kpi" :class="{ bad: env.summary.failToday > 0 }"><span>今日超标</span><b>{{ env.summary.failToday }}</b><small>温湿度越界次数</small></div>
-        <div class="kpi"><span>报警记录</span><b>{{ env.alarms.length }}</b><small>近 50 条</small></div>
+        <div class="kpi"><span>报警记录</span><b>{{ env.alarms.length }}</b><small>含已关闭记录</small></div>
       </div>
 
       <div class="cards">
@@ -256,7 +271,7 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
           <header>
             <b>{{ activePoint?.name ?? '历史曲线' }}</b>
             <span class="muted">温度 / 湿度 / 气压 · 近 {{ hours }} 小时</span>
-            <button class="btn mini ghost" @click="openPointForm">改阈值</button>
+            <button class="btn mini ghost" v-if="canConfigure" @click="openPointForm">改阈值</button>
           </header>
           <div class="chart-box">
             <ChartBase v-if="activePoint" :option="chartOption" />
@@ -267,19 +282,20 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
         <section class="panel alarm-panel">
           <header>
             <b>报警记录</b>
-            <span class="muted">超标即记，不覆盖</span>
+            <label class="muted"><input v-model="showClosed" type="checkbox"> 显示已关闭</label>
           </header>
           <div class="alarm-list">
-            <div v-for="a in env?.alarms ?? []" :key="a.id" class="alarm-row">
+            <div v-for="a in alarms" :key="a.id" class="alarm-row">
               <div class="alarm-head">
                 <i class="dot danger"></i>
                 <b>{{ a.pointName }}</b>
                 <span class="muted">{{ a.recordedAt.slice(5, 16) }}</span>
               </div>
+              <button type="button" class="btn mini ghost" @click="operation = a">{{ stages[a.stage] }} · 处理记录</button>
               <p>{{ a.reasons || '超限' }}</p>
               <small>{{ a.temp ?? '-' }}℃ / {{ a.humidity ?? '-' }}%RH / {{ a.pressure ?? '-' }}kPa · {{ a.recorder || '-' }}</small>
             </div>
-            <div v-if="!(env?.alarms ?? []).length" class="empty">近 24 小时没有超标记录</div>
+            <div v-if="!alarms.length" class="empty">没有符合条件的超标记录</div>
           </div>
         </section>
       </div>

@@ -1,12 +1,14 @@
 <template>
   <div class="res-page">
+    <LimsOperationDialog v-if="operation" kind="equipment" :target="operation.id" :status="operation.status || ''"
+      :title="operation.code + ' · ' + operation.name" @close="operation = undefined" @saved="reload" />
     <header class="res-head">
       <div>
         <div class="eyebrow">LAB / RESOURCES</div>
         <h2>资源台账</h2>
         <p>仪器设备校准与核查、人员上岗证与授权范围、客户与开票信息——CMA 评审“人、机、料”必查账本。</p>
       </div>
-      <button class="btn primary" type="button" @click="openCreate">＋ 新建{{ current.label }}</button>
+      <button v-if="writable" class="btn primary" type="button" @click="openCreate">＋ 新建{{ current.label }}</button>
     </header>
 
     <div class="res-body">
@@ -67,7 +69,8 @@
                   <CellView :row="row" :col="c" />
                 </td>
                 <td class="col-op">
-                  <button class="link-btn" type="button" @click="openEdit(row)">编辑</button>
+                  <button v-if="kind === 'equipment'" type="button" class="link-btn" @click="operation = row">操作履历</button>
+                  <button v-if="writable" class="link-btn" type="button" @click="openEdit(row)">编辑</button>
                 </td>
               </tr>
             </tbody>
@@ -127,6 +130,8 @@
 </template>
 
 <script setup lang="ts">
+import LimsOperationDialog from './LimsOperationDialog.vue';
+import { getBootstrap } from './admin-api';
 import { computed, defineComponent, h, onMounted, reactive, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { limsResourceApi, limsOrganizationApi, type ResourceKind, type ResourceRow, type LimsDepartment, type LimsPosition } from './lims-api';
@@ -154,7 +159,7 @@ const KINDS: KindConf[] = [
       { key: 'status', label: '状态', width: '80px', kind: 'status' },
       { key: 'keeper', label: '保管人', width: '80px' },
       { key: 'dueDate', label: '校准有效期', width: '150px', kind: 'date' },
-      { key: 'verifyDue', label: '期间核查', width: '110px', kind: 'muted' },
+      { key: 'verifyDue', label: '期间核查', width: '150px', kind: 'date' },
       { key: 'manufacturer', label: '厂家', width: '110px', kind: 'muted' },
       { key: 'location', label: '位置', width: '130px', kind: 'muted' },
     ],
@@ -295,6 +300,8 @@ const KINDS: KindConf[] = [
   },
 ];
 
+const operation = ref<ResourceRow>();
+const writable = ref(false);
 const route = useRoute();
 const kind = ref<ResourceKind>(KINDS.find(k => k.key === route.query.kind)?.key ?? 'equipment');
 const keyword = ref('');
@@ -415,9 +422,10 @@ const CellView = defineComponent({
             : raw === 'B' ? 'warn' : 'plain';
         return h('span', { class: `st st--${tone}` }, raw);
       }
-      if (col.kind === 'date' && row.expiryState && row.expiryState !== 'none' && raw) {
-        const tone = row.expiryState === 'expired' ? 'bad' : row.expiryState === 'soon' ? 'warn' : 'ok';
-        const tip = row.expiryState === 'expired' ? '已过期' : row.expiryState === 'soon' ? '30 天内到期' : '正常';
+      const expiry = col.key === 'verifyDue' ? row.verifyState : row.expiryState;
+      if (col.kind === 'date' && expiry && expiry !== 'none' && raw) {
+        const tone = expiry === 'expired' ? 'bad' : expiry === 'soon' ? 'warn' : 'ok';
+        const tip = expiry === 'expired' ? '已过期' : expiry === 'soon' ? '30 天内到期' : '正常';
         return h('span', { class: 'date-cell' }, [
           h('span', raw),
           h('i', { class: `st st--${tone} st--mini` }, tip),
@@ -430,7 +438,10 @@ const CellView = defineComponent({
 });
 
 onMounted(async () => {
-  await Promise.all([reload(), limsOrganizationApi.get().then(x => { departments.value=x.departments; positions.value=x.positions; }).catch(() => undefined)]);
+  const { user } = await getBootstrap();
+  writable.value = user.role === 'admin' || user.perms.includes('lims:resource:update');
+  const org = user.role === 'admin' || user.perms.includes('lims:org');
+  await Promise.all([reload(), org && limsOrganizationApi.get().then(x => { departments.value=x.departments; positions.value=x.positions; }).catch(() => undefined)]);
   await Promise.all(KINDS.filter((k) => k.key !== kind.value).map((k) => syncKind(k.key).catch(() => undefined)));
 });
 </script>
@@ -486,7 +497,7 @@ onMounted(async () => {
 .tbl td { padding: 9px 12px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; max-width: 260px; }
 .tbl tbody tr:hover { background: #f8fbff; }
 .tbl-empty { text-align: center; color: #94a3b8; padding: 40px 0 !important; }
-.col-op { width: 70px; text-align: right; white-space: nowrap; }
+.col-op { width: 126px; text-align: right; white-space: nowrap; }
 .link-btn { border: 0; background: none; color: #2563eb; cursor: pointer; font-size: 12.5px; padding: 2px 4px; }
 .link-btn:hover { text-decoration: underline; }
 .strong { font-weight: 700; color: #0f172a; }

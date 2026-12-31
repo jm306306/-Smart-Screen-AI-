@@ -101,6 +101,11 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/attachments(\/[^/]+\/raw)?$/, 'lims:task'],
   ['POST', /^\/api\/admin\/lims\/attachments$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/attachments\/[^/]+\/verify$/, 'lims:task'],
+  ['GET', /^\/api\/admin\/lims\/operations\/(equipment|returns)\/[^/]+$/, 'lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/operations\/(equipment|returns)\/[^/]+$/, 'lims:resource:update'],
+  ['GET', /^\/api\/admin\/lims\/operations\/alarms\/[^/]+$/, 'lims:env'],
+  ['POST', /^\/api\/admin\/lims\/operations\/alarms\/[^/]+$/, 'lims:env'],
+  ['GET', /^\/api\/admin\/lims\/reagent-batches$/, 'lims:curve|lims:resource'],
   ['GET', /^\/api\/admin\/lims\/env$/, 'lims:env'],
   ['POST', /^\/api\/admin\/lims\/env\/readings$/, 'lims:env'],
   ['PATCH', /^\/api\/admin\/lims\/env\/points\/[^/]+$/, 'lims:env:config'],
@@ -111,10 +116,10 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/reagents/, 'lims:resource'],
   ['POST', /^\/api\/admin\/lims\/reagents/, 'lims:resource:update'],
   ['PATCH', /^\/api\/admin\/lims\/reagents/, 'lims:resource:update'],
-  // 资源台账（仪器/人员资质/客户）：查看与维护都要求 lims:resource，普通检测员不开放客户发票信息
+  // 资源台账查看与维护分开授权。
   ['GET', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],
-  ['POST', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource'],
-  ['PATCH', /^\/api\/admin\/lims\/resources\/[^/]+\/[^/]+$/, 'lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/resources\/[^/]+$/, 'lims:resource:update'],
+  ['PATCH', /^\/api\/admin\/lims\/resources\/[^/]+\/[^/]+$/, 'lims:resource:update'],
   // 现场派工：调度派单要 lims:job；接单/拒单/报完成只看自己的单（数据边界在 service 里按 assignee 收口）
   ['GET', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job|lims:job:accept'],
   ['POST', /^\/api\/admin\/lims\/field-jobs$/, 'lims:job'],
@@ -127,7 +132,7 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/import\/instrument$/, 'lims:import'],
   // 基础资料导入：写的是客户/人员/仪器/车辆台账，和资源台账同一口径，只给能维护台账的人
   ['GET', /^\/api\/admin\/lims\/import\/master\/meta$/, 'lims:resource:import|lims:resource'],
-  ['POST', /^\/api\/admin\/lims\/import\/master$/, 'lims:resource:import|lims:resource'],
+  ['POST', /^\/api\/admin\/lims\/import\/master$/, 'lims:resource:import'],
   // 编号规则：看得见规则 ≠ 能改规则（改编号会影响所有新单据的单号）
   ['GET', /^\/api\/admin\/lims\/numbering$/, 'lims:numbering|lims:resource'],
   ['POST', /^\/api\/admin\/lims\/numbering\/preview$/, 'lims:numbering|lims:resource'],
