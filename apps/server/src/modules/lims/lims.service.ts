@@ -3573,7 +3573,8 @@ export class LimsService implements OnModuleInit {
     if (itemRows.length !== itemIds.length) throw new BadRequestException('检测项目里有已下线的项');
     const sampleCount = Math.min(50, Math.max(1, Number(body?.sampleCount) || 1));
     // 现场采样：样品先落成"待接样"，回到实验室扫码接样后才允许录结果
-    const fieldSampling = body?.fieldSampling === true;
+    // 业务类型为「采样」的委托，样品从待接样起步，由手机端现场采样留痕后再接样；桌面建单不必再显式传 fieldSampling
+    const fieldSampling = body?.fieldSampling === true || String(body?.bizType) === 'sampling';
     const t = now();
     const no = this.nextNumberFor('entrust', 'WT');
     const id = `ent-${randomUUID().slice(0, 8)}`;
