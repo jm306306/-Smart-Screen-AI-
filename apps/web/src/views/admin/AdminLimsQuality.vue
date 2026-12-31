@@ -14,11 +14,11 @@ import { getBootstrap } from './admin-api';
  *  - 判定在写入时算好落库，之后改阈值不会改写历史结论（审计要的是"当时怎么判的"）
  *  - 停用不删：老报告还引着它，删了就成了断链
  */
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import ChartBase from '@/components/charts/ChartBase.vue';
-import { limsQualityApi, type EnvOverview, type StdRow } from './lims-api';
+import { limsApi, limsQualityApi, type EnvOverview, type QcSampleRow, type StdRow } from './lims-api';
 
-type Tab = 'env' | 'std';
+type Tab = 'env' | 'qc' | 'std';
 const route = useRoute();
 const operation = ref<import('./lims-api').EnvAlarm>();
 const canConfigure = ref(false);
@@ -26,6 +26,7 @@ const canStandard = ref(false);
 const showClosed = ref(false);
 const stages = {open:'待整改',correct:'待复核',reject:'已退回',close:'已关闭'};
 const tab = ref<Tab>('env');
+const canQcSample = ref(false);
 
 const toast = reactive({ text: '', kind: 'info' as 'info' | 'ok' | 'err' });
 let toastTimer = 0;
@@ -33,6 +34,59 @@ function say(text: string, kind: 'info' | 'ok' | 'err' = 'info') {
   toast.text = text; toast.kind = kind;
   window.clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => { toast.text = ''; }, 4200);
+}
+
+/* ── QC 实物样：空白/平行/加标/标样的实物档案 ──
+ * 评审要看"这瓶质控样是哪来的、母样是谁、什么时候制备、用在哪条质控上"。
+ * 首次被质控引用后记为"已使用"（复测可再次引用同一瓶），作废必须写原因。
+ */
+const qcSamples = ref<{ rows: QcSampleRow[]; summary: { total: number; prepared: number; used: number; void: number } } | null>(null);
+const qcLoading = ref(false);
+const qcStatus = ref<'' | 'prepared' | 'used' | 'void'>('');
+const qcKeyword = ref('');
+const qcFormOpen = ref(false);
+const qcSaving = ref(false);
+const qcForm = reactive({ entrustId: '', kind: 'blank', parentSampleId: '', concentration: '', unit: '', preparedAt: '', note: '' });
+const qcEntrusts = ref<Array<{ id: string; no: string; client: string }>>([]);
+const qcFormSamples = ref<Array<{ id: string; code: string; name: string }>>([]);
+const QC_KIND_OPTIONS = [{ key: 'blank', label: '空白样' }, { key: 'parallel', label: '平行样' }, { key: 'spike', label: '加标回收' }, { key: 'crm', label: '标准样 / 有证标准物质' }];
+const kindLabel = (k: string) => QC_KIND_OPTIONS.find((o) => o.key === k)?.label ?? k;
+async function loadQcSamples() {
+  qcLoading.value = true;
+  try { qcSamples.value = await limsApi.qcSamples({ status: qcStatus.value || undefined, keyword: qcKeyword.value.trim() || undefined }); }
+  catch (e) { say((e as Error).message, 'err'); }
+  finally { qcLoading.value = false; }
+}
+async function openQcSampleForm() {
+  qcForm.entrustId = ''; qcForm.kind = 'blank'; qcForm.parentSampleId = ''; qcForm.concentration = ''; qcForm.unit = ''; qcForm.preparedAt = ''; qcForm.note = ''; qcFormSamples.value = [];
+  qcFormOpen.value = true;
+  try { const list = await limsApi.entrusts(); qcEntrusts.value = list.rows.map((e) => ({ id: e.id, no: e.no, client: e.client })); }
+  catch { qcEntrusts.value = []; }
+}
+async function onQcEntrustChange() {
+  qcForm.parentSampleId = ''; qcFormSamples.value = [];
+  if (!qcForm.entrustId) return;
+  try { const d = await limsApi.entrustDetail(qcForm.entrustId); qcFormSamples.value = d.samples.map((x) => ({ id: x.id, code: x.code, name: x.name })); }
+  catch { qcFormSamples.value = []; }
+}
+async function saveQcSample() {
+  if (!qcForm.entrustId) { say('先选委托单', 'err'); return; }
+  if ((qcForm.kind === 'parallel' || qcForm.kind === 'spike') && !qcForm.parentSampleId) { say(`${kindLabel(qcForm.kind)}必须指定母样`, 'err'); return; }
+  qcSaving.value = true;
+  try {
+    const row = await limsApi.createQcSample({ entrustId: qcForm.entrustId, kind: qcForm.kind, parentSampleId: qcForm.parentSampleId || null, concentration: qcForm.concentration.trim() || undefined, unit: qcForm.unit.trim() || undefined, preparedAt: qcForm.preparedAt || undefined, note: qcForm.note.trim() || undefined });
+    qcFormOpen.value = false;
+    await loadQcSamples();
+    say(`已制备 QC 实物样 ${row.code}`, 'ok');
+  } catch (e) { say((e as Error).message, 'err'); }
+  finally { qcSaving.value = false; }
+}
+const voidingQc = ref('');
+const voidReason = ref('');
+async function voidQcSample(row: QcSampleRow) {
+  if (voidReason.value.trim().length < 2) { say('作废原因至少 2 个字', 'err'); return; }
+  try { await limsApi.voidQcSample(row.id, voidReason.value.trim()); voidingQc.value = ''; voidReason.value = ''; await loadQcSamples(); say(`已作废 ${row.code}`, 'ok'); }
+  catch (e) { say((e as Error).message, 'err'); }
 }
 
 /* ── 环境监控 ── */
@@ -190,12 +244,14 @@ onMounted(async () => {
   const { user } = await getBootstrap();
   canConfigure.value = user.role === 'admin' || user.perms.includes('lims:env:config');
   canStandard.value = user.role === 'admin' || user.perms.includes('lims:standard');
+  canQcSample.value = user.role === 'admin' || user.perms.includes('lims:task:enter');
   await Promise.all([loadEnv(), canStandard.value && loadStd()]);
   if (route.query.focus) {
     operation.value = env.value?.alarms.find(a=>a.id===route.query.focus);
     if (operation.value) activePointId.value = operation.value.pointId;
   }
 });
+watch(tab, (t) => { if (t === 'qc' && !qcSamples.value) loadQcSamples(); });
 onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </script>
 
@@ -205,13 +261,15 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
       @close="operation = undefined" @saved="loadEnv" />
     <div class="head">
       <div class="head-copy">
-        <b>{{ tab === 'env' ? '检测环境监控' : '标准库与版本' }}</b>
+        <b>{{ tab === 'env' ? '检测环境监控' : tab === 'qc' ? 'QC 实物样' : '标准库与版本' }}</b>
         <p v-if="tab === 'env'">温湿度、气压超限会影响检测有效性。这里记录每个点位的实时值、历史曲线和超标报警，出报告时把当天环境一并冻结进快照。</p>
+        <p v-else-if="tab === 'qc'">空白样、平行样、加标样、标准样都要有一瓶真实的实物：编号、母样、浓度、制备人和制备时间。质控记录引用实物样后，报告快照会带上它的编号。</p>
         <p v-else>标准会换版、会废止。这里维护级别、实施/废止日期与修改记录，报告引用的"当时那一版"永远查得到。</p>
       </div>
       <div class="head-actions">
         <div class="seg">
           <button class="chip" :class="{ on: tab === 'env' }" @click="tab = 'env'">环境监控<em v-if="env">{{ env.summary.failToday }}</em></button>
+          <button v-if="canQcSample" class="chip" :class="{ on: tab === 'qc' }" @click="tab = 'qc'">QC 实物样<em v-if="qcSamples">{{ qcSamples.summary.total }}</em></button>
           <button v-if="canStandard" class="chip" :class="{ on: tab === 'std' }" @click="tab = 'std'">标准库<em v-if="std">{{ std.summary.total }}</em></button>
         </div>
         <template v-if="tab === 'env'">
@@ -222,6 +280,10 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
           </select>
           <button class="btn ghost" :class="{ loading: envLoading }" @click="loadEnv">刷新</button>
           <button class="btn primary" @click="openEnvForm">＋ 录读数</button>
+        </template>
+        <template v-else-if="tab === 'qc'">
+          <button class="btn ghost" :class="{ loading: qcLoading }" @click="loadQcSamples">刷新</button>
+          <button class="btn primary" :disabled="!canQcSample" @click="openQcSampleForm">＋ 制备实物样</button>
         </template>
         <button v-else class="btn ghost" :class="{ loading: stdLoading }" @click="loadStd">刷新</button>
       </div>
@@ -304,6 +366,87 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
             <div v-if="!alarms.length" class="empty">没有符合条件的超标记录</div>
           </div>
         </section>
+      </div>
+    </template>
+
+    <!-- QC 实物样 -->
+    <template v-else-if="tab === 'qc'">
+      <div class="kpis" v-if="qcSamples">
+        <div class="kpi"><span>实物样总数</span><b>{{ qcSamples.summary.total }}</b><small>不含已作废</small></div>
+        <div class="kpi"><span>已制备待用</span><b>{{ qcSamples.summary.prepared }}</b><small>可被质控引用</small></div>
+        <div class="kpi"><span>已使用</span><b>{{ qcSamples.summary.used }}</b><small>已被质控记录引用</small></div>
+        <div class="kpi"><span>已作废</span><b>{{ qcSamples.summary.void }}</b><small>作废需写原因</small></div>
+      </div>
+
+      <div class="toolbar">
+        <input v-model="qcKeyword" class="search" placeholder="搜实物样编号 / 母样编号 / 委托单号" @keyup.enter="loadQcSamples" />
+        <div class="seg">
+          <button class="chip" :class="{ on: qcStatus === '' }" @click="qcStatus = ''; loadQcSamples()">全部</button>
+          <button class="chip" :class="{ on: qcStatus === 'prepared' }" @click="qcStatus = 'prepared'; loadQcSamples()">待用</button>
+          <button class="chip" :class="{ on: qcStatus === 'used' }" @click="qcStatus = 'used'; loadQcSamples()">已使用</button>
+          <button class="chip" :class="{ on: qcStatus === 'void' }" @click="qcStatus = 'void'; loadQcSamples()">已作废</button>
+        </div>
+      </div>
+
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr>
+            <th style="width: 150px">实物样编号</th><th>类型 / 浓度</th><th>母样</th><th>委托单</th><th style="width: 150px">制备</th><th style="width: 80px">引用</th><th style="width: 80px">状态</th><th style="width: 200px">操作</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in qcSamples?.rows ?? []" :key="r.id" :class="{ gone: r.status === 'void' }">
+              <td><span class="mono">{{ r.code }}</span></td>
+              <td class="name">{{ r.kindLabel }}<small v-if="r.concentration"> · {{ r.concentration }}{{ r.unit ?? '' }}</small><small v-if="r.itemName"> · {{ r.itemName }}</small></td>
+              <td>{{ r.parentCode ? `${r.parentCode} ${r.parentName ?? ''}` : '—' }}</td>
+              <td>{{ r.entrustNo }}<small v-if="r.client"> · {{ r.client }}</small></td>
+              <td>{{ r.preparedAt }}<small> · {{ r.preparedBy }}</small></td>
+              <td>{{ r.usedCount }}</td>
+              <td><span class="tag" :class="r.status === 'prepared' ? 'green' : r.status === 'used' ? 'grey' : 'red'">{{ r.statusLabel }}</span><small v-if="r.status === 'void' && r.voidReason"> {{ r.voidReason }}</small></td>
+              <td class="ops">
+                <button v-if="r.status === 'prepared' && voidingQc !== r.id" class="btn mini danger" :disabled="!canQcSample" @click="voidingQc = r.id">作废</button>
+                <template v-if="voidingQc === r.id">
+                  <input v-model="voidReason" class="inp sm" placeholder="作废原因（必填）" style="width: 120px" />
+                  <button class="btn mini danger" @click="voidQcSample(r)">确认</button>
+                  <button class="btn mini ghost" @click="voidingQc = ''">取消</button>
+                </template>
+              </td>
+            </tr>
+            <tr v-if="!(qcSamples?.rows ?? []).length"><td colspan="8" class="empty">{{ qcLoading ? '加载中…' : '还没有 QC 实物样，点右上角"制备实物样"' }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div v-if="qcFormOpen" class="mask" @click.self="qcFormOpen = false">
+        <div class="dlg">
+          <header><b>制备 QC 实物样</b><span class="muted sm">编号按编号规则自动生成</span><button class="x" @click="qcFormOpen = false">×</button></header>
+          <div class="dlg-body">
+            <label>委托单 *
+              <select v-model="qcForm.entrustId" class="inp" @change="onQcEntrustChange">
+                <option value="">选择委托单</option>
+                <option v-for="e in qcEntrusts" :key="e.id" :value="e.id">{{ e.no }} · {{ e.client }}</option>
+              </select>
+            </label>
+            <label>类型 *
+              <select v-model="qcForm.kind" class="inp"><option v-for="k in QC_KIND_OPTIONS" :key="k.key" :value="k.key">{{ k.label }}</option></select>
+            </label>
+            <label>母样{{ qcForm.kind === 'parallel' || qcForm.kind === 'spike' ? ' *' : '' }}
+              <select v-model="qcForm.parentSampleId" class="inp" :disabled="!qcForm.entrustId">
+                <option value="">无母样</option>
+                <option v-for="ps in qcFormSamples" :key="ps.id" :value="ps.id">{{ ps.code }} · {{ ps.name }}</option>
+              </select>
+            </label>
+            <div class="dlg-row">
+              <label>浓度 / 含量<input v-model="qcForm.concentration" placeholder="例如 1.00" /></label>
+              <label>单位<input v-model="qcForm.unit" placeholder="mg/L" /></label>
+            </div>
+            <label>制备时间（留空按当前时间）<input v-model="qcForm.preparedAt" type="datetime-local" /></label>
+            <label>备注<input v-model="qcForm.note" maxlength="200" placeholder="批次号、有效期等" /></label>
+          </div>
+          <footer class="dlg-foot">
+            <button class="btn ghost" @click="qcFormOpen = false">取消</button>
+            <button class="btn primary" :class="{ loading: qcSaving }" :disabled="qcSaving" @click="saveQcSample">制备</button>
+          </footer>
+        </div>
       </div>
     </template>
 
@@ -546,6 +689,10 @@ onBeforeUnmount(() => window.clearTimeout(toastTimer));
 .log-item { display: flex; gap: 12px; font-size: 12px; color: #33556d; }
 .log-item em { font-style: normal; color: #7d9ab5; }
 .empty { padding: 22px; text-align: center; color: #8aa3b6; font-size: 12.5px; }
+.dlg-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dlg header .muted { margin-left: auto; margin-right: 12px; }
+.dlg-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid #e7eff6; }
+.tbl td small { display: block; color: #7d9ab5; font-size: 11px; }
 .mask { position: fixed; inset: 0; background: #0a1c2a66; display: flex; align-items: center; justify-content: center; z-index: 60; }
 .dlg { width: 520px; max-width: 94vw; background: #fff; border-radius: 12px; box-shadow: 0 18px 48px #0b223366; overflow: hidden; }
 .dlg header { display: flex; align-items: center; padding: 13px 16px; border-bottom: 1px solid #e7eff6; }

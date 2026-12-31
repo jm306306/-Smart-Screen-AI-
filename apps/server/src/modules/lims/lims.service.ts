@@ -422,6 +422,43 @@ CREATE TABLE IF NOT EXISTS lims_qc (
   created_at TEXT NOT NULL
 );
 
+-- 报价明细：一张委托单的"项目 × 单价 × 数量"，总额回写 lims_entrust.amount（元）
+CREATE TABLE IF NOT EXISTS lims_quote_item (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  item_id TEXT,                           -- 关联静态项目（可为空：自定义报价行）
+  name TEXT NOT NULL,
+  unit TEXT,
+  price_fen INTEGER NOT NULL DEFAULT 0,   -- 单价（分），避免浮点误差
+  qty REAL NOT NULL DEFAULT 1,
+  note TEXT,
+  sort INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_quote_item_entrust ON lims_quote_item(tenant_id, entrust_id);
+
+-- QC 实物样：空白/平行/加标/标样等质控实物的"实物档案"，与母样、项目关联；质控记录引用它，报告带编号
+CREATE TABLE IF NOT EXISTS lims_qc_sample (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  code TEXT NOT NULL,
+  entrust_id TEXT NOT NULL,
+  parent_sample_id TEXT,                   -- 母样（空白样/标样可以没有母样）
+  item_id TEXT,
+  kind TEXT NOT NULL,                      -- blank / parallel / spike / crm
+  concentration TEXT,
+  unit TEXT,
+  prepared_by TEXT,
+  prepared_at TEXT,
+  status TEXT NOT NULL DEFAULT 'prepared', -- prepared / used / void
+  used_at TEXT,
+  void_reason TEXT,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_qc_sample_entrust ON lims_qc_sample(tenant_id, entrust_id);
+
 -- 标准曲线：多点拟合的结果必须自己存一份，不能只存一个 r。
 -- 评审要看的是"哪几个浓度点、什么拟合方式、方程是什么、有效期到哪天"，只有 r 是过不了评审的。
 CREATE TABLE IF NOT EXISTS lims_curve (
@@ -1026,7 +1063,7 @@ export class LimsService implements OnModuleInit {
 
     // 检测派工与送审责任人：老任务允许为空，空值表示按角色权限抢单/签发，不破坏历史演示流程。
     const qcCols = has('lims_qc');
-    for (const col of ['author_id','previous_id','review_state','review_note','reviewed_by','reviewed_at']) {
+    for (const col of ['author_id','previous_id','review_state','review_note','reviewed_by','reviewed_at','qc_sample_id']) {
       if (!qcCols.has(col)) this.db.exec('ALTER TABLE lims_qc ADD COLUMN '+col+' TEXT');
     }
     this.db.exec(`CREATE VIEW IF NOT EXISTS lims_qc_current AS
@@ -1551,10 +1588,42 @@ export class LimsService implements OnModuleInit {
       `SELECT entity, entity_id AS entityId, action, actor, created_at AS createdAt
          FROM lims_audit WHERE tenant_id = ? ORDER BY rowid DESC LIMIT 8`, TENANT,
     );
+    // ── 工作台图表数据：近 14 天受理/签发趋势、样品类别分布、检测员负载、质控通过率 ──
+    // now() 落库是北京时间（+8），按天归组也必须用北京时间，否则零点前后会错一天
+    const dayOf = (offsetMs: number) => new Date(Date.now() + 8 * 3600_000 - offsetMs).toISOString().slice(0, 10);
+    const days: string[] = [];
+    for (let i = 13; i >= 0; i -= 1) days.push(dayOf(i * 86400_000));
+    const daySet = new Set(days);
+    const countByDay = (rows: Array<{ d: string; c: number }>) => {
+      const m = new Map<string, number>();
+      for (const r of rows) if (daySet.has(r.d)) m.set(r.d, Number(r.c));
+      return days.map((d) => m.get(d) ?? 0);
+    };
+    const entrustRows = this.db.all<any>("SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS c FROM lims_entrust WHERE tenant_id = ? AND created_at >= ? GROUP BY d", TENANT, days[0]);
+    const reportRows = this.db.all<any>("SELECT substr(created_at, 1, 10) AS d, COUNT(*) AS c FROM lims_report WHERE tenant_id = ? AND status = 'approved' AND created_at >= ? GROUP BY d", TENANT, days[0]);
+    const categories = this.db.all<any>(
+      `SELECT COALESCE(c.id, '') AS id, COALESCE(c.name, '未分类') AS name, COUNT(*) AS count
+         FROM lims_sample s LEFT JOIN lims_category c ON c.id = s.category_id
+        WHERE s.tenant_id = ? GROUP BY c.id, c.name ORDER BY count DESC`, TENANT,
+    );
+    const workload = this.db.all<any>(
+      `SELECT COALESCE(NULLIF(tester_name, ''), analyst, '未指派') AS name, COUNT(*) AS total,
+              SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
+              SUM(CASE WHEN status IN ('entered','crossed','reviewed') THEN 1 ELSE 0 END) AS inProgress,
+              SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS done
+         FROM lims_task WHERE tenant_id = ? GROUP BY name ORDER BY total DESC LIMIT 8`, TENANT,
+    );
+    const qcTotals = this.db.get<any>(
+      `SELECT COUNT(*) AS total, SUM(CASE WHEN verdict = 'pass' THEN 1 ELSE 0 END) AS pass, SUM(CASE WHEN verdict = 'fail' THEN 1 ELSE 0 END) AS fail FROM lims_qc WHERE tenant_id = ?`, TENANT,
+    );
     return {
       kpi: Object.fromEntries(Object.entries(kpi ?? {}).map(([key, value]) => [key, Number(value ?? 0)])),
       stages: stages.map((s) => ({ status: s.status, count: Number(s.count ?? 0), label: TASK_STATUS_LABEL[s.status as TaskStatus] ?? s.status })),
       recent,
+      trend: { days: days.map((d) => d.slice(5)), entrusts: countByDay(entrustRows), reports: countByDay(reportRows) },
+      categories: categories.map((c) => ({ id: c.id, name: c.name, count: Number(c.count ?? 0) })),
+      workload: workload.map((w) => ({ name: String(w.name ?? '未指派'), total: Number(w.total ?? 0), pending: Number(w.pending ?? 0), inProgress: Number(w.inProgress ?? 0), done: Number(w.done ?? 0) })),
+      qc: { total: Number(qcTotals?.total ?? 0), pass: Number(qcTotals?.pass ?? 0), fail: Number(qcTotals?.fail ?? 0) },
       deployment: this.deploymentStatus(),
       workflow: [
         { key: 'entrust', label: '委托受理', description: '客户、合同、样品类别和检测项目' },
@@ -4012,11 +4081,12 @@ export class LimsService implements OnModuleInit {
     if (q.verdict) { where.push('q.verdict = ?'); params.push(q.verdict); }
     const limit = Math.min(500, Math.max(1, Number(q.limit) || 200));
     const rows = this.db.all<any>(
-      `SELECT q.*, s.code AS sampleCode, s.name AS sampleName, i.name AS itemName, i.unit AS unit, t.entrust_id AS entrustId
+      `SELECT q.*, s.code AS sampleCode, s.name AS sampleName, i.name AS itemName, i.unit AS unit, t.entrust_id AS entrustId, qs.code AS qcSampleCode
          FROM lims_qc q
          JOIN lims_task t ON t.id = q.task_id
          JOIN lims_sample s ON s.id = t.sample_id
          JOIN lims_item i ON i.id = q.item_id
+         LEFT JOIN lims_qc_sample qs ON qs.id = q.qc_sample_id
         WHERE ${where.join(' AND ')}
         ORDER BY q.created_at DESC, q.rowid DESC LIMIT ${limit}`, ...params,
     );
@@ -4029,6 +4099,7 @@ export class LimsService implements OnModuleInit {
         previousId:r.previous_id, authorId:r.author_id, reviewState:r.review_state,
         reviewNote:r.review_note, reviewedBy:r.reviewed_by, reviewedAt:r.reviewed_at,
         data: r.data ? JSON.parse(r.data) : null, createdBy: r.created_by, createdAt: r.created_at,
+        qcSampleId: r.qc_sample_id ?? null, qcSampleCode: r.qcSampleCode ?? null,
       })),
       kinds: QC_KINDS,
       rules: QC_RULES,
@@ -4152,13 +4223,195 @@ export class LimsService implements OnModuleInit {
     if (previous?.review_state === 'pending') throw new ConflictException('本类型复测待复核，请先处理');
     const previousId = previous?.verdict === 'fail' || previous?.review_state === 'returned' ? previous.id : null;
     const reviewState = previousId && verdict === 'pass' ? 'pending' : null;
+    // 引用 QC 实物样：同一委托、同一项目、类型一致。同一瓶可以复测多次引用（复测是同一瓶样重做），首次引用后状态记为"已使用"
+    let qcSampleId: string | null = null;
+    if (body?.qcSampleId) {
+      const qs = this.db.get<any>('SELECT * FROM lims_qc_sample WHERE tenant_id = ? AND id = ?', TENANT, String(body.qcSampleId));
+      if (!qs) throw new BadRequestException('QC 实物样不存在');
+      if (qs.status === 'void') throw new BadRequestException(`QC 实物样 ${qs.code} 已作废，不能再引用`);
+      if (qs.entrust_id !== task.entrust_id) throw new BadRequestException('QC 实物样与检测任务不属于同一张委托单');
+      if (qs.item_id && qs.item_id !== task.item_id) throw new BadRequestException('QC 实物样项目与检测任务项目不一致');
+      if (qs.kind !== kind) throw new BadRequestException(`QC 实物样类型是「${(QC_KINDS.find((k) => k.key === qs.kind)?.label) ?? qs.kind}」，与本次质控类型不一致`);
+      qcSampleId = qs.id;
+    }
     const id = `qc-${randomUUID().slice(0, 8)}`;
     this.db.run(
-      'INSERT INTO lims_qc (id, tenant_id, task_id, item_id, kind, data, metric, verdict, reason, created_by, created_at, author_id, previous_id, review_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      id, TENANT, taskId, task.item_id, kind, JSON.stringify(data), metric, verdict, reason, actor?.name ?? '-', t, actor.id ?? null, previousId, reviewState,
+      'INSERT INTO lims_qc (id, tenant_id, task_id, item_id, kind, data, metric, verdict, reason, created_by, created_at, author_id, previous_id, review_state, qc_sample_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      id, TENANT, taskId, task.item_id, kind, JSON.stringify(data), metric, verdict, reason, actor?.name ?? '-', t, actor.id ?? null, previousId, reviewState, qcSampleId,
     );
-    this.audit('task', taskId, 'qc.create', { id, previousId, reviewState, kind, metric, verdict, reason, sample: task.sampleCode, item: task.itemName }, actor?.account ?? '-');
-    return { id, kind, metric, verdict, reason, reviewState, previousId, createdAt: t };
+    if (qcSampleId) this.db.run("UPDATE lims_qc_sample SET status = 'used', used_at = ? WHERE tenant_id = ? AND id = ?", t, TENANT, qcSampleId);
+    this.audit('task', taskId, 'qc.create', { id, previousId, reviewState, kind, metric, verdict, reason, sample: task.sampleCode, item: task.itemName, qcSampleId }, actor?.account ?? '-');
+    return { id, kind, metric, verdict, reason, reviewState, previousId, qcSampleId, createdAt: t };
+  }
+
+  /* ── QC 实物样：评审必查"质控样与母样关联" ───────────────────────── */
+
+  private mapQcSample(r: any) {
+    return {
+      id: r.id, code: r.code, entrustId: r.entrust_id, entrustNo: r.entrustNo ?? null, client: r.client ?? null,
+      parentSampleId: r.parent_sample_id ?? null, parentCode: r.parentCode ?? null, parentName: r.parentName ?? null,
+      itemId: r.item_id ?? null, itemCode: r.itemCode ?? null, itemName: r.itemName ?? null,
+      kind: r.kind, kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
+      concentration: r.concentration ?? null, unit: r.unit ?? null, preparedBy: r.prepared_by ?? null, preparedAt: r.prepared_at ?? null,
+      status: r.status, statusLabel: ({ prepared: '已制备', used: '已使用', void: '已作废' } as Record<string, string>)[r.status] ?? r.status,
+      usedAt: r.used_at ?? null, voidReason: r.void_reason ?? null, note: r.note ?? null, createdAt: r.created_at,
+      usedCount: Number(r.usedCount ?? 0),
+    };
+  }
+
+  listQcSamples(q: { entrustId?: string; status?: string; keyword?: string; limit?: number } = {}) {
+    const where = ['q.tenant_id = ?'];
+    const params: unknown[] = [TENANT];
+    if (q.entrustId) { where.push('q.entrust_id = ?'); params.push(q.entrustId); }
+    if (q.status) { where.push('q.status = ?'); params.push(q.status); }
+    if (q.keyword) {
+      where.push('(q.code LIKE ? OR s.code LIKE ? OR e.no LIKE ? OR q.note LIKE ?)');
+      const k = `%${q.keyword}%`; params.push(k, k, k, k);
+    }
+    const rows = this.db.all<any>(
+      `SELECT q.*, s.code AS parentCode, s.name AS parentName, e.no AS entrustNo, e.client, i.code AS itemCode, i.name AS itemName,
+              (SELECT COUNT(*) FROM lims_qc c WHERE c.qc_sample_id = q.id AND c.tenant_id = q.tenant_id) AS usedCount
+         FROM lims_qc_sample q
+         LEFT JOIN lims_sample s ON s.id = q.parent_sample_id
+         LEFT JOIN lims_entrust e ON e.id = q.entrust_id
+         LEFT JOIN lims_item i ON i.id = q.item_id
+        WHERE ${where.join(' AND ')} ORDER BY q.created_at DESC, q.rowid DESC LIMIT ?`,
+      ...params, Math.min(Math.max(Number(q.limit) || 200, 1), 500),
+    );
+    const all = this.db.all<any>('SELECT status, COUNT(*) AS c FROM lims_qc_sample WHERE tenant_id = ? GROUP BY status', TENANT);
+    const summary = { total: 0, prepared: 0, used: 0, void: 0 };
+    for (const r of all) { if (r.status !== 'void') summary.total += Number(r.c); if (r.status in summary) (summary as any)[r.status] = Number(r.c); }
+    return { rows: rows.map((r) => this.mapQcSample(r)), summary };
+  }
+
+  createQcSample(body: any, actor: { id?: string; account?: string; name?: string }) {
+    this.credential(actor.account);
+    const entrustId = String(body?.entrustId ?? '').trim();
+    const entrust = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
+    if (!entrust) throw new BadRequestException('先选一张委托单');
+    const kind = String(body?.kind ?? '').trim();
+    if (!QC_KINDS.some((k) => k.key === kind)) throw new BadRequestException('质控类型只能是 空白样 / 平行样 / 加标回收 / 标准曲线');
+    let parentSampleId: string | null = null;
+    if (body?.parentSampleId) {
+      const ps = this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id = ? AND id = ?', TENANT, String(body.parentSampleId));
+      if (!ps) throw new BadRequestException('母样不存在');
+      if (ps.entrust_id !== entrustId) throw new BadRequestException('母样与 QC 实物样必须属于同一张委托单');
+      parentSampleId = ps.id;
+    }
+    if ((kind === 'parallel' || kind === 'spike') && !parentSampleId) throw new BadRequestException(`${QC_KINDS.find((k) => k.key === kind)?.label}必须指定母样`);
+    let itemId: string | null = null;
+    if (body?.itemId) {
+      const it = this.db.get<any>('SELECT id FROM lims_item WHERE id = ?', String(body.itemId));
+      if (!it) throw new BadRequestException('检测项目不存在');
+      itemId = it.id;
+    }
+    const t = now();
+    // 浏览器 datetime-local 给的是 2026-12-31T16:27，统一落成库里的"YYYY-MM-DD HH:MM:SS"
+    const preparedAtRaw = String(body?.preparedAt ?? '').trim();
+    const preparedAt = !preparedAtRaw ? t : /^[0-9]{4}-[0-9]{2}-[0-9]{2}T/.test(preparedAtRaw) ? `${preparedAtRaw.slice(0, 10)} ${preparedAtRaw.slice(11, 16)}:00` : preparedAtRaw;
+    const id = `qcs-${randomUUID().slice(0, 8)}`;
+    const code = this.nextNumberFor('qc_sample', 'QC');
+    this.db.run(
+      `INSERT INTO lims_qc_sample (id, tenant_id, code, entrust_id, parent_sample_id, item_id, kind, concentration, unit, prepared_by, prepared_at, status, note, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, TENANT, code, entrustId, parentSampleId, itemId, kind,
+      String(body?.concentration ?? '').trim() || null, String(body?.unit ?? '').trim() || null,
+      actor?.name ?? '-', preparedAt, 'prepared', String(body?.note ?? '').trim() || null, t,
+    );
+    this.audit('qc_sample', id, 'qc_sample.create', { code, entrustNo: entrust.no, kind, parentSampleId, itemId }, actor?.account ?? '-');
+    return this.listQcSamples({ entrustId }).rows.find((r: any) => r.id === id);
+  }
+
+  voidQcSample(id: string, body: any, actor: { account?: string; name?: string }) {
+    this.credential(actor.account);
+    const row = this.db.get<any>('SELECT * FROM lims_qc_sample WHERE tenant_id = ? AND id = ?', TENANT, id);
+    if (!row) throw new NotFoundException('QC 实物样不存在');
+    if (row.status === 'void') throw new BadRequestException('该 QC 实物样已作废');
+    const reason = String(body?.reason ?? '').trim();
+    if (reason.length < 2) throw new BadRequestException('作废要写清原因');
+    const t = now();
+    this.db.run("UPDATE lims_qc_sample SET status = 'void', void_reason = ?, used_at = COALESCE(used_at, ?) WHERE tenant_id = ? AND id = ?", reason, t, TENANT, id);
+    this.audit('qc_sample', id, 'qc_sample.void', { code: row.code, reason }, actor?.account ?? '-');
+    return { id, status: 'void', reason };
+  }
+
+  /** 报告快照用：这张委托单的 QC 实物样及被质控记录引用的结果 */
+  private qcSamplesOf(entrustId: string) {
+    const rows = this.db.all<any>(
+      `SELECT q.code, q.kind, q.concentration, q.unit, q.status, s.code AS parentCode, i.name AS itemName,
+              (SELECT c.verdict FROM lims_qc c WHERE c.qc_sample_id = q.id AND c.tenant_id = q.tenant_id ORDER BY c.created_at DESC LIMIT 1) AS verdict
+         FROM lims_qc_sample q
+         LEFT JOIN lims_sample s ON s.id = q.parent_sample_id
+         LEFT JOIN lims_item i ON i.id = q.item_id
+        WHERE q.tenant_id = ? AND q.entrust_id = ? AND q.status <> 'void'
+        ORDER BY q.created_at`,
+      TENANT, entrustId,
+    );
+    return rows.map((r) => ({
+      code: r.code, kind: r.kind, kindLabel: QC_KINDS.find((k) => k.key === r.kind)?.label ?? r.kind,
+      concentration: r.concentration ?? null, unit: r.unit ?? null, parentCode: r.parentCode ?? null,
+      itemName: r.itemName ?? null, verdict: r.verdict ?? null,
+    }));
+  }
+
+  /* ── 报价明细：项目 × 单价 × 数量，总额回写委托金额 ───────────────── */
+
+  quoteOf(entrustId: string) {
+    const entrust = this.db.get<any>('SELECT id FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
+    if (!entrust) throw new NotFoundException('任务单不存在');
+    const rows = this.db.all<any>(
+      `SELECT q.*, i.code AS itemCode FROM lims_quote_item q LEFT JOIN lims_item i ON i.id = q.item_id
+        WHERE q.tenant_id = ? AND q.entrust_id = ? ORDER BY q.sort, q.rowid`,
+      TENANT, entrustId,
+    );
+    const items = rows.map((r) => ({
+      id: r.id, itemId: r.item_id ?? null, itemCode: r.itemCode ?? null, name: r.name, unit: r.unit ?? null,
+      priceFen: Number(r.price_fen ?? 0), qty: Number(r.qty ?? 1), note: r.note ?? null,
+      amountFen: Math.round(Number(r.price_fen ?? 0) * Number(r.qty ?? 1)),
+    }));
+    const totalFen = items.reduce((a, b) => a + b.amountFen, 0);
+    return { items, totalFen, totalYuan: Math.round(totalFen) / 100, count: items.length };
+  }
+
+  saveQuote(entrustId: string, body: any, actor: { account?: string; name?: string }) {
+    const existing = this.db.get<any>('SELECT * FROM lims_entrust WHERE tenant_id = ? AND id = ?', TENANT, entrustId);
+    if (!existing) throw new NotFoundException('任务单不存在');
+    if (['pending_client', 'pending_lab', 'signed'].includes(existing.sign_status ?? 'none')) {
+      throw new BadRequestException('该委托单已签署或签署中，报价已锁定；如需修改请先作废签署');
+    }
+    const list = Array.isArray(body?.items) ? body.items : [];
+    if (!list.length) throw new BadRequestException('报价至少要有一行');
+    if (list.length > 200) throw new BadRequestException('报价明细超过 200 行');
+    const t = now();
+    const rows = list.map((raw: any, idx: number) => {
+      const name = String(raw?.name ?? '').trim();
+      if (!name) throw new BadRequestException(`第 ${idx + 1} 行名称必填`);
+      if (name.length > 60) throw new BadRequestException(`第 ${idx + 1} 行名称过长`);
+      const priceFen = Math.round(Number(raw?.priceFen));
+      if (!Number.isFinite(priceFen) || priceFen < 0 || priceFen > 1_000_000_000) throw new BadRequestException(`第 ${idx + 1} 行单价不合法`);
+      const qty = Number(raw?.qty ?? 1);
+      if (!Number.isFinite(qty) || qty <= 0 || qty > 100000) throw new BadRequestException(`第 ${idx + 1} 行数量不合法`);
+      let itemId: string | null = null;
+      if (raw?.itemId) {
+        const it = this.db.get<any>('SELECT id FROM lims_item WHERE id = ?', String(raw.itemId));
+        if (!it) throw new BadRequestException(`第 ${idx + 1} 行检测项目不存在`);
+        itemId = it.id;
+      }
+      return [`qi-${randomUUID().slice(0, 8)}`, TENANT, entrustId, itemId, name, String(raw?.unit ?? '').trim() || null, priceFen, qty, String(raw?.note ?? '').trim() || null, idx, t] as const;
+    });
+    const totalFen = rows.reduce((a: number, r: readonly unknown[]) => a + Math.round((r[6] as number) * (r[7] as number)), 0);
+    this.db.transaction(() => {
+      this.db.run('DELETE FROM lims_quote_item WHERE tenant_id = ? AND entrust_id = ?', TENANT, entrustId);
+      for (const r of rows) {
+        this.db.run(
+          `INSERT INTO lims_quote_item (id, tenant_id, entrust_id, item_id, name, unit, price_fen, qty, note, sort, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+          ...(r as unknown as unknown[]),
+        );
+      }
+      this.db.run("UPDATE lims_entrust SET amount = ?, updated_at = ? WHERE tenant_id = ? AND id = ?", Math.round(totalFen) / 100, t, TENANT, entrustId);
+    });
+    this.audit('entrust', entrustId, 'entrust.quote', { count: rows.length, totalFen }, actor?.account ?? '-');
+    return this.quoteOf(entrustId);
   }
 
   /** 四类规则集中在这里：阈值来自 QC_RULES，判定理由写成人话，别让客户猜 */
@@ -4758,6 +5011,7 @@ export class LimsService implements OnModuleInit {
       samples: [...sampleMap.values()],
       stats: { total: tasks.length, pass, fail, na },
       qc: { total: qcEffective.length, pass: qcPass, fail: qcFailCount },
+      qcSamples: this.qcSamplesOf(entrust.id),
       // 原始记录一起冻进快照：报告签发后，"当时附了哪些物证"不能再变
       attachments: this.db.all<any>(
         `SELECT a.name, a.sha256, a.size, a.created_at FROM lims_attach a
@@ -7352,6 +7606,7 @@ export class LimsService implements OnModuleInit {
     { kind: 'sample', label: '样品编号', legacyKey: 'YP', table: 'lims_sample', col: 'code' },
     { kind: 'report', label: '报告编号', legacyKey: 'BG', table: 'lims_report', col: 'no' },
     { kind: 'sample_doc', label: '样品流转单号', legacyKey: 'SB', table: 'lims_sample_doc', col: 'no' },
+    { kind: 'qc_sample', label: 'QC实物样编号', legacyKey: 'QC', table: 'lims_qc_sample', col: 'code' },
   ];
 
   private readonly CODE_DATE_FORMATS = ['yyyyMMdd', 'yyyyMM', 'yyyy', 'yyMMdd', 'yyMM', 'MMdd'];
@@ -7360,7 +7615,7 @@ export class LimsService implements OnModuleInit {
   /** 首次启动给三类编号各灌一条"和老格式完全等价"的规则；已有规则不覆盖 */
   private ensureCodeRules(): void {
     const t = now();
-    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG', contract: 'HT', sample_doc: 'SB' };
+    const defaults: Record<string, string> = { entrust: 'WT', sample: 'YP', report: 'BG', contract: 'HT', sample_doc: 'SB', qc_sample: 'QC' };
     for (const conf of this.CODE_KINDS) {
       const exists = this.db.get<{ id: string }>('SELECT id FROM lims_code_rule WHERE tenant_id = ? AND kind = ?', TENANT, conf.kind);
       if (exists) continue;

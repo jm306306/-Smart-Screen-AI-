@@ -179,7 +179,7 @@
         </article>
 
         <!-- 交接单 -->
-        <article v-else class="paper">
+        <article v-else-if="tab === 'handover'" class="paper">
           <div class="doc-head center">
             <div class="org"><b>样品交接单</b><span>SAMPLE HANDOVER RECORD</span></div>
             <div class="doc-no">委托编号：{{ e.no }}</div>
@@ -218,6 +218,47 @@
           </div>
           <p class="muted tip">注：样品交接时应当场核对编号、包装、温度链、保存剂和异常状态；双方签字后进入实验室流转。</p>
         </article>
+        <!-- 报价单：商务给客户的"项目 × 单价 × 数量"，合计必须等于委托金额 -->
+        <article v-else class="paper quote-paper">
+          <div class="doc-head">
+            <div class="org">
+              <b>屏智检测技术有限公司</b>
+              <span>PINGZHI TESTING TECHNOLOGY CO., LTD.</span>
+            </div>
+            <h1>检测服务报价单</h1>
+            <div class="doc-no">报价编号：BJ-{{ e.no.replace(/^WT/, '') }}<br />委托编号：{{ e.no }}<br />报价日期：{{ quoteDate }}</div>
+          </div>
+          <table class="form-table">
+            <tbody>
+              <tr><th>委托单位</th><td colspan="3">{{ e.client }}</td></tr>
+              <tr><th>联系人</th><td>{{ e.contact || '—' }}</td><th>联系电话</th><td>{{ e.phone || '—' }}</td></tr>
+              <tr><th>报告交付</th><td>{{ e.reportDelivery === 'email' ? '电子邮件' : e.reportDelivery === 'mail' ? '邮寄' : '自取' }}<template v-if="e.reportDelivery === 'pickup'">（{{ e.reportCopies ?? 1 }} 份）</template></td><th>完成期限</th><td>{{ (e.dueAt || '—').slice(0, 10) }}</td></tr>
+            </tbody>
+          </table>
+          <table class="line-table quote-line-table">
+            <thead><tr><th style="width:48px">序号</th><th>检测项目 / 费用项</th><th style="width:80px">单位</th><th style="width:120px">单价（元）</th><th style="width:100px">数量</th><th style="width:130px">小计（元）</th><th style="width:160px">备注</th></tr></thead>
+            <tbody>
+              <tr v-for="(it, i) in quote?.items ?? []" :key="it.id">
+                <td>{{ i + 1 }}</td><td>{{ it.name }}</td><td>{{ it.unit || '项' }}</td>
+                <td class="num">{{ moneyFen(it.priceFen) }}</td><td class="num">{{ it.qty }}</td><td class="num">{{ moneyFen(it.amountFen) }}</td><td>{{ it.note || '' }}</td>
+              </tr>
+              <tr v-for="n in Math.max(0, 6 - (quote?.items.length ?? 0))" :key="`q-blank-${n}`" class="blank-row"><td>{{ (quote?.items.length ?? 0) + n }}</td><td /><td /><td /><td /><td /><td /></tr>
+            </tbody>
+            <tfoot>
+              <tr><td colspan="5" style="text-align:right"><b>合计（含税）</b></td><td class="num"><b>{{ moneyFen(quote?.totalFen ?? 0) }}</b></td><td /></tr>
+              <tr><td colspan="7" style="text-align:left">人民币大写：<b>{{ rmbUpper(quote?.totalFen ?? 0) }}</b></td></tr>
+            </tfoot>
+          </table>
+          <p class="quote-terms">
+            说明：1. 报价按上述检测项目与数量计算，样品数量或项目变更时另行补充报价；2. 报价含检测费、报告编制费，不含加急、分包及差旅费用；
+            3. 报告交付方式以上述约定为准；4. 本报价单有效期 30 天。
+          </p>
+          <div class="handover-sign">
+            <div>报价人（业务员）：<span class="sign-line" /></div>
+            <div>委托单位确认（盖章）：<span class="sign-line" /></div>
+            <div>日期：<span class="sign-line short" /></div>
+          </div>
+        </article>
       </main>
     </template>
   </div>
@@ -232,6 +273,7 @@ const TABS = [
   { key: 'entrust', label: '委托书' },
   { key: 'labels', label: '样品标签' },
   { key: 'handover', label: '交接单' },
+  { key: 'quote', label: '报价单' },
   { key: 'biz', label: '商务信息' },
 ] as const;
 type TabKey = typeof TABS[number]['key'];
@@ -242,8 +284,33 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const saveMsg = ref('');
-const tab = ref<TabKey>('entrust');
+const tab = ref<TabKey>((TABS.find((t) => t.key === route.query.tab)?.key ?? 'entrust') as TabKey);
 const d = ref<EntrustDetail | null>(null);
+const quote = ref<import('./lims-api').QuoteSheet | null>(null);
+const quoteDate = new Date().toISOString().slice(0, 10);
+const moneyFen = (fen: number) => (Math.round(fen) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** 人民币大写：财务对账认大写，不认小写 */
+function rmbUpper(fen: number): string {
+  const n = Math.round(fen);
+  if (!n) return '零元整';
+  const digits = '零壹贰叁肆伍陆柒捌玖'; const units = ['', '拾', '佰', '仟']; const bigUnits = ['', '万', '亿'];
+  const intPart = Math.floor(n / 100); const jiao = Math.floor((n % 100) / 10); const fenPart = n % 10;
+  let out = '';
+  const str = String(intPart);
+  let zero = false;
+  for (let i = 0; i < str.length; i += 1) {
+    const digit = Number(str[i]); const pos = str.length - 1 - i; const group = Math.floor(pos / 4); const idx = pos % 4;
+    if (!digit) { zero = true; } else {
+      if (zero && out) out += '零';
+      out += digits[digit] + units[idx]; zero = false;
+    }
+    if (idx === 0 && group > 0 && !zero) out += bigUnits[group];
+  }
+  out = out.replace(/零+$/, '');
+  let res = (out || '零') + '元';
+  if (!jiao && !fenPart) res += '整'; else { if (jiao) res += digits[jiao] + '角'; if (fenPart) res += (!jiao ? '零' : '') + digits[fenPart] + '分'; else res += '整'; }
+  return res;
+}
 const sign = ref<EntrustSignState | null>(null);
 
 const DEFAULT_AGREEMENT = '委托方应保证提供的样品信息真实、样品具有代表性；检测方按现行有效标准和实验室质量体系开展检测，报告仅对来样/采样批次负责。报告一式约定份数，电子报告与纸质报告具有同等效力；对报告有异议应在收到报告之日起 15 个工作日内书面提出。';
@@ -337,6 +404,7 @@ async function load() {
   loading.value = true;
   try {
     d.value = await limsApi.entrustDetail(String(route.params.id));
+    quote.value = await limsApi.quoteOf(String(route.params.id)).catch(() => null);
     // 签署状态单独拉：打印页要能印出"谁签的、什么时候签的、签名长什么样"
     sign.value = await limsApi.entrustSign(String(route.params.id)).catch(() => null);
     Object.assign(form, {
@@ -425,6 +493,9 @@ onMounted(load);
 .form-table th { background: #f1f5f9; width: 110px; text-align: left; font-weight: 700; white-space: nowrap; }
 .line-table th, .line-table td { border: 1px solid #94a3b8; padding: 8px 9px; line-height: 1.5; vertical-align: top; }
 .line-table th { background: #f1f5f9; text-align: center; }
+.quote-line-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.quote-line-table tfoot td { background: #f8fafc; font-size: 12.5px; }
+.quote-terms { margin: 12px 0 0; font-size: 11.5px; color: #475569; line-height: 1.8; }
 .line-table td:first-child, .line-table td:nth-child(5) { text-align: center; }
 .muted { color: #64748b; font-size: 11.5px; }
 .money { font-weight: 700; color: #b91c1c; }

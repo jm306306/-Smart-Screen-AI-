@@ -244,7 +244,7 @@ const canOpenPlatform = computed(() => !limsStandalone && boot.value?.user.role 
   <div class="lims-shell">
     <aside ref="side" class="ad-side">
       <div class="brand">
-        <span class="brand-mark" />
+        <img class="brand-logo" src="/lims/mark.png" alt="屏智 LIMS" />
         <div>
           <b>屏智 LIMS</b>
           <small>实验室信息管理系统</small>
@@ -386,6 +386,7 @@ const canOpenPlatform = computed(() => !limsStandalone && boot.value?.user.role 
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 16px; }
 .brand-mark { width: 24px; height: 24px; transform: rotate(45deg); border: 1px solid #39d6f6; box-shadow: 0 0 12px rgba(57, 214, 246, 0.4); }
+.brand-logo { width: 38px; height: 38px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,.35)); }
 .brand b { display: block; font-size: 17px; color: #eaf7ff; letter-spacing: 1px; }
 .brand small { font-size: 10px; color: #7d9dc4; letter-spacing: 1px; }
 .side-group { margin-top: 12px; }

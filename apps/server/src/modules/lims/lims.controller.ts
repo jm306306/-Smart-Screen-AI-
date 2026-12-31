@@ -204,6 +204,17 @@ export class LimsController {
     return this.lims.entrustDetail(id);
   }
 
+  /** 报价明细：项目 × 单价 × 数量，总额回写委托金额 */
+  @Get('entrusts/:id/quote')
+  quoteOf(@Param('id') id: string) {
+    return this.lims.quoteOf(id);
+  }
+
+  @Put('entrusts/:id/quote')
+  saveQuote(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.saveQuote(id, body, this.who(req));
+  }
+
   /** 委托商务信息/约定条款更新；检测状态不走这里 */
   @Patch('entrusts/:id')
   updateEntrust(@Param('id') id: string, @Body() body: any, @Req() req: any) {
@@ -441,6 +452,22 @@ export class LimsController {
   @Post('qc')
   createQc(@Body() body: any, @Req() req: any) {
     return this.lims.createQc(body, this.who(req));
+  }
+
+  // ── QC 实物样：与母样关联的质控实物档案，质控记录引用它，报告快照带编号 ──
+  @Get('qc/samples')
+  qcSamples(@Query() q: Record<string, string | undefined>) {
+    return this.lims.listQcSamples({ entrustId: q.entrustId, status: q.status, keyword: q.keyword, limit: Number(q.limit) || undefined });
+  }
+
+  @Post('qc/samples')
+  createQcSample(@Body() body: any, @Req() req: any) {
+    return this.lims.createQcSample(body, this.who(req));
+  }
+
+  @Post('qc/samples/:id/void')
+  voidQcSample(@Param('id') id: string, @Body() body: any, @Req() req: any) {
+    return this.lims.voidQcSample(id, body, this.who(req));
   }
 
   // ── 标准曲线 ────────────────────────────────────────────────

@@ -15,10 +15,11 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow, type TaskInstrument, type TaskResources, type TaskAssigneeSuggestionResult } from './lims-api';
+import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type QcSampleRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow, type TaskInstrument, type TaskResources, type TaskAssigneeSuggestionResult } from './lims-api';
 import AdminLimsEntrustSign from './AdminLimsEntrustSign.vue';
 import AdminLimsEntrustReview from './AdminLimsEntrustReview.vue';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
+import ChartBase from '@/components/charts/ChartBase.vue';
 import AdminLimsSampleDocs from './AdminLimsSampleDocs.vue';
 
 type Tab = 'dashboard' | 'entrusts' | 'samples' | 'tasks' | 'reports' | 'audit';
@@ -87,6 +88,75 @@ const taskLoadingMore = ref(false);
 const reports = ref<ReportRow[]>([]);
 const samples = ref<import('./lims-api').SampleRow[]>([]);
 const dashboard = ref<import('./lims-api').LimsDashboard | null>(null);
+
+/* ── 工作台：指标分组（同色系按业务阶段分组，不再 19 张一模一样的白卡） ── */
+type DashTone = 'blue' | 'cyan' | 'amber' | 'violet' | 'green' | 'red';
+const dashGroups: Array<{ title: string; hint: string; items: Array<{ key: string; label: string; tone: DashTone }> }> = [
+  { title: '委托与样品', hint: '受理 → 接样', items: [
+    { key: 'entrusts', label: '委托单', tone: 'blue' }, { key: 'samples', label: '样品总量', tone: 'cyan' }, { key: 'receivedSamples', label: '待入库样品', tone: 'amber' } ] },
+  { title: '检测与报告', hint: '录入 → 质控 → 三级签名', items: [
+    { key: 'testingTasks', label: '待录入任务', tone: 'violet' }, { key: 'signingTasks', label: '待签任务', tone: 'amber' }, { key: 'approvedReports', label: '已签发报告', tone: 'green' },
+    { key: 'failedTasks', label: '原始超标项目', tone: 'red' }, { key: 'retesting', label: '复检处理中', tone: 'amber' }, { key: 'retested', label: '复检已确认', tone: 'green' } ] },
+  { title: '报告交付', hint: '电子交付 / 客户签收', items: [
+    { key: 'deliveryOpen', label: '待交付或链接过期', tone: 'amber' }, { key: 'deliveryWaiting', label: '待客户签收', tone: 'blue' }, { key: 'deliveryReceived', label: '客户已签收', tone: 'green' } ] },
+  { title: '留样管理', hint: '留样 → 到期 → 处置', items: [
+    { key: 'retentionPending', label: '留样待审批', tone: 'amber' }, { key: 'retentionActive', label: '留样中（含临期）', tone: 'blue' }, { key: 'retentionSoon', label: '7 天内到期', tone: 'amber' }, { key: 'retentionDue', label: '留样到期待处理', tone: 'red' } ] },
+  { title: '现场采样', hint: '派工 → 接单 → 完成', items: [
+    { key: 'jobsDispatched', label: '待接单派工', tone: 'amber' }, { key: 'jobsAccepted', label: '现场在办', tone: 'cyan' }, { key: 'jobsDoneToday', label: '今日完成派工', tone: 'green' } ] },
+];
+const dashHint: Record<string, string> = { signingTasks: '待校核 / 审核 / 批准', deliveryOpen: '需重发或延长链接', retentionSoon: '临期提醒' };
+const CHART_PALETTE = ['#2e93c2', '#129874', '#e7992d', '#7c5cd6', '#d25959', '#38a3a5', '#c56ca8', '#6b8ea3'];
+const chartBase = () => ({
+  color: CHART_PALETTE,
+  textStyle: { fontFamily: 'inherit', color: '#506981' },
+  grid: { left: 8, right: 12, top: 36, bottom: 8, containLabel: true },
+  tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+});
+const trendOption = computed(() => {
+  const t = dashboard.value?.trend; if (!t) return {};
+  return { ...chartBase(), legend: { top: 4, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: '#506981', fontSize: 12 } },
+    xAxis: { type: 'category', data: t.days, axisLine: { lineStyle: { color: '#d8e4ee' } }, axisLabel: { color: '#506981' } },
+    yAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#e6eef5' } }, axisLabel: { color: '#7c8ea0' } },
+    series: [
+      { name: '委托受理', type: 'bar', barMaxWidth: 18, itemStyle: { borderRadius: [4, 4, 0, 0], color: '#2e93c2' }, data: t.entrusts },
+      { name: '报告签发', type: 'line', smooth: true, symbolSize: 6, lineStyle: { width: 2, color: '#129874' }, itemStyle: { color: '#129874' }, areaStyle: { color: 'rgba(18,152,116,.08)' }, data: t.reports },
+    ] };
+});
+const categoryOption = computed(() => {
+  const rows = (dashboard.value?.categories ?? []).filter((c) => c.count > 0);
+  if (!rows.length) return { title: { text: '暂无样品', left: 'center', top: 'middle', textStyle: { color: '#9aaeba', fontSize: 13, fontWeight: 'normal' } } };
+  return { ...chartBase(), tooltip: { trigger: 'item', formatter: '{b}：{c} 个（{d}%）' },
+    legend: { orient: 'vertical', right: 0, top: 'middle', itemWidth: 10, itemHeight: 10, textStyle: { color: '#506981', fontSize: 12 } },
+    series: [{ type: 'pie', radius: ['48%', '72%'], center: ['36%', '50%'], avoidLabelOverlap: true,
+      itemStyle: { borderColor: '#fff', borderWidth: 2 }, label: { show: false }, emphasis: { label: { show: true, fontSize: 14, fontWeight: 600, color: '#102f49', formatter: '{b}\n{c} 个' } },
+      data: rows.map((c) => ({ name: c.name, value: c.count })) }] };
+});
+const workloadOption = computed(() => {
+  const rows = dashboard.value?.workload ?? [];
+  return { ...chartBase(), legend: { top: 4, right: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: '#506981', fontSize: 12 } },
+    xAxis: { type: 'value', minInterval: 1, splitLine: { lineStyle: { color: '#e6eef5' } }, axisLabel: { color: '#7c8ea0' } },
+    yAxis: { type: 'category', data: rows.map((r) => r.name), axisLine: { lineStyle: { color: '#d8e4ee' } }, axisLabel: { color: '#506981' } },
+    series: [
+      { name: '待录入', type: 'bar', stack: 'w', barMaxWidth: 18, itemStyle: { color: '#7c5cd6' }, data: rows.map((r) => r.pending) },
+      { name: '进行中', type: 'bar', stack: 'w', itemStyle: { color: '#2e93c2' }, data: rows.map((r) => r.inProgress) },
+      { name: '已批准', type: 'bar', stack: 'w', itemStyle: { color: '#129874', borderRadius: [0, 4, 4, 0] }, data: rows.map((r) => r.done) },
+    ] };
+});
+const qcOption = computed(() => {
+  const q = dashboard.value?.qc ?? { total: 0, pass: 0, fail: 0 };
+  const rate = q.total ? Math.round((q.pass / q.total) * 1000) / 10 : 0;
+  return { ...chartBase(), tooltip: { show: false },
+    title: { text: `质控通过率 ${rate}%`, left: 'center', top: 6, textStyle: { color: '#506981', fontSize: 12, fontWeight: 'normal' } },
+    series: [{ type: 'pie', radius: ['56%', '74%'], center: ['50%', '58%'], label: { show: false }, silent: true,
+      itemStyle: { borderColor: '#fff', borderWidth: 2 },
+      data: [{ value: q.pass, name: '通过', itemStyle: { color: '#129874' } }, { value: q.fail, name: '未通过', itemStyle: { color: '#d25959' } }] }] };
+});
+const stageOption = computed(() => {
+  const rows = dashboard.value?.stages ?? [];
+  return { ...chartBase(), grid: { left: 8, right: 30, top: 10, bottom: 8, containLabel: true }, tooltip: { show: false },
+    xAxis: { type: 'value', show: false }, yAxis: { type: 'category', data: rows.map((r) => r.label), axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: '#506981', fontSize: 12 } },
+    series: [{ type: 'bar', barMaxWidth: 14, itemStyle: { borderRadius: [0, 4, 4, 0], color: '#2e93c2' }, label: { show: true, position: 'right', color: '#506981', fontSize: 12 }, data: rows.map((r) => r.count) }] };
+});
 const reportLabels = ref<Record<string, string>>({ draft: '待校核', checked: '待审核', reviewed: '待批准', approved: '已签发', void: '已作废' });
 const auditRows = ref<AuditRow[]>([]);
 const auditVerify = ref<{ ok: boolean; total: number; brokenAt: string | null; brokenIndex: number } | null>(null);
@@ -228,6 +298,56 @@ async function selectEntrust(id: string) {
   finally { detailLoading.value = false; }
   nextTick(() => document.querySelector('.detail-panel')?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
 }
+
+/* ── 报价明细（商务页签）：金额一律按"分"整数传输，前端只做元↔分换算 ── */
+type QuoteRowEdit = { itemId: string | null; name: string; unit: string; price: number; qty: number; note: string };
+const quote = ref<import('./lims-api').QuoteSheet | null>(null);
+const quoteRows = ref<QuoteRowEdit[]>([]);
+const quoteLoading = ref(false);
+const quoteSaving = ref(false);
+const quoteLocked = computed(() => ['pending_client', 'pending_lab', 'signed'].includes(entrustDetail.value?.entrust.signStatus ?? 'none'));
+const yuan = (fen: number) => (Math.round(fen) / 100).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function paidLabel(p?: string) { return p === 'paid' ? '已结清' : p === 'partial' ? '部分收款' : '未收款'; }
+async function loadQuote(id: string) {
+  quoteLoading.value = true;
+  try {
+    quote.value = await limsApi.quoteOf(id);
+    quoteRows.value = quote.value.items.map((it) => ({ itemId: it.itemId ?? null, name: it.name, unit: it.unit ?? '', price: it.priceFen / 100, qty: it.qty, note: it.note ?? '' }));
+  } catch { quote.value = null; quoteRows.value = []; }
+  finally { quoteLoading.value = false; }
+}
+function addQuoteRow() { quoteRows.value.push({ itemId: null, name: '', unit: '项', price: 0, qty: 1, note: '' }); }
+/** 从检测项生成：按样品去重每个项目一行，数量 = 该项目的任务数；已有明细不覆盖 */
+function quoteFromTasks() {
+  const tasks = entrustDetail.value?.tasks ?? [];
+  const counter = new Map<string, { itemId: string; name: string; unit: string; qty: number }>();
+  for (const t of tasks as Array<{ itemId?: string; itemName?: string; unit?: string }>) {
+    const key = t.itemId || t.itemName || '';
+    if (!key) continue;
+    const cur = counter.get(key) ?? { itemId: t.itemId ?? '', name: t.itemName ?? '', unit: t.unit ?? '项', qty: 0 };
+    cur.qty += 1; counter.set(key, cur);
+  }
+  for (const [key, v] of counter) {
+    if (quoteRows.value.some((r) => (r.itemId || r.name) === key)) continue;
+    quoteRows.value.push({ itemId: v.itemId || null, name: v.name, unit: v.unit, price: 0, qty: v.qty, note: '' });
+  }
+  if (!counter.size) error.value = '该委托单还没有检测项，先在"检测项"页签添加';
+}
+async function saveQuote() {
+  const id = selectedEntrustId.value; if (!id) return;
+  const rows = quoteRows.value.filter((r) => r.name.trim());
+  if (!rows.length) { error.value = '报价至少要有一行有效明细'; return; }
+  quoteSaving.value = true;
+  try {
+    quote.value = await limsApi.saveQuote(id, rows.map((r) => ({ itemId: r.itemId, name: r.name.trim(), unit: r.unit.trim() || null, priceFen: Math.round((Number(r.price) || 0) * 100), qty: Number(r.qty) || 1, note: r.note.trim() || null })));
+    quoteRows.value = quote.value.items.map((it) => ({ itemId: it.itemId ?? null, name: it.name, unit: it.unit ?? '', price: it.priceFen / 100, qty: it.qty, note: it.note ?? '' }));
+    await reloadDetail(); await load();
+    error.value = ''; say(`报价已保存，委托金额更新为 ¥${yuan(quote.value.totalFen)}`);
+  } catch (e) { error.value = (e as Error).message; }
+  finally { quoteSaving.value = false; }
+}
+watch([entrustDetailTab, selectedEntrustId], ([tab, id]) => { if (tab === 'commerce' && id && !quote.value) loadQuote(String(id)); }, { immediate: true });
+watch(selectedEntrustId, () => { quote.value = null; quoteRows.value = []; });
 
 async function reloadDetail() {
   if (!selectedEntrustId.value) return;
@@ -416,6 +536,10 @@ const qc = reactive({
     { label: '高', base: '', spiked: '', added: '' },
   ] as QcLevel[],
   result: null as { verdict: 'pass' | 'fail'; reason: string; metric: number } | null,
+  // QC 实物样：质控记录必须能指到一瓶真实存在的样（编号、母样、浓度），评审要看
+  entrustId: '', itemId: '', samples: [] as QcSampleRow[], sampleId: '', sampleLoading: false,
+  sampleCreate: false, sampleParent: '', sampleConc: '', sampleUnit: '', sampleSaving: false,
+  parentSamples: [] as Array<{ id: string; code: string; name: string }>,
 });
 const qcKindHint = computed(() => QC_KINDS.find((k) => k.key === qc.kind)?.hint ?? '');
 const qcCurveEq = computed(() => {
@@ -455,6 +579,10 @@ function openQc(t: TaskRow) {
   qc.error = '';
   qc.rows = [];
   qc.curves = [];
+  qc.entrustId = t.entrustId; qc.itemId = t.itemId; qc.sampleId = ''; qc.samples = []; qc.sampleCreate = false; qc.sampleParent = ''; qc.sampleConc = ''; qc.sampleUnit = t.unit || '';
+  loadQcSamples();
+  qc.parentSamples = [];
+  limsApi.entrustDetail(t.entrustId).then((d) => { if (qc.entrustId === t.entrustId) qc.parentSamples = d.samples.map((x) => ({ id: x.id, code: x.code, name: x.name })); }).catch(() => { /* 母样列表只影响可选项 */ });
   limsApi.qc({ taskId: t.id }).then((r) => { qc.rows = r.rows; }).catch(() => { /* 读历史失败不影响录新的 */ });
   // 标准曲线直接引用曲线库：r 与方程都从库里带，避免手抄错一位小数点
   if (can('lims:curve')) limsCurveApi.list({ itemId: t.itemId, status: 'active' }).then((r) => {
@@ -495,7 +623,7 @@ async function submitQc() {
       data = qc.form.curveId ? { curveId: qc.form.curveId } : { r: numOr(qc.form.r, '相关系数 r') };
     }
     qc.saving = true;
-    const res = await limsApi.createQc({ taskId: qc.taskId, kind: qc.kind, data });
+    const res = await limsApi.createQc({ taskId: qc.taskId, kind: qc.kind, data, qcSampleId: qc.sampleId || undefined });
     qc.result = res.reviewState ? null : { verdict: res.verdict, reason: res.reason, metric: res.metric };
     qc.rows = (await limsApi.qc({ taskId: qc.taskId })).rows;
     await loadQcMap();
@@ -505,6 +633,28 @@ async function submitQc() {
   } finally {
     qc.saving = false;
   }
+}
+
+/** 当前委托下"已制备、未使用"且类型一致的 QC 实物样；列表随质控类型联动过滤 */
+async function loadQcSamples() {
+  if (!qc.entrustId) return;
+  qc.sampleLoading = true;
+  try { qc.samples = (await limsApi.qcSamples({ entrustId: qc.entrustId })).rows.filter((r) => r.status === 'prepared'); }
+  catch { qc.samples = []; }
+  finally { qc.sampleLoading = false; }
+}
+const qcSampleOptions = computed(() => qc.samples.filter((r) => r.kind === qc.kind && (!r.itemId || !qc.itemId || r.itemId === qc.itemId)));
+watch(() => qc.kind, () => { if (!qcSampleOptions.value.some((r) => r.id === qc.sampleId)) qc.sampleId = ''; });
+async function createQcSampleInline() {
+  if (!qc.entrustId) return;
+  qc.sampleSaving = true;
+  try {
+    const row = await limsApi.createQcSample({ entrustId: qc.entrustId, kind: qc.kind, parentSampleId: qc.sampleParent || null, itemId: qc.itemId || null, concentration: qc.sampleConc.trim() || undefined, unit: qc.sampleUnit.trim() || undefined });
+    await loadQcSamples();
+    qc.sampleId = row.id; qc.sampleCreate = false; qc.sampleConc = '';
+    say(`已制备 QC 实物样 ${row.code}，本次质控将引用它`);
+  } catch (e: any) { qc.error = e?.message ?? '制备 QC 实物样失败'; }
+  finally { qc.sampleSaving = false; }
 }
 
 // ── 结果录入：曲线反算 ─────────────────────────────────────
@@ -1442,28 +1592,42 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
       <span v-if="me.role === 'lab'" class="scope-chip sm">{{ me.name }} · 实验室账号（仅检测域）</span>
     </div>
 
-    <!-- 任务单 -->
+    <!-- 工作台：分组指标卡 + 四张图表 + 业务路径 + 最近操作 -->
     <template v-if="tab === 'dashboard'">
-      <div v-if="dashboard" class="dash-grid">
-        <div v-for="item in [
-          ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待入库样品', 'amber'],
-          ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '原始超标项目', 'red'], ['retesting','复检处理中','amber'], ['retested','复检已确认','green'],
-          ['deliveryOpen','待交付或链接过期','amber'], ['deliveryWaiting','待客户签收','blue'], ['deliveryReceived','客户已签收','green'],
-          ['retentionPending','留样待审批','amber'], ['retentionActive','留样中（含临期）','blue'], ['retentionSoon','7 天内到期','amber'], ['retentionDue','留样到期待处理','red'],
-          ['jobsDispatched', '待接单派工', 'amber'], ['jobsAccepted', '现场在办', 'cyan'], ['jobsDoneToday', '今日完成派工', 'green']
-        ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
-          <span>{{ item[1] }}</span><b>{{ dashboard.kpi[item[0]] ?? 0 }}</b>
-        </div>
+      <div v-if="dashboard" class="dash-groups">
+        <section v-for="g in dashGroups" :key="g.title" class="dash-group">
+          <div class="dash-group-title"><b>{{ g.title }}</b><span class="muted">{{ g.hint }}</span></div>
+          <div class="dash-grid">
+            <div v-for="item in g.items" :key="item.key" class="dash-card" :class="`tone-${item.tone}`">
+              <span>{{ item.label }}</span>
+              <b>{{ dashboard.kpi[item.key] ?? 0 }}</b>
+              <small v-if="dashHint[item.key]">{{ dashHint[item.key] }}</small>
+            </div>
+          </div>
+        </section>
+      </div>
+      <div v-if="dashboard" class="dash-charts">
+        <section class="panel-card chart-card"><header><b>近 14 天受理与签发</b><span class="muted">委托受理 / 报告签发</span></header>
+          <div class="chart-box"><ChartBase :option="trendOption" /></div>
+        </section>
+        <section class="panel-card chart-card"><header><b>样品类别分布</b><span class="muted">按样品类别统计</span></header>
+          <div class="chart-box"><ChartBase :option="categoryOption" /></div>
+        </section>
+      </div>
+      <div v-if="dashboard" class="dash-charts">
+        <section class="panel-card chart-card"><header><b>检测员任务负载</b><span class="muted">待录入 / 进行中 / 已批准</span></header>
+          <div class="chart-box"><ChartBase :option="workloadOption" /></div>
+        </section>
+        <section class="panel-card chart-card"><header><b>质控与检测状态</b><span class="muted">质控通过率 · 任务状态分布</span></header>
+          <div class="chart-box half"><ChartBase :option="qcOption" /><ChartBase :option="stageOption" /></div>
+        </section>
       </div>
       <div v-if="dashboard" class="dash-columns">
         <section class="panel-card"><header><b>业务流程</b><span class="muted">实验室业务路径</span></header>
           <div class="workflow"><div v-for="(w, i) in dashboard.workflow" :key="w.key" class="workflow-step"><i>{{ i + 1 }}</i><div><b>{{ w.label }}</b><small>{{ w.description }}</small></div><span v-if="i < dashboard.workflow.length - 1">→</span></div></div>
         </section>
-        <section class="panel-card"><header><b>检测状态</b><span class="muted">检测项分布</span></header>
-          <div class="stage-list"><div v-for="s in dashboard.stages" :key="s.status"><span>{{ s.label }}</span><b>{{ s.count }}</b></div></div>
-        </section>
+        <section class="panel-card recent-card"><header><b>最近操作</b><span class="muted">审计链最新记录</span></header><div v-for="r in dashboard.recent" :key="`${r.entityId}-${r.createdAt}`" class="recent-row"><span class="mono">{{ r.createdAt }}</span><b>{{ actionLabel(r.action) }}</b><span>{{ r.actor }}</span></div></section>
       </div>
-      <section v-if="dashboard" class="panel-card recent-card"><header><b>最近操作</b><span class="muted">审计链最新记录</span></header><div v-for="r in dashboard.recent" :key="`${r.entityId}-${r.createdAt}`" class="recent-row"><span class="mono">{{ r.createdAt }}</span><b>{{ actionLabel(r.action) }}</b><span>{{ r.actor }}</span></div></section>
     </template>
 
     <!-- 任务单：左树 + 主列表 + 选中行明细页签（经典 LIMS 工作台布局） -->
@@ -1538,7 +1702,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
                 <span v-if="selectedEntrust.failCount" class="st-alarm">超标 {{ selectedEntrust.failCount }} 项</span>
               </div>
               <div class="detail-ops">
-                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">委托书 / 标签 / 交接单</a>
+                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">委托书 / 标签 / 交接单 / 报价单</a>
                 <button class="btn mini ghost" @click="selectEntrust(selectedEntrust.id)">收起</button>
               </div>
             </header>
@@ -1625,6 +1789,52 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               </table>
             </div>
 
+            <!-- 商务与单据：联系方式 / 报告交付 / 收款开票 / 分包 / 剩余样品 + 报价明细（总额回写委托金额） -->
+            <div v-else-if="entrustDetailTab === 'commerce'" class="detail-body commerce">
+              <div class="dkv">
+                <div><label>联系人</label><span>{{ entrustDetail?.entrust.contact || '—' }}</span></div>
+                <div><label>联系电话</label><span>{{ entrustDetail?.entrust.phone || '—' }}</span></div>
+                <div><label>电子邮箱</label><span>{{ entrustDetail?.entrust.email || '—' }}</span></div>
+                <div><label>通讯地址</label><span>{{ entrustDetail?.entrust.address || '—' }}</span></div>
+                <div><label>业务员</label><span>{{ entrustDetail?.entrust.salesperson || '—' }}</span></div>
+                <div><label>交期</label><span>{{ entrustDetail?.entrust.dueAt || '—' }}</span></div>
+                <div><label>报告交付</label><span>{{ entrustDetail?.entrust.reportDelivery === 'email' ? '电子邮件' : entrustDetail?.entrust.reportDelivery === 'mail' ? '邮寄' : '自取' }}<template v-if="entrustDetail?.entrust.reportDelivery === 'pickup'"> · {{ entrustDetail?.entrust.reportCopies ?? 1 }} 份</template></span></div>
+                <div><label>发票抬头</label><span>{{ entrustDetail?.entrust.invoiceTitle || '—' }}<small v-if="entrustDetail?.entrust.taxNo"> {{ entrustDetail.entrust.taxNo }}</small></span></div>
+                <div><label>收款状态</label><span>{{ paidLabel(entrustDetail?.entrust.paidStatus) }}</span></div>
+                <div><label>开票状态</label><span>{{ entrustDetail?.entrust.invoiceStatus === 'issued' ? '已开票' : '未开票' }}</span></div>
+                <div><label>分包</label><span>{{ entrustDetail?.entrust.subcontract === 'full' ? '全部分包' : entrustDetail?.entrust.subcontract === 'partial' ? '部分分包' : '不分包' }}<template v-if="entrustDetail?.entrust.subcontractOrg"> · {{ entrustDetail.entrust.subcontractOrg }}</template></span></div>
+                <div><label>剩余样品</label><span>{{ entrustDetail?.entrust.residualSample === 'return' ? '退还客户' : entrustDetail?.entrust.residualSample === 'storage' ? '留存' : '销毁' }}<template v-if="entrustDetail?.entrust.preservation"> · {{ entrustDetail.entrust.preservation }}</template></span></div>
+              </div>
+
+              <div class="quote-head">
+                <div><b>报价明细</b> <a class="link" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print?tab=quote`" target="_blank" rel="noopener">打印报价单</a><span class="muted">按"项目 × 单价 × 数量"明细合计，保存后回写委托金额；委托进入签署后锁定</span></div>
+                <div class="quote-actions">
+                  <span v-if="quote" class="quote-total">合计 <b>¥{{ yuan(quote.totalFen) }}</b></span>
+                  <button class="btn" :disabled="quoteLocked" @click="quoteFromTasks">从检测项生成</button>
+                  <button class="btn" :disabled="quoteLocked" @click="addQuoteRow">＋ 加一行</button>
+                  <button class="btn primary" :disabled="quoteLocked || quoteSaving" @click="saveQuote">{{ quoteSaving ? '保存中…' : '保存报价' }}</button>
+                </div>
+              </div>
+              <div v-if="quoteLocked" class="quote-locked">该委托单已进入签署流程，报价已锁定；如需修改请先作废签署。</div>
+              <table class="tbl quote-tbl">
+                <thead><tr><th style="width:44px">#</th><th>项目 / 费用名称</th><th style="width:100px">单位</th><th style="width:160px">单价（元）</th><th style="width:120px">数量</th><th style="width:140px">小计（元）</th><th>备注</th><th style="width:60px"></th></tr></thead>
+                <tbody>
+                  <tr v-for="(row, i) in quoteRows" :key="i">
+                    <td class="muted">{{ i + 1 }}</td>
+                    <td><input v-model="row.name" class="inp" :disabled="quoteLocked" placeholder="检测项目或费用名称" /></td>
+                    <td><input v-model="row.unit" class="inp" :disabled="quoteLocked" placeholder="项 / 个 / 样" /></td>
+                    <td><input v-model.number="row.price" type="number" min="0" step="0.01" class="inp" :disabled="quoteLocked" /></td>
+                    <td><input v-model.number="row.qty" type="number" min="0.01" step="1" class="inp" :disabled="quoteLocked" /></td>
+                    <td class="mono">¥{{ yuan(Math.round((Number(row.price) || 0) * 100) * (Number(row.qty) || 0)) }}</td>
+                    <td><input v-model="row.note" class="inp" :disabled="quoteLocked" placeholder="可选" /></td>
+                    <td><button class="link danger" :disabled="quoteLocked" @click="quoteRows.splice(i, 1)">删除</button></td>
+                  </tr>
+                  <tr v-if="!quoteRows.length"><td colspan="8" class="empty">还没有报价明细，点"从检测项生成"或"＋ 加一行"</td></tr>
+                </tbody>
+                <tfoot v-if="quoteRows.length"><tr><td colspan="5" class="muted">共 {{ quoteRows.length }} 项</td><td class="mono">¥{{ yuan(quoteRows.reduce((a, r) => a + Math.round((Number(r.price) || 0) * 100) * (Number(r.qty) || 0), 0)) }}</td><td colspan="2" /></tr></tfoot>
+              </table>
+            </div>
+
             <div v-else-if="entrustDetailTab === 'review'" class="detail-body">
               <AdminLimsEntrustReview :entrust-id="selectedEntrust.id" :entrust="entrustDetail?.entrust ?? {}" :can-review="can('lims:entrust:review')" :can-decide="can('lims:entrust:review:decide')" :my-name="me.name" @changed="load()" @notify="say" />
             </div>
@@ -1641,7 +1851,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               <div><label>已出报告</label><span class="mono">{{ selectedEntrust.reportNo || '未出具' }}</span></div>
               <div><label>报告状态</label><span>{{ selectedEntrust.reportStatus ? (reportLabels[selectedEntrust.reportStatus] || selectedEntrust.reportStatus) : '—' }}</span></div>
               <div class="wide detail-links">
-                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">打印委托书 / 样品标签 / 交接单</a>
+                <a class="btn mini ghost" :href="`#/admin/lims/entrusts/${selectedEntrust.id}/print`" target="_blank" rel="noopener">打印委托书 / 样品标签 / 交接单 / 报价单</a>
                 <a class="btn mini ghost" href="#/admin/lims/reports">去报告管理</a>
                 <a class="btn mini ghost" href="#" @click.prevent="gotoTasks(selectedEntrust.id, selectedEntrust.no)">在检测任务中打开</a>
               </div>
@@ -2045,6 +2255,26 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               @click="qc.kind = k.key; qc.result = null; qc.error = ''">{{ k.label }}</button>
           </div>
           <div class="hint-line">{{ qcKindHint }}</div>
+          <div class="qc-sample-pick">
+            <label class="field grow"><span>关联 QC 实物样{{ qc.sampleId ? '' : '（可选，评审建议填写）' }}</span>
+              <select v-model="qc.sampleId" class="inp" :disabled="qc.sampleLoading">
+                <option value="">{{ qc.sampleLoading ? '加载中…' : '不关联实物样' }}</option>
+                <option v-for="r in qcSampleOptions" :key="r.id" :value="r.id">{{ r.code }} · {{ r.kindLabel }}<template v-if="r.parentCode"> · 母样 {{ r.parentCode }}</template><template v-if="r.concentration"> · {{ r.concentration }}{{ r.unit ?? '' }}</template></option>
+              </select>
+            </label>
+            <button v-if="!qcSampleOptions.length" class="btn mini" type="button" @click="qc.sampleCreate = !qc.sampleCreate">{{ qc.sampleCreate ? '收起' : '＋ 现场制备一个' }}</button>
+          </div>
+          <div v-if="qc.sampleCreate && !qcSampleOptions.length" class="qc-sample-pick">
+            <label class="field"><span>母样</span>
+              <select v-model="qc.sampleParent" class="inp">
+                <option value="">无母样（空白 / 标样）</option>
+                <option v-for="ps in qc.parentSamples" :key="ps.id" :value="ps.id">{{ ps.code }} · {{ ps.name }}</option>
+              </select>
+            </label>
+            <label class="field"><span>浓度 / 含量</span><input v-model="qc.sampleConc" class="inp" placeholder="例如 1.00" /></label>
+            <label class="field" style="max-width:90px"><span>单位</span><input v-model="qc.sampleUnit" class="inp" placeholder="mg/L" /></label>
+            <button class="btn mini primary" :disabled="qc.sampleSaving" @click="createQcSampleInline">{{ qc.sampleSaving ? '制备中…' : '制备并关联' }}</button>
+          </div>
           <div class="qc-form">
             <label v-if="qc.kind === 'blank'" class="field"><span>空白样测定值</span>
               <input v-model="qc.form.value" class="inp" type="number" placeholder="例如 0.5" /></label>
@@ -2092,6 +2322,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               <strong v-if="r.reviewState">{{ r.reviewState==='pending'?'待复核':r.reviewState==='returned'?'已退回':'复核通过' }}</strong>
               <span class="badge" :class="r.verdict === 'pass' ? 'st-ok' : 'st-alarm'">{{ r.verdict === 'pass' ? '通过' : '未通过' }}</span>
               <span class="sm">{{ r.kindLabel }}</span>
+              <span v-if="r.qcSampleCode" class="sm mono">{{ r.qcSampleCode }}</span>
               <span class="sm dim grow">{{ r.reason }} · {{ r.createdBy }}</span>
               <div v-if="r.previousId" class="qc-comparison">
                 <span>上次指标 {{ qc.rows.find(x=>x.id===r.previousId)?.metric ?? '详见历史' }} → 本次 {{ r.metric }}</span>
@@ -2308,6 +2539,23 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               <p v-if="rpt.data.snapshot.env?.failToday" class="p-env-note">
                 当日共 {{ rpt.data.snapshot.env!.failToday }} 次温湿度越限，已按偏差处理留痕；如影响结果有效性，按合同约定复测。
               </p>
+            </div>
+
+            <div v-if="rpt.data.snapshot.qcSamples?.length" class="p-env">
+              <b>质控实物样（{{ rpt.data.snapshot.qcSamples.length }} 个，生成报告时已冻结）</b>
+              <table class="p-table p-env-table">
+                <thead><tr><th>实物样编号</th><th>类型</th><th>浓度 / 含量</th><th>母样编号</th><th>检测项目</th><th>质控判定</th></tr></thead>
+                <tbody>
+                  <tr v-for="q in rpt.data.snapshot.qcSamples" :key="q.code">
+                    <td class="mono">{{ q.code }}</td>
+                    <td>{{ q.kindLabel }}</td>
+                    <td>{{ q.concentration ? `${q.concentration}${q.unit ?? ''}` : '—' }}</td>
+                    <td>{{ q.parentCode || '—' }}</td>
+                    <td>{{ q.itemName || '—' }}</td>
+                    <td :class="q.verdict === 'fail' ? 'p-fail' : ''">{{ q.verdict === 'pass' ? '通过' : q.verdict === 'fail' ? '未通过' : '未判定' }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
 
             <div v-if="rpt.data.snapshot.attachments?.length" class="p-attach">
@@ -2648,7 +2896,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, #1f8fbf, #43d3b0); }
 .empty { padding: 28px; text-align: center; color: #5f7f98; font-size: 12px; }
 
-.dash-grid { display: grid; grid-template-columns: repeat(7, minmax(100px, 1fr)); gap: 8px; }
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; }
 .dash-card { min-height: 92px; padding: 12px; border-radius: 9px; background: rgba(13, 30, 46, .78); border: 1px solid rgba(48, 88, 120, .5); display: flex; flex-direction: column; gap: 4px; }
 .dash-card span { color: #86a7be; font-size: 11px; }
 .dash-card b { font-size: 26px; color: #edf8ff; font-variant-numeric: tabular-nums; }
@@ -2827,9 +3075,46 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .page .tbl :is(td,th){padding:13px 10px;border-color:#e0e9f1;font-size:13px}
 .page .tbl tr:hover td{background:#f3f9fd}
 .page :is(.filters,.head,.row1,.row2){flex-wrap:wrap}
-.page .dash-card{padding:16px;border-top:3px solid #2e93c2;gap:10px}
-.page .tone-green{border-top-color:#129874}.page .tone-amber{border-top-color:#e7992d}.page .tone-red{border-top-color:#d25959}
-.page .dash-card b{font-size:32px}
+.page .dash-card{padding:14px 16px;border-top:3px solid #2e93c2;gap:6px;border-radius:10px;position:relative;overflow:hidden}
+.page .dash-card::after{content:'';position:absolute;right:-18px;top:-18px;width:64px;height:64px;border-radius:50%;background:currentColor;opacity:.06;pointer-events:none}
+.page .dash-card b{font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}
+.page .dash-card span{font-size:12.5px}
+.page .dash-card small{font-size:11.5px;color:#7c8ea0}
+/* 六种语义色：蓝=流程中、青=样品、紫=待录入、琥珀=待办提醒、绿=完成、红=异常。只用浅底 + 顶部色条，不花哨 */
+.page .dash-card.tone-blue{background:linear-gradient(180deg,#eef6fc,#fff);border-top-color:#2e93c2}.page .dash-card.tone-blue b{color:#1b6fa3}
+.page .dash-card.tone-cyan{background:linear-gradient(180deg,#ecf8f8,#fff);border-top-color:#2aa7a9}.page .dash-card.tone-cyan b{color:#1a7d7f}
+.page .dash-card.tone-violet{background:linear-gradient(180deg,#f2effc,#fff);border-top-color:#7c5cd6}.page .dash-card.tone-violet b{color:#5a3fb3}
+.page .dash-card.tone-green{background:linear-gradient(180deg,#eaf7f2,#fff);border-top-color:#129874}.page .dash-card.tone-green b{color:#0d7a5c}
+.page .dash-card.tone-amber{background:linear-gradient(180deg,#fdf5e8,#fff);border-top-color:#e7992d}.page .dash-card.tone-amber b{color:#a86a10}
+.page .dash-card.tone-red{background:linear-gradient(180deg,#fdeeec,#fff);border-top-color:#d25959}.page .dash-card.tone-red b{color:#a83b3b}
+.dash-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.dash-group{border:1px solid #e0e9f1;border-radius:12px;padding:14px 14px 12px;background:#f8fafc}
+.dash-group-title{display:flex;align-items:baseline;gap:10px;margin:0 2px 10px}
+.dash-group-title b{font-size:14px;color:#102f49}
+.dash-group-title span{font-size:12px}
+.dash-group .dash-grid{gap:8px}
+.page .dash-grid{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.dash-charts{display:grid;grid-template-columns:1.6fr 1fr;gap:12px}
+.chart-box{height:240px;padding:6px 10px 6px 4px}
+.chart-box.half{display:grid;grid-template-columns:1fr 1.3fr;gap:8px;padding-right:14px}
+.chart-box.half>*{min-width:0}
+.chart-card{min-width:0}
+.commerce{display:flex;flex-direction:column;gap:14px}
+.quote-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.quote-head>div:first-child{display:flex;flex-direction:column;gap:2px}
+.quote-head>div:first-child b{font-size:14px;color:#102f49}
+.quote-head .muted{font-size:12px}
+.quote-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.quote-total{font-size:13px;color:#506981;margin-right:6px}
+.quote-total b{color:#0d7a5c;font-size:16px;font-variant-numeric:tabular-nums}
+.quote-locked{padding:10px 14px;border-radius:8px;background:#fdf5e8;border:1px solid #f1dcb4;color:#8a5a0c;font-size:13px}
+.page .quote-tbl{min-width:0}
+.page .quote-tbl input.inp{width:100%;min-width:60px}
+.page .quote-tbl tfoot td{background:#f8fafc;font-weight:600}
+.link.danger{color:#c0392b;font-size:12px}
+.qc-sample-pick{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:8px 0 2px}
+.qc-sample-pick .field{margin:0;min-width:180px}
+@media(max-width:1100px){.dash-charts{grid-template-columns:1fr}}
 .page .panel-card header{border-color:#dae4ed;padding:16px}
 .page .panel-card header b{font-size:16px}
 .page .workflow{grid-template-columns:1fr 1fr;gap:22px}
@@ -2845,7 +3130,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .page .btn{font-size:13px;height:32px}
 .page .tbl .inp{background:#f5faff;color:#143450}
 .page .tbl{min-width:840px}
-@media(max-width:900px){.page .dash-grid,.page .workflow{grid-template-columns:1fr 1fr}}
+@media(max-width:900px){.page .dash-grid,.page .workflow{grid-template-columns:1fr 1fr}.page .dash-card b{font-size:24px}}
 
 /* ── 质控 ── */
 .qc-line{font-size:11px;margin-top:3px;color:#2f8a63}

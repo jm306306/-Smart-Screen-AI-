@@ -49,6 +49,10 @@ export interface LimsMeta {
 
 export interface LimsDashboard {
   kpi: Record<string, number>;
+  trend?: { days: string[]; entrusts: number[]; reports: number[] };
+  categories?: Array<{ id: string; name: string; count: number }>;
+  workload?: Array<{ name: string; total: number; pending: number; inProgress: number; done: number }>;
+  qc?: { total: number; pass: number; fail: number };
   stages: Array<{ status: string; label: string; count: number }>;
   recent: Array<{ entity: string; entityId: string; action: string; actor: string; createdAt: string }>;
   workflow: Array<{ key: string; label: string; description: string }>;
@@ -297,6 +301,8 @@ export interface ReportSnapshot {
   /** 生成报告时冻进快照的原始记录清单（之后再加附件也不会改写已签发报告） */
   attachments?: Array<{ name: string; sha256: string; size: number; createdAt: string }>;
   qc?: { total: number; pass: number; fail: number };
+  /** 质控实物样（生成报告时冻结：编号 / 类型 / 浓度 / 母样 / 判定） */
+  qcSamples?: Array<{ code: string; kind: string; kindLabel: string; concentration?: string | null; unit?: string | null; parentCode?: string | null; itemName?: string | null; verdict?: string | null }>;
   /** 采样现场照片（生成报告时冻结；id 用于回取缩略图，老报告没有 id 只显示清单） */
   samplePhotos?: Array<{ id?: string; sampleId: string; name: string; mime?: string | null; sha256: string; size: number; createdAt: string }>;
   /** 出报告当天的检测环境（各点位最近一条，超标的也如实写入） */
@@ -509,10 +515,26 @@ export const limsApi = {
     ),
   reviewQc: (id:string,decision:'approved'|'returned',note:string) =>
     req(`/api/admin/lims/qc/${id}/review`,{method:'POST',body:JSON.stringify({decision,note})}),
-  createQc: (body: { taskId: string; kind: string; data: Record<string, unknown> }) =>
-    req<{ reviewState?:string; id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; createdAt: string }>(
+  createQc: (body: { taskId: string; kind: string; data: Record<string, unknown>; qcSampleId?: string }) =>
+    req<{ reviewState?:string; id: string; kind: string; metric: number; verdict: 'pass' | 'fail'; reason: string; qcSampleId?: string | null; createdAt: string }>(
       '/api/admin/lims/qc', { method: 'POST', body: JSON.stringify(body) },
     ),
+  // ── QC 实物样：与母样关联的质控实物档案 ──
+  qcSamples: (q: { entrustId?: string; status?: string; keyword?: string } = {}) => {
+    const p = new URLSearchParams();
+    if (q.entrustId) p.set('entrustId', q.entrustId);
+    if (q.status) p.set('status', q.status);
+    if (q.keyword) p.set('keyword', q.keyword);
+    return req<{ rows: QcSampleRow[]; summary: QcSampleSummary }>(`/api/admin/lims/qc/samples${p.toString() ? `?${p}` : ''}`);
+  },
+  createQcSample: (body: { entrustId: string; kind: string; parentSampleId?: string | null; itemId?: string | null; concentration?: string; unit?: string; preparedAt?: string; note?: string }) =>
+    req<QcSampleRow>('/api/admin/lims/qc/samples', { method: 'POST', body: JSON.stringify(body) }),
+  voidQcSample: (id: string, reason: string) =>
+    req<{ id: string; status: 'void'; reason: string }>(`/api/admin/lims/qc/samples/${id}/void`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  // ── 报价明细：项目 × 单价 × 数量，总额回写委托金额 ──
+  quoteOf: (entrustId: string) => req<QuoteSheet>(`/api/admin/lims/entrusts/${entrustId}/quote`),
+  saveQuote: (entrustId: string, items: QuoteItemInput[]) =>
+    req<QuoteSheet>(`/api/admin/lims/entrusts/${entrustId}/quote`, { method: 'PUT', body: JSON.stringify({ items }) }),
   // ── 原始记录 / 附件 ──
   attachments: (entity: 'task' | 'report', entityId: string) => {
     const p = new URLSearchParams({ entity, entityId });
@@ -550,6 +572,7 @@ export interface QcRow {
   itemName?: string; unit?: string; kind: string; kindLabel?: string;
   metric: number; verdict: 'pass' | 'fail'; reason: string;
   data?: Record<string, number> | null; createdBy?: string; createdAt: string;
+  qcSampleId?: string | null; qcSampleCode?: string | null;
 }
 
 export interface VerifyResult {
@@ -1130,3 +1153,17 @@ export const operationApi = {
   add: (kind: OperationKind, id: string, data: Record<string, unknown>) =>
     req<{id: string}>(`/api/admin/lims/operations/${kind}/${encodeURIComponent(id)}`, {method:'POST',body:JSON.stringify(data)}),
 };
+
+export interface QuoteItemInput { itemId?: string | null; name: string; unit?: string | null; priceFen: number; qty: number; note?: string | null }
+export interface QuoteItem extends QuoteItemInput { id: string; itemCode?: string | null; amountFen: number }
+export interface QuoteSheet { items: QuoteItem[]; totalFen: number; totalYuan: number; count: number }
+
+export interface QcSampleRow {
+  id: string; code: string; entrustId: string; entrustNo?: string | null; client?: string | null;
+  parentSampleId?: string | null; parentCode?: string | null; parentName?: string | null;
+  itemId?: string | null; itemCode?: string | null; itemName?: string | null;
+  kind: string; kindLabel?: string; concentration?: string | null; unit?: string | null;
+  preparedBy?: string | null; preparedAt?: string | null; status: 'prepared' | 'used' | 'void'; statusLabel?: string;
+  usedAt?: string | null; voidReason?: string | null; note?: string | null; createdAt: string; usedCount: number;
+}
+export interface QcSampleSummary { total: number; prepared: number; used: number; void: number }
