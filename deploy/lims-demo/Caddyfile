@@ -9,7 +9,12 @@
 :8088 {
 	bind 127.0.0.1
 	root * {$LIMS_WEB_DIST}
-	redir / /#/admin/lims/dashboard 302
+	# 根路径不能用 302 跳 /#/...（# 不发给服务器，会无限重定向），改为返回带脚本的小页面
+	@root path /
+	handle @root {
+		header Content-Type "text/html; charset=utf-8"
+		respond `<!doctype html><meta charset="utf-8"><title>屏智 LIMS</title><script>location.replace("/index.html#/admin/lims/dashboard")</script>` 200
+	}
 	# /api 一律反代，不能落到 SPA 的 index.html 回退
 	handle /api/* {
 		reverse_proxy 127.0.0.1:3000
