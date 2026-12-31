@@ -152,8 +152,8 @@ onBeforeUnmount(() => { window.clearTimeout(toastTimer); });
       <div>
         <h2>数据导入</h2>
         <p class="sub">
-          仪器导出的原始文件（CSV / TXT / XLSX）先解析成预览，再人工确认写入。写入走和手录同一条路：
-          单位换算、修约、检出限、判定、审计都由服务端算，导入不是绕过判定的后门。
+          请先在「检测任务」中关联仪器，再上传 CSV、TXT 或 XLSX 文件。
+          确认写入时会复核人员资质、仪器有效期和领用批次。
         </p>
       </div>
       <div class="head-ops">

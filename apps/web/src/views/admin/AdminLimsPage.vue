@@ -15,7 +15,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import { getBootstrap } from './admin-api';
-import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow, type TaskAssigneeSuggestionResult } from './lims-api';
+import { limsApi, limsCurveApi, limsQualityApi, type AttachRow, type CalcResult, type AuditRow, type CurveApplyResult, type CurveRow, type EntrustDetail, type EntrustRow, type LimsMeta, type QcRow, type ReportDetail, type ReportRow, type SignRow, type TaskCandidate, type TaskRouteRow, type TaskRow, type TaskInstrument, type TaskResources, type TaskAssigneeSuggestionResult } from './lims-api';
 import AdminLimsEntrustSign from './AdminLimsEntrustSign.vue';
 import AdminLimsEntrustReview from './AdminLimsEntrustReview.vue';
 import AdminLimsSampleDrawer from './AdminLimsSampleDrawer.vue';
@@ -44,6 +44,38 @@ const can = (perm: string) => me.role === 'admin' || me.perms.includes(perm);
 const meta = ref<LimsMeta | null>(null);
 const entrusts = ref<EntrustRow[]>([]);
 const tasks = ref<TaskRow[]>([]);
+const instruments=ref<TaskInstrument[]>([]);
+const instrumentTask=ref<TaskRow|null>(null);
+const assetId=ref('');
+const assetBusy=ref(false);
+function resourceText(r:TaskResources) {
+  const eq=r.equipment;
+  return [r.at+' · '+r.person.account,
+    ...r.person.certs.map(c=>(c.code||'已登记资质')+' · '+(c.expires?'有效至 '+c.expires:'长期')),
+    eq ? eq.code+' '+eq.name+' · 校准至 '+eq.calibration+(eq.verification?' · 核查至 '+eq.verification:'') : '未关联仪器',
+    ...r.materials.map(m=>[m.name,m.batch,m.qty+' '+m.unit,m.supplier,m.expires && '有效至 '+m.expires,m.costFen==null?'未计价':'¥'+(m.costFen/100).toFixed(2)].filter(Boolean).join(' · ')),
+    ...(r.materials.length?[]:['无关联耗材领用'])
+  ];
+}
+async function pickInstrument(t:TaskRow) {
+  try {
+    instruments.value=await limsApi.instruments();
+    instrumentTask.value=t;
+    assetId.value=t.equipmentId || '';
+  } catch(e:any){say(e.message)}
+}
+async function saveInstrument() {
+  const t=instrumentTask.value;
+  if (!t || assetBusy.value) return;
+  assetBusy.value=true;
+  try {
+    const eq=await limsApi.bindInstrument(t.id,assetId.value,t.equipmentId);
+    t.equipmentId=eq.id;
+    instrumentTask.value=null;
+    say('已关联 '+eq.code+' · '+eq.name);
+  } catch(e:any) { say(e.message); }
+  finally {assetBusy.value=false}
+}
 const taskStaff = ref<TaskCandidate[]>([]);
 const assigneeSuggestions = ref<TaskAssigneeSuggestionResult | null>(null);
 const assigneeSuggestLoading = ref(false);
@@ -543,7 +575,7 @@ async function applyCurveEntry() {
   try {
     const res = await limsApi.enterResult(t.id, '', undefined, undefined, {curveId:curveEntry.curveId,response:point.response});
     draft[t.id] = res.result;
-    Object.assign(t, {result:res.result,judge:res.judge,status:res.status,curveSource:res.curveSource});
+    Object.assign(t, {result:res.result,judge:res.judge,status:res.status,resources:res.resources,curveSource:res.curveSource});
     curveEntry.open = false;
     say('已按 ' + res.curveSource?.code + ' 保存结果 ' + res.result);
   } catch (e) { curveEntry.error = (e as Error).message; }
@@ -718,6 +750,7 @@ async function saveResult(t: TaskRow, silent = false): Promise<boolean> {
     draft[t.id] = res.result ?? value;
     t.result = res.result;
     t.curveSource = res.curveSource;
+    t.resources = res.resources;
     t.judge = res.judge;
     t.status = res.status;
     t.enteredAt = new Date().toISOString();
@@ -1335,7 +1368,7 @@ onMounted(async () => {
   if (tab.value === 'reports' && typeof route.query.focus === 'string') await openReport({id:route.query.focus} as ReportRow);
 });
 const retestLabels = {requested:'待审批',assigned:'待复检',measured:'待确认',confirmed:'已确认',rejected:'申请已驳回'};
-const rt = reactive({task:null as TaskRow|null,value:'',note:'',busy:false,error:''});
+const rt = reactive({task:null as TaskRow|null,equipmentId:'',value:'',note:'',busy:false,error:''});
 const record = computed(()=>rt.task?.retest);
 const retestActions = computed(()=>{
   const r = record.value;
@@ -1347,14 +1380,15 @@ const retestActions = computed(()=>{
   return [];
 });
 function openRetest(t:TaskRow) {
-  Object.assign(rt,{task:t,value:'',note:'',error:''});
+  Object.assign(rt,{task:t,equipmentId:t.equipmentId||'',value:'',note:'',error:''});
+  if(t.retest?.status==='assigned' && can('lims:task:enter')) limsApi.instruments().then(x=>instruments.value=x).catch(e=>rt.error=e.message);
 }
 async function saveRetest(step:string) {
   if (!rt.task || rt.busy) return;
   rt.busy=true;
   try {
     const final = ['original','retest'].includes(step);
-    await limsApi.retest(rt.task.id,final?'confirm':step,{id:record.value?.id,value:rt.value,note:rt.note,choice:final?step:undefined});
+    await limsApi.retest(rt.task.id,final?'confirm':step,{id:record.value?.id,equipmentId:rt.equipmentId,value:rt.value,note:rt.note,choice:final?step:undefined});
     rt.task=null;
     say('已保存复检记录');
     await load();
@@ -1716,6 +1750,9 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               <td>
                 <input v-if="t.status === 'pending' || t.status === 'entered'" v-model="draft[t.id]" class="inp sm" :data-tid="t.id" :placeholder="t.result || '填结果'" @keyup.enter="saveResult(t)" @paste="onPasteColumn(t, $event)" />
                 <span v-else class="mono">{{ t.result }}</span>
+                <details v-if="t.resources" class="curve-proof"><summary>检测资源 · {{ t.resources.materials.length }} 笔领用</summary>
+                  <div v-for="(line,i) in resourceText(t.resources)" :key="i">{{ line }}</div>
+                </details>
                 <details v-if="t.curveSource" class="curve-proof">
                   <summary>{{ t.curveSource.code }}</summary>
                   <div>响应 {{ t.curveSource.response }} · {{ t.curveSource.eq }}</div>
@@ -1758,6 +1795,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
                 <button v-if="t.status === 'reviewed' && canRoute(t, 'approve')" class="btn mini ghost" @click="openAssign(t, 'approve')">{{ t.approveOwnerName ? '改派批准' : '提交批准' }}</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.approveOwnerName && me.id && t.approveOwnerId !== me.id ? `已指定 ${t.approveOwnerName}` : '')" @click="openSign(t, 'approve', '批准')">批准签名</button>
                 <button v-if="t.status==='approved' && t.judge==='fail'" class="btn mini ghost" @click="openRetest(t)">复检 · {{ t.retest ? retestLabels[t.retest.status] : '待评估' }}</button>
+                <button v-if="t.status==='pending' && can('lims:task:enter')" class="btn mini ghost" @click="pickInstrument(t)">{{ t.equipmentId?'已关联仪器':'关联仪器' }}</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
                 <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter') && can('lims:curve')" class="btn mini ghost" title="按启用的标准曲线把仪器响应值反算成浓度" @click="openCurveEntry(t)">曲线反算</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
@@ -1953,6 +1991,18 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
     </div>
 
     <!-- 质控录入 -->
+    <div v-if="instrumentTask" class="mask">
+      <div class="modal sm">
+        <header><b>关联检测仪器 · {{ instrumentTask.sampleCode }}</b></header>
+        <div class="body"><label class="field">选择仪器（{{ instrumentTask.itemName }}）
+          <select v-model="assetId" class="inp"><option value="">请选择在用仪器</option>
+            <option v-for="eq in instruments" :key="eq.id" :value="eq.id">{{ eq.code }} · {{ eq.name }} · 校准至 {{ eq.calibration }}</option>
+          </select>
+        </label><p class="muted sm">仪器导入前必须关联，结果录入后锁定。试剂请在试剂耗材菜单按任务领用。</p></div>
+        <footer><button class="btn ghost" @click="instrumentTask=null">取消</button>
+          <button class="btn primary" :disabled="assetBusy || !assetId" @click="saveInstrument">确认关联</button></footer>
+      </div>
+    </div>
     <div v-if="rt.task" class="mask">
       <div class="modal qc-modal">
         <header><b>超标复检 · {{ rt.task.sampleCode }} · {{ rt.task.itemName }}</b><button class="x" :disabled="rt.busy" @click="rt.task=null">×</button></header>
@@ -1970,6 +2020,11 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
             </div>
           </template>
           <template v-if="retestActions.length">
+            <label v-if="record?.status==='assigned'" class="field">复检仪器
+              <select class="inp" v-model="rt.equipmentId"><option v-if="!rt.task.equipmentId" value="">未关联</option>
+                <option v-for="e in instruments" :key="e.id" :value="e.id">{{ e.code }} · {{ e.name }}</option>
+              </select>
+            </label>
             <label v-if="record?.status==='assigned'" class="field">复检测定值（{{ rt.task.unit }}）<input v-model.trim="rt.value" inputmode="decimal" /></label>
             <label class="field">操作依据<input v-model.trim="rt.note" maxlength="500" placeholder="填写申请原因、测定说明或处理意见" /></label>
           </template>
@@ -2152,7 +2207,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
         </div>
         <div v-if="rpt.loading" class="rpt-loading">加载中…</div>
         <div v-else-if="rpt.data" class="paper-scroll">
-          <section v-if="rpt.data.status==='approved' || rpt.data.deliveryLog.length || rpt.data.supersedesNo" class="delivery-panel">
+          <section v-if="rpt.data.snapshot.materialCosts || rpt.data.status==='approved' || rpt.data.deliveryLog.length || rpt.data.supersedesNo" class="delivery-panel">
             <div class="delivery-row">
               <b>报告交付 · {{ deliveryLabels[rpt.data.delivery.state] }}</b>
               <span v-if="rpt.data.delivery.receivedAt">{{ rpt.data.delivery.receivedBy }} · {{ rpt.data.delivery.receivedAt }} 签收</span>
@@ -2169,6 +2224,18 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               <div v-if="delivery.url" class="delivery-row"><input :value="delivery.url" readonly @focus="($event.target as HTMLInputElement).select()"><button class="btn mini ghost" @click="copyDelivery">复制链接</button></div>
             </template>
             <p v-if="delivery.error" class="st-alarm">{{ delivery.error }}</p>
+            <details v-if="rpt.data.snapshot.materialCosts">
+              <summary>检测资源追溯 · 已计价耗材 ¥{{ (rpt.data.snapshot.materialCosts.costFen/100).toFixed(2) }}</summary>
+              <p>未计价 {{ rpt.data.snapshot.materialCosts.unpriced }} 笔 · 无关联领用 {{ rpt.data.snapshot.materialCosts.missing }} 次 · 不含人工与仪器成本</p>
+              <template v-for="sample in rpt.data.snapshot.samples" :key="sample.code">
+                <div v-for="row in sample.rows" :key="row.itemCode">
+                  <b>{{ sample.code }} · {{ row.itemName }}</b>
+                  <template v-if="row.resources"><div v-for="(text,i) in resourceText(row.resources)" :key="i">{{ text }}</div></template>
+                  <span v-else> 历史任务未记录资源</span>
+                  <template v-if="row.retest?.measurement?.resources"><b>复检 {{ row.retest.code }}</b><div v-for="(text,i) in resourceText(row.retest.measurement.resources)" :key="i">{{ text }}</div></template>
+                </div>
+              </template>
+            </details>
             <details v-if="rpt.data.supersedesNo"><summary>与 {{ rpt.data.supersedesNo }} 对比 · {{ rpt.data.changes.length }} 项检测差异</summary>
               <div v-for="c in rpt.data.changes" :key="c.key">{{ c.key }} · {{ c.before }} → {{ c.after }}</div>
             </details>

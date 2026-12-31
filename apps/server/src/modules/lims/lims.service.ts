@@ -1035,7 +1035,7 @@ export class LimsService implements OnModuleInit {
       WHERE rn=1`);
     const taskCols = has('lims_task');
     const taskAdd: Array<[string, string]> = [
-      ['curve_source','TEXT'], ['retest_json','TEXT'],
+      ['curve_source','TEXT'], ['equipment_id','TEXT'], ['resource_snapshot','TEXT'], ['retest_json','TEXT'],
       ['tester_id', 'TEXT'], ['tester_name', 'TEXT'],
       ['cross_owner_id', 'TEXT'], ['cross_owner_name', 'TEXT'],
       ['review_owner_id', 'TEXT'], ['review_owner_name', 'TEXT'],
@@ -1154,13 +1154,16 @@ export class LimsService implements OnModuleInit {
     }
     // 试剂领用要能答"这瓶用在哪张检测任务上"：补 task_id/task_no，老流水留空不追认。
     const batchColumns = has('lims_reagent_batch');
+    if (!batchColumns.has('price_fen')) this.db.exec('ALTER TABLE lims_reagent_batch ADD COLUMN price_fen INTEGER');
+
     for (const col of ['supplier_id', 'supplier_name']) {
       if (!batchColumns.has(col)) this.db.exec(`ALTER TABLE lims_reagent_batch ADD COLUMN ${col} TEXT`);
     }
     const useCols = has('lims_reagent_use');
-    for (const [name, ddl] of [['task_id', 'TEXT'], ['task_no', 'TEXT'], ['sample_code', 'TEXT']] as Array<[string, string]>) {
+    for (const [name, ddl] of [['retest_id','TEXT'], ['task_id', 'TEXT'], ['task_no', 'TEXT'], ['sample_code', 'TEXT']] as Array<[string, string]>) {
       if (!useCols.has(name)) this.db.exec(`ALTER TABLE lims_reagent_use ADD COLUMN ${name} ${ddl}`);
     }
+    this.db.exec('CREATE INDEX IF NOT EXISTS idx_task_use ON lims_reagent_use(tenant_id,task_id)');
 
     // 委托合同电子签署：状态、一次性签署令牌、签署完成时间与作废原因。
     // 单独一列而不是复用 status：受理状态（received/…）和签署状态是两条线，混在一起会让"已签但还没接样"没有表达。
@@ -3339,7 +3342,7 @@ export class LimsService implements OnModuleInit {
         sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,
         itemId: t.item_id, itemCode: t.itemCode, itemName: t.itemName,
         unit: t.itemUnit ?? t.unit, limitOp: t.limitOp, limitValue: t.limitValue,
-        retest: t.retest_json ? JSON.parse(t.retest_json) : null, analyst: t.analyst, analystId: t.analyst_id, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, status: t.status,
+        equipmentId:t.equipment_id, resources:t.resource_snapshot ? JSON.parse(t.resource_snapshot) : null, retest: t.retest_json ? JSON.parse(t.retest_json) : null, analyst: t.analyst, analystId: t.analyst_id, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, status: t.status,
         testerId: t.tester_id, testerName: t.tester_name,
         crossOwnerId: t.cross_owner_id, crossOwnerName: t.cross_owner_name,
         reviewOwnerId: t.review_owner_id, reviewOwnerName: t.review_owner_name,
@@ -3787,6 +3790,64 @@ export class LimsService implements OnModuleInit {
     };
   }
 
+  private credential(account?:string, requireRecord=false) {
+    if (!account) throw new ForbiddenException('缺少实名账号');
+    const certs=this.db.all<any>(`SELECT cert_no AS code,issued_date AS issued,expire_date AS expires,items,status
+      FROM lims_staff_cert WHERE tenant_id=? AND account=? ORDER BY expire_date IS NULL DESC,expire_date DESC`,TENANT,account);
+    if (!certs.length && !requireRecord) return {account,certs:[]};
+    const valid=certs.filter(c=>c.status==='有效' && (!c.issued || c.issued<=day()) && (!c.expires || c.expires>=day()));
+    if (!valid.length) throw new ForbiddenException('人员资质缺失、未生效、已过期或停用，请先核对人员资质');
+    return {account,certs:valid};
+  }
+
+  private taskInstrument(id:string) {
+    if (!id) return null;
+    const eq=this.db.get<any>(`SELECT id,code,name,model,status,calibrate_due AS calibration,verify_due AS verification
+      FROM lims_equipment WHERE tenant_id=? AND id=?`,TENANT,id);
+    if (!eq || eq.status!=='在用' || !eq.calibration || eq.calibration<day() || (eq.verification && eq.verification<day()))
+      throw new BadRequestException('仪器未在用、校准过期或期间核查失效，请核对资源台账');
+    return eq;
+  }
+
+  taskInstruments() {
+    return this.db.all<any>(`SELECT id,code,name,calibrate_due AS calibration FROM lims_equipment
+      WHERE tenant_id=? AND status='在用' AND calibrate_due>=? AND (COALESCE(verify_due,'')='' OR verify_due>=?) ORDER BY code`,TENANT,day(),day());
+  }
+
+  bindInstrument(id:string,body:any,actor:{account:string}) {
+    const task=this.db.get<any>('SELECT status,equipment_id FROM lims_task WHERE tenant_id=? AND id=?',TENANT,id);
+    if (!task || task.status!=='pending') throw new ConflictException('仅待录入任务可设置检测仪器');
+    if ((task.equipment_id || '')!==(body?.previous || '')) throw new ConflictException('仪器已变更，请刷新任务');
+    const equipment=this.taskInstrument(String(body?.equipmentId ?? ''));
+    if (!equipment) throw new BadRequestException('请选择仪器');
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_task SET equipment_id=?,updated_at=? WHERE tenant_id=? AND id=?',equipment.id,now(),TENANT,id);
+      this.audit('task',id,'task.instrument',{previous:task.equipment_id,equipment},actor.account);
+    });
+    return equipment;
+  }
+
+  private taskResources(task:any,account?:string,retestId:string|null=null) {
+    const person=this.credential(account,true);
+    const equipment=this.taskInstrument(task.equipment_id);
+    const uses=this.db.all<any>(`SELECT u.id,u.qty,u.actor,b.batch_no AS batch,b.unit,b.expire_at AS expires,b.status,b.price_fen AS price,
+      b.supplier_name AS supplier,r.name,r.status AS materialStatus,
+      (SELECT COALESCE(SUM(o.qty),0) FROM lims_operation o WHERE o.kind='returns' AND o.tenant_id=u.tenant_id AND o.target=u.id) AS returned
+      FROM lims_reagent_use u LEFT JOIN lims_reagent_batch b ON b.id=u.batch_id AND b.tenant_id=u.tenant_id
+      LEFT JOIN lims_reagent r ON r.id=u.reagent_id AND r.tenant_id=u.tenant_id
+      WHERE u.tenant_id=? AND u.task_id=? AND u.retest_id IS ? ORDER BY u.rowid`,TENANT,task.id,retestId);
+    const materials=uses.map(u=>({...u,qty:Math.round((u.qty-u.returned)*1000)/1000})).filter(u=>u.qty>0)
+      .map(u=>{
+        // 领用时库存已扣除。最后一笔可耗尽整批，不能再次扣减或将耗尽误判为无效。
+        if (!u.name || u.materialStatus==='停用' || !['in_stock','depleted'].includes(u.status) || (u.expires && u.expires<day()))
+          throw new BadRequestException('任务关联批次 '+(u.batch || u.id)+' 已过期、停用或隔离，请核查领用记录');
+        return {useId:u.id,name:u.name,batch:u.batch,qty:u.qty,unit:u.unit,expires:u.expires,supplier:u.supplier,
+          operator:u.actor,priceFen:u.price,costFen:u.price==null?null:Math.round(u.qty*u.price)};
+      });
+    return {at:now(),person,equipment,materials,costFen:materials.reduce((n,x)=>n+(x.costFen??0),0),
+      unpriced:materials.filter(x=>x.priceFen==null).length};
+  }
+
   /**
    * 结果录入。只允许 pending / entered 两个状态写——签过字再改就是篡改。
    * 判定按限值自动算，算不出来（比如"未检出"这种文字结果）记 na，不硬判。
@@ -3830,6 +3891,7 @@ export class LimsService implements OnModuleInit {
     if (task.status !== 'pending' && task.status !== 'entered') {
       throw new ForbiddenException(`当前已到「${TASK_STATUS_LABEL[task.status as TaskStatus]}」，结果已锁定；如需改数请提交变更申请`);
     }
+    const resources=this.taskResources(task,actor.account);
     let result = String(body?.result ?? '').trim();
     let curveSource = null;
     if (body?.curveId !== undefined) {
@@ -3852,11 +3914,11 @@ export class LimsService implements OnModuleInit {
     const stored = calc.display;
     const t = now();
     this.db.run(
-      "UPDATE lims_task SET curve_source = ?, result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
-      curveSource ? JSON.stringify(curveSource) : null, stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
+      "UPDATE lims_task SET resource_snapshot = ?, curve_source = ?, result = ?, judge = ?, analyst_id = ?, analyst = ?, status = 'entered', entered_at = ?, updated_at = ? WHERE id = ?",
+      JSON.stringify(resources),curveSource ? JSON.stringify(curveSource) : null, stored, judge, actor?.id ?? null, actor?.name ?? '-', t, t, taskId,
     );
-    this.audit('task', taskId, 'task.result', { result: stored, judge, curveSource, calc: calc.steps, clientReqId: clientReqId || null }, actor?.account ?? '-');
-    const out = { id: taskId, result: stored, judge, curveSource, status: 'entered', calc };
+    this.audit('task', taskId, 'task.result', { result: stored, judge, resources, curveSource, calc: calc.steps, clientReqId: clientReqId || null }, actor?.account ?? '-');
+    const out = { id: taskId, result: stored, judge, resources, curveSource, status: 'entered', calc };
     if (idemKey) {
       this.db.run(
         'INSERT OR REPLACE INTO lims_idem (key, actor, action, payload, response, created_at) VALUES (?,?,?,?,?,?)',
@@ -3913,7 +3975,7 @@ export class LimsService implements OnModuleInit {
 
     const t = now();
     const payload = {
-      taskId, step: stepKey, curveSource: task.curve_source ?? undefined, result: task.result, unit: task.unit ?? null, judge: task.judge, analyst: task.analyst ?? null,
+      signerCredential:this.credential(actor.account),resources:task.resource_snapshot ?? undefined,taskId, step: stepKey, curveSource: task.curve_source ?? undefined, result: task.result, unit: task.unit ?? null, judge: task.judge, analyst: task.analyst ?? null,
     };
     const payloadHash = sha1(JSON.stringify(payload));
     const prevHash = last?.hash ?? '';
@@ -4015,7 +4077,7 @@ export class LimsService implements OnModuleInit {
     if (this.db.get("SELECT id FROM lims_report WHERE tenant_id=? AND entrust_id=? AND status<>'void'",TENANT,task.entrust_id))
       throw new ConflictException('已有有效报告，不能再变更结果');
     const prev = task.retest_json ? JSON.parse(task.retest_json) : null;
-    const event = {actorId:actor.id,account:actor.account,at:now(),note};
+    const event = {actorId:actor.id,account:actor.account,at:now(),note,credential:this.credential(actor.account)};
     let next;
     if (action === 'request') {
       if (prev && prev.status !== 'rejected') throw new ConflictException('已有复检申请或已确认最终结果');
@@ -4031,7 +4093,7 @@ export class LimsService implements OnModuleInit {
         if (prev.status !== 'assigned') throw new ConflictException('当前不可录入复检值');
         const calc = this.calcResult(taskId,{value:body.value});
         if (calc.judge === 'na') throw new BadRequestException('复检结果缺少有效判定依据');
-        next = {...prev,status:'measured',measurement:{...event,raw:String(body.value),result:calc.display,unit:calc.unit,judge:calc.judge}};
+        next = {...prev,status:'measured',measurement:{...event,resources:this.taskResources({...task,equipment_id:body.equipmentId || task.equipment_id},actor.account,prev.id),raw:String(body.value),result:calc.display,unit:calc.unit,judge:calc.judge}};
       } else {
         if (prev.status !== 'measured') throw new ConflictException('没有待确认的复检值');
         if (actor.id === prev.measurement.actorId || actor.id === task.analyst_id) throw new ForbiddenException('原检测人和复检人不能确认最终结果');
@@ -4063,6 +4125,7 @@ export class LimsService implements OnModuleInit {
   }
 
   createQc(body: any, actor: { id?: string; account?: string; name?: string }) {
+    this.credential(actor.account);
     const taskId = String(body?.taskId ?? '').trim();
     const task = this.db.get<any>(
       `SELECT t.*, i.name AS itemName, i.unit AS unit, i.limit_op AS limitOp, i.limit_value AS limitValue, i.lod AS lod,
@@ -4659,7 +4722,7 @@ export class LimsService implements OnModuleInit {
       sampleMap.get(t.sample_id).rows.push({
         itemCode: t.itemCode, itemName: t.itemName, methodCode: t.methodCode, methodName: t.methodName,
         unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
-        retest:t.retest, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, analyst: t.analyst,
+        resources:t.resource_snapshot ? JSON.parse(t.resource_snapshot) : null, retest:t.retest, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, analyst: t.analyst,
       });
     }
     const pass = tasks.filter((t) => t.judge === 'pass').length;
@@ -4680,7 +4743,11 @@ export class LimsService implements OnModuleInit {
     const qcFailCount = qcEffective.filter((q) => q.verdict === 'fail').length;
     const conclusion = `共检 ${tasks.length} 项：合格 ${pass} 项${fail ? `，超标 ${fail} 项` : ''}${na ? `，未判定 ${na} 项` : ''}。`
       + (fail ? '超标项见结果表，建议按合同约定启动复检或整改。' : na ? '存在未判定项目，详见结果表。' : '所检项目均符合所依据标准的限值要求。');
+    const usage=tasks.flatMap(t=>[t.resource_snapshot ? JSON.parse(t.resource_snapshot) : null,
+      ...(t.retest?.measurement ? [t.retest.measurement.resources] : [])]);
     const snapshot = {
+      materialCosts:{costFen:usage.reduce((n,x)=>n+(x?.costFen??0),0),unpriced:usage.reduce((n,x)=>n+(x?.unpriced??0),0),
+        missing:usage.filter(x=>!x?.materials?.length).length},
       entrustNo: entrust.no,
       client: entrust.client,
       contractNo: entrust.contract_no,
@@ -5006,6 +5073,7 @@ export class LimsService implements OnModuleInit {
     if (!actor?.account) throw new BadRequestException('会话信息不完整，请重新登录');
     if (!this.admin.verifyPassword(actor.account, password)) throw new BadRequestException('密码不正确，签名未生成');
 
+    this.credential(actor.account);
     if (this.qcSummary(r.entrust_id).fail) throw new BadRequestException('质控未通过或复测待复核，暂停报告签批');
     const t = now();
     const payloadHash = sha1(JSON.stringify({ reportId: id, step: stepKey, snapshot: sha1(r.snapshot) }));
@@ -5408,6 +5476,9 @@ export class LimsService implements OnModuleInit {
           }
         } else throw new BadRequestException('设备操作无效');
       } else if (kind === 'returns' && action === 'return') {
+        if (this.db.get(`SELECT 1 FROM lims_reagent_use u JOIN lims_task t ON t.id=u.task_id AND t.tenant_id=u.tenant_id
+          WHERE u.tenant_id=? AND u.id=? AND t.status<>'pending' AND NOT (u.retest_id IS NOT NULL AND
+          json_extract(t.retest_json,'$.id') IS u.retest_id AND json_extract(t.retest_json,'$.status') IS 'assigned')`,TENANT,id)) throw new ConflictException('任务已录入，使用记录已冻结');
         const row = this.db.get<any>(`SELECT u.qty, b.*, r.status AS material_status FROM lims_reagent_use u
           JOIN lims_reagent_batch b ON b.id=u.batch_id AND b.tenant_id=u.tenant_id
           JOIN lims_reagent r ON r.id=u.reagent_id AND r.tenant_id=u.tenant_id
@@ -5785,6 +5856,11 @@ export class LimsService implements OnModuleInit {
         if(merged.departmentId && pos.department_id && pos.department_id!==merged.departmentId) throw new BadRequestException('岗位所属部门与人员所属部门不一致');
         if(!merged.departmentId && pos.department_id) merged.departmentId=pos.department_id;
       }
+      for (const date of [merged.issuedDate,merged.expireDate]) {
+        if (date && (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10)!==date))
+          throw new BadRequestException('资质日期无效');
+      }
+      if (merged.issuedDate && merged.expireDate && merged.issuedDate>merged.expireDate) throw new BadRequestException('资质到期日早于授权日');
       if (!['有效','过期','停用'].includes(merged.status ?? '')) throw new BadRequestException('人员资质状态无效');
     }
     if (kind === 'vehicles') {
@@ -5940,7 +6016,7 @@ export class LimsService implements OnModuleInit {
     const mapped = batches.map((b) => {
       const exp = b.expire_at ? String(b.expire_at).slice(0, 10) : null;
       return {
-        id: b.id, supplierId: b.supplier_id, supplierName: b.supplier_name, batchNo: b.batch_no, qtyIn: Number(b.qty_in), qtyLeft: Number(b.qty_left), unit: b.unit,
+        id: b.id, unitPrice:b.price_fen==null?null:b.price_fen/100, supplierId: b.supplier_id, supplierName: b.supplier_name, batchNo: b.batch_no, qtyIn: Number(b.qty_in), qtyLeft: Number(b.qty_left), unit: b.unit,
         producedAt: b.produced_at, expireAt: exp, openedAt: b.opened_at, coaNo: b.coa_no,
         status: b.status, location: b.location, receivedBy: b.received_by, receivedAt: b.received_at, note: b.note,
         expiryState: !exp ? 'none' : exp < today ? 'expired' : exp <= soonLimit ? 'soon' : 'ok',
@@ -6025,17 +6101,20 @@ export class LimsService implements OnModuleInit {
     );
     if (!supplier) throw new BadRequestException('请在资源台账建立并选择合作中的物料供应商');
     const t = now();
+    const price=String(body?.unitPrice ?? '').trim();
+    if (price && !/^\d{1,8}(?:\.\d{1,2})?$/.test(price)) throw new BadRequestException('单价须为非负金额，最多两位小数');
+    const priceFen=price ? Math.round(Number(price)*100) : null;
     const newId = `rb-${randomUUID().slice(0, 8)}`;
     this.db.run(
       `INSERT INTO lims_reagent_batch (id, tenant_id, reagent_id, batch_no, qty_in, qty_left, unit, produced_at,
-         expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at, supplier_id, supplier_name)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         expire_at, coa_no, status, location, received_by, received_at, note, created_at, updated_at, supplier_id, supplier_name,price_fen)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       newId, TENANT, reagentId, batchNo, qty, qty, String(body?.unit ?? r.unit ?? '瓶'),
       String(body?.producedAt ?? '').trim() || null, expireAt, String(body?.coaNo ?? '').trim() || null,
       'in_stock', String(body?.location ?? '').trim() || r.location || null,
-      actor?.name ?? actor?.account ?? '-', t, String(body?.note ?? '').trim() || null, t, t, supplier.id, supplier.name,
+      actor?.name ?? actor?.account ?? '-', t, String(body?.note ?? '').trim() || null, t, t, supplier.id, supplier.name, priceFen,
     );
-    this.audit('reagent_batch', newId, 'reagent.batch_in', { reagentId, name: r.name, batchNo, qty, expireAt, supplier }, actor?.account ?? '-');
+    this.audit('reagent_batch', newId, 'reagent.batch_in', { reagentId, name: r.name, batchNo, qty, expireAt, supplier, priceFen }, actor?.account ?? '-');
     return { ok: true, id: newId };
   }
 
@@ -6078,18 +6157,25 @@ export class LimsService implements OnModuleInit {
       // 领用必须能答"这瓶用在哪张检测任务上"：选中任务就带出任务号与样品编号，
       // 账上不再只有一句自由文本用途，成本核算和追溯都能按任务归集。
       const taskId = String(body?.taskId ?? '').trim() || null;
+      let retestId:string|null=null;
       let taskNo: string | null = null;
       let sampleCode = String(body?.sampleCode ?? '').trim() || null;
       if (taskId) {
         const task = this.db.get<any>(
-          `SELECT t.id, s.code AS sampleCode, i.code AS itemCode, e.no AS entrustNo
+          `SELECT t.id,t.status,t.retest_json, s.code AS sampleCode, i.code AS itemCode, e.no AS entrustNo
              FROM lims_task t JOIN lims_sample s ON s.id = t.sample_id
              JOIN lims_item i ON i.id = t.item_id JOIN lims_entrust e ON e.id = t.entrust_id
             WHERE t.tenant_id = ? AND t.id = ?`, TENANT, taskId,
         );
         if (!task) throw new BadRequestException('所选检测任务不存在');
+        const retest=task.retest_json ? JSON.parse(task.retest_json) : null;
+        if (body.retestId) {
+          if (retest?.status!=='assigned' || retest.id!==body.retestId) throw new ConflictException('复检任务不可领用');
+          retestId=retest.id;
+        } else if (task.status!=='pending') throw new ConflictException('任务已录入，不能追加检测领用');
+        if (sampleCode && sampleCode!==task.sampleCode) throw new BadRequestException('样品编号与任务不一致');
         // 检测任务本身没有独立单号，对外就用"样品编号 · 项目编号"当它的账页标签
-        taskNo = `${task.sampleCode}·${task.itemCode}`;
+        taskNo = `${task.sampleCode}·${task.itemCode}`+(retestId ? "·"+retest.code : "");
         sampleCode = sampleCode || task.sampleCode || null;
       }
       this.db.run(
@@ -6097,9 +6183,9 @@ export class LimsService implements OnModuleInit {
         left, left <= 0 ? 'depleted' : 'in_stock', t, t, TENANT, batchId,
       );
       this.db.run(
-        `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, task_id, task_no, actor, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-        useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, taskId, taskNo, actor?.account ?? '-', t,
+        `INSERT INTO lims_reagent_use (id, tenant_id, reagent_id, batch_id, qty, purpose, sample_code, task_id, task_no, actor, created_at,retest_id)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        useId, TENANT, b.reagent_id, batchId, qty, purpose, sampleCode, taskId, taskNo, actor?.account ?? '-', t,retestId,
       );
       this.audit('reagent_batch', batchId, 'reagent.consume', { qty, left, purpose, sampleCode, taskId, taskNo }, actor?.account ?? '-');
       return { ok: true, id: useId, left };
@@ -6735,6 +6821,8 @@ export class LimsService implements OnModuleInit {
       if (r.status !== 'ok') continue;
       if (lines && !lines.has(r.line)) continue;
       try {
+        const assigned=this.db.get<any>('SELECT equipment_id FROM lims_task WHERE tenant_id=? AND id=?',TENANT,r.taskId);
+        if (!assigned?.equipment_id) throw new BadRequestException('请先在检测任务关联仪器，再确认导入');
         const out = this.enterResult(r.taskId, { result: r.result, unit: r.unit || undefined }, { id: actor.id, account: actor.account, name: actor.name });
         r.status = 'applied';
         r.stored = out.result;

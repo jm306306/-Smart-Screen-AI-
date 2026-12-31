@@ -198,9 +198,16 @@ interface RetestEvent {actorId:string;account:string;at:string;note:string}
 export interface Retest {
   id:string;code?:string;status:'requested'|'assigned'|'measured'|'confirmed'|'rejected';
   original:string;request:RetestEvent;decision?:RetestEvent;confirmation?:RetestEvent;
-  measurement?:RetestEvent & {result:string;judge:string;unit:string};choice?:'original'|'retest'
+  measurement?:RetestEvent & {resources?:TaskResources;result:string;judge:string;unit:string};choice?:'original'|'retest'
+}
+export interface TaskInstrument {id:string;code:string;name:string;calibration:string;verification?:string}
+export interface TaskResources {
+  at:string; person:{account:string;certs:{code?:string;expires?:string}[]}; equipment:TaskInstrument|null;
+  materials:{useId:string;name:string;batch:string;qty:number;unit:string;expires?:string;supplier?:string;costFen:number|null}[];
+  costFen:number;unpriced:number;
 }
 export interface TaskRow {
+  equipmentId?:string|null; resources?:TaskResources|null;
   retest?:Retest | null;
   curveSource?: CurveSource | null;
   id: string; entrustId: string; entrustNo: string; client: string; dueAt: string | null;
@@ -284,6 +291,7 @@ export interface AttachRow {
   size: number; sha256: string; note: string | null; uploader: string | null; createdAt: string;
 }
 export interface ReportSnapshot {
+  materialCosts?:{costFen:number;unpriced:number;missing:number};
   entrustNo: string; client: string; contractNo: string | null; bizType: string; dueAt: string | null;
   categoryName: string; standardCode: string; stats: { total: number; pass: number; fail: number; na: number };
   /** 生成报告时冻进快照的原始记录清单（之后再加附件也不会改写已签发报告） */
@@ -302,7 +310,7 @@ export interface ReportSnapshot {
   } | null;
   samples: Array<{
     sampleId?: string; code: string; name: string; kind: string;
-    rows: Array<{ retest?:Retest; curveSource?: CurveSource | null; itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
+    rows: Array<{ resources?:TaskResources|null; retest?:Retest; curveSource?: CurveSource | null; itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
   }>;
 }
 export interface ReportDetail {
@@ -414,6 +422,9 @@ export const limsApi = {
       `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
     );
   },
+  instruments:()=>req<TaskInstrument[]>('/api/admin/lims/task-instruments'),
+  bindInstrument:(id:string,equipmentId:string,previous?:string|null)=>req<TaskInstrument>(
+    `/api/admin/lims/tasks/${id}/instrument`,{method:'POST',body:JSON.stringify({equipmentId,previous})}),
   retest: (id:string,step:string,body:Record<string,unknown>) =>
     req<Retest>(`/api/admin/lims/tasks/${id}/retest/${step}`,{method:'POST',body:JSON.stringify(body)}),
   calcResult: (id: string, value: string, unit?: string) =>
@@ -421,7 +432,7 @@ export const limsApi = {
       method: 'POST', body: JSON.stringify({ value, unit }),
     }),
   enterResult: (id: string, result: string, unit?: string, clientReqId?: string, source?: {curveId:string; response:number}) =>
-    req<{ result: string; judge: string; status: string; calc: CalcResult; curveSource?: CurveSource | null; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
+    req<{ result: string; judge: string; status: string; calc: CalcResult; resources:TaskResources; curveSource?: CurveSource | null; replay?: boolean }>(`/api/admin/lims/tasks/${id}/result`, {
       method: 'PATCH', body: JSON.stringify({ result, unit, clientReqId, ...source }),
     }),
   suggestTaskAssignees: (itemId: string) => req<TaskAssigneeSuggestionResult>(`/api/admin/lims/tasks/suggest-assignees?itemId=${encodeURIComponent(itemId)}`),
@@ -900,6 +911,7 @@ export interface ReagentRow {
   createdAt: string; updatedAt: string;
 }
 export interface ReagentBatch {
+  unitPrice?:number|null;
   supplierId: string | null; supplierName: string | null;
   id: string; batchNo: string; qtyIn: number; qtyLeft: number; unit: string | null;
   producedAt: string | null; expireAt: string | null; openedAt: string | null; coaNo: string | null;

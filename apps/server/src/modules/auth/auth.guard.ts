@@ -77,6 +77,8 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/(review\/submit|changes(\/[^/]+\/withdraw)?)$/, 'lims:entrust:review'],
   ['POST', /^\/api\/admin\/lims\/entrusts\/[^/]+\/(review\/decide|changes\/[^/]+\/decide)$/, 'lims:entrust:review:decide'],
   ['GET', /^\/api\/admin\/lims\/tasks$/, 'lims:task'],
+  ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/instrument$/, 'lims:task:enter'],
+  ['GET', /^\/api\/admin\/lims\/task-instruments$/, 'lims:task:enter'],
   ['PATCH', /^\/api\/admin\/lims\/tasks\/[^/]+\/result$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/calc$/, 'lims:task:enter'],
   ['POST', /^\/api\/admin\/lims\/tasks\/[^/]+\/retest\/(request|approve|reject|measure|confirm)$/, 'lims:task'],

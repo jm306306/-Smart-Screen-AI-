@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest' | 'retention' | 'delivery';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest' | 'retention' | 'delivery' | 'certificate' | 'batch';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -35,10 +35,22 @@ export class LimsInboxService implements OnModuleInit {
     function add(kind: Kind, refId: string, event: string, title: string, body: string, page: string, at: string, urgent = false) {
       const id = [kind,refId,event].join(':');
       rows.push({id,kind,refId,title,body,urgent,createdAt:at,readAt:read.get(id) ?? null,
-        link:'/admin/lims/'+page+(kind==='retention'?'?sample=':'?focus=')+encodeURIComponent(refId)+(kind==='retest'?'&mode=retest':'')});
+        link:'/admin/lims/'+page+(kind==='retention'?'?sample=':'?focus=')+encodeURIComponent(refId)+(kind==='retest'?'&mode=retest':kind==='certificate'?'&kind=certs':'')});
     }
 
     if (can('lims:resource') && can('lims:resource:update')) {
+      for (const c of this.db.all<any>(`SELECT id,name,cert_no,expire_date,updated_at,status FROM lims_staff_cert
+        WHERE tenant_id=? AND status<>'停用' AND (expire_date<=? OR status='过期')`,TENANT,soon)) {
+        const expired=c.status==='过期' || !c.expire_date || c.expire_date<today;
+        add('certificate',c.id,c.expire_date+(expired?'expired':'soon'),expired?'人员资质已过期':'人员资质即将到期',
+          [c.name,c.cert_no,c.expire_date].join(' · '),'resources',c.updated_at,expired);
+      }
+      for (const b of this.db.all<any>(`SELECT b.*,r.name FROM lims_reagent_batch b JOIN lims_reagent r ON r.tenant_id=b.tenant_id AND r.id=b.reagent_id
+        WHERE b.tenant_id=? AND b.status='in_stock' AND b.qty_left>0 AND b.expire_at<=? AND r.status='启用'`,TENANT,soon)) {
+        const expired=b.expire_at<today;
+        add('batch',b.reagent_id,b.id+b.expire_at+(expired?'expired':'soon'),expired?'试剂耗材已过期':'试剂耗材即将到期',
+          [b.name,b.batch_no,b.expire_at].join(' · '),'reagents',b.updated_at,expired);
+      }
       const equipment = this.db.all<any>(`SELECT id,code,name,calibrate_due,verify_due,updated_at FROM lims_equipment
         WHERE tenant_id=? AND status IN ('在用','维修') AND
         (calibrate_due IS NULL OR calibrate_due<=? OR verify_due<=?)`, TENANT,soon,soon);

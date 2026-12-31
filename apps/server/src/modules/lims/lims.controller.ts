@@ -284,6 +284,14 @@ export class LimsController {
     return this.lims.calcResult(id, body);
   }
 
+  @Get('task-instruments')
+  taskInstruments() { return this.lims.taskInstruments(); }
+
+  @Post('tasks/:id/instrument')
+  bindInstrument(@Param('id') id:string,@Body() body:any,@Req() req:any) {
+    return this.lims.bindInstrument(id,body,this.who(req));
+  }
+
   @Patch('tasks/:id/result')
   enterResult(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.enterResult(id, body, this.who(req));

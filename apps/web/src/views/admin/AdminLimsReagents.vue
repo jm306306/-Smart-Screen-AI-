@@ -139,7 +139,7 @@
                 <tbody>
                   <tr v-for="b in detail.batches" :key="b.id">
                     <td class="mono">{{ b.batchNo }}<br><small>{{ b.supplierName || '未记录' }}</small></td>
-                    <td>{{ b.qtyIn }}</td>
+                    <td>{{ b.qtyIn }}<small class="rg-sub">{{ b.unitPrice == null ? '未计价' : '¥'+b.unitPrice.toFixed(2)+' / '+b.unit }}</small></td>
                     <td><b>{{ b.qtyLeft }}</b></td>
                     <td>
                       <span v-if="b.expireAt" class="mono" :class="{ danger: b.expiryState === 'expired', warnText: b.expiryState === 'soon' }">{{ b.expireAt }}</span>
@@ -243,6 +243,7 @@
               <RouterLink to="/admin/lims/resources?kind=suppliers">维护供应商档案</RouterLink>
             </label>
             <label class="field"><span>批号<em>*</em></span><input v-model="batchForm.batchNo" class="input" placeholder="厂家批号 / 内部批号" /></label>
+            <label class="field"><span>采购单价（元 / {{ detail?.reagent.unit }}）</span><input class="input" type="number" v-model="batchForm.unitPrice" min="0" step="0.01" placeholder="留空为未计价" /></label>
             <label class="field"><span>入库量<em>*</em></span><input v-model="batchForm.qtyIn" class="input" type="number" min="0" step="0.001" /></label>
             <label class="field"><span>生产日期</span><input v-model="batchForm.producedAt" class="input" type="date" /></label>
             <label class="field"><span>有效期至{{ detail?.reagent.kind === 'standard' ? '（标准物质必填）' : '' }}</span><input v-model="batchForm.expireAt" class="input" type="date" /></label>
@@ -277,7 +278,7 @@
               </select>
               <small class="rg-hint">{{ taskLoading ? '任务加载中…' : '选中后自动带出样品编号，领用流水按任务可查' }}</small>
             </label>
-            <label class="field"><span>关联样品编号</span><input v-model="consumeForm.sampleCode" class="input" placeholder="如 YP202612290012" /></label>
+            <label class="field"><span>关联样品编号</span><input v-model="consumeForm.sampleCode" :readonly="!!consumeForm.taskId" class="input" placeholder="如 YP202612290012" /></label>
             <label class="field field--full"><span>用途<em>*</em></span><input v-model="consumeForm.purpose" class="input" placeholder="如 COD 标准曲线配制 / 氨氮显色" /></label>
           </div>
         </div>
@@ -468,7 +469,7 @@ const vendors = ref<ResourceRow[]>([]);
 async function openBatchIn() {
   vendors.value = [];
   err.value = '';
-  Object.assign(batchForm, { supplierId: '', batchNo: '', qtyIn: '', producedAt: '', expireAt: '', coaNo: '', location: '', note: '' });
+  Object.assign(batchForm, { supplierId: '', batchNo: '', qtyIn: '', unitPrice:'', producedAt: '', expireAt: '', coaNo: '', location: '', note: '' });
   batchOpen.value = true;
   try {
     const { rows } = await limsResourceApi.list('suppliers');
@@ -501,10 +502,17 @@ const taskOptions = ref<TaskRow[]>([]);
 const taskLoading = ref(false);
 // 领用落到具体检测任务上：成本可按任务归集，也能反查“这瓶用在哪个样品的哪个项目”
 async function loadTaskOptions() {
-  if (taskOptions.value.length) return;
+  taskOptions.value=[];
   taskLoading.value = true;
   try {
-    taskOptions.value = (await limsApi.tasks({ limit: 300 })).rows;
+    const list:TaskRow[]=[];
+    for(let offset=0;;) {
+      const page=await limsApi.tasks({limit:500,offset});
+      list.push(...page.rows.filter(t=>t.status==='pending' || t.retest?.status==='assigned'));
+      if (!page.hasMore || !page.rows.length) break;
+      offset+=page.rows.length;
+    }
+    taskOptions.value=list;
   } catch {
     taskOptions.value = [];
   } finally {
@@ -512,17 +520,18 @@ async function loadTaskOptions() {
   }
 }
 function taskLabel(t: TaskRow) {
-  return `${t.sampleCode} · ${t.itemName}`;
+  return `${t.sampleCode} · ${t.itemName}`+(t.retest?.status==="assigned"?" · 复检 "+t.retest.code:"");
 }
 function onPickTask() {
   const t = taskOptions.value.find((x) => x.id === consumeForm.taskId);
-  if (t?.sampleCode && !consumeForm.sampleCode) consumeForm.sampleCode = t.sampleCode;
+  consumeForm.sampleCode=t?.sampleCode || '';
+  consumeForm.retestId=t?.retest?.status==='assigned' ? t.retest.id : undefined;
 }
 
 function openConsume(b: ReagentBatch) {
   err.value = '';
   consumeBatch.value = b;
-  Object.assign(consumeForm, { qty: '', sampleCode: '', purpose: '', taskId: '' });
+  Object.assign(consumeForm, { qty: '', sampleCode: '', purpose: '', taskId: '',retestId:undefined });
   consumeOpen.value = true;
   void loadTaskOptions();
 }

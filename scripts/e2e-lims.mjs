@@ -132,6 +132,37 @@ async function main() {
   check('未采样不能接样',/采样/.test(msg(await post(sampleUrl+'/receive',{},lab3.token))));
   check('拒绝异常定位',(await post(sampleUrl+'/collect',{lat:94,lng:30},lab3.token)).status===400);
   check('拒绝未来采样',(await post(sampleUrl+'/collect',{takenAt:'2099-12-01 00:00:00'},lab3.token)).status===400);
+  const isolated=process.env.LIMS_TEST_FIXTURES==='1' && new URL(BASE).hostname==='127.0.0.1';
+  const bind=(id,equipmentId,previous)=>post('/admin/lims/tasks/'+id+'/instrument',{equipmentId,previous},lab3.token);
+  const codTask=tasks.find(t=>t.sampleId===samples[0].id && t.itemCode==='COD');
+  let returnVersion, asset, testBatch, testUse, cert;
+  if(isolated){
+    const create=async (path,data)=>(await post('/admin/lims/'+path,data,admin.token)).data.id;
+    asset=await create('resources/equipment',{name:'追溯仪器',code:'TRACE-'+Date.now(),calibrateDue:'2020-01-01'});
+    check('过期仪器不可绑定',(await bind(codTask.id,asset)).status===400);
+    await patch('/admin/lims/resources/equipment/'+asset,{calibrateDue:'2099-01-01'},admin.token);
+    check('在用仪器选项',(await get('/admin/lims/task-instruments',lab3.token)).data.some(x=>x.id===asset));
+    for(const t of [...d2.data.tasks,codTask]) check('绑定仪器',(await bind(t.id,asset)).data.id===asset);
+    cert=(await get('/admin/lims/resources/certs',admin.token)).data.rows.find(r=>r.account==='lab01');
+    await patch('/admin/lims/resources/certs/'+cert.id,{status:'过期'},admin.token);
+    check('资质过期待办',(await get('/admin/lims/inbox',admin.token)).data.rows.some(r=>r.kind==='certificate' && r.refId===cert.id));
+    check('过期人员禁止录入',(await patch('/admin/lims/tasks/'+ent2TaskId+'/result',{result:'42'},lab1.token)).status===403);
+    await patch('/admin/lims/resources/certs/'+cert.id,{status:'有效'},admin.token);
+    const supplierId=await create('resources/suppliers',{name:'追溯供应商',supplierType:'物料供应商'});
+    const material=await create('reagents',{name:'追溯耗材',kind:'consumable',unit:'瓶'});
+    testBatch=await create('reagents/'+material+'/batches',{qtyIn:5,unitPrice:'12.30',batchNo:'TRACE-001',supplierId,expireAt:'2099-01-01'});
+    const issue=qty=>post('/admin/lims/reagents/batches/'+testBatch+'/consume',{taskId:codTask.id,qty,purpose:'追溯回归'},admin.token);
+    check('任务领用超量拦截',(await issue(6)).status===400);
+    testUse=(await issue(2)).data.id;
+    check('领用绑定检测任务',!!testUse);
+    const returned=await post('/admin/lims/operations/returns/'+testUse,{action:'return',qty:0.5,note:'退回余量',version:''},admin.token);
+    check('登记实际退库量',returned.status<300,msg(returned));
+    returnVersion=returned.data.id;
+  } else {
+    const available=(await get('/admin/lims/task-instruments',lab3.token)).data;
+    if(!available?.length) throw Error('仪器导入测试需要一台校准、核查有效的在用仪器');
+    for(const t of d2.data.tasks) await bind(t.id,available[0].id);
+  }
   await patch(`/admin/lims/tasks/${ent2TaskId}/result`, { result: '40', unit: 'mg/L' }, lab1.token);
 
   // ── 2. 接样门禁 ────────────────────────────────────────────
@@ -162,6 +193,15 @@ async function main() {
 
   // ── 4. 录结果：换算 / 修约 / 未检出 ────────────────────────
   head('4. 结果录入（单位换算 + 修约 + 检出限）');
+  if(isolated) {
+    const write=()=>patch('/admin/lims/tasks/'+codTask.id+'/result',{result:'30'},lab3.token);
+    await patch('/admin/lims/resources/equipment/'+asset,{verifyDue:'2020-06-01'},admin.token);
+    check('绑定后核查失效拦截',/仪器/.test(msg(await write())));
+    await patch('/admin/lims/resources/equipment/'+asset,{verifyDue:'2099-01-01'},admin.token);
+    check('隔离已领用批次',(await patch('/admin/lims/reagents/batches/'+testBatch,{status:'quarantine',note:'回归检查'},admin.token)).status===200);
+    check('领用后隔离拦截',/批次/.test(msg(await write())));
+    await patch('/admin/lims/reagents/batches/'+testBatch,{status:'in_stock'},admin.token);
+  }
   const plan = [
     { sample: 0, item: 'COD', value: '46500', unit: 'μg/L', expect: '46.5', why: 'μg/L → mg/L' },
     { sample: 0, item: 'NH3N', value: '0.31', unit: 'mg/L', expect: '＜0.50（未检出）', why: '低于 LOD 0.5' },
@@ -176,6 +216,18 @@ async function main() {
     check(`${samples[p.sample].code}/${p.item} ${p.value}${p.unit} → ${stored}`,
       stored === p.expect, `期望 ${p.expect}，实际 ${stored}${r.data?.judge ? `，判定 ${r.data.judge}` : ''}`);
     entered[`${p.sample}-${p.item}`] = { taskId: task.id, stored, judge: r.data?.judge };
+  }
+  if(isolated) {
+    const snapshot=(await get('/admin/lims/tasks?taskId='+codTask.id,admin.token)).data.rows[0].resources;
+    check('人员及仪器留痕',snapshot?.person.account==='lab03' && snapshot.equipment.id===asset);
+    check('扣除退库后成本 18.45 元',snapshot?.costFen===1845 && snapshot.materials[0].qty===1.5);
+    const frozen=await post('/admin/lims/operations/returns/'+testUse,{action:'return',version:returnVersion,qty:1,note:'退库检查'},admin.token);
+    check('结果冻结后不能退库',frozen.status===409 && msg(frozen).includes('冻结'),msg(frozen));
+    check('录入后禁止更换仪器',(await bind(codTask.id,asset,asset)).status===409);
+    await patch('/admin/lims/resources/certs/'+cert.id,{status:'停用'},admin.token);
+    const denied=await post('/admin/lims/tasks/'+codTask.id+'/sign',{step:'cross',password:lab1.password},lab1.token);
+    check('停用证书禁止签名',denied.status===403 && /资质/.test(msg(denied)));
+    await patch('/admin/lims/resources/certs/'+cert.id,{status:'有效'},admin.token);
   }
   check('超标项判定为 fail', entered['1-NH3N']?.judge === 'fail', `judge=${entered['1-NH3N']?.judge}`);
   check('未检出项按上限型限值判合格', entered['0-NH3N']?.judge === 'pass', `judge=${entered['0-NH3N']?.judge}`);
@@ -298,7 +350,10 @@ async function main() {
     check('复检统计随申请增加',(await stats()).retesting===before.retesting+1);
     check('复检暂停出报告',/复检/.test(msg(await post('/admin/lims/reports',{entrustId:entId},admin.token))));
     check('批准生成编号',(await send('approve',admin,{id})).data.code?.startsWith('FJ-'));
+    const issued=await post('/admin/lims/reagents/batches/'+testBatch+'/consume',{taskId,retestId:id,qty:1,purpose:'复检领用'},admin.token);
+    check('复检单独领用',!!issued.data?.id,msg(issued));
     const measured=await send('measure',lab3,{id,value:'12.1',judge:'fail'});
+    check('复检单独归集',measured.data.measurement?.resources?.costFen===1230);
     check('复检独立判定',measured.data.measurement?.judge==='pass',msg(measured));
     check('禁止重复录入',(await send('measure',lab3,{id,value:10})).status===409);
     check('检测员不可确认本人结果',(await send('confirm',lab3,{id,choice:'retest'})).status===403);
@@ -346,6 +401,10 @@ async function main() {
     `${s1.data?.status ?? msg(s1)} → ${s2.data?.status ?? msg(s2)} → ${s3.data?.status ?? msg(s3)}`);
   const repDetail = await get(`/admin/lims/reports/${repId}`, admin.token);
   const rd = repDetail.data ?? {};
+  if (isolated) {
+    check('报告冻结资源成本',rd.snapshot?.materialCosts?.costFen===3075);
+    check('报告追溯批次',rd.snapshot?.samples.some(s=>s.rows.some(x=>x.resources?.materials?.some(m=>m.batch==='TRACE-001'))));
+  }
   if (retestFixture) check('报告采用复检值并保留原始值',rd.snapshot?.samples.some(s=>s.rows.some(r=>r.retest?.original==='16.40' && r.result==='12.10' && r.judge==='pass')));
   if (usedCurve) check('报告快照保留旧曲线和原始响应',rd.snapshot?.samples.some(s=>s.rows.some(r=>r.curveSource?.id===usedCurve.id && r.curveSource.response===94)));
   // 字段名以接口为准：verify.code（16 位大写十六进制）/ verify.qr（二维码 base64）。
@@ -409,6 +468,14 @@ async function main() {
   // ── 12. 仪器导入闭环（第二张单，全流程走导入） ────────────
   head('12. 仪器导入闭环（新单：采样→接样→导入→写入）');
   const csv = `COD 仪器导出\n样品编号,检测项目,单位,结果\n${s2s.code},化学需氧量,μg/L,52100\n${s2s.code},氨氮,mg/L,2.85\n`;
+  if(isolated){
+    await patch('/admin/lims/resources/equipment/'+asset,{verifyDue:'2020-01-01'},admin.token);
+    const preview=await fetch(`${BASE}/admin/lims/import/instrument?filename=blocked.csv`,{method:'POST',headers:{Authorization:`Bearer ${lab1.token}`,'Content-Type':'text/csv'},body:csv+'\n'});
+    const raw=await preview.json();
+    const blocked=await post('/admin/lims/imports/'+(raw.data??raw).id+'/apply',{},lab1.token);
+    check('仪器核查过期时导入逐行拒绝',blocked.data?.applied===0 && blocked.data?.stats?.failed===2,JSON.stringify(blocked.data?.stats));
+    await patch('/admin/lims/resources/equipment/'+asset,{verifyDue:'2099-01-01'},admin.token);
+  }
   const imp = await fetch(`${BASE}/admin/lims/import/instrument?filename=${encodeURIComponent('e2e-COD.csv')}&source=${encodeURIComponent('E2E 连华 5B-3C')}`,
     { method: 'POST', headers: { Authorization: `Bearer ${lab1.token}`, 'Content-Type': 'text/csv' }, body: csv });
   const impRaw = await imp.json().catch(() => ({}));
