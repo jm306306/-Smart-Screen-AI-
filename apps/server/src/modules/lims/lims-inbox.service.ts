@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -35,7 +35,7 @@ export class LimsInboxService implements OnModuleInit {
     function add(kind: Kind, refId: string, event: string, title: string, body: string, page: string, at: string, urgent = false) {
       const id = [kind,refId,event].join(':');
       rows.push({id,kind,refId,title,body,urgent,createdAt:at,readAt:read.get(id) ?? null,
-        link:'/admin/lims/'+page+'?focus='+encodeURIComponent(refId)});
+        link:'/admin/lims/'+page+'?focus='+encodeURIComponent(refId)+(kind==='retest'?'&mode=retest':'')});
     }
 
     if (can('lims:resource') && can('lims:resource:update')) {
@@ -78,6 +78,18 @@ export class LimsInboxService implements OnModuleInit {
       }
     }
     if (can('lims:task')) {
+      const flagged = this.db.all<any>(`SELECT t.id,t.retest_json,t.analyst_id,t.updated_at,s.code,i.name,t.result
+        FROM lims_task t JOIN lims_sample s ON s.id=t.sample_id JOIN lims_item i ON i.id=t.item_id
+        WHERE t.tenant_id=? AND t.status='approved' AND t.judge='fail'
+        AND NOT EXISTS(SELECT 1 FROM lims_report r WHERE r.entrust_id=t.entrust_id AND r.status<>'void')`,TENANT);
+      for (const t of flagged) {
+        const r = t.retest_json ? JSON.parse(t.retest_json) : null;
+        const title = !r && can('lims:task:enter') ? '超标待评估'
+          : r?.status==='requested' && can('lims:task:review') && r.request.actorId!==user.id ? '复检申请待审批'
+          : r?.status==='assigned' && can('lims:task:enter') ? '复检待测定'
+          : r?.status==='measured' && can('lims:task:approve') && ![r.measurement.actorId,t.analyst_id].includes(user.id) ? '复检结果待确认' : '';
+        if (title) add('retest',t.id,(r?.id || '')+title,title,[t.code,t.name,t.result].join(' · '),'tasks',t.updated_at,true);
+      }
       const exceptions = this.db.all<any>(`SELECT q.*,s.code,i.name FROM lims_qc_current q
         JOIN lims_task t ON t.id=q.task_id JOIN lims_sample s ON s.id=t.sample_id JOIN lims_item i ON i.id=q.item_id
         WHERE q.tenant_id=? AND (q.verdict='fail' OR q.review_state IN ('pending','returned'))`, TENANT);

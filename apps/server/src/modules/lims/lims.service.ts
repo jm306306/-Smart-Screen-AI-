@@ -1034,7 +1034,7 @@ export class LimsService implements OnModuleInit {
       WHERE rn=1`);
     const taskCols = has('lims_task');
     const taskAdd: Array<[string, string]> = [
-      ['curve_source','TEXT'],
+      ['curve_source','TEXT'], ['retest_json','TEXT'],
       ['tester_id', 'TEXT'], ['tester_name', 'TEXT'],
       ['cross_owner_id', 'TEXT'], ['cross_owner_name', 'TEXT'],
       ['review_owner_id', 'TEXT'], ['review_owner_name', 'TEXT'],
@@ -1518,10 +1518,12 @@ export class LimsService implements OnModuleInit {
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status <> 'void') AS reports,
         (SELECT COUNT(*) FROM lims_report WHERE tenant_id = ? AND status = 'approved') AS approvedReports,
         (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND judge = 'fail') AS failedTasks,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND json_extract(retest_json,'$.status') IN ('requested','assigned','measured')) AS retesting,
+        (SELECT COUNT(*) FROM lims_task WHERE tenant_id = ? AND json_extract(retest_json,'$.status')='confirmed') AS retested,
         (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'dispatched') AS jobsDispatched,
         (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'accepted') AS jobsAccepted,
         (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'done' AND substr(done_at, 1, 10) = substr(?, 1, 10)) AS jobsDoneToday`,
-      TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, now(),
+      TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, now(),
     );
     const stages = this.db.all<any>(
       `SELECT status, COUNT(*) AS count FROM lims_task WHERE tenant_id = ? GROUP BY status ORDER BY status`, TENANT,
@@ -3208,9 +3210,10 @@ export class LimsService implements OnModuleInit {
     return { ok: true, signStatus: 'voided', reason, note: '签名记录已保留，重新发起会生成新链接' };
   }
 
-  listTasks(q: { status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string; offset?: string }, viewer?: { id?: string }) {
+  listTasks(q: { taskId?: string; status?: string; entrustId?: string; mine?: string; keyword?: string; limit?: string; offset?: string }, viewer?: { id?: string }) {
     const where = ['t.tenant_id = ?'];
     const params: unknown[] = [TENANT];
+    if (q.taskId) { where.push('t.id = ?'); params.push(q.taskId); }
     if (q.status) { where.push('t.status = ?'); params.push(q.status); }
     if (q.entrustId) { where.push('t.entrust_id = ?'); params.push(q.entrustId); }
     if (q.mine === '1' && viewer?.id) { where.push('t.analyst_id = ?'); params.push(viewer.id); }
@@ -3250,7 +3253,7 @@ export class LimsService implements OnModuleInit {
         sampleId: t.sample_id, sampleCode: t.sampleCode, sampleName: t.sampleName, sampleKind: t.sampleKind,
         itemId: t.item_id, itemCode: t.itemCode, itemName: t.itemName,
         unit: t.itemUnit ?? t.unit, limitOp: t.limitOp, limitValue: t.limitValue,
-        analyst: t.analyst, analystId: t.analyst_id, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, status: t.status,
+        retest: t.retest_json ? JSON.parse(t.retest_json) : null, analyst: t.analyst, analystId: t.analyst_id, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, status: t.status,
         testerId: t.tester_id, testerName: t.tester_name,
         crossOwnerId: t.cross_owner_id, crossOwnerName: t.cross_owner_name,
         reviewOwnerId: t.review_owner_id, reviewOwnerName: t.review_owner_name,
@@ -3915,6 +3918,49 @@ export class LimsService implements OnModuleInit {
     };
   }
 
+  retest(taskId:string, action:string, body:any, actor:{id:string; account:string; role:string; perms:string[]}) {
+    const permission:Record<string,string> = {request:'enter',approve:'review',reject:'review',measure:'enter',confirm:'approve'};
+    if (!Object.hasOwn(permission,action) || !actor.id || (actor.role !== 'admin' && !actor.perms.includes('lims:task:'+permission[action]))) {
+      throw new ForbiddenException('无此复检操作权限');
+    }
+    const note = String(body?.note ?? '').trim();
+    if (!note || note.length > 500) throw new BadRequestException('请填写 1–500 字操作依据');
+    const task = this.db.get<any>('SELECT * FROM lims_task WHERE tenant_id=? AND id=?',TENANT,taskId);
+    if (!task || task.status !== 'approved' || task.judge !== 'fail') throw new BadRequestException('仅已批准的超标任务可复检');
+    if (this.db.get("SELECT id FROM lims_report WHERE tenant_id=? AND entrust_id=? AND status<>'void'",TENANT,task.entrust_id))
+      throw new ConflictException('已有有效报告，不能再变更结果');
+    const prev = task.retest_json ? JSON.parse(task.retest_json) : null;
+    const event = {actorId:actor.id,account:actor.account,at:now(),note};
+    let next;
+    if (action === 'request') {
+      if (prev && prev.status !== 'rejected') throw new ConflictException('已有复检申请或已确认最终结果');
+      next = {id:randomUUID(),status:'requested',original:task.result,request:event};
+    } else {
+      if (!prev || body.id !== prev.id) throw new ConflictException('请刷新复检任务');
+      if (action === 'approve' || action === 'reject') {
+        if (prev.status !== 'requested') throw new ConflictException('该申请已处理');
+        if (actor.id === prev.request.actorId) throw new ForbiddenException('申请人不能自行审批');
+        next = {...prev,decision:event,status:action==='approve'?'assigned':'rejected',
+          code:action==='approve'?'FJ-'+prev.id.slice(0,8):null};
+      } else if (action === 'measure') {
+        if (prev.status !== 'assigned') throw new ConflictException('当前不可录入复检值');
+        const calc = this.calcResult(taskId,{value:body.value});
+        if (calc.judge === 'na') throw new BadRequestException('复检结果缺少有效判定依据');
+        next = {...prev,status:'measured',measurement:{...event,raw:String(body.value),result:calc.display,unit:calc.unit,judge:calc.judge}};
+      } else {
+        if (prev.status !== 'measured') throw new ConflictException('没有待确认的复检值');
+        if (actor.id === prev.measurement.actorId || actor.id === task.analyst_id) throw new ForbiddenException('原检测人和复检人不能确认最终结果');
+        if (!['original','retest'].includes(body.choice)) throw new BadRequestException('请选择结果来源');
+        next = {...prev,status:'confirmed',confirmation:event,choice:body.choice};
+      }
+    }
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_task SET retest_json=?,updated_at=? WHERE tenant_id=? AND id=?',JSON.stringify(next),event.at,TENANT,taskId);
+      this.audit('task',taskId,'retest.'+action,next,actor.account);
+    });
+    return next;
+  }
+
   reviewQc(id: string, body: any, actor: {id?: string; account?: string}) {
     const note = String(body?.note ?? '').trim();
     const state = body?.decision;
@@ -4506,6 +4552,20 @@ export class LimsService implements OnModuleInit {
         `还有 ${notApproved.length} 条检测任务未批准（${notApproved.slice(0, 3).map((t) => `${t.sampleCode}/${t.itemName}`).join('、')}${notApproved.length > 3 ? ' 等' : ''}），报告不能先于数据签发`,
       );
     }
+    for (const task of tasks) {
+      if (!task.retest_json) continue;
+      const record = JSON.parse(task.retest_json);
+      if (!['confirmed','rejected'].includes(record.status)) throw new BadRequestException('存在未完成的超标复检，暂不能出报告');
+      task.retest = record;
+      // 只调整报告快照的副本，不回写原始签名任务。
+      if (record.status === 'confirmed' && record.choice === 'retest') {
+        task.result = record.measurement.result;
+        task.judge = record.measurement.judge;
+        task.analyst = record.measurement.account;
+        task.itemUnit = record.measurement.unit;
+        task.curve_source = null;
+      }
+    }
     const sampleMap = new Map<string, any>();
     for (const t of tasks) {
       if (!sampleMap.has(t.sample_id)) {
@@ -4514,7 +4574,7 @@ export class LimsService implements OnModuleInit {
       sampleMap.get(t.sample_id).rows.push({
         itemCode: t.itemCode, itemName: t.itemName, methodCode: t.methodCode, methodName: t.methodName,
         unit: t.itemUnit, limitOp: t.limitOp, limitValue: t.limitValue,
-        curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, analyst: t.analyst,
+        retest:t.retest, curveSource: t.curve_source ? JSON.parse(t.curve_source) : null, result: t.result, judge: t.judge, analyst: t.analyst,
       });
     }
     const pass = tasks.filter((t) => t.judge === 'pass').length;

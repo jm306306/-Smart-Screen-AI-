@@ -1264,11 +1264,42 @@ onMounted(async () => {
   focusQc();
   if (tab.value === 'reports' && typeof route.query.focus === 'string') await openReport({id:route.query.focus} as ReportRow);
 });
-function focusQc() {
+const retestLabels = {requested:'待审批',assigned:'待复检',measured:'待确认',confirmed:'已确认',rejected:'申请已驳回'};
+const rt = reactive({task:null as TaskRow|null,value:'',note:'',busy:false,error:''});
+const record = computed(()=>rt.task?.retest);
+const retestActions = computed(()=>{
+  const r = record.value;
+  if (!r || r.status==='rejected') return can('lims:task:enter') ? [['request','申请复检']] : [];
+  if (r.status==='requested' && can('lims:task:review') && r.request.actorId!==me.id) return [['reject','驳回'],['approve','批准复检']];
+  if (r.status==='assigned' && can('lims:task:enter')) return [['measure','提交复检值']];
+  if (r.status==='measured' && can('lims:task:approve') && me.id!==rt.task?.analystId && me.id!==r.measurement?.actorId)
+    return [['original','确认采用原值'],['retest','确认采用复检值']];
+  return [];
+});
+function openRetest(t:TaskRow) {
+  Object.assign(rt,{task:t,value:'',note:'',error:''});
+}
+async function saveRetest(step:string) {
+  if (!rt.task || rt.busy) return;
+  rt.busy=true;
+  try {
+    const final = ['original','retest'].includes(step);
+    await limsApi.retest(rt.task.id,final?'confirm':step,{id:record.value?.id,value:rt.value,note:rt.note,choice:final?step:undefined});
+    rt.task=null;
+    say('已保存复检记录');
+    await load();
+  } catch(e:any) { rt.error=e.message || '复检操作失败'; }
+  finally { rt.busy=false; }
+}
+async function focusQc() {
   if (tab.value !== 'tasks' || !route.query.focus) return;
-  const task = tasks.value.find(t=>t.id===route.query.focus);
-  if (task) openQc(task);
-  else say('当前列表未找到该任务，请按样品编号查询');
+  const id=String(route.query.focus);
+  try {
+    const task = tasks.value.find(t=>t.id===id) ?? (await limsApi.tasks({taskId:id})).rows.find(t=>t.id===id);
+    if (!task) return say('未找到该任务');
+    if (route.query.mode==='retest') openRetest(task);
+    else openQc(task);
+  } catch(e:any) { say(e.message || '读取待办失败'); }
 }
 watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; keyword.value = ''; await load(); focusQc(); });
 </script>
@@ -1312,7 +1343,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
       <div v-if="dashboard" class="dash-grid">
         <div v-for="item in [
           ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待入库样品', 'amber'],
-          ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '超标项目', 'red'],
+          ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '原始超标项目', 'red'], ['retesting','复检处理中','amber'], ['retested','复检已确认','green'],
           ['jobsDispatched', '待接单派工', 'amber'], ['jobsAccepted', '现场在办', 'cyan'], ['jobsDoneToday', '今日完成派工', 'green']
         ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
           <span>{{ item[1] }}</span><b>{{ dashboard.kpi[item[0]] ?? 0 }}</b>
@@ -1652,6 +1683,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
                 <button v-if="t.status === 'crossed' && can('lims:task:review')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.reviewOwnerName && me.id && t.reviewOwnerId !== me.id ? `已指定 ${t.reviewOwnerName}` : '')" @click="openSign(t, 'review', '审核')">审核签名</button>
                 <button v-if="t.status === 'reviewed' && canRoute(t, 'approve')" class="btn mini ghost" @click="openAssign(t, 'approve')">{{ t.approveOwnerName ? '改派批准' : '提交批准' }}</button>
                 <button v-if="t.status === 'reviewed' && can('lims:task:approve')" class="btn mini" :disabled="!!blockedReason(t)" :title="blockedReason(t) || (t.approveOwnerName && me.id && t.approveOwnerId !== me.id ? `已指定 ${t.approveOwnerName}` : '')" @click="openSign(t, 'approve', '批准')">批准签名</button>
+                <button v-if="t.status==='approved' && t.judge==='fail'" class="btn mini ghost" @click="openRetest(t)">复检 · {{ t.retest ? retestLabels[t.retest.status] : '待评估' }}</button>
                 <button class="btn mini ghost" @click="openQc(t)">质控{{ qcOf(t.id)?.fail ? ' ⚠' : '' }}</button>
                 <button v-if="(t.status === 'pending' || t.status === 'entered') && can('lims:task:enter') && can('lims:curve')" class="btn mini ghost" title="按启用的标准曲线把仪器响应值反算成浓度" @click="openCurveEntry(t)">曲线反算</button>
                 <button v-if="t.status === 'pending' || t.status === 'entered'" class="btn mini ghost" @click="openCalc(t)">判定</button>
@@ -1846,6 +1878,33 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
     </div>
 
     <!-- 质控录入 -->
+    <div v-if="rt.task" class="mask">
+      <div class="modal qc-modal">
+        <header><b>超标复检 · {{ rt.task.sampleCode }} · {{ rt.task.itemName }}</b><button class="x" :disabled="rt.busy" @click="rt.task=null">×</button></header>
+        <div class="body retest-body">
+          <b>{{ record?.code }} {{ record ? retestLabels[record.status] : '待评估' }}</b>
+          <div>限值 {{ rt.task.limitOp }} {{ rt.task.limitValue }} {{ rt.task.unit }}</div>
+          <div class="qc-result bad">原始结果 {{ rt.task.result }} {{ rt.task.unit }} · 超标 · {{ rt.task.analyst }}</div>
+          <div v-if="record?.measurement" class="qc-result" :class="record.measurement.judge==='pass'?'ok':'bad'">
+            复检结果 {{ record.measurement.result }} {{ record.measurement.unit }} · {{ record.measurement.judge==='pass'?'合格':'超标' }}
+          </div>
+          <b v-if="record?.choice">最终采用{{ record.choice==='original'?'原始结果':'复检结果' }}</b>
+          <template v-if="record">
+            <div v-for="(event,index) in [record.request,record.decision,record.measurement,record.confirmation]" :key="index">
+              <template v-if="event">{{ ['申请','审批','复检','确认'][index] }} · {{ event.account }} · {{ event.at }}<br>{{ event.note }}</template>
+            </div>
+          </template>
+          <template v-if="retestActions.length">
+            <label v-if="record?.status==='assigned'" class="field">复检测定值（{{ rt.task.unit }}）<input v-model.trim="rt.value" inputmode="decimal" /></label>
+            <label class="field">操作依据<input v-model.trim="rt.note" maxlength="500" placeholder="填写申请原因、测定说明或处理意见" /></label>
+          </template>
+          <div v-if="rt.error" class="err">{{ rt.error }}</div>
+        </div>
+        <footer><button class="btn ghost" :disabled="rt.busy" @click="rt.task=null">关闭</button>
+          <button v-for="a in retestActions" :key="a[0]" class="btn primary" :disabled="rt.busy || !rt.note || (a[0]==='measure' && !rt.value)" @click="saveRetest(a[0])">{{ a[1] }}</button>
+        </footer>
+      </div>
+    </div>
     <div v-if="qc.open" class="mask" @click.self="qc.open = false">
       <div class="modal qc-modal">
         <header><b>质控 · {{ qc.taskLabel }}</b><button class="x" @click="qc.open = false">×</button></header>
@@ -2044,7 +2103,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
                     <td>{{ row.itemName }}<span class="p-code">{{ row.itemCode }}</span></td>
                     <td>{{ row.methodCode || '—' }}</td>
                     <td>{{ row.limitOp }} {{ row.limitValue }} {{ row.unit }}</td>
-                    <td class="p-result">{{ row.result }} {{ row.unit }}<small v-if="row.curveSource" style="display:block">{{ row.curveSource.code }} · 响应 {{ row.curveSource.response }}</small></td>
+                    <td class="p-result">{{ row.result }} {{ row.unit }}<small v-if="row.retest?.measurement" style="display:block">{{ row.retest.code }} · 原值 {{ row.retest.original }} · 复检 {{ row.retest.measurement.result }} · 采用{{ row.retest.choice==='original'?'原值':'复检值' }}</small><small v-if="row.curveSource" style="display:block">{{ row.curveSource.code }} · 响应 {{ row.curveSource.response }}</small></td>
                     <td :class="row.judge === 'fail' ? 'p-fail' : ''">{{ row.judge === 'pass' ? '合格' : row.judge === 'fail' ? '超标' : '不判定' }}</td>
                   </tr>
                 </tbody>
@@ -2795,7 +2854,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .qc-result b{font-size:13px}
 .qc-hist{border-top:1px dashed rgba(120,170,210,.35);padding-top:10px;display:flex;flex-direction:column;gap:6px}
 .qc-hist-head{display:flex;justify-content:space-between;align-items:baseline;font-size:12px;color:#cfe3fa}
-.qc-comparison{order:1;width:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}.qc-comparison input{padding:6px;border:1px solid #bccadb;border-radius:4px}.qc-hist-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
+.retest-body{display:grid;gap:12px;overflow-wrap:anywhere}.qc-comparison{order:1;width:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap;overflow-wrap:anywhere}.qc-comparison input{padding:6px;border:1px solid #bccadb;border-radius:4px}.qc-hist-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:rgba(255,255,255,.04)}
 .sample-tbl{min-width:1180px}
 .sample-tbl th:nth-child(4),.sample-tbl td:nth-child(4){max-width:190px}
 .sample-tbl td{vertical-align:top}

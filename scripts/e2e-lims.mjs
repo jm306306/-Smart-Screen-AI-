@@ -248,6 +248,37 @@ async function main() {
 
   // ── 8. 出报告 + 三级签发 ──────────────────────────────────
   head('8. 出报告 → 校核 → 审核 → 签发');
+  const retestFixture = process.env.LIMS_TEST_FIXTURES==='1' && new URL(BASE).hostname==='127.0.0.1';
+  if (retestFixture) {
+    const taskId=entered['1-NH3N'].taskId;
+    const base='/admin/lims/tasks/'+taskId+'/retest/';
+    const send=(step,user,extra={})=>post(base+step,{note:'核对原始记录',...extra},user.token);
+    const inbox=async user=>(await get('/admin/lims/inbox',user.token)).data.rows.find(x=>x.kind==='retest' && x.refId===taskId);
+    check('超标待办',(await inbox(lab3))?.link.includes('mode=retest'));
+    const stats=async()=>(await get('/admin/lims/dashboard',admin.token)).data.kpi;
+    const before=await stats();
+    check('正常结果禁止申请复检',(await post('/admin/lims/tasks/'+qcTask.id+'/retest/request',{note:'回归'},lab3.token)).status===400);
+    const first=await send('request',lab3);
+    check('超标申请',first.data?.status==='requested',msg(first));
+    check('申请不能自行审批',(await send('approve',lab3,{id:first.data.id})).status===403);
+    check('驳回并留痕',(await send('reject',admin,{id:first.data.id})).data.status==='rejected');
+    const {id}=(await send('request',lab3)).data;
+    check('过期申请不可审批',(await send('approve',admin,{id:first.data.id})).status===409);
+    check('复检统计随申请增加',(await stats()).retesting===before.retesting+1);
+    check('复检暂停出报告',/复检/.test(msg(await post('/admin/lims/reports',{entrustId:entId},admin.token))));
+    check('批准生成编号',(await send('approve',admin,{id})).data.code?.startsWith('FJ-'));
+    const measured=await send('measure',lab3,{id,value:'12.1',judge:'fail'});
+    check('复检独立判定',measured.data.measurement?.judge==='pass',msg(measured));
+    check('禁止重复录入',(await send('measure',lab3,{id,value:10})).status===409);
+    check('检测员不可确认本人结果',(await send('confirm',lab3,{id,choice:'retest'})).status===403);
+    check('必须明确选择结果来源',(await send('confirm',admin,{id})).status===400);
+    check('最终确认',(await send('confirm',admin,{id,choice:'retest'})).data.status==='confirmed');
+    const loaded=(await get('/admin/lims/tasks?taskId='+taskId,admin.token)).data.rows;
+    check('按待办定位并核对原值',loaded.length===1 && loaded[0].result==='16.40' && loaded[0].retest?.measurement.result==='12.10');
+    check('已确认统计更新',(await stats()).retested===before.retested+1);
+    check('确认后禁止改选',(await send('confirm',admin,{id,choice:'original'})).status===409);
+    check('确认移除待办',!await inbox(admin));
+  }
   const rep = await post('/admin/lims/reports', { entrustId: entId, note: 'E2E 自动出具' }, admin.token);
   const repId = rep.data?.id;
   const repNo = rep.data?.no;
@@ -277,6 +308,7 @@ async function main() {
     `${s1.data?.status ?? msg(s1)} → ${s2.data?.status ?? msg(s2)} → ${s3.data?.status ?? msg(s3)}`);
   const repDetail = await get(`/admin/lims/reports/${repId}`, admin.token);
   const rd = repDetail.data ?? {};
+  if (retestFixture) check('报告采用复检值并保留原始值',rd.snapshot?.samples.some(s=>s.rows.some(r=>r.retest?.original==='16.40' && r.result==='12.10' && r.judge==='pass')));
   if (usedCurve) check('报告快照保留旧曲线和原始响应',rd.snapshot?.samples.some(s=>s.rows.some(r=>r.curveSource?.id===usedCurve.id && r.curveSource.response===94)));
   // 字段名以接口为准：verify.code（16 位大写十六进制）/ verify.qr（二维码 base64）。
   // 原来这里用 `??` 兜底，code 有值就绿了，等于没验到二维码——断言必须两项都硬判。

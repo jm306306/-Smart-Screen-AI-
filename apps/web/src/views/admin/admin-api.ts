@@ -211,7 +211,7 @@ export function statusClass(boot: Bootstrap | null, type: string, value: unknown
 }
 
 export interface LabReminder {
-  id: string; kind: 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc'; refId: string;
+  id: string; kind: 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest'; refId: string;
   title: string; body: string; urgent: boolean; link: string;
   createdAt: string; readAt: string | null;
 }

@@ -268,7 +268,7 @@ export class LimsController {
   @Get('tasks')
   tasks(@Query() q: Record<string, string | undefined>, @Req() req: any) {
     return this.lims.listTasks(
-      { status: q.status, entrustId: q.entrustId, mine: q.mine, keyword: q.keyword, limit: q.limit, offset: q.offset },
+      { taskId:q.taskId, status: q.status, entrustId: q.entrustId, mine: q.mine, keyword: q.keyword, limit: q.limit, offset: q.offset },
       { id: req?.user?.sub },
     );
   }
@@ -395,6 +395,11 @@ export class LimsController {
   @Post('qc/:id/review')
   reviewQc(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.reviewQc(id, body, this.who(req));
+  }
+
+  @Post('tasks/:id/retest/:action')
+  retest(@Param('id') id:string,@Param('action') action:string,@Body() body:any,@Req() req:any) {
+    return this.lims.retest(id,action,body,this.who(req));
   }
 
   @Post('qc')

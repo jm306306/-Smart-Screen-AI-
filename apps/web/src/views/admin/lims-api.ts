@@ -187,7 +187,14 @@ export interface CurveSource {
   id: string; code: string; eq: string; r: number; unit: string; response: number; concentration: number;
   instrument: string | null; reagentBatch: string | null; reviewedBy: string | null;
 }
+interface RetestEvent {actorId:string;account:string;at:string;note:string}
+export interface Retest {
+  id:string;code?:string;status:'requested'|'assigned'|'measured'|'confirmed'|'rejected';
+  original:string;request:RetestEvent;decision?:RetestEvent;confirmation?:RetestEvent;
+  measurement?:RetestEvent & {result:string;judge:string;unit:string};choice?:'original'|'retest'
+}
 export interface TaskRow {
+  retest?:Retest | null;
   curveSource?: CurveSource | null;
   id: string; entrustId: string; entrustNo: string; client: string; dueAt: string | null;
   sampleId: string; sampleCode: string; sampleName: string; sampleKind: string;
@@ -286,7 +293,7 @@ export interface ReportSnapshot {
   } | null;
   samples: Array<{
     sampleId?: string; code: string; name: string; kind: string;
-    rows: Array<{ curveSource?: CurveSource | null; itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
+    rows: Array<{ retest?:Retest; curveSource?: CurveSource | null; itemCode: string; itemName: string; methodCode: string | null; methodName: string | null; unit: string | null; limitOp: string | null; limitValue: number | null; result: string | null; judge: string | null; analyst: string | null }>;
   }>;
 }
 export interface ReportDetail {
@@ -386,13 +393,15 @@ export const limsApi = {
     ),
   withdrawEntrustChange: (id: string, cid: string) =>
     req<{ id: string; verdict: string }>(`/api/admin/lims/entrusts/${id}/changes/${cid}/withdraw`, { method: 'POST', body: '{}' }),
-  tasks: (q: { status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
+  tasks: (q: { taskId?:string; status?: string; entrustId?: string; keyword?: string; mine?: string; limit?: string | number; offset?: string | number } = {}) => {
     const p = new URLSearchParams();
     Object.entries(q).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
     return req<{ rows: TaskRow[]; total: number; limit: number; offset: number; hasMore: boolean; labels: Record<string, string>; steps: LimsSignStep[]; staff: TaskCandidate[] }>(
       `/api/admin/lims/tasks${p.toString() ? `?${p}` : ''}`,
     );
   },
+  retest: (id:string,step:string,body:Record<string,unknown>) =>
+    req<Retest>(`/api/admin/lims/tasks/${id}/retest/${step}`,{method:'POST',body:JSON.stringify(body)}),
   calcResult: (id: string, value: string, unit?: string) =>
     req<CalcResult>(`/api/admin/lims/tasks/${id}/calc`, {
       method: 'POST', body: JSON.stringify({ value, unit }),
