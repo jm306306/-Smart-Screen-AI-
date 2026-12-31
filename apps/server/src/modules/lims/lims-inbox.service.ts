@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest' | 'retention';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -35,7 +35,7 @@ export class LimsInboxService implements OnModuleInit {
     function add(kind: Kind, refId: string, event: string, title: string, body: string, page: string, at: string, urgent = false) {
       const id = [kind,refId,event].join(':');
       rows.push({id,kind,refId,title,body,urgent,createdAt:at,readAt:read.get(id) ?? null,
-        link:'/admin/lims/'+page+'?focus='+encodeURIComponent(refId)+(kind==='retest'?'&mode=retest':'')});
+        link:'/admin/lims/'+page+(kind==='retention'?'?sample=':'?focus=')+encodeURIComponent(refId)+(kind==='retest'?'&mode=retest':'')});
     }
 
     if (can('lims:resource') && can('lims:resource:update')) {
@@ -75,6 +75,20 @@ export class LimsInboxService implements OnModuleInit {
         if (review && (!can('lims:env:config') || user.account===a.actor)) continue;
         add('alarm',a.id,a.op || 'open',review?'环境整改待复核':a.action==='reject'?'环境整改已退回':'环境超标待整改',
           a.name+' · '+(a.reasons || '超标'),'quality',a.created_at || a.recorded_at,true);
+      }
+    }
+    if (can('lims:sample:move') || can('lims:sample:dispose:decide')) {
+      const soonDate=new Date(localNow+7*86400000).toISOString().slice(0,10);
+      for (const s of this.db.all<any>("SELECT id,code,retention_json FROM lims_sample WHERE tenant_id=? AND retention_json IS NOT NULL AND status IN ('stored','completed') AND dispose_doc_id IS NULL",TENANT)) {
+        const r=JSON.parse(s.retention_json);
+        if (r.pending) {
+          if (can('lims:sample:dispose:decide') && r.pending.applicantId!==user.id)
+            add('retention',s.id,r.pending.id,r.until?'留样延期待审批':'留样待审批',s.code+' · '+r.pending.days+' 天','samples',r.pending.at);
+        } else if (r.until && r.until<=soonDate && can('lims:sample:move')) {
+          const due=r.until<=today;
+          add('retention',s.id,r.version+(due?'-due':'-soon'),due?'留样到期待处理':'留样即将到期',
+            [s.code,r.location,r.until].join(' · '),'samples',r.decision.at,due);
+        }
       }
     }
     if (can('lims:task')) {

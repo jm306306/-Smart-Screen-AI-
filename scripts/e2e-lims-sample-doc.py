@@ -157,6 +157,59 @@ def main():
     check('D8 列表按类型筛选', all(i['kind'] == 'dispose' for i in lst['items']) and 'pending' in lst and 'overdue' in lst, lst.get('http'))
     lst = call(admin, 'GET', '/admin/lims/samples/docs?q=' + s1['code'])
     check('D9 列表按样品编号搜索', any(s1['code'] in i['sampleCodes'] for i in lst['items']), len(lst['items']))
+    if os.getenv('LIMS_TEST_FIXTURES')=='1' and BASE.startswith('http://127.0.0.1:'):
+        import sqlite3, datetime
+        sid=s3['id']
+        path='/admin/lims/samples/'+sid
+        def act(op,user=admin,**kw):
+            return call(user,'POST',path+'/retention/'+op,dict(note='稳定性复核',**kw))
+        def dispose():
+            return call(admin,'POST','/admin/lims/samples/docs/dispose',dict(sampleIds=[sid],method='焚烧',reason='保存期已满'))
+        def inbox(user):
+            return [i['title'] for i in call(user,'GET','/admin/lims/inbox')['rows'] if i['refId']==sid]
+        def decide(r,op='approve',user=mgr,password='Lab@1234'):
+            return act(op,user,password=password,requestId=r['pending']['id'])
+        params=dict(quantity=250,unit='mL',location='冷库-A02')
+        check('E1 拒绝零期限',act('request',days=0,**params).get('http')==400)
+        r=act('request',days=3,**params)
+        check('E2 留样进入审批',r.get('phase')=='pending',r)
+        check('E3 主管待办排除申请人','留样待审批' in inbox(mgr) and '留样待审批' not in inbox(admin))
+        check('E4 申请中暂不能销毁',dispose().get('http')==400)
+        check('E5 本人不得审批',decide(r,user=admin,password='Admin@123').get('http')==403)
+        check('E6 无权审批',decide(r,user=staff).get('http')==403)
+        check('E7 密码错误',decide(r,password='wrong').get('http')==400)
+        active=decide(r)
+        check('E8 三天后到期',active.get('remaining')==3 and active['phase']=='soon',active)
+        check('E9 临期提醒','留样即将到期' in inbox(admin))
+        check('E10 不能重复审批',decide(r).get('http')==409)
+        check('E11 禁止改库位',call(admin,'PATCH',path,dict(location='B')).get('http')==400)
+        check('E12 禁止快捷领用',call(admin,'POST',path+'/status',dict(status='outbound')).get('http')==400)
+        check('E13 留样期内禁止销毁',dispose().get('http')==400)
+        ext=act('extend',version=active['version'],days=10)
+        rejected=decide(ext,'reject')
+        check('E14 延期驳回不改原期限',rejected.get('until')==active['until'])
+        check('E15 拒绝过期版本',act('extend',version=active['version'],days=2).get('http')==409)
+        longer=decide(act('extend',version=rejected['version'],days=10))
+        check('E16 从原期限追加天数',longer.get('remaining')==13 and longer['phase']=='active',longer)
+        check('E17 取消临期提醒','留样即将到期' not in inbox(admin))
+        # Only the regression runner's temporary database is used for this time boundary.
+        dbpath=os.environ['SSAI_DB_PATH']
+        assert os.path.basename(os.path.dirname(dbpath)).startswith('lims-test-')
+        today=datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8))).date().isoformat()
+        with sqlite3.connect(dbpath) as db:
+            db.execute("UPDATE lims_sample SET retention_json=json_set(retention_json,'$.until',?) WHERE id=?",(today,sid))
+        check('E18 到期生成处理待办','留样到期待处理' in inbox(admin))
+        check('E19 看板统计到期',call(admin,'GET','/admin/lims/dashboard')['kpi']['retentionDue']>=1)
+        ext=act('extend',version=longer['version'],days=5)
+        check('E20 到期申请延期后仍锁定',dispose().get('http')==400)
+        decide(ext,'reject')
+        doc=dispose()
+        check('E21 到期仍需独立销毁审批',doc.get('status')=='pending',doc)
+        check('E22 待销毁不得再延期',act('extend',days=2).get('http')==400)
+        call(mgr,'POST','/admin/lims/samples/docs/'+doc['id']+'/decide',dict(verdict='approve',password='Lab@1234'))
+        detail=call(admin,'GET',path)
+        check('E23 销毁关闭留样',detail['sample']['retention']['phase']=='closed' and '留样到期待处理' not in inbox(admin))
+        check('E24 历史包含留样与延期',{'retention.request','retention.extend','retention.approve','retention.reject'} <= {e['action'] for e in detail['events']})
     print(f'\n{PASS} passed, {FAIL} failed')
     sys.exit(1 if FAIL else 0)
 

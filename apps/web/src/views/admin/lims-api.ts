@@ -54,7 +54,14 @@ export interface LimsDashboard {
   workflow: Array<{ key: string; label: string; description: string }>;
 }
 
+export interface Retention {
+  version:string; phase:'pending'|'active'|'soon'|'due'|'rejected'|'closed'; locked:boolean;
+  until?:string; remaining?:number; location?:string; quantity?:number; unit?:string;
+  pending?:{id:string;applicantId:string;applicant:string;days:number;at:string;note:string;location?:string;quantity?:number;unit?:string};
+  decision?:{account:string;at:string;note:string;action:string};
+}
 export interface SampleRow {
+  retention?:Retention|null;
   id: string; code: string; name: string; kind: string; status: string; receivedAt: string | null; createdAt: string;
   entrustId: string; entrustNo: string; client: string; categoryName: string | null;
   taskCount: number; approvedCount: number;
@@ -322,6 +329,8 @@ export const limsApi = {
     Object.entries(q).forEach(([k, v]) => { if (v) p.set(k, v); });
     return req<{ rows: SampleRow[] }>(`/api/admin/lims/samples${p.toString() ? `?${p}` : ''}`);
   },
+  retain: (id:string,action:string,body:Record<string,unknown>) =>
+    req<Retention>(`/api/admin/lims/samples/${id}/retention/${action}`,{method:'POST',body:JSON.stringify(body)}),
   sampleDetail: (id: string) => req<SampleDetail>(`/api/admin/lims/samples/${id}`),
   updateSample: (id: string, body: Record<string, unknown>) =>
     req<{ ok: boolean; id: string; changed: number }>(`/api/admin/lims/samples/${id}`, {

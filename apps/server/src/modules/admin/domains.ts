@@ -589,7 +589,7 @@ export const SYSTEM_PERMS: Array<[string, string]> = [
   ['lims:entrust:review', '委托评审提交与变更申请'],
   ['lims:entrust:review:decide', '委托评审结论与变更审批'],
   ['lims:sample:move', '样品入库、领用出库、归还与销毁申请'],
-  ['lims:sample:dispose:decide', '样品销毁审批与单据作废'],
+  ['lims:sample:dispose:decide', '样品留样、延期、销毁审批与单据作废'],
   ['lims:sampling', '采样计划（查看）'],
   ['lims:sampling:create', '新建采样计划'],
   ['lims:sampling:submit', '提交采样计划和现场确认'],

@@ -1062,7 +1062,7 @@ export class LimsService implements OnModuleInit {
     const sampleAdd: Array<[string, string]> = [
       ['collected_at', 'TEXT'], ['collected_by', 'TEXT'], ['collected_lat', 'REAL'], ['collected_lng', 'REAL'],
       ['collected_addr', 'TEXT'], ['received_by', 'TEXT'], ['received_lat', 'REAL'], ['received_lng', 'REAL'],
-      ['cond', 'TEXT'], ['field_note', 'TEXT'], ['receive_note', 'TEXT'],
+      ['cond', 'TEXT'], ['field_note', 'TEXT'], ['receive_note', 'TEXT'], ['retention_json', 'TEXT'],
       ['container', 'TEXT'], ['amount_text', 'TEXT'], ['preservation', 'TEXT'], ['location', 'TEXT'],
       ['anomaly', 'TEXT'], ['stored_at', 'TEXT'], ['stored_by', 'TEXT'],
     ];
@@ -1525,6 +1525,14 @@ export class LimsService implements OnModuleInit {
         (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'done' AND substr(done_at, 1, 10) = substr(?, 1, 10)) AS jobsDoneToday`,
       TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, now(),
     );
+    Object.assign(kpi,{retentionPending:0,retentionActive:0,retentionSoon:0,retentionDue:0});
+    for (const row of this.db.all<any>("SELECT retention_json,status FROM lims_sample WHERE tenant_id=? AND retention_json IS NOT NULL AND status<>'destroyed' AND dispose_doc_id IS NULL",TENANT)) {
+      const info=this.retentionInfo(row.retention_json,row.status);
+      if (info.phase==='pending') kpi.retentionPending++;
+      if (info.phase==='active' || info.phase==='soon') kpi.retentionActive++;
+      if (info.phase==='soon') kpi.retentionSoon++;
+      if (info.phase==='due') kpi.retentionDue++;
+    }
     const stages = this.db.all<any>(
       `SELECT status, COUNT(*) AS count FROM lims_task WHERE tenant_id = ? GROUP BY status ORDER BY status`, TENANT,
     );
@@ -1684,7 +1692,7 @@ export class LimsService implements OnModuleInit {
       `SELECT s.id, s.code, s.name, s.kind, s.status, s.received_at AS receivedAt, s.created_at AS createdAt,
               s.container, s.amount_text AS amountText, s.location, s.anomaly,
               s.holder, s.holder_id AS holderId, s.out_at AS outAt, s.due_back_at AS dueBackAt, s.returned_at AS returnedAt,
-              s.disposed_at AS disposedAt, s.dispose_method AS disposeMethod, s.dispose_doc_id AS disposeDocId,
+              s.disposed_at AS disposedAt, s.dispose_method AS disposeMethod, s.dispose_doc_id AS disposeDocId, s.retention_json AS retentionJson,
               COALESCE(s.preservation, e.preservation) AS preservation,
               e.id AS entrustId, e.no AS entrustNo, e.client,
               c.name AS categoryName,
@@ -1695,7 +1703,7 @@ export class LimsService implements OnModuleInit {
         WHERE ${where.join(' AND ')} ORDER BY s.created_at DESC LIMIT ${limit}`,
       ...params,
     );
-    return { rows: rows.map((s) => ({ ...s, taskCount: Number(s.taskCount), approvedCount: Number(s.approvedCount) })) };
+    return { rows: rows.map(({retentionJson,...s}) => ({ ...s, retention:this.retentionInfo(retentionJson,s.status), taskCount: Number(s.taskCount), approvedCount: Number(s.approvedCount) })) };
   }
 
   samplingMeta() {
@@ -2242,6 +2250,7 @@ export class LimsService implements OnModuleInit {
       }
     }
 
+    if (changes.location || changes.amountText) this.checkRetention([sample]);
     if (sets.length) {
       this.db.run(
         `UPDATE lims_sample SET ${sets.join(', ')} WHERE tenant_id = ? AND id = ?`,
@@ -2272,7 +2281,70 @@ export class LimsService implements OnModuleInit {
     };
   }
 
-  private pickSamples(ids: unknown, allowedStatus: string[]) {
+  private retentionInfo(raw:string|null,status:string) {
+    if (!raw) return null;
+    const r=JSON.parse(raw);
+    const remaining = r.until ? Math.round((Date.parse(r.until)-Date.parse(day()))/86400000) : null;
+    const phase = status==='destroyed' ? 'closed' : r.pending ? 'pending' : remaining===null ? 'rejected'
+      : remaining<=0 ? 'due' : remaining<=7 ? 'soon' : 'active';
+    return {...r,phase,remaining,locked:['pending','active','soon'].includes(phase)};
+  }
+
+  private checkRetention(rows:any[], allowDue=false) {
+    for (const row of rows) {
+      const info=this.retentionInfo(row.retention_json,row.status);
+      if (info?.locked || (!allowDue && info?.phase==='due'))
+        throw new BadRequestException(`样品 ${row.code} 正在留样或等待审批，不能办理此操作`);
+    }
+  }
+
+  retainSample(id:string, body:any, actor:{id:string;account:string}) {
+    const [s]=this.pickSamples([id],['stored','completed'],'hold');
+    const r=JSON.parse(s.retention_json || '{}');
+    const note=String(body?.note ?? '').trim();
+    if (!note || note.length>500) throw new BadRequestException('请填写 1–500 字申请原因或审批意见');
+    const at=now();
+    if (body?.action==='request' || body?.action==='extend') {
+      if (r.pending || !!r.until !== (body.action==='extend') || (body.version ?? null)!==(r.version ?? null))
+        throw new ConflictException('留样状态已变化，请刷新样品档案');
+      const days=body.days;
+      if (!Number.isInteger(days) || days<1 || days>36500) throw new BadRequestException('留样天数须为 1–36500 的整数');
+      const location=String(body.location ?? '').trim();
+      const quantity=body.quantity;
+      const unit=String(body.unit ?? '').trim();
+      if (!r.until && (!location || location.length>200 || !Number.isFinite(quantity) || quantity<=0 || !unit || unit.length>15))
+        throw new BadRequestException('请填写留样库位、正数数量和单位');
+      r.pending={id:randomUUID(),action:body.action,days,note,at,applicant:actor.account,applicantId:actor.id,
+        ...(r.until ? {} : {location,quantity,unit})};
+    } else if (['approve','reject'].includes(body?.action)) {
+      const a=r.pending;
+      if (!a || a.id!==body.requestId) throw new ConflictException('申请已处理或已变更');
+      if (!actor.id || a.applicantId===actor.id) throw new ForbiddenException('申请人不能审批本人申请');
+      if (!this.admin.verifyPassword(actor.account,String(body.password ?? ''))) throw new BadRequestException('审批密码不正确');
+      if (body.action==='approve') {
+        const start=r.until && r.until>day() ? r.until : day();
+        r.until=new Date(Date.parse(start)+a.days*86400000).toISOString().slice(0,10);
+        if (a.action==='request') {
+          r.location=a.location;
+          r.quantity=a.quantity;
+          r.unit=a.unit;
+          r.startedAt=at;
+        }
+      }
+      r.decision={action:body.action,note,account:actor.account,at,request:a};
+      r.pending=null;
+    } else throw new BadRequestException('未知留样操作');
+    r.version=randomUUID();
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_sample SET retention_json=? WHERE tenant_id=? AND id=?',JSON.stringify(r),TENANT,id);
+      if (body.action==='approve' && r.decision.request.action==='request')
+        this.db.run('UPDATE lims_sample SET location=?,amount_text=? WHERE tenant_id=? AND id=?',r.location,r.quantity+' '+r.unit,TENANT,id);
+      this.audit('sample',id,'retention.'+body.action,{request:r.pending || r.decision.request,note,until:r.until},actor.account);
+    });
+    return this.retentionInfo(JSON.stringify(r),s.status);
+  }
+
+  private pickSamples(ids: unknown, allowedStatus: string[], purpose:'move'|'hold'|'dispose'='move') {
     const list = Array.isArray(ids) ? [...new Set(ids.map(String).filter(Boolean))] : [];
     if (!list.length) throw new BadRequestException('请选择至少一个样品');
     if (list.length > 50) throw new BadRequestException('一张单据最多 50 个样品');
@@ -2281,6 +2353,7 @@ export class LimsService implements OnModuleInit {
     if (missing.length) throw new BadRequestException(`样品不存在：${missing.join('、')}`);
     const bad = rows.filter((r) => !allowedStatus.includes(r.status));
     if (bad.length) throw new BadRequestException(`样品 ${bad.map((r) => r.code).join('、')} 当前为「${bad[0].status}」，不能办理本单据`);
+    if (purpose!=='hold') this.checkRetention(rows,purpose==='dispose');
     const pending = rows.filter((r) => r.dispose_doc_id);
     if (pending.length) throw new BadRequestException(`样品 ${pending.map((r) => r.code).join('、')} 已有待审批的销毁申请`);
     return rows;
@@ -2346,7 +2419,7 @@ export class LimsService implements OnModuleInit {
     }
 
     // 销毁申请：样品留在原状态，但打上 dispose_doc_id 锁，审批通过才改 destroyed
-    const rows = this.pickSamples(body?.sampleIds, ['sampled', 'received', 'stored', 'completed']);
+    const rows = this.pickSamples(body?.sampleIds, ['sampled', 'received', 'stored', 'completed'],'dispose');
     const method = String(body?.method ?? '').trim();
     if (!method) throw new BadRequestException('请选择销毁方式');
     const reason = String(body?.reason ?? '').trim();
@@ -2396,6 +2469,7 @@ export class LimsService implements OnModuleInit {
     const sigId = `sig-${randomUUID().slice(0, 8)}`;
     let ids: string[] = [];
     try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
+    if (approve) this.checkRetention(ids.map(sid=>this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id=? AND id=?',TENANT,sid)).filter(Boolean),true);
     this.db.transaction(() => {
       this.db.run(
         'INSERT INTO lims_sign (id, tenant_id, target_type, target_id, step, signer_id, signer_account, signer_name, reason, payload_hash, prev_hash, hash, signed_at, signer_image) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -2431,7 +2505,10 @@ export class LimsService implements OnModuleInit {
     const t = now();
     this.db.transaction(() => {
       this.db.run("UPDATE lims_sample_doc SET status = 'void', void_reason = '申请人撤回', voided_at = ? WHERE id = ?", t, id);
-      for (const sid of ids) this.db.run('UPDATE lims_sample SET dispose_doc_id = NULL WHERE id = ?', sid);
+      for (const sid of ids) {
+        this.db.run('UPDATE lims_sample SET dispose_doc_id = NULL WHERE id = ?', sid);
+        this.audit('sample',sid,'sample.dispose.withdraw',{docNo:d.no},actor.account ?? '-');
+      }
     });
     this.audit('sample_doc', id, 'sample_doc.withdraw', { no: d.no }, actor?.account ?? '-');
     return { id, status: 'void' };
@@ -2450,6 +2527,7 @@ export class LimsService implements OnModuleInit {
     let ids: string[] = [];
     try { ids = JSON.parse(d.sample_ids || '[]'); } catch { ids = []; }
     const t = now();
+    this.checkRetention(ids.map(sid=>this.db.get<any>('SELECT * FROM lims_sample WHERE tenant_id=? AND id=?',TENANT,sid)).filter(Boolean));
     this.db.transaction(() => {
       this.db.run("UPDATE lims_sample_doc SET status = 'void', void_reason = ?, voided_at = ? WHERE id = ?", reason.slice(0, 500), t, id);
       for (const sid of ids) {
@@ -2528,7 +2606,7 @@ export class LimsService implements OnModuleInit {
       `SELECT action, detail, actor, created_at AS createdAt
          FROM lims_audit
         WHERE tenant_id = ? AND entity = 'sample' AND entity_id = ?
-        ORDER BY created_at DESC, rowid DESC LIMIT 30`,
+        ORDER BY created_at DESC, rowid DESC`,
       TENANT, sampleId,
     ).map((row) => {
       let detail: unknown = {};
@@ -5058,7 +5136,7 @@ export class LimsService implements OnModuleInit {
       anomaly: s.anomaly ?? null, preservation: s.preservation ?? s.entrustPreservation ?? null,
       storedAt: s.stored_at ?? null, storedBy: s.stored_by ?? null,
       holder: s.holder ?? null, holderId: s.holder_id ?? null, outAt: s.out_at ?? null, dueBackAt: s.due_back_at ?? null,
-      returnedAt: s.returned_at ?? null, disposedAt: s.disposed_at ?? null, disposeMethod: s.dispose_method ?? null, disposeDocId: s.dispose_doc_id ?? null,
+      returnedAt: s.returned_at ?? null, disposedAt: s.disposed_at ?? null, disposeMethod: s.dispose_method ?? null, disposeDocId: s.dispose_doc_id ?? null, retention:this.retentionInfo(s.retention_json,s.status),
       categoryName: s.categoryName,
       entrust: { id: s.entrust_id, no: s.entrustNo, client: s.client, bizType: s.bizType },
       tasks,

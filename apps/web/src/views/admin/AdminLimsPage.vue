@@ -276,12 +276,18 @@ const selectedSampleIds = ref<string[]>([]);
 function toggleSample(id: string, on: boolean) {
   selectedSampleIds.value = on ? [...new Set([...selectedSampleIds.value, id])] : selectedSampleIds.value.filter((x) => x !== id);
 }
+const retentionLabel = {pending:'留样待审批',active:'留样中',soon:'留样临期',due:'留样到期',rejected:'留样已驳回',closed:'留样结束'};
+const selectableSamples = computed(()=>samples.value.filter(s=>['sampled','received','stored','outbound','completed'].includes(s.status) && !s.disposeDocId && !s.retention?.locked));
 const selectedSamples = computed(() => samples.value.filter((s) => selectedSampleIds.value.includes(s.id)));
-const allStoredSelected = computed(() => selectedSamples.value.length > 0 && selectedSamples.value.every((s) => s.status === 'stored' && !s.disposeDocId));
+const allStoredSelected = computed(() => selectedSamples.value.length > 0 && selectedSamples.value.every((s) => s.status === 'stored' && s.retention?.phase!=='due' && !s.disposeDocId && !s.retention?.locked));
 const allOutboundSelected = computed(() => selectedSamples.value.length > 0 && selectedSamples.value.every((s) => s.status === 'outbound'));
-const disposableSelected = computed(() => selectedSamples.value.length > 0 && selectedSamples.value.every((s) => ['sampled', 'received', 'stored', 'completed'].includes(s.status) && !s.disposeDocId));
+const disposableSelected = computed(() => selectedSamples.value.length > 0 && selectedSamples.value.every((s) => ['sampled', 'received', 'stored', 'completed'].includes(s.status) && !s.disposeDocId && !s.retention?.locked));
 function openSampleDoc(kind: 'outbound' | 'return' | 'dispose', ids?: string[]) {
   sampleDocsRef.value?.openCreate(kind, ids ?? selectedSampleIds.value);
+}
+function startRetainedDisposal(id:string) {
+  sampleDrawerId.value=null;
+  openSampleDoc('dispose',[id]);
 }
 function onSampleDocsChanged() { selectedSampleIds.value = []; load(); }
 function lateDays(due?: string | null) {
@@ -1344,6 +1350,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
         <div v-for="item in [
           ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待入库样品', 'amber'],
           ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '原始超标项目', 'red'], ['retesting','复检处理中','amber'], ['retested','复检已确认','green'],
+          ['retentionPending','留样待审批','amber'], ['retentionActive','留样中（含临期）','blue'], ['retentionSoon','7 天内到期','amber'], ['retentionDue','留样到期待处理','red'],
           ['jobsDispatched', '待接单派工', 'amber'], ['jobsAccepted', '现场在办', 'cyan'], ['jobsDoneToday', '今日完成派工', 'green']
         ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
           <span>{{ item[1] }}</span><b>{{ dashboard.kpi[item[0]] ?? 0 }}</b>
@@ -1541,7 +1548,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
               </div>
             </div>
           </div>
-          <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
+          <AdminLimsSampleDrawer :allow-dispose="!!sampleDocsRef" @dispose="startRetainedDisposal" :can-move="can('lims:sample:move')" :can-decide="can('lims:sample:dispose:decide')" :me-id="me.id" :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
         </section>
       </div>
     </template>
@@ -1561,11 +1568,11 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
       </div>
       <AdminLimsSampleDocs v-show="sampleView === 'docs'" ref="sampleDocsRef" :can-move="can('lims:sample:move')" :can-decide="can('lims:sample:dispose:decide')" :me-id="me.id" :me-name="me.name" @changed="onSampleDocsChanged" @notify="say" />
       <div v-if="sampleView === 'list'" class="tbl-wrap"><table class="tbl sample-tbl"><thead><tr>
-        <th v-if="can('lims:sample:move')" style="width: 34px"><input type="checkbox" :checked="selectedSampleIds.length > 0 && selectedSampleIds.length === samples.filter((s) => ['sampled','received','stored','outbound','completed'].includes(s.status)).length" title="全选本页" @change="selectedSampleIds = ($event.target as HTMLInputElement).checked ? samples.filter((s) => ['sampled','received','stored','outbound','completed'].includes(s.status)).map((s) => s.id) : []" /></th>
+        <th v-if="can('lims:sample:move')" style="width: 34px"><input type="checkbox" :checked="selectedSampleIds.length > 0 && selectedSampleIds.length === selectableSamples.length" title="全选本页" @change="selectedSampleIds = ($event.target as HTMLInputElement).checked ? selectableSamples.map((s) => s.id) : []" /></th>
         <th>样品编号/名称</th><th>委托单位</th><th>容器/数量</th><th>保存条件</th><th>库位</th><th>异常</th><th>检测进度</th><th>状态</th><th>操作</th>
       </tr></thead><tbody>
         <tr v-for="s in samples" :key="s.id" :class="{ 'row-anomaly': s.anomaly, 'row-selected': selectedSampleIds.includes(s.id) }">
-          <td v-if="can('lims:sample:move')"><input v-if="['sampled','received','stored','outbound','completed'].includes(s.status) && !s.disposeDocId" type="checkbox" :checked="selectedSampleIds.includes(s.id)" @change="toggleSample(s.id, ($event.target as HTMLInputElement).checked)" /></td>
+          <td v-if="can('lims:sample:move')"><input v-if="['sampled','received','stored','outbound','completed'].includes(s.status) && !s.disposeDocId && !s.retention?.locked" type="checkbox" :checked="selectedSampleIds.includes(s.id)" @change="toggleSample(s.id, ($event.target as HTMLInputElement).checked)" /></td>
           <td><div class="mono">{{ s.code }}</div><div class="muted sm">{{ s.name }}</div><div class="muted sm">{{ s.categoryName || '未分类' }}</div></td>
           <td>{{ s.client }}<div class="muted sm">{{ s.entrustNo }}</div></td>
           <td>{{ s.container || '—' }}<div class="muted sm">{{ s.amountText || '数量未登记' }}</div></td>
@@ -1576,22 +1583,23 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
           <td><span class="badge" :class="s.status === 'stored' ? 'st-ok' : 'st-warn'">{{ ({ sampled: '待接样', received: '待入库', stored: '在库', outbound: '已领用', completed: '已完成', destroyed: '已销毁', cancelled: '已取消' } as Record<string,string>)[s.status] || s.status }}</span>
             <div v-if="s.status === 'outbound'" class="muted sm" :class="{ 'late-text': lateDays(s.dueBackAt) > 0 }">{{ s.holder || '—' }} · 应还 {{ (s.dueBackAt || '').slice(5, 16) }}<b v-if="lateDays(s.dueBackAt) > 0">（逾期 {{ lateDays(s.dueBackAt) }} 天）</b></div>
             <div v-else-if="s.status === 'destroyed'" class="muted sm">{{ s.disposeMethod || '' }} {{ (s.disposedAt || '').slice(0, 10) }}</div>
+            <div v-if="s.retention && !s.disposeDocId" class="sm" :class="s.retention.phase==='due'?'st-alarm':'muted'">{{ retentionLabel[s.retention.phase] }} {{ s.retention.until }}</div>
             <div v-if="s.disposeDocId" class="muted sm" style="color: #92400e">销毁审批中</div>
           </td>
           <td class="ops">
             <button class="btn mini ghost" @click="gotoTasks(s.entrustId, s.entrustNo)">检测任务</button>
-            <button class="btn mini ghost" @click="openSampleDrawer(s.id)">档案/库位</button>
+            <button class="btn mini ghost" @click="openSampleDrawer(s.id)">档案/留样</button>
             <template v-if="can('lims:sample:move')">
               <button v-if="s.status === 'received'" class="btn mini primary" @click="openSampleDrawer(s.id)">接收入库</button>
-              <button v-if="s.status === 'stored' && !s.disposeDocId" class="btn mini" @click="openSampleDoc('outbound', [s.id])">领用</button>
+              <button v-if="s.status === 'stored' && s.retention?.phase!=='due' && !s.disposeDocId && !s.retention?.locked" class="btn mini" @click="openSampleDoc('outbound', [s.id])">领用</button>
               <button v-if="s.status === 'outbound'" class="btn mini ghost" @click="openSampleDoc('return', [s.id])">归还</button>
-              <button v-if="['stored', 'completed'].includes(s.status) && !s.disposeDocId" class="btn mini ghost" @click="openSampleDoc('dispose', [s.id])">销毁申请</button>
+              <button v-if="['stored', 'completed'].includes(s.status) && !s.disposeDocId && !s.retention?.locked" class="btn mini ghost" @click="openSampleDoc('dispose', [s.id])">销毁申请</button>
             </template>
           </td>
         </tr>
         <tr v-if="!samples.length && !loading"><td :colspan="can('lims:sample:move') ? 10 : 9" class="empty">暂无样品记录</td></tr>
       </tbody></table></div>
-      <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
+      <AdminLimsSampleDrawer :allow-dispose="!!sampleDocsRef" @dispose="startRetainedDisposal" :can-move="can('lims:sample:move')" :can-decide="can('lims:sample:dispose:decide')" :me-id="me.id" :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
     </template>
 
     <!-- 检测任务 -->
@@ -1702,7 +1710,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
         </button>
       </div>
       <!-- 任务页也要能直接看样品档案，否则点样品编号会"没反应" -->
-      <AdminLimsSampleDrawer :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
+      <AdminLimsSampleDrawer :allow-dispose="!!sampleDocsRef" @dispose="startRetainedDisposal" :can-move="can('lims:sample:move')" :can-decide="can('lims:sample:dispose:decide')" :me-id="me.id" :sample-id="sampleDrawerId" @close="sampleDrawerId = null" @saved="load" />
     </template>
 
     <!-- 报告 -->

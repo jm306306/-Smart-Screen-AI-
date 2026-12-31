@@ -59,10 +59,10 @@ const {createApp} = vue.createRenderer({
   createElement:()=>({}),createComment:()=>({}),insert(){},remove(){},parentNode(){},nextSibling(){},
 });
 const tick = () => new Promise(r=>setImmediate(r));
-async function mount(file) {
+async function mount(file, props={}) {
   const component = evaluate(compileScript(parse(read(file),{filename:file}).descriptor,{id:'test'}).content).default;
   component.render = ()=>null;
-  const app = createApp(component);
+  const app = createApp(component,props);
   const vm = app.mount({}).$.setupState;
   await tick();
   return [vm,()=>app.unmount()];
@@ -129,6 +129,23 @@ async function mount(file) {
   assert.equal(vm.editor.status,'active');
   close();
   route.query = {};
+  let reviewArgs;
+  curveModule.limsApi = {
+    sampleDetail:async()=>({sample:{id:'s',status:'stored',retention:{phase:'pending',pending:{id:'a',applicantId:'sender'}}},events:[]}),
+    retain:async(...args)=>{reviewArgs=args},
+  };
+  const props={sampleId:'s',canMove:true,canDecide:true,meId:'sender'};
+  [vm,close]=await mount('AdminLimsSampleDrawer.vue',props);
+  assert.equal(vm.reviewing,false);
+  close();
+  [vm,close]=await mount('AdminLimsSampleDrawer.vue',{...props,meId:'reviewer'});
+  assert.equal(vm.reviewing,true);
+  vm.draft.note='留样审批';
+  vm.draft.password='test';
+  await vm.retain('approve');
+  assert.deepEqual(reviewArgs,['s','approve',{requestId:'a',password:'test',note:'留样审批'}]);
+  assert.equal(vm.draft.password,'');
+  close();
   const client = evaluate(read('admin-api.ts'));
   global.fetch = async()=>({status:403});
   await client.adminFetch('/api/admin/users');

@@ -65,7 +65,7 @@
               </label>
               <label>
                 <span>数量/规格</span>
-                <input v-model="form.amountText" class="inp" placeholder="如：2×500mL、3支/组" />
+                <input v-model="form.amountText" :disabled="hold?.locked || hold?.phase==='due'" class="inp" placeholder="如：2×500mL、3支/组" />
               </label>
               <label class="full">
                 <span>保存条件</span>
@@ -73,7 +73,7 @@
               </label>
               <label>
                 <span>库位/存放位置</span>
-                <input v-model="form.location" class="inp" placeholder="如：冷库 A-02 / 样品架 B-12" />
+                <input v-model="form.location" :disabled="hold?.locked || hold?.phase==='due'" class="inp" placeholder="如：冷库 A-02 / 样品架 B-12" />
               </label>
               <label>
                 <span>异常记录</span>
@@ -83,9 +83,38 @@
             <p v-if="detail.sample.fieldNote" class="field-note">现场备注：{{ detail.sample.fieldNote }}</p>
           </section>
 
+          <section v-if="hold || ['stored','completed'].includes(detail.sample.status)" class="sd-card">
+            <h3>整件留样 · {{ hold ? labels[hold.phase] : '未申请' }}</h3>
+            <p v-if="hold?.until" class="field-note">{{ hold.location }} · {{ hold.quantity }} {{ hold.unit }} · 到期日 {{ hold.until }}</p>
+            <p v-if="hold?.decision" class="field-note">{{ hold.decision.account }} {{ hold.decision.action==='approve'?'已批准':'已驳回' }} · {{ hold.decision.note }}</p>
+            <p v-if="hold?.pending" class="field-note">{{ hold.pending.applicant }} 申请{{ hold.until?'延期':'留样' }} {{ hold.pending.days }} 天
+              <template v-if="!hold.until"> · {{ hold.pending.location }} · {{ hold.pending.quantity }} {{ hold.pending.unit }}</template>
+              <br>{{ hold.pending.note }}</p>
+            <p v-if="detail.sample.disposeDocId" class="field-note">销毁审批中，暂不能办理留样。</p>
+            <button v-else-if="allowDispose && canMove && hold?.phase==='due'" class="btn ghost" @click="emit('dispose',detail.sample.id)">发起销毁申请</button>
+            <template v-if="!detail.sample.disposeDocId && hold?.phase!=='closed' && (reviewing || (canMove && !hold?.pending))">
+              <p v-if="!reviewing" class="field-note">{{ hold?.until ? '从原到期日与批准日中较晚的一天起算。到期后可在样品列表申请销毁。' : '请先核对上方库位。批准后以本次申请的库位和数量更新整件样品，留样期内不可领用、销毁。' }}</p>
+              <div class="grid hold-grid">
+                <template v-if="!reviewing">
+                  <template v-if="!hold?.until">
+                    <label><span>留样数量</span><input class="inp" type="number" min="0" step="any" v-model="draft.quantity"></label>
+                    <label><span>单位</span><input class="inp" v-model.trim="draft.unit" maxlength="15" placeholder="mL、g、瓶"></label>
+                  </template>
+                  <label class="full"><span>{{ hold?.until?'追加':'留样' }}天数</span><input class="inp" type="number" v-model="draft.days" min="1" step="1"></label>
+                </template>
+                <label class="full"><span>{{ reviewing?'审批意见':'申请原因' }}</span><input class="inp" v-model.trim="draft.note" maxlength="500"></label>
+                <label v-if="reviewing" class="full"><span>审批人登录密码</span><input class="inp" type="password" v-model="draft.password" autocomplete="current-password"></label>
+                <template v-if="reviewing">
+                  <button class="btn ghost" :disabled="saving || !draft.note || !draft.password" @click="retain('reject')">驳回</button>
+                  <button class="btn primary" :disabled="saving || !draft.note || !draft.password" @click="retain('approve')">批准</button>
+                </template>
+                <button v-else class="btn primary" :disabled="saving || !draft.note || !draft.days" @click="retain(hold?.until?'extend':'request')">{{ hold?.until?'申请延期':'申请留样' }}</button>
+              </div>
+            </template>
+          </section>
           <section class="sd-card">
             <h3>流转履历</h3>
-            <div v-if="!detail.events.length" class="muted">暂无追加日志。</div>
+            <p class="field-note">建档 {{ fmt(detail.sample.createdAt) }}<template v-if="detail.sample.receivedAt"> · 接样 {{ fmt(detail.sample.receivedAt) }} {{ detail.sample.receivedBy }}</template></p>
             <ol class="timeline">
               <li v-for="(ev, i) in detail.events" :key="`${ev.createdAt}-${i}`">
                 <div class="dot" />
@@ -106,8 +135,8 @@
           <span v-if="msg" class="msg" :class="{ ok: msgOk, err: !msgOk }">{{ msg }}</span>
           <span class="spacer" />
           <button class="btn ghost" type="button" @click="close">关闭</button>
-          <button class="btn primary" :disabled="saving || !detail" @click="save(false)">保存资料</button>
-          <button v-if="detail?.sample.status === 'received'" class="btn primary strong" :disabled="saving" @click="save(true)">
+          <button v-if="canMove" class="btn primary" :disabled="saving || !detail" @click="save(false)">保存资料</button>
+          <button v-if="canMove && detail?.sample.status === 'received'" class="btn primary strong" :disabled="saving" @click="save(true)">
             保存并确认入库
           </button>
         </footer>
@@ -120,8 +149,8 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { limsApi, type SampleDetail, type SampleEvent } from './lims-api';
 
-const props = defineProps<{ sampleId: string | null }>();
-const emit = defineEmits<{ close: []; saved: [] }>();
+const props = defineProps<{ sampleId: string | null; allowDispose?:boolean; canMove:boolean; canDecide:boolean; meId:string }>();
+const emit = defineEmits<{ close: []; saved: []; dispose:[id:string] }>();
 
 const loading = ref(false);
 const saving = ref(false);
@@ -130,6 +159,29 @@ const msg = ref('');
 const msgOk = ref(false);
 const detail = ref<SampleDetail | null>(null);
 const form = reactive({ container: '', amountText: '', preservation: '', location: '', anomaly: '' });
+
+const hold = computed(()=>detail.value?.sample.retention);
+const labels = {pending:'待审批',active:'留样中',soon:'即将到期',due:'已到期',rejected:'申请已驳回',closed:'已销毁'};
+const draft=reactive({days:'',quantity:'',unit:'',note:'',password:''});
+const reviewing=computed(()=>props.canDecide && !!hold.value?.pending && props.meId!==hold.value.pending.applicantId);
+async function retain(action:'request'|'extend'|'approve'|'reject') {
+  if (!props.sampleId || saving.value) return;
+  saving.value=true;
+  msg.value='';
+  try {
+    const body=action==='approve' || action==='reject'
+      ? {requestId:hold.value?.pending?.id,password:draft.password,note:draft.note}
+      : {version:hold.value?.version,days:Number(draft.days),quantity:Number(draft.quantity),unit:draft.unit,location:form.location,note:draft.note};
+    await limsApi.retain(props.sampleId,action,body);
+    emit('saved');
+    await load();
+    msgOk.value=true;
+    msg.value='留样记录已更新';
+  } catch(e) {
+    msgOk.value=false;
+    msg.value=e instanceof Error ? e.message : '处理失败';
+  } finally { saving.value=false; draft.password=''; }
+}
 
 const STATUS: Record<string, string> = {
   sampled: '待接样', received: '待入库', stored: '在库', outbound: '已领用',
@@ -151,6 +203,7 @@ function fmt(v?: string | null) {
 function close() { emit('close'); }
 
 async function load() {
+  Object.assign(draft,{days:'',quantity:'',unit:'',note:'',password:''});
   if (!props.sampleId) return;
   loading.value = true;
   error.value = '';
@@ -197,6 +250,9 @@ async function save(andStore: boolean) {
 
 function actionText(action: string) {
   return ({
+    'retention.request':'申请留样','retention.extend':'申请延期','retention.approve':'留样审批通过','retention.reject':'留样审批驳回',
+    'sample.outbound':'领用出库','sample.return':'归还','sample.dispose.apply':'申请销毁','sample.dispose.withdraw':'撤回销毁',
+    'sample.dispose.approve':'销毁通过','sample.dispose.reject':'驳回销毁','sample_doc.void':'流转单作废',
     'sample.collect': '现场采样',
     'sample.receive': '样品接收',
     'sample.status': '状态流转',
@@ -206,6 +262,11 @@ function actionText(action: string) {
 
 function eventText(ev: SampleEvent) {
   const d = ev.detail || {};
+  if (ev.action.startsWith('retention.')) {
+    const r=d.request as Record<string,unknown>;
+    return [r?.days && r.days+' 天', r?.location, r?.quantity && r.quantity+' '+r.unit, d.note, d.until && '到期 '+d.until].filter(Boolean).join(' · ');
+  }
+  if (d.docNo) return [d.docNo,d.holder,d.purpose,d.method,d.reason,d.opinion].filter(Boolean).join(' · ');
   if (ev.action === 'sample.status') {
     return `${STATUS[String(d.from)] || d.from || '—'} → ${STATUS[String(d.to)] || d.to || '—'}${d.reason ? `；原因：${d.reason}` : ''}`;
   }
@@ -256,7 +317,7 @@ watch(() => props.sampleId, load, { immediate: true });
 .muted { color: #64748b; }
 .sd-card { margin: 0 16px 14px; padding: 15px 16px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; }
 .sd-card h3 { margin: 0 0 13px; font-size: 13.5px; color: #1d4ed8; padding-left: 9px; border-left: 3px solid #2563eb; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.hold-grid{margin-top:12px}.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
 label { display: flex; flex-direction: column; gap: 6px; }
 label.full { grid-column: 1 / -1; }
 label span { font-size: 12px; font-weight: 700; color: #334155; }

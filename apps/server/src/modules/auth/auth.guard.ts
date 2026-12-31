@@ -48,6 +48,8 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['POST', /^\/api\/admin\/lims\/samples\/docs\/[^/]+\/decide$/, 'lims:sample:dispose:decide'],
   ['GET', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:entrust'],
   ['PATCH', /^\/api\/admin\/lims\/samples\/[^/]+$/, 'lims:sample:move'],
+  ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/retention\/(request|extend)$/, 'lims:sample:move'],
+  ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/retention\/(approve|reject)$/, 'lims:sample:dispose:decide'],
   ['POST', /^\/api\/admin\/lims\/samples\/[^/]+\/status$/, 'lims:sample:move'],
   ['GET', /^\/api\/admin\/lims\/sampling\/(meta|plans)$/, 'lims:sampling'],
   ['GET', /^\/api\/admin\/lims\/sampling\/plans\/[^/]+$/, 'lims:sampling'],

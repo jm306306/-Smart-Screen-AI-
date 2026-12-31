@@ -135,6 +135,11 @@ export class LimsController {
     return this.lims.updateSamplingPlan(id, body, this.who(req));
   }
 
+  @Post('samples/:id/retention/:action')
+  retain(@Param('id') id:string,@Param('action') action:string,@Body() body:any,@Req() req:any) {
+    return this.lims.retainSample(id,{...body,action},this.who(req));
+  }
+
   @Post('samples/:id/status')
   sampleStatus(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.lims.updateSampleStatus(id, body, this.who(req));
