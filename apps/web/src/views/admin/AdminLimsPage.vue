@@ -236,12 +236,12 @@ async function load() {
       taskHasMore.value = Boolean(res.hasMore);
       // 已录入的行把库里存的值回填到编辑框，否则用户只看到 placeholder，误以为没存上
       for (const t of tasks.value) if (t.status === 'entered' && !draft[t.id]) draft[t.id] = t.result || '';
-      await loadQcMap();
+      if (can('lims:task')) await loadQcMap();
     } else if (tab.value === 'reports') {
       const res = await limsApi.reports({ status: statusFilter.value || undefined, keyword: keyword.value.trim() || undefined });
       reports.value = res.rows;
       reportLabels.value = res.labels;
-      await loadQcMap();
+      if (can('lims:task')) await loadQcMap();
     } else {
       const res = await limsApi.audit({ action: actionFilter.value || undefined, limit: 200 });
       auditRows.value = res.rows;
@@ -255,7 +255,7 @@ async function load() {
 }
 
 async function reloadAll() {
-  await Promise.all([loadMeta(), load()]);
+  await Promise.all([can('lims:task') && loadMeta(), load()]);
 }
 
 /** 顶部 toast：导入/签名这类动作的即时反馈都走它，别用 alert 打断节奏 */
@@ -1234,9 +1234,10 @@ onMounted(async () => {
     const boot = await getBootstrap();
     me.id = boot.user.id; me.role = boot.user.role; me.perms = boot.user.perms; me.name = boot.user.name;
   } catch { /* 无会话时下面的请求会给出 401 文案 */ }
-  limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
+  if (can('lims:task')) limsApi.mySignature().then((r) => { mySig.value = { has: r.has, image: r.image }; }).catch(() => { /* 没签名档案不影响主流程 */ });
   syncQuery();
   await reloadAll();
+  if (tab.value === 'reports' && typeof route.query.focus === 'string') await openReport({id:route.query.focus} as ReportRow);
 });
 watch(() => route.fullPath, () => { syncQuery(); statusFilter.value = ''; keyword.value = ''; void load(); });
 </script>

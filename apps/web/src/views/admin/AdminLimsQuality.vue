@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import LimsOperationDialog from './LimsOperationDialog.vue';
 import { getBootstrap } from './admin-api';
 /**
@@ -18,6 +19,7 @@ import ChartBase from '@/components/charts/ChartBase.vue';
 import { limsQualityApi, type EnvOverview, type StdRow } from './lims-api';
 
 type Tab = 'env' | 'std';
+const route = useRoute();
 const operation = ref<import('./lims-api').EnvAlarm>();
 const canConfigure = ref(false);
 const canStandard = ref(false);
@@ -189,6 +191,10 @@ onMounted(async () => {
   canConfigure.value = user.role === 'admin' || user.perms.includes('lims:env:config');
   canStandard.value = user.role === 'admin' || user.perms.includes('lims:standard');
   await Promise.all([loadEnv(), canStandard.value && loadStd()]);
+  if (route.query.focus) {
+    operation.value = env.value?.alarms.find(a=>a.id===route.query.focus);
+    if (operation.value) activePointId.value = operation.value.pointId;
+  }
 });
 onBeforeUnmount(() => window.clearTimeout(toastTimer));
 </script>

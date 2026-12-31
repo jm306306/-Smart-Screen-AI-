@@ -78,6 +78,9 @@ export async function adminFetch(url: string, init?: RequestInit) {
   const lab = isLab();
   const res = await fetch(url, init);
   if (lab && isLab() && version === generation) {
+    if (res.ok && init?.method && init.method !== 'GET' && url.startsWith('/api/admin/lims/') && !url.includes('/inbox/')) {
+      window.dispatchEvent(new Event('lims-inbox-refresh'));
+    }
     if (res.status === 401) leaveLab(true);
     if (res.status === 403 && !url.startsWith('/api/admin/bootstrap')) {
       window.dispatchEvent(new Event('lims-permissions'));
@@ -206,3 +209,15 @@ export function statusClass(boot: Bootstrap | null, type: string, value: unknown
   const color = dictOf(boot, type).find((i) => i.value === value)?.color ?? '';
   return color ? `st-${color}` : '';
 }
+
+export interface LabReminder {
+  id: string; kind: 'equipment' | 'stock' | 'alarm' | 'report'; refId: string;
+  title: string; body: string; urgent: boolean; link: string;
+  createdAt: string; readAt: string | null;
+}
+export const inboxApi = {
+  list: () => req<{rows: LabReminder[]; summary: {unread:number; total:number}}>('/api/admin/lims/inbox'),
+  read: (ids: string[]) => req<{count:number}>('/api/admin/lims/inbox/read', {
+    method:'POST', body:JSON.stringify({ids}),
+  }),
+};

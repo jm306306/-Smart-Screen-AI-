@@ -3,6 +3,7 @@ import { AdminModule } from '../admin/admin.module';
 import { DataPlatformModule } from '../data-platform/data-platform.module';
 import { LimsController } from './lims.controller';
 import { LimsPublicController } from './lims-public.controller';
+import { LimsInboxService } from './lims-inbox.service';
 import { LimsService } from './lims.service';
 
 /**
@@ -14,7 +15,7 @@ import { LimsService } from './lims.service';
 @Module({
   imports: [DataPlatformModule, AdminModule],
   controllers: [LimsController, LimsPublicController],
-  providers: [LimsService],
+  providers: [LimsService, LimsInboxService],
   exports: [LimsService],
 })
 export class LimsModule {}

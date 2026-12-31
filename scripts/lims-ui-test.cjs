@@ -14,20 +14,31 @@ global.window = new EventTarget();
 global.localStorage = storage();
 global.sessionStorage = storage();
 global.document = {querySelector:()=>null};
-const route = vue.reactive({path:'/admin/lims/system/users',name:'lims-users',meta:{}});
+const route = vue.reactive({path:'/admin/lims/system/users',name:'lims-users',meta:{},query:{}});
 const user = {id:'readonly',role:'lab',perms:['system:user']};
 let boot = {user, menuTree:[{group:'系统设置',items:[{path:route.path,title:'用户管理'}]}]};
 const calls = [];
+const navigation = [];
+const inbox = Array.from({length:7},(_,i)=>({
+  kind:i<6?'stock':'report', id:'id'+i, refId:'item'+i, readAt:null,
+  link:'/admin/lims/reagents?focus=item'+i,
+}));
 const api = {
   getBootstrap:async()=>boot,
-  noticeApi:{list:async()=>({rows:[],summary:{unread:0,total:0}})},
+  inboxApi:{
+    list:async()=> {
+      const rows = boot.user.id===user.id ? inbox.map(r=>({...r})) : [];
+      return {rows,summary:{unread:rows.filter(r=>!r.readAt).length,total:rows.length}};
+    },
+    read:async ids=>{for (const item of inbox) if (ids.includes(item.id)) item.readAt='read'},
+  },
   adminApi:new Proxy({}, {get:(_,name)=>async()=>{calls.push(name);return []}}),
 };
 function evaluate(src) {
   const code = ts.transpileModule(src,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   const exports = {};
   new Function('exports','require',code)(exports, name=>({
-    vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({})}, './admin-api':api, '@/stores/screen':{},
+    vue, 'vue-router':{useRoute:()=>route,useRouter:()=>({push:q=>navigation.push(q)})}, './admin-api':api, '@/stores/screen':{},
   })[name]);
   return exports;
 }
@@ -53,10 +64,29 @@ async function mount(file) {
   assert.deepEqual(vm.folded,['系统设置']);
   vm.selectPath(route.path);
   assert.deepEqual(vm.folded,[]);
+  assert.equal(vm.bell.unread,7);
+  assert.equal(vm.pages,2);
+  vm.page=2;
+  assert.equal(vm.visibleItems.length,2);
+  vm.filter='report';
+  await tick();
+  assert.equal(vm.page,1);
+  assert.equal(vm.visibleItems.length,1);
+  vm.filter='stock';
+  boot.menuTree[0].items.push({path:'/admin/lims/reagents',title:'试剂耗材'});
+  await vm.openNotice(vm.items[0]);
+  assert.deepEqual(navigation,[{path:'/admin/lims/reagents',query:{focus:'item0'}}]);
+  assert.equal(vm.bell.unread,6);
+  await vm.readAllNotices();
+  assert.equal(vm.bell.unread,0);
+  assert.equal(vm.bell.total,7);
+  vm.unreadOnly=true;
+  assert.equal(vm.items.length,0);
   vm.toggleGroup('系统设置');
   boot = {user:{id:'other',role:'lab',perms:[]},menuTree:[]};
   await vm.syncAccess();
   assert(!vm.allowed(route.path));
+  assert.equal(vm.bell.rows.length,0);
   assert.deepEqual(vm.tabs,[]);
   assert.deepEqual(vm.folded,[]);
   close();

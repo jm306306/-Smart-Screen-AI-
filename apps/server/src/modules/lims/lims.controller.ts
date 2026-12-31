@@ -1,4 +1,5 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
+import { LimsInboxService } from './lims-inbox.service';
 import { LimsService } from './lims.service';
 
 /**
@@ -21,7 +22,17 @@ async function readStream(req: any, max: number): Promise<Buffer> {
 
 @Controller('admin/lims')
 export class LimsController {
-  constructor(private readonly lims: LimsService) {}
+  constructor(private readonly lims: LimsService, private readonly inbox: LimsInboxService) {}
+
+  @Get('inbox')
+  listInbox(@Req() req: any) {
+    return this.inbox.list(this.who(req));
+  }
+
+  @Post('inbox/read')
+  readInbox(@Req() req: any, @Body() body: {ids?: unknown}) {
+    return this.inbox.mark(this.who(req), body?.ids);
+  }
 
   /** 会话 → 业务主体：签名与审计只认这里的 id/account，前端传什么名字都不作数 */
   private who(req: any) {

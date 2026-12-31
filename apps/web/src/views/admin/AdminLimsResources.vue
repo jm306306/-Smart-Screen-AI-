@@ -442,6 +442,7 @@ onMounted(async () => {
   writable.value = user.role === 'admin' || user.perms.includes('lims:resource:update');
   const org = user.role === 'admin' || user.perms.includes('lims:org');
   await Promise.all([reload(), org && limsOrganizationApi.get().then(x => { departments.value=x.departments; positions.value=x.positions; }).catch(() => undefined)]);
+  if (route.query.focus && kind.value === 'equipment') operation.value = data.value.find(row=>row.id === route.query.focus);
   await Promise.all(KINDS.filter((k) => k.key !== kind.value).map((k) => syncKind(k.key).catch(() => undefined)));
 });
 </script>

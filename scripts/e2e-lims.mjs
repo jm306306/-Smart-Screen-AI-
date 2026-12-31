@@ -198,9 +198,18 @@ async function main() {
   const repNo = rep.data?.no;
   check('生成报告（质控/批准双门禁通过）', rep.status < 300 && Boolean(repId),
     `${repNo} · ${JSON.stringify(rep.data?.stats)} · 质控 ${JSON.stringify(rep.data ? undefined : null) || '已核'}`);
+  const pendingReport = async (token) => {
+    const res = await get('/admin/lims/inbox',token);
+    if (res.status !== 200) throw new Error('待办读取失败');
+    return res.data.rows.find(n => n.kind === 'report' && n.refId === repId);
+  };
+  check('草稿进入校核待办', (await pendingReport(admin.token))?.title === '报告待校核');
   const s1 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'check', password: admin.password }, admin.token);
+  check('校核后排除本人，交给其他审核人', !(await pendingReport(admin.token)) && (await pendingReport(lab3.token))?.title === '报告待审核');
   const s2 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'review', password: lab3.password }, lab3.token);
+  check('审核后生成待批准提醒', (await pendingReport(admin.token))?.title === '报告待批准');
   const s3 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'approve', password: admin.password }, admin.token);
+  check('已签发移出报告待办', !(await pendingReport(lab1.token)));
   check('报告三级签发', s1.status < 300 && s2.status < 300 && s3.status < 300,
     `${s1.data?.status ?? msg(s1)} → ${s2.data?.status ?? msg(s2)} → ${s3.data?.status ?? msg(s3)}`);
   const repDetail = await get(`/admin/lims/reports/${repId}`, admin.token);

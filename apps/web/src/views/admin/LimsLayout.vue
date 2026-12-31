@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { getBootstrap, leaveLab, noticeApi, type Bootstrap, type NoticeRow } from './admin-api';
+import { getBootstrap, leaveLab, inboxApi, type Bootstrap, type LabReminder } from './admin-api';
 
 /**
  * 屏智 LIMS 独立后台壳。
@@ -17,55 +17,66 @@ const router = useRouter();
 const bell = reactive({
   open: false,
   loading: false,
-  rows: [] as NoticeRow[],
+  rows: [] as LabReminder[],
   unread: 0,
   total: 0,
   error: '',
 });
 let bellTimer: ReturnType<typeof setInterval> | null = null;
 
+const filters = { all:'全部', equipment:'设备到期', stock:'库存预警', alarm:'环境整改', report:'报告签批' };
+const filter = ref<keyof typeof filters>('all');
+const unreadOnly = ref(false);
+const page = ref(1);
+const items = computed(() => bell.rows.filter(n =>
+  (filter.value === 'all' || n.kind === filter.value) && (!unreadOnly.value || !n.readAt)));
+const pages = computed(() => Math.max(1, Math.ceil(items.value.length/5)));
+const visibleItems = computed(() => items.value.slice((page.value-1)*5, page.value*5));
+watch([filter,unreadOnly], () => { page.value = 1; });
+watch(pages, n => { page.value = Math.min(page.value,n); });
+const focusVersion = ref(0);
+let sequence = 0;
 async function loadNotices(silent = false) {
+  if (!boot.value) return;
+  const current = ++sequence;
   if (!silent) bell.loading = true;
   try {
-    const res = await noticeApi.list(false, 20);
+    const res = await inboxApi.list();
+    if (current !== sequence || !mounted) return;
     bell.rows = res.rows;
     bell.unread = res.summary.unread;
     bell.total = res.summary.total;
     bell.error = '';
   } catch (e: any) {
-    bell.error = e?.message ?? '通知加载失败';
+    if (current === sequence) bell.error = e?.message ?? '通知加载失败';
   } finally {
-    bell.loading = false;
+    if (current === sequence) bell.loading = false;
   }
 }
+function refreshInbox() { void loadNotices(true); }
 async function toggleBell() {
   bell.open = !bell.open;
   if (bell.open) await loadNotices();
 }
-async function openNotice(n: NoticeRow) {
-  if (!n.readAt) {
-    try {
-      await noticeApi.read(n.id);
-      n.readAt = new Date().toISOString();
-      bell.unread = Math.max(0, bell.unread - 1);
-    } catch { /* 标已读失败也让他跳 */ }
-  }
-  bell.open = false;
-  if (!n.link) return;
-  const [path, qs] = n.link.replace(/^#/, '').split('?');
-  const query: Record<string, string> = {};
-  new URLSearchParams(qs ?? '').forEach((v, k) => { query[k] = v; });
-  router.push({ path, query });
-}
-async function readAllNotices() {
+async function markRead(rows: LabReminder[]) {
+  const ids = rows.filter(n => !n.readAt).map(n=>n.id);
+  if (!ids.length) return;
+  const userId = boot.value?.user.id;
   try {
-    await noticeApi.readAll();
-    bell.rows.forEach((r) => { r.readAt = r.readAt ?? new Date().toISOString(); });
-    bell.unread = 0;
-  } catch (e: any) {
-    bell.error = e?.message ?? '全部已读失败';
-  }
+    for (let i=0;i<ids.length;i+=200) await inboxApi.read(ids.slice(i,i+200));
+    if (userId === boot.value?.user.id) await loadNotices(true);
+  } catch (e: any) { bell.error = e?.message ?? '标记已读失败'; }
 }
+async function openNotice(n: LabReminder) {
+  const owner = boot.value?.user.id;
+  bell.open = false;
+  await markRead([n]);
+  const [path, qs] = n.link.split('?');
+  if (owner !== boot.value?.user.id || !allowed(path)) return;
+  if (route.path === path && route.query.focus === n.refId) focusVersion.value++;
+  else await router.push({path, query:{focus:new URLSearchParams(qs).get('focus')}});
+}
+function readAllNotices() { return markRead(bell.rows); }
 function fmtAt(s: string) {
   if (!s) return '';
   const d = new Date(s.replace(' ', 'T'));
@@ -110,13 +121,20 @@ async function syncAccess() {
     const data = await getBootstrap(true, 'lims');
     if (!mounted) return;
     const switched = boot.value?.user.id !== data.user.id;
+    const previousKey = accessKey.value;
     boot.value = data;
     error.value = '';
-    if (switched) {
+    if (previousKey !== accessKey.value) {
+      sequence++;
+      bell.loading = false;
+      bell.total = 0;
       bell.rows = [];
+      filter.value = 'all';
+      unreadOnly.value = false;
+      page.value = 1;
       bell.unread = 0;
       bell.open = false;
-      loadTabs();
+      if (switched) loadTabs();
       folded.value = [];
       try {
         const names = JSON.parse(localStorage.getItem(key('folded')) || '[]');
@@ -127,20 +145,23 @@ async function syncAccess() {
     reloadTabs();
     saveTabs();
     selectPath(route.path, false);
+    refreshInbox();
   } catch (e: any) {
     error.value = e?.message ?? '加载失败';
-    if (error.value.includes('没有后台访问权限')) { boot.value = null; tabs.value = []; }
+    if (error.value.includes('没有后台访问权限')) { sequence++; boot.value = null; tabs.value = []; bell.rows = []; bell.unread = 0; bell.total = 0; bell.open = false; }
   } finally { pending = false; }
 }
 onMounted(() => {
   mounted = true;
   window.addEventListener('lims-permissions', syncAccess);
   window.addEventListener('focus', syncAccess);
-  void syncAccess().then(() => { if (mounted && boot.value) void loadNotices(true); });
-  bellTimer = setInterval(() => { void syncAccess(); if (boot.value) void loadNotices(true); }, 60000);
+  window.addEventListener('lims-inbox-refresh', refreshInbox);
+  void syncAccess();
+  bellTimer = setInterval(() => { void syncAccess(); }, 60000);
 });
 onBeforeUnmount(() => {
   mounted = false;
+  window.removeEventListener('lims-inbox-refresh', refreshInbox);
   if (bellTimer) clearInterval(bellTimer);
   window.removeEventListener('lims-permissions', syncAccess);
   window.removeEventListener('focus', syncAccess);
@@ -268,7 +289,7 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
             <div v-if="bell.open" class="bell-mask" @click="bell.open = false" />
             <div v-if="bell.open" class="bell-panel">
               <div class="bell-h">
-                <b>通知</b>
+                <b>实验室待办</b>
                 <span class="bell-sub">{{ bell.unread }} 未读 / 共 {{ bell.total }}</span>
                 <button class="bell-all" :disabled="!bell.unread" @click="readAllNotices">全部已读</button>
               </div>
@@ -276,7 +297,7 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
               <div v-if="bell.loading" class="bell-empty">加载中…</div>
               <div v-else-if="!bell.rows.length" class="bell-empty">暂时没有通知</div>
               <button
-                v-for="n in bell.rows"
+                v-for="n in bell.rows.slice(0,20)"
                 :key="n.id"
                 class="bell-item"
                 :class="{ unread: !n.readAt }"
@@ -289,6 +310,7 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
                 </div>
                 <span class="bell-time">{{ fmtAt(n.createdAt) }}</span>
               </button>
+              <RouterLink class="inbox-all" to="/admin/lims/dashboard" @click="bell.open = false; filter = 'all'; unreadOnly = false; page = 1">工作台查看全部待办 →</RouterLink>
             </div>
           </div>
           <button class="pill pill-btn" @click="exitLab">退出登录</button>
@@ -311,7 +333,36 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
       </div>
       <div class="ad-body" :class="{ 'has-tabs': tabs.length }">
         <p v-if="error" role="alert">{{ error }}</p>
-        <RouterView v-if="allowed(route.path)" :key="accessKey + route.path" />
+        <section v-if="route.path === '/admin/lims/dashboard' && allowed(route.path)" class="inbox">
+          <header>
+            <b>我的待办 · {{ bell.total }}</b>
+            <span>{{ bell.unread }} 条未读</span>
+            <label><input type="checkbox" v-model="unreadOnly"> 只看未读</label>
+            <button :disabled="!bell.unread" @click="readAllNotices">全部已读</button>
+            <button :disabled="bell.loading" @click="loadNotices()">刷新</button>
+          </header>
+          <nav aria-label="待办分类">
+            <button v-for="(label,key) in filters" :key="key" :aria-pressed="filter === key" @click="filter = key">
+              {{ label }} {{ bell.rows.filter(n => (key === 'all' || key === n.kind) && (!unreadOnly || !n.readAt)).length }}
+            </button>
+          </nav>
+          <p role="alert" v-if="bell.error">{{ bell.error }}</p>
+          <p v-else-if="bell.loading">正在同步待办…</p>
+          <p v-else-if="!items.length">{{ unreadOnly ? '没有未读提醒' : '当前分类暂无待办' }}</p>
+          <button v-for="n in visibleItems" :key="n.id" class="todo" @click="openNotice(n)">
+            <i :class="{fresh: !n.readAt}" :title="n.readAt ? '已读' : '未读'"></i>
+            <strong :class="{urgent:n.urgent}">{{ n.title }}</strong>
+            <span>{{ n.body }}</span><time>{{ fmtAt(n.createdAt) }}</time><b>查看 →</b>
+          </button>
+          <footer>
+            <span>已读事项处理完成后自动移除</span>
+            <template v-if="pages > 1">
+              <button :disabled="page <= 1" @click="page--">上一页</button>{{ page }} / {{ pages }}
+              <button :disabled="page >= pages" @click="page++">下一页</button>
+            </template>
+          </footer>
+        </section>
+        <RouterView v-if="allowed(route.path)" :key="accessKey + route.path + (route.query.focus || '') + focusVersion" />
         <p v-else-if="boot" role="alert">当前账号无权访问此页面，请从左侧选择已授权的菜单。</p>
       </div>
     </main>
@@ -414,4 +465,24 @@ const canOpenPlatform = computed(() => boot.value?.user.role === 'admin');
 .ad-tabs-home { margin-left: auto; color: #7c93a8; font-size: 15px; padding: 0 4px 4px; }
 .ad-body { flex: 1; min-height: 0; overflow: auto; padding: 24px; }
 .ad-body.has-tabs { padding-top: 16px; }
+.inbox { background:#fff; padding:16px 20px 10px; margin-bottom:18px; border:1px solid #dce5ef; border-radius:12px; color:#163854; font-size:13px; }
+.inbox header,.inbox nav,.inbox footer,.todo { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.inbox header b { font-size:17px; }
+.inbox header label,.inbox footer span { margin-right:auto; }
+.inbox button,.inbox-all { border:0; color:#1d4ed8; background:none; cursor:pointer; font-size:13px; padding:6px 8px; border-radius:6px; }
+.inbox button:disabled { color:#94a3b8; cursor:default; }
+.inbox nav { gap:6px; margin:12px 0; }
+.inbox nav button { color:#475569; background:#f1f5f9; }
+.inbox nav button[aria-pressed=true] { color:white; background:#1d4ed8; }
+.inbox .todo { text-align:left; width:100%; padding:11px 4px; border-top:1px solid #edf2f7; border-radius:0; }
+.todo i { width:7px; height:7px; border-radius:50%; background:#d5dfeb; }
+.todo i.fresh { background:#2563eb; }
+.todo strong { color:#164e83; min-width:122px; }
+.todo strong.urgent { color:#b45309; }
+.todo span { flex:1 1 160px; overflow-wrap:anywhere; color:#334155; }
+.inbox footer,.inbox time,.inbox p { color:#64748b; font-size:12px; }
+.inbox footer { margin-top:6px; min-height:26px; }
+.inbox p[role=alert] { color:#b91c1c; }
+.inbox button:enabled:hover,.inbox-all:hover { background:#eaf2ff; color:#1e40af; }
+.inbox-all { display:block; text-align:center; text-decoration:none; padding:10px; }
 </style>

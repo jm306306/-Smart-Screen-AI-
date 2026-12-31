@@ -323,6 +323,7 @@
 </template>
 
 <script setup lang="ts">
+import { useRoute } from 'vue-router';
 import LimsOperationDialog from './LimsOperationDialog.vue';
 import { getBootstrap } from './admin-api';
 import { computed, onMounted, reactive, ref } from 'vue';
@@ -332,6 +333,7 @@ import {
   type TaskRow,
 } from './lims-api';
 
+const route = useRoute();
 const operation = ref<import('./lims-api').ReagentUse>();
 const writable = ref(false);
 const BATCH_LABEL: Record<string, string> = {
@@ -572,6 +574,7 @@ onMounted(async () => {
   const { user } = await getBootstrap();
   writable.value = user.role === 'admin' || user.perms.includes('lims:resource:update');
   await load();
+  if (typeof route.query.focus === 'string' && rows.value.some(r=>r.id===route.query.focus)) await openDetail(route.query.focus);
 });
 </script>
 
