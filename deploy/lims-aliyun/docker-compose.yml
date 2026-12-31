@@ -1,0 +1,22 @@
+# 屏智 LIMS 阿里云演示实例：server(3000, 仅回环) + nginx(80)
+services:
+  server:
+    image: ssai-server:1.0
+    container_name: ssai-server
+    env_file: [./ssai.env]
+    volumes:
+      - /opt/lims-data:/var/lib/ssai
+    ports:
+      - "127.0.0.1:3000:3000"
+    restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "50m", max-file: "5" } }
+  web:
+    image: nginx:1.27-alpine
+    container_name: ssai-web
+    depends_on: [server]
+    volumes:
+      - ../../apps/web/dist:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    ports:
+      - "80:80"
+    restart: unless-stopped
