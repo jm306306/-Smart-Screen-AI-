@@ -28,6 +28,7 @@ RUN pnpm --filter @ssai/core-schema build \
  && pnpm --filter @ssai/server build
 
 FROM node:22-bookworm-slim AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ENV SSAI_DATA_DIR=/var/lib/ssai
 WORKDIR /app

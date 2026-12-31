@@ -14,6 +14,30 @@ import { verifyPublicReport, type VerifyResult } from './lims-api';
 const route = useRoute();
 const no = ref(String(route.query.no ?? ''));
 const d = ref(String(route.query.d ?? ''));
+const receipt=String(route.query.receipt ?? '');
+const signer=ref('');
+const agree=ref(false);
+const busy=ref(false);
+const downloaded=ref(false);
+const signed=ref(false);
+async function claim(action:'pdf'|'receipt') {
+  if (busy.value || !receipt || !result.value?.valid || result.value.no!==route.query.no) return;
+  busy.value=true; error.value='';
+  try {
+    const res=await fetch('/api/public/lims/delivery/'+encodeURIComponent(result.value.no || '')+'/'+action,{
+      method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({token:receipt,name:signer.value,agree:agree.value}),
+    });
+    if(!res.ok) throw new Error((await res.json()).message || '链接已失效，请联系出具机构');
+    if(action==='pdf'){
+      const url=URL.createObjectURL(await res.blob());
+      const a=document.createElement('a'); a.href=url; a.download=result.value.no+'.pdf'; a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      downloaded.value=true;
+    } else signed.value=true;
+  } catch(e:any) { error.value=e.message || '请求失败，请重试'; }
+  finally { busy.value=false; }
+}
 const result = ref<VerifyResult | null>(null);
 const loading = ref(false);
 const error = ref('');
@@ -52,7 +76,7 @@ onMounted(() => { if (no.value.trim()) lookup(); });
       <div class="v-sub">本页由出具机构提供，用于核验报告真伪与有效性；不展示检测结果明细。</div>
     </header>
 
-    <section class="v-search">
+    <section v-if="!receipt" class="v-search">
       <label>
         <span>报告编号</span>
         <input v-model="no" placeholder="例如 BG202612280002" @keyup.enter="lookup" />
@@ -66,6 +90,19 @@ onMounted(() => { if (no.value.trim()) lookup(); });
 
     <div v-if="error" class="v-err">{{ error }}</div>
 
+    <section v-if="receipt && result?.valid && result.no===route.query.no" class="claim">
+      <h2>领取检测报告 · {{ result.no }}</h2>
+      <p v-if="signed">签收成功，领取链接已关闭。请妥善保管已下载的文件。</p>
+      <template v-else>
+        <p>请先下载并核对报告，确认文件可打开后再签收。签收后此链接失效。</p>
+        <button class="v-btn" :disabled="busy" @click="claim('pdf')">下载正式 PDF</button>
+        <template v-if="downloaded">
+          <input class="signer" maxlength="60" v-model.trim="signer" placeholder="签收人姓名" aria-label="签收人姓名">
+          <label><input type="checkbox" v-model="agree"> 我已收到这份报告并确认签收</label>
+          <button class="v-btn" :disabled="busy || !agree || !signer" @click="claim('receipt')">确认签收</button>
+        </template>
+      </template>
+    </section>
     <section v-if="result" class="v-card" :class="tone">
       <div class="v-banner">
         <span class="v-badge">{{ result.found ? (result.valid ? '有效' : '无效') : '未找到' }}</span>
@@ -131,6 +168,8 @@ onMounted(() => { if (no.value.trim()) lookup(); });
 </template>
 
 <style scoped>
+.claim{display:grid;gap:12px;margin:18px 0;padding:20px;color:#173751;background:white;border:1px solid #d1deea;border-radius:12px}.claim h2{font-size:17px;margin:0;overflow-wrap:anywhere}.claim p{margin:0;line-height:1.6}.claim .signer{min-width:0;padding:10px;border:1px solid #bdd1e0;border-radius:6px}.claim button:disabled{opacity:.55}
+
 .verify-page { min-height: 100vh; padding: 28px 16px 48px; background: #f2f6fa; color: #16324a; font-family: system-ui, -apple-system, 'PingFang SC', sans-serif; }
 .v-head { max-width: 760px; margin: 0 auto 14px; }
 .v-brand { display: flex; align-items: baseline; gap: 10px; }

@@ -329,6 +329,13 @@ async function main() {
     check('复测待复核仍拦截签批',/质控/.test(msg(await attempt())));
     check('复核后恢复签批',(await decideQc(fresh.data.id)).status<300);
   }
+  const reportPath='/admin/lims/reports/'+repId;
+  const issue=async(id,version)=>post('/admin/lims/reports/'+id+'/delivery',{recipient:'回归客户',version},admin.token);
+  const keyOf=res=>new URLSearchParams((res.data?.url||'').split('?')[1]).get('receipt');
+  const pdf=(no,token)=>fetch(BASE+'/public/lims/delivery/'+no+'/pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+  const receipt=(no,token)=>post('/public/lims/delivery/'+no+'/receipt',{token,name:'测试签收人',agree:true});
+  const waiting=async id=>(await get('/admin/lims/inbox',admin.token)).data.rows.find(x=>x.kind==='delivery'&&x.refId===id);
+  check('草稿不能交付',(await issue(repId)).status===409);
   const s1 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'check', password: admin.password }, admin.token);
   check('校核后排除本人，交给其他审核人', !(await pendingReport(admin.token)) && (await pendingReport(lab3.token))?.title === '报告待审核');
   const s2 = await post(`/admin/lims/reports/${repId}/sign`, { step: 'review', password: lab3.password }, lab3.token);
@@ -356,11 +363,37 @@ async function main() {
 
   // ── 10. 作废 + 修订版 ────────────────────────────────────
   head('10. 作废报告 → 出修订版（supersedes 连接）');
+  let deliveryToken;
+  if (retestFixture) {
+    check('已签发待交付',(await waiting(repId))?.title==='报告待交付');
+    const file=await fetch(BASE+reportPath+'/pdf',{headers:{Authorization:'Bearer '+admin.token}});
+    const bytes=Buffer.from(await file.arrayBuffer());
+    check('正式 PDF 文件',file.ok && bytes.toString('ascii',0,5)==='%PDF-' && bytes.length>5000,String(file.status));
+    if (process.env.LIMS_PDF_CHECK && file.ok) (await import('node:fs')).writeFileSync(process.env.LIMS_PDF_CHECK,bytes);
+    check('登记打印操作',(await post(reportPath+'/print',{},admin.token)).status<300);
+    const initial=keyOf(await issue(repId));
+    check('领取凭据生成',!!initial);
+    const detail=(await get(reportPath,admin.token)).data;
+    check('详情不返回领取凭据',!!initial && !JSON.stringify(detail).includes(initial));
+    check('打印和下载日志',['delivery.print','delivery.pdf'].every(a=>detail.deliveryLog.some(x=>x.action===a)));
+    deliveryToken=keyOf(await issue(repId,detail.delivery.version));
+    check('换发后旧链接失效',(await pdf(repNo,initial)).status===403);
+    const current=(await get(reportPath,admin.token)).data.delivery;
+    check('旧版本不得撤销',(await post(reportPath+'/revoke',{version:detail.delivery.version},admin.token)).status===409);
+    await post(reportPath+'/revoke',{version:current.version},admin.token);
+    check('撤销后原链接失效',(await pdf(repNo,deliveryToken)).status===403);
+    const reset=(await get(reportPath,admin.token)).data.delivery;
+    check('撤销后恢复未交付',reset.state==='open' && (await waiting(repId))?.title==='报告待交付');
+    deliveryToken=keyOf(await issue(repId,reset.version));
+    check('领取前不可签收',(await receipt(repNo,deliveryToken)).status===400);
+    check('无凭据不可领取',(await pdf(repNo,null)).status===403);
+  }
   const badVoid = await post(`/admin/lims/reports/${repId}/void`, { reason: '作废', password: admin.password }, admin.token);
   check('作废原因不足 4 字被拒', badVoid.status === 400, msg(badVoid));
   const v = await post(`/admin/lims/reports/${repId}/void`,
     { reason: 'E2E 回归：模拟客户反馈原始记录签字缺失，作废重出', password: admin.password }, admin.token);
   check('作废成功', v.data?.status === 'void', v.data?.no);
+  if(retestFixture) check('作废后领取失效',(await pdf(repNo,deliveryToken)).status===403 && (await receipt(repNo,deliveryToken)).status===403);
   const pubVoid = await get(`/public/lims/verify/${encodeURIComponent(repNo)}`);
   check('验真页显示已作废', JSON.stringify(pubVoid.data).includes('void') || pubVoid.data?.valid === false,
     JSON.stringify(pubVoid.data).slice(0, 110));
@@ -467,6 +500,18 @@ async function main() {
     check('公开验真能复核签章', pv2.data?.seal?.ok === true && pv2.data?.valid === true,
       `seal.ok=${pv2.data?.seal?.ok} provider=${pv2.data?.seal?.provider}`);
     const det = await get(`/admin/lims/reports/${rep2.data.id}`, admin.token);
+    if(retestFixture) {
+      const {no,id}=rep2.data;
+      check('修订版关联对比',Array.isArray(det.data.changes) && det.data.supersedesNo===repNo);
+      const token=keyOf(await issue(id));
+      check('等待客户签收',(await waiting(id))?.title==='报告待签收');
+      const customerPdf=await pdf(no,token);
+      check('领取修订版 PDF',customerPdf.ok && Buffer.from(await customerPdf.arrayBuffer()).toString('ascii',0,5)==='%PDF-');
+      check('客户确认签收',!!(await receipt(no,token)).data?.receivedAt);
+      check('签收后禁止重复使用',(await receipt(no,token)).status===403 && (await pdf(no,token)).status===403);
+      check('签收关闭待办',!await waiting(id));
+      check('签收信息可追溯',(await get('/admin/lims/reports/'+id,admin.token)).data.delivery.receivedBy==='测试签收人');
+    }
     check('纸面数据带签章字段', Boolean(det.data?.seal?.value), String(det.data?.seal?.value ?? '').slice(0, 12));
   }
 

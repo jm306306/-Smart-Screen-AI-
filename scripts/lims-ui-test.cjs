@@ -146,6 +146,31 @@ async function mount(file, props={}) {
   assert.deepEqual(reviewArgs,['s','approve',{requestId:'a',password:'test',note:'留样审批'}]);
   assert.equal(vm.draft.password,'');
   close();
+  // Public verification alone must not trigger delivery or sign on the client's behalf.
+  route.query={no:'BG001',d:'digest',receipt:'sample-link'};
+  curveModule.verifyPublicReport=async no=>({no,found:true,valid:true});
+  let receiptBody, clicked=false;
+  document.createElement=()=>({click(){clicked=true}});
+  global.fetch=async(url,opts)=>{
+    const payload=JSON.parse(opts.body);
+    assert.equal(payload.token,route.query.receipt);
+    if(url.endsWith('/pdf')) return {ok:true,blob:async()=>new Blob(['%PDF-'])};
+    receiptBody=payload;
+    return {ok:true};
+  };
+  [vm,close]=await mount('LimsVerify.vue');
+  assert.equal(vm.downloaded,false);
+  assert.equal(receiptBody,undefined);
+  const originalTimeout=global.setTimeout;
+  global.setTimeout=(...args)=>originalTimeout(...args).unref();
+  try { await vm.claim('pdf'); } finally { global.setTimeout=originalTimeout; }
+  assert(clicked && vm.downloaded);
+  assert.equal(receiptBody,undefined);
+  vm.signer='签收测试'; vm.agree=true;
+  await vm.claim('receipt');
+  assert(vm.signed && receiptBody.agree && receiptBody.name==='签收测试');
+  close();
+  route.query={};
   const client = evaluate(read('admin-api.ts'));
   global.fetch = async()=>({status:403});
   await client.adminFetch('/api/admin/users');

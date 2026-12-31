@@ -336,6 +336,29 @@ export class LimsController {
     return this.lims.reportDetail(id);
   }
 
+  @Post('reports/:id/delivery')
+  deliver(@Param('id') id:string,@Body() body:any,@Req() req:any) {
+    return this.lims.issueDelivery(id,body,this.who(req).account);
+  }
+
+  @Post('reports/:id/revoke')
+  revoke(@Param('id') id:string,@Body() body:any,@Req() req:any) {
+    return this.lims.revokeDelivery(id,body,this.who(req).account);
+  }
+
+  @Post('reports/:id/print')
+  printReport(@Param('id') id:string,@Req() req:any) {
+    return this.lims.recordPrint(id,this.who(req).account);
+  }
+
+  @Get('reports/:id/pdf')
+  async pdf(@Param('id') id:string,@Req() req:any,@Res() res:any) {
+    const {file,no}=await this.lims.officialPdf(id,this.who(req).account);
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="'+no+'.pdf"');
+    res.type('application/pdf').send(file);
+  }
+
   @Post('reports/:id/sign')
   signReport(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     const u = req?.user ?? {};

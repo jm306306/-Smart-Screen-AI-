@@ -258,7 +258,9 @@ export interface TaskRouteRow {
   createdAt: string;
 }
 
+export type DeliveryState='open'|'waiting'|'expired'|'received'|'inactive';
 export interface ReportRow {
+  deliveryState?:DeliveryState;
   id: string; no: string; entrustId: string; entrustNo: string; title: string;
   client: string; contractNo: string | null; categoryName: string | null; standardCode: string | null;
   status: string; conclusion: string | null; issuedAt: string | null; createdAt: string;
@@ -304,6 +306,9 @@ export interface ReportSnapshot {
   }>;
 }
 export interface ReportDetail {
+  delivery:{state:DeliveryState;recipient?:string;version?:string;expiresAt?:number;receivedBy?:string;receivedAt?:string;downloadedAt?:string};
+  deliveryLog:Array<{at:string;actor:string;action:string;detail:{recipient?:string;name?:string}}>;
+  changes:Array<{key:string;before:string;after:string}>;
   id: string; no: string; entrustId: string; title: string; client: string; contractNo: string | null;
   categoryName: string | null; standardCode: string | null; status: string; conclusion: string | null;
   note: string | null; issuedAt: string | null; createdAt: string; createdBy: string | null;
@@ -450,6 +455,15 @@ export const limsApi = {
     req<{ id: string; no: string; conclusion: string; supersedes: string | null; stats: { total: number; pass: number; fail: number } }>(
       '/api/admin/lims/reports', { method: 'POST', body: JSON.stringify(body) },
     ),
+  revokeDelivery:(id:string,version?:string)=>req(`/api/admin/lims/reports/${id}/revoke`,{method:'POST',body:JSON.stringify({version})}),
+  issueDelivery:(id:string,recipient:string,version?:string)=>req<{url:string;expiresAt:number}>(
+    `/api/admin/lims/reports/${id}/delivery`,{method:'POST',body:JSON.stringify({recipient,version})}),
+  reportPdf:async (id:string)=>{
+    const res=await adminFetch(`/api/admin/lims/reports/${id}/pdf`,{headers:authHeaders()});
+    if (!res.ok) throw new Error((await res.json()).message || 'PDF 生成失败');
+    return res.blob();
+  },
+  recordPrint:(id:string)=>req(`/api/admin/lims/reports/${id}/print`,{method:'POST'}),
   reportDetail: (id: string) => req<ReportDetail>(`/api/admin/lims/reports/${id}`),
   signReport: (id: string, step: string, password: string, reason: string) =>
     req<{ step: string; status: string; hash: string }>(`/api/admin/lims/reports/${id}/sign`, {

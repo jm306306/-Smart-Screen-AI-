@@ -1,3 +1,4 @@
+import { reportPdf } from './report-pdf';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { ObjectStore } from '../../common/object-store';
@@ -998,7 +999,7 @@ export class LimsService implements OnModuleInit {
     const has = (t: string) => new Set((this.db.all<any>(`PRAGMA table_info(${t})`) ?? []).map((c) => c.name));
     const cols = has('lims_report');
     const add: Array<[string, string]> = [
-      ['supersedes', 'TEXT'],
+      ['supersedes', 'TEXT'], ['delivery_json','TEXT'], ['delivery_key','TEXT'],
       ['voided_at', 'TEXT'],
       ['voided_by', 'TEXT'],
       ['void_reason', 'TEXT'],
@@ -1525,6 +1526,13 @@ export class LimsService implements OnModuleInit {
         (SELECT COUNT(*) FROM lims_field_job WHERE tenant_id = ? AND status = 'done' AND substr(done_at, 1, 10) = substr(?, 1, 10)) AS jobsDoneToday`,
       TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, TENANT, now(),
     );
+    Object.assign(kpi,{deliveryOpen:0,deliveryWaiting:0,deliveryReceived:0});
+    for (const row of this.db.all<any>("SELECT delivery_json,status FROM lims_report WHERE tenant_id=? AND status='approved'",TENANT)) {
+      const state=this.deliveryState(row).state;
+      if(state==='received') kpi.deliveryReceived++;
+      else if(state==='waiting') kpi.deliveryWaiting++;
+      else kpi.deliveryOpen++;
+    }
     Object.assign(kpi,{retentionPending:0,retentionActive:0,retentionSoon:0,retentionDue:0});
     for (const row of this.db.all<any>("SELECT retention_json,status FROM lims_sample WHERE tenant_id=? AND retention_json IS NOT NULL AND status<>'destroyed' AND dispose_doc_id IS NULL",TENANT)) {
       const info=this.retentionInfo(row.retention_json,row.status);
@@ -4735,6 +4743,112 @@ export class LimsService implements OnModuleInit {
     return { id, no, conclusion, stats: snapshot.stats, supersedes: prev?.no ?? null };
   }
 
+  private deliveryState(row:any) {
+    const meta=JSON.parse(row.delivery_json || '{}');
+    const state=row.status!=='approved'?'inactive':meta.receivedAt?'received':!meta.expiresAt?'open':
+      meta.expiresAt<=Date.now()?'expired':'waiting';
+    return {...meta,state};
+  }
+
+  private issuedReport(id:string) {
+    const r=this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id=? AND id=?',TENANT,id);
+    if (!r) throw new NotFoundException('报告不存在');
+    if (r.status!=='approved' || !this.verifyReport(r.no).valid) throw new ConflictException('仅有效的已签发报告可供领取');
+    return r;
+  }
+
+  issueDelivery(id:string,body:any,actor:string) {
+    const r=this.issuedReport(id);
+    const previous=this.deliveryState(r);
+    if (previous.state==='received') throw new ConflictException('客户已签收');
+    if ((body?.version ?? null)!==(previous.version ?? null)) throw new ConflictException('链接已更新，请刷新');
+    const recipient=String(body?.recipient ?? '').trim();
+    if(!recipient || recipient.length>100) throw new BadRequestException('请登记收件单位或联系人');
+    const token=randomUUID()+randomUUID();
+    const meta={version:randomUUID(),recipient,createdAt:now(),expiresAt:Date.now()+7*86400000,by:actor};
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_report SET delivery_json=?,delivery_key=? WHERE tenant_id=? AND id=?',
+        JSON.stringify(meta),createHash('sha256').update(token).digest('hex'),TENANT,id);
+      this.audit('report',id,'delivery.issue',meta,actor);
+    });
+    return {url:this.verifyUrl(r.no,sha1Full(r.snapshot).slice(0,16))+'&receipt='+token,expiresAt:meta.expiresAt};
+  }
+
+  revokeDelivery(id:string,body:any,actor:string) {
+    const row=this.issuedReport(id);
+    const current=this.deliveryState(row);
+    if (current.state!=='waiting' || current.version!==body?.version) throw new ConflictException('领取状态已变化，请刷新');
+    const version=randomUUID();
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_report SET delivery_json=?,delivery_key=NULL WHERE tenant_id=? AND id=?',
+        JSON.stringify({version}),TENANT,id);
+      this.audit('report',id,'delivery.revoke',{version:current.version},actor);
+    });
+    return {ok:true};
+  }
+
+  private customerReport(no:string,token:unknown) {
+    if(typeof token!=='string' || token.length!==72) throw new ForbiddenException('领取链接无效或已失效');
+    const r=this.db.get<any>('SELECT * FROM lims_report WHERE tenant_id=? AND no=? AND delivery_key=?',
+      TENANT,no,createHash('sha256').update(token).digest('hex'));
+    if (!r || this.deliveryState(r).state!=='waiting') throw new ForbiddenException('领取链接无效或已失效');
+    return this.issuedReport(r.id);
+  }
+
+  async officialPdf(id:string,actor:string,access?:{no:string;token:unknown}) {
+    const row=access?this.customerReport(access.no,access.token):this.issuedReport(id);
+    const detail=await this.reportDetail(row.id);
+    const file=await reportPdf(detail);
+    // 生成期间可能作废报告或换发领取链接，发送前重新核实。
+    const current=access?this.customerReport(access.no,access.token):this.issuedReport(id);
+    const meta=this.deliveryState(current);
+    this.db.transaction(()=>{
+      if (access) {
+        meta.downloadedAt=now();
+        this.db.run('UPDATE lims_report SET delivery_json=? WHERE tenant_id=? AND id=?',JSON.stringify(meta),TENANT,current.id);
+      }
+      this.audit('report',current.id,access?'delivery.download':'delivery.pdf',{version:meta.version,code:detail.verify.code},actor);
+    });
+    return {file,no:current.no};
+  }
+
+  receiveReport(no:string,body:any) {
+    const row=this.customerReport(no,body?.token);
+    const meta=this.deliveryState(row);
+    const name=String(body?.name ?? '').trim();
+    if (!meta.downloadedAt || !name || name.length>60 || body.agree!==true)
+      throw new BadRequestException('请先下载报告，填写签收人并确认收到');
+    meta.receivedAt=now();
+    meta.receivedBy=name;
+    this.db.transaction(()=>{
+      this.db.run('UPDATE lims_report SET delivery_json=?,delivery_key=NULL WHERE tenant_id=? AND id=?',JSON.stringify(meta),TENANT,row.id);
+      this.audit('report',row.id,'delivery.receipt',{version:meta.version,name},'客户签收');
+    });
+    return {receivedAt:meta.receivedAt};
+  }
+
+  recordPrint(id:string,actor:string) {
+    const row=this.issuedReport(id);
+    this.audit('report',row.id,'delivery.print',{no:row.no},actor);
+    return {ok:true};
+  }
+
+  private revisionChanges(r:any) {
+    if(!r.supersedes) return [];
+    const old=this.db.get<any>('SELECT snapshot FROM lims_report WHERE tenant_id=? AND id=?',TENANT,r.supersedes);
+    if(!old) return [];
+    const index=(snapshot:string)=>{
+      const map=new Map<string,string>();
+      for(const sample of JSON.parse(snapshot).samples) for(const item of sample.rows) {
+        map.set(sample.code+' / '+item.itemCode, [item.result,item.unit,item.judge==='pass'?'合格':item.judge==='fail'?'超标':'未判定',item.methodCode,item.limitOp,item.limitValue].filter(x=>x!=null).join(' '));
+      }
+      return map;
+    };
+    const before=index(old.snapshot),after=index(r.snapshot);
+    return [...new Set([...before.keys(),...after.keys()])].filter(k=>before.get(k)!==after.get(k))
+      .map(key=>({key,before:before.get(key)??'无',after:after.get(key)??'无'}));
+  }
+
   listReports(q: { status?: string; keyword?: string; limit?: string }) {
     const where = ['r.tenant_id = ?'];
     const params: unknown[] = [TENANT];
@@ -4765,6 +4879,7 @@ export class LimsService implements OnModuleInit {
           supersedes: r.supersedes ?? null,
           supersedesNo,
           voidedAt: r.voided_at ?? null, voidedBy: r.voided_by ?? null, voidReason: r.void_reason ?? null,
+          deliveryState:this.deliveryState(r).state,
           stats: snap.stats ?? null,
         };
       }),
@@ -4788,6 +4903,10 @@ export class LimsService implements OnModuleInit {
       supersedes: r.supersedes ?? null,
       supersedesNo: r.supersedes ? (this.db.get<any>('SELECT no FROM lims_report WHERE id = ?', r.supersedes)?.no ?? null) : null,
       voidedAt: r.voided_at ?? null, voidedBy: r.voided_by ?? null, voidReason: r.void_reason ?? null,
+      delivery:this.deliveryState(r),changes:this.revisionChanges(r),
+      deliveryLog:this.db.all<any>(`SELECT action,actor,created_at AS at,detail FROM lims_audit
+        WHERE tenant_id=? AND entity='report' AND entity_id=? AND action LIKE 'delivery.%' ORDER BY rowid DESC`,TENANT,id)
+        .map(x=>({...x,detail:JSON.parse(x.detail)})),
       snapshot: JSON.parse(r.snapshot || '{}'),
       signs,
       labels: REPORT_STATUS_LABEL,

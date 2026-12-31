@@ -86,6 +86,9 @@ const PERM_RULES: Array<[string, RegExp, string]> = [
   ['GET', /^\/api\/admin\/lims\/signs$/, 'lims:audit'],
   ['GET', /^\/api\/admin\/lims\/reports(\/[^/]+)?$/, 'lims:report'],
   ['POST', /^\/api\/admin\/lims\/reports$/, 'lims:report:create'],
+  ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/(delivery|revoke)$/, 'lims:report:create'],
+  ['GET', /^\/api\/admin\/lims\/reports\/[^/]+\/pdf$/, 'lims:report'],
+  ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/print$/, 'lims:report'],
   ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/sign$/, 'lims:report'],
   ['POST', /^\/api\/admin\/lims\/reports\/[^/]+\/void$/, 'lims:report:void'],
   // 我的签名档案：只有本人读写，但仍然要求是实验室域账号（lims:task 是 lab 三个账号的基础权限）

@@ -858,12 +858,75 @@ function photosOfSample(sampleId?: string) {
   if (!sampleId) return [] as Array<{ id?: string; name: string; sha256: string; size: number; createdAt: string }>;
   return (rpt.data?.snapshot.samplePhotos ?? []).filter((p) => p.sampleId === sampleId);
 }
-async function openReport(row: ReportRow) {
+const deliveryLabels={open:'待交付',waiting:'待客户签收',received:'客户已签收',expired:'领取链接已过期',inactive:'未开放领取'};
+const logLabels:Record<string,string>={'delivery.revoke':'撤销领取链接','delivery.pdf':'后台获取 PDF','delivery.issue':'生成领取链接','delivery.download':'客户领取 PDF','delivery.receipt':'客户签收','delivery.print':'发起打印'};
+const delivery=reactive({url:'',recipient:'',busy:false,error:''});
+async function refreshDelivery(id:string) {
+  const updated=await limsApi.reportDetail(id);
+  if(rpt.data?.id===id) rpt.data=updated;
+  const row=reports.value.find(x=>x.id===id);
+  if(row) row.deliveryState=updated.delivery.state;
+}
+async function deliver() {
+  const r=rpt.data;
+  if(!r || delivery.busy) return;
+  if(r.delivery.state==='waiting' && !window.confirm('换发后原领取链接立即失效，确定换发？')) return;
+  delivery.busy=true;
+  delivery.error='';
+  try {
+    const result=await limsApi.issueDelivery(r.id,delivery.recipient,r.delivery.version);
+    if(rpt.data?.id===r.id) delivery.url=result.url;
+    await refreshDelivery(r.id);
+  } catch(e:any) { delivery.error=e.message; }
+  finally { delivery.busy=false; }
+}
+async function revokeLink() {
+  const r=rpt.data;
+  if (!r || !window.confirm('撤销后客户不能再通过此链接领取或签收，确认撤销？')) return;
+  delivery.busy=true;
+  try {
+    await limsApi.revokeDelivery(r.id,r.delivery.version);
+    delivery.url=''; delivery.error='';
+    await refreshDelivery(r.id);
+  } catch(e:any) {delivery.error=e.message}
+  finally {delivery.busy=false}
+}
+async function copyDelivery(){
+  try { await navigator.clipboard.writeText(delivery.url); say('链接已复制，请仅发给指定收件人'); }
+  catch { delivery.error='请选中并复制链接'; }
+}
+async function formalPdf(print=false) {
+  const r=rpt.data;
+  if(!r || delivery.busy) return;
+  delivery.busy=true;
+  delivery.error='';
+  try {
+    const blob=await limsApi.reportPdf(r.id);
+    const url=URL.createObjectURL(blob);
+    if (print) {
+      await limsApi.recordPrint(r.id);
+      const frame=document.createElement('iframe');
+      frame.style.cssText='position:fixed;bottom:0;width:1px;height:1px;opacity:0';
+      frame.onload=()=>{try{frame.contentWindow?.print()}catch{say('请下载正式 PDF 后打印')}};
+      frame.src=url;
+      document.body.appendChild(frame);
+      setTimeout(()=>frame.remove(),120000);
+    } else {
+      const a=document.createElement('a'); a.href=url; a.download=r.no+'.pdf'; a.click();
+    }
+    setTimeout(()=>URL.revokeObjectURL(url),120000);
+    await refreshDelivery(r.id);
+  } catch(e:any) { delivery.error=e.message; }
+  finally { delivery.busy=false; }
+}
+async function openReport(row: Pick<ReportRow,'id'>) {
+  delivery.url=''; delivery.error=''; delivery.recipient='';
   rpt.open = true; rpt.loading = true; rpt.data = null;
   releaseRptPhotos();
   try {
     const d = await limsApi.reportDetail(row.id);
     rpt.data = d;
+    delivery.recipient=d.delivery.recipient || d.client;
     void loadRptPhotos(d);
   } catch (e: any) {
     say(e?.message ?? '报告加载失败');
@@ -881,6 +944,7 @@ function signOf(step: string) {
  * 794px 的纸放到 A4 可打印区里必被裁右边。iframe 里只有这一张纸，宽高就是 A4。
  */
 function printReport() {
+  if(rpt.data?.status==='approved') return formalPdf(true);
   const el = document.querySelector('.paper');
   if (!el || !rpt.data) return;
   const css = [...document.styleSheets].map((sheet) => {
@@ -1350,6 +1414,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
         <div v-for="item in [
           ['entrusts', '委托单', 'blue'], ['samples', '样品总量', 'cyan'], ['receivedSamples', '待入库样品', 'amber'],
           ['testingTasks', '待录入任务', 'violet'], ['signingTasks', '待签任务', 'amber'], ['approvedReports', '已签发报告', 'green'], ['failedTasks', '原始超标项目', 'red'], ['retesting','复检处理中','amber'], ['retested','复检已确认','green'],
+          ['deliveryOpen','待交付或链接过期','amber'], ['deliveryWaiting','待客户签收','blue'], ['deliveryReceived','客户已签收','green'],
           ['retentionPending','留样待审批','amber'], ['retentionActive','留样中（含临期）','blue'], ['retentionSoon','7 天内到期','amber'], ['retentionDue','留样到期待处理','red'],
           ['jobsDispatched', '待接单派工', 'amber'], ['jobsAccepted', '现场在办', 'cyan'], ['jobsDoneToday', '今日完成派工', 'green']
         ]" :key="item[0]" class="dash-card" :class="`tone-${item[2]}`">
@@ -1744,6 +1809,7 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
             <tr v-for="r in reports" :key="r.id">
               <td class="mono sm">
                 {{ r.no }}
+                <div v-if="r.status==='approved' && r.deliveryState" class="muted sm">{{ deliveryLabels[r.deliveryState] }}</div>
                 <div v-if="r.supersedesNo" class="rev-tag" :title="`替代已作废的 ${r.supersedesNo}`">修订版</div>
               </td>
               <td>
@@ -2074,7 +2140,8 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
           <span v-if="rpt.data?.supersedesNo" class="rev-tag" :title="`替代已作废的 ${rpt.data.supersedesNo}`">修订版</span>
           <span v-if="rpt.data" class="badge" :class="rpt.data.status === 'approved' ? 'st-ok' : rpt.data.status === 'void' ? 'st-void' : 'st-warn'">{{ reportLabels[rpt.data.status] }}</span>
           <span class="grow" />
-          <button class="btn ghost" @click="printReport">打印 / 导出 PDF</button>
+          <button v-if="rpt.data?.status==='approved'" class="btn primary" :disabled="delivery.busy" @click="formalPdf()">下载正式 PDF</button>
+          <button class="btn ghost" :disabled="!rpt.data || delivery.busy" @click="printReport">{{ rpt.data?.status==='approved'?'打印正式报告':'打印预览件' }}</button>
           <button class="btn ghost" @click="rpt.open = false">关闭</button>
         </header>
         <div v-if="rpt.data?.status === 'void'" class="void-banner">
@@ -2085,8 +2152,32 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
         </div>
         <div v-if="rpt.loading" class="rpt-loading">加载中…</div>
         <div v-else-if="rpt.data" class="paper-scroll">
+          <section v-if="rpt.data.status==='approved' || rpt.data.deliveryLog.length || rpt.data.supersedesNo" class="delivery-panel">
+            <div class="delivery-row">
+              <b>报告交付 · {{ deliveryLabels[rpt.data.delivery.state] }}</b>
+              <span v-if="rpt.data.delivery.receivedAt">{{ rpt.data.delivery.receivedBy }} · {{ rpt.data.delivery.receivedAt }} 签收</span>
+              <span v-else-if="rpt.data.delivery.downloadedAt">已领取 {{ rpt.data.delivery.downloadedAt }}</span>
+              <button class="btn mini ghost" @click="openReport(rpt.data)">刷新记录</button>
+            </div>
+            <template v-if="can('lims:report:create') && rpt.data.status==='approved' && !rpt.data.delivery.receivedAt">
+              <div class="delivery-row">
+                <input v-model.trim="delivery.recipient" maxlength="100" placeholder="收件单位或联系人" aria-label="收件单位或联系人">
+                <button class="btn mini primary" :disabled="delivery.busy || !delivery.recipient" @click="deliver">{{ rpt.data.delivery.expiresAt?'换发领取链接':'生成领取链接' }}</button>
+                <button v-if="rpt.data.delivery.state==='waiting'" class="btn mini ghost" :disabled="delivery.busy" @click="revokeLink">撤销链接</button>
+              </div>
+              <p>链接有效期 7 天，签收后失效。请自行转交给指定收件人，系统不会自动发送。关闭后如需再次复制，请换发。</p>
+              <div v-if="delivery.url" class="delivery-row"><input :value="delivery.url" readonly @focus="($event.target as HTMLInputElement).select()"><button class="btn mini ghost" @click="copyDelivery">复制链接</button></div>
+            </template>
+            <p v-if="delivery.error" class="st-alarm">{{ delivery.error }}</p>
+            <details v-if="rpt.data.supersedesNo"><summary>与 {{ rpt.data.supersedesNo }} 对比 · {{ rpt.data.changes.length }} 项检测差异</summary>
+              <div v-for="c in rpt.data.changes" :key="c.key">{{ c.key }} · {{ c.before }} → {{ c.after }}</div>
+            </details>
+            <details v-if="rpt.data.deliveryLog.length"><summary>交付、下载和打印记录（{{ rpt.data.deliveryLog.length }}）</summary>
+              <p v-for="(event,i) in rpt.data.deliveryLog" :key="i">{{ event.at }} · {{ logLabels[event.action] }} · {{ event.actor }} {{ event.detail.recipient || event.detail.name }}</p>
+            </details>
+          </section>
           <div class="paper print-area">
-            <div v-if="rpt.data.status === 'void'" class="p-void"><span>已作废</span></div>
+            <div v-if="rpt.data.status !== 'approved'" class="p-void"><span>{{ rpt.data.status === 'void'?'已作废':'未签发' }}</span></div>
             <div class="p-title">{{ rpt.data.title }}</div>
             <div class="p-no mono">报告编号：{{ rpt.data.no }}</div>
             <div class="p-meta">
@@ -2600,7 +2691,9 @@ watch(() => route.fullPath, async () => { syncQuery(); statusFilter.value = ''; 
 .rpt-mask { align-items: stretch; padding: 20px; }
 .rpt-shell { display: flex; flex-direction: column; width: 100%; max-width: 1100px; margin: 0 auto;
   border-radius: 10px; background: #0c1a26; border: 1px solid rgba(60, 120, 160, .45); overflow: hidden; }
-.rpt-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid rgba(48, 88, 120, .5); }
+.delivery-panel{max-width:794px;margin:0 auto 14px;padding:16px;border:1px solid #d4e1ee;border-radius:10px;background:white;color:#234562;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.delivery-panel p{margin:5px 0}.delivery-panel summary{cursor:pointer;color:#185baa}.delivery-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:5px 0}.delivery-row input{flex:1;min-width:150px;border:1px solid #bcd0e2;padding:7px;border-radius:6px}
+.rpt-head { flex-wrap:wrap; display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid rgba(48, 88, 120, .5); }
 .rpt-head b { font-size: 14px; color: #eaf6ff; }
 .rpt-loading { padding: 60px; text-align: center; color: #7fa3bd; }
 .paper-scroll { flex: 1; overflow: auto; padding: 24px; background: #0a141d; }

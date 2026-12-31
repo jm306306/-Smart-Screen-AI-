@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { LimsService } from './lims.service';
 
 /**
@@ -17,6 +17,19 @@ export class LimsPublicController {
   @Get('verify/:no')
   verify(@Param('no') no: string, @Query('d') d?: string) {
     return this.lims.verifyReport(no, d);
+  }
+
+  @Post('delivery/:no/pdf')
+  async download(@Param('no') no:string,@Body() body:any,@Res() res:any) {
+    const {file}=await this.lims.officialPdf('','客户领取',{no,token:body?.token});
+    res.setHeader('Cache-Control','private, no-store');
+    res.setHeader('Content-Disposition','attachment; filename="'+no+'.pdf"');
+    res.type('application/pdf').send(file);
+  }
+
+  @Post('delivery/:no/receipt')
+  receipt(@Param('no') no:string,@Body() body:any) {
+    return this.lims.receiveReport(no,body);
   }
 
   /**

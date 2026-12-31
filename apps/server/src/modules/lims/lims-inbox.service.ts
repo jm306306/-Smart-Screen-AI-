@@ -4,7 +4,7 @@ import { REPORT_STEPS } from './lims.service';
 
 const TENANT = process.env.SSAI_TENANT_ID?.trim() || 'local-bjgd';
 type Viewer = {id: string; account: string; role: string; perms: string[]};
-type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest' | 'retention';
+type Kind = 'equipment' | 'stock' | 'alarm' | 'report' | 'curve' | 'qc' | 'retest' | 'retention' | 'delivery';
 export interface Item {
   id: string; kind: Kind; refId: string; title: string; body: string; link: string;
   urgent: boolean; createdAt: string; readAt: string | null;
@@ -119,6 +119,14 @@ export class LimsInboxService implements OnModuleInit {
       for (const c of pending) {
         if ([c.created_by,c.edited_by,c.submitted_by].includes(user.account)) continue;
         add('curve',c.id,c.review_id,'标准曲线待审核',c.code+' · '+c.name,'curves',c.submitted_at);
+      }
+    }
+    if (can('lims:report') && can('lims:report:create')) {
+      for (const r of this.db.all<any>("SELECT id,no,client,issued_at,delivery_json FROM lims_report WHERE tenant_id=? AND status='approved' AND json_extract(delivery_json,'$.receivedAt') IS NULL",TENANT)) {
+        const d=JSON.parse(r.delivery_json || '{}');
+        const expired=d.expiresAt && d.expiresAt<=Date.now();
+        add('delivery',r.id,(d.version||'open')+(expired?'-expired':''),expired?'领取链接已过期':d.expiresAt?'报告待签收':'报告待交付',
+          r.no+' · '+r.client,'reports',d.createdAt||r.issued_at,!!expired);
       }
     }
     if (can('lims:report')) {
